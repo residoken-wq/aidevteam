@@ -9,3 +9,5 @@ ced75139fe37c9138c1518e891f420c854ef5d27:packages/contracts/src/redact.test.ts:j
 f85a64453a259a52e3a8a53e9ea75ef6db1e5093:apps/api/test/integration/task-activity.test.ts:generic-api-key:230
 # Fake token-shaped env values in the P4-05 env allowlist test (commit dd54526; now built at runtime).
 dd54526229228cb6a1f7374215af52e2cab5b5ad:packages/worker-runtime/test/git.test.ts:generic-api-key:14
+# Fake idempotency key literal in the P4-02 dispatch test (commit f07c453; now built at runtime).
+f07c453d80e38caf893696e35c2c07db1fc1ce03:apps/api/test/integration/runs.test.ts:generic-api-key:962

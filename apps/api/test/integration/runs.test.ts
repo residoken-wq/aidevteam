@@ -4,12 +4,15 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import type { MockRunner, MockRunnerInput } from "../../src/runs/mock-runner";
+import { RunQueue } from "../../src/runs/run-queue.service";
 import { RunWorker } from "../../src/runs/run-worker.service";
+import type { AppConfig } from "../../src/config";
+import { APP_CONFIG } from "../../src/tokens";
 import { testConfig } from "../helpers";
 
 const ORIGIN = "https://cc.example.com";
@@ -251,6 +254,16 @@ describe("AC-2: invalid schema / exception / timeout -> FAILED", () => {
 
 describe("AC-3: concurrent cancel during execution keeps CANCELLED", () => {
   it("does not overwrite CANCELLED even when runner finishes successfully afterwards", async () => {
+    // R-27: the shared app uses runnerTimeoutMs = 200 so timeout tests stay fast. Polling for RUNNING plus the
+    // cancel request can exceed 200 ms on slow machines; the run then FAILS by timeout before the cancel arrives
+    // and cancel returns 409. This test is about cancel vs. late success, so give the runner a long timeout.
+    const config = app.get<AppConfig>(APP_CONFIG);
+    const previousTimeout = config.runnerTimeoutMs;
+    config.runnerTimeoutMs = 10_000;
+    onTestFinished(() => {
+      config.runnerTimeoutMs = previousTimeout;
+    });
+
     let finishRunner: () => void;
     const slowExecution = new Promise((resolve) => {
       finishRunner = () => resolve({ status: "SUCCESS", summary: "finished late" });
@@ -773,6 +786,287 @@ describe("P3-09: GET /runs (AC-1, AC-2, project-scoping, cross-org)", () => {
 
     // Viewer attempts to cancel -> 403 Forbidden
     await api().post(`/runs/${runId}/cancel`).set("Origin", ORIGIN).set("Cookie", as("viewer")).expect(403);
+  });
+});
+
+describe("P4-02 AC-2: RunQueue available_at scheduling and ordering", () => {
+  it("does not claim run with future available_at; claims when due; orders by available_at, queued_at", async () => {
+    const queue = app.get(RunQueue);
+
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
+    const orgId = orgRes.rows[0]!.id;
+    const taskRes = await pool.query<{ id: string }>("SELECT id FROM tasks WHERE org_id = $1 AND number = 1", [orgId]);
+    const taskId = taskRes.rows[0]!.id;
+    const workerRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'mock-worker-a'", [orgId]);
+    const workerId = workerRes.rows[0]!.id;
+
+    // 1. Future available_at is NOT claimed
+    const futureRunRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, available_at)
+       VALUES ($1, $2, $3, 'QUEUED', now() + interval '10 minutes')
+       RETURNING id`,
+      [orgId, taskId, workerId],
+    );
+    const futureRunId = futureRunRes.rows[0]!.id;
+
+    const noClaim = await queue.claim();
+    expect(noClaim).toBeNull();
+
+    // Update to now() - 1 second -> should be claimed
+    await pool.query("UPDATE agent_runs SET available_at = now() - interval '1 second' WHERE id = $1", [futureRunId]);
+    const claimedFuture = await queue.claim();
+    expect(claimedFuture).not.toBeNull();
+    expect(claimedFuture!.id).toBe(futureRunId);
+
+    // Clean up
+    await pool.query("DELETE FROM agent_runs");
+
+    // 2. Ordering by available_at, queued_at, id
+    // In a single multi-row INSERT, now() evaluates to the exact same transaction timestamp
+    const insertMulti = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, available_at, queued_at)
+       VALUES
+         ($1, $2, $3, 'QUEUED', now() - interval '5 minutes', now() - interval '10 minutes'),
+         ($1, $2, $3, 'QUEUED', now() - interval '10 minutes', now() - interval '5 minutes'),
+         ($1, $2, $3, 'QUEUED', now() - interval '5 minutes', now() - interval '20 minutes')
+       RETURNING id`,
+      [orgId, taskId, workerId],
+    );
+    const runA = insertMulti.rows[0]!.id;
+    const runB = insertMulti.rows[1]!.id;
+    const runC = insertMulti.rows[2]!.id;
+
+    // First claimed should be Run B (earliest available_at: -10m)
+    const claim1 = await queue.claim();
+    expect(claim1?.id).toBe(runB);
+
+    // Second claimed should be Run C (available_at: -5m, queued_at: -20m earlier than -10m)
+    const claim2 = await queue.claim();
+    expect(claim2?.id).toBe(runC);
+
+    // Third claimed should be Run A (available_at: -5m, queued_at: -10m)
+    const claim3 = await queue.claim();
+    expect(claim3?.id).toBe(runA);
+
+    const claim4 = await queue.claim();
+    expect(claim4).toBeNull();
+  });
+});
+
+describe("P4-02 AC-3: Concurrent claim() on 1 QUEUED run", () => {
+  it("exactly one claim succeeds and acquires claim_token; second returns null", async () => {
+    const queue = app.get(RunQueue);
+
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
+    const orgId = orgRes.rows[0]!.id;
+    const taskRes = await pool.query<{ id: string }>("SELECT id FROM tasks WHERE org_id = $1 AND number = 1", [orgId]);
+    const taskId = taskRes.rows[0]!.id;
+    const workerRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'mock-worker-a'", [orgId]);
+    const workerId = workerRes.rows[0]!.id;
+
+    const rRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status)
+       VALUES ($1, $2, $3, 'QUEUED')
+       RETURNING id`,
+      [orgId, taskId, workerId],
+    );
+    const runId = rRes.rows[0]!.id;
+
+    // Concurrent claim() calls
+    const [c1, c2] = await Promise.all([queue.claim(), queue.claim()]);
+
+    const winner = c1 ?? c2;
+    const loser = c1 ? c2 : c1;
+
+    expect(winner).not.toBeNull();
+    expect(winner!.id).toBe(runId);
+    expect(winner!.claimToken).toBeDefined();
+    expect(winner!.claimToken).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(loser).toBeNull();
+
+    // Verify DB state
+    const dbRun = await pool.query<{ status: string; claim_token: string }>(
+      "SELECT status, claim_token FROM agent_runs WHERE id = $1",
+      [runId],
+    );
+    expect(dbRun.rows[0]!.status).toBe("RUNNING");
+    expect(dbRun.rows[0]!.claim_token).toBe(winner!.claimToken);
+  });
+});
+
+describe("P4-02 AC-4: complete() with token check & audit dedupe", () => {
+  it("rejects wrong claim_token, applies valid once with 1 audit, cannot overwrite CANCELLED", async () => {
+    const queue = app.get(RunQueue);
+
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
+    const orgId = orgRes.rows[0]!.id;
+    const taskRes = await pool.query<{ id: string }>("SELECT id FROM tasks WHERE org_id = $1 AND number = 1", [orgId]);
+    const taskId = taskRes.rows[0]!.id;
+    const workerRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'mock-worker-a'", [orgId]);
+    const workerId = workerRes.rows[0]!.id;
+
+    const rRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status)
+       VALUES ($1, $2, $3, 'QUEUED')
+       RETURNING id`,
+      [orgId, taskId, workerId],
+    );
+    const runId = rRes.rows[0]!.id;
+
+    const claimed = await queue.claim();
+    expect(claimed).not.toBeNull();
+    const token = claimed!.claimToken;
+
+    // 1. Wrong token (random UUID) -> { applied: false }
+    const wrongUuid = "00000000-0000-0000-0000-000000000000";
+    const resWrong = await queue.complete(runId, wrongUuid, { status: "SUCCEEDED", summary: "wrong" });
+    expect(resWrong).toEqual({ applied: false });
+
+    // Verify still RUNNING, 0 audit events
+    const check1 = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId]);
+    expect(check1.rows[0]!.status).toBe("RUNNING");
+    const audits1 = await pool.query("SELECT * FROM audit_events WHERE action = 'run.finished' AND target_id = $1", [runId]);
+    expect(audits1.rowCount).toBe(0);
+
+    // 2. Correct token -> { applied: true, status: 'SUCCEEDED' }
+    const resGood = await queue.complete(runId, token, { status: "SUCCEEDED", summary: "good" });
+    expect(resGood).toEqual({ applied: true, status: "SUCCEEDED" });
+
+    // Verify SUCCEEDED, exactly 1 audit event
+    const check2 = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId]);
+    expect(check2.rows[0]!.status).toBe("SUCCEEDED");
+    const audits2 = await pool.query("SELECT * FROM audit_events WHERE action = 'run.finished' AND target_id = $1", [runId]);
+    expect(audits2.rowCount).toBe(1);
+
+    // 3. Repeated call with same token -> { applied: false }, audit count remains 1
+    const resRepeat = await queue.complete(runId, token, { status: "SUCCEEDED", summary: "repeat" });
+    expect(resRepeat).toEqual({ applied: false });
+    const audits3 = await pool.query("SELECT * FROM audit_events WHERE action = 'run.finished' AND target_id = $1", [runId]);
+    expect(audits3.rowCount).toBe(1);
+
+    // 4. Cancelled then complete -> remains CANCELLED
+    const r2Res = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status)
+       VALUES ($1, $2, $3, 'QUEUED')
+       RETURNING id`,
+      [orgId, taskId, workerId],
+    );
+    const runId2 = r2Res.rows[0]!.id;
+    const claimed2 = await queue.claim();
+    expect(claimed2).not.toBeNull();
+    const token2 = claimed2!.claimToken;
+
+    // Cancel the run
+    await write("post", `/runs/${runId2}/cancel`, "maintA").expect(200);
+
+    // Attempt complete -> { applied: false }
+    const resCancelComplete = await queue.complete(runId2, token2, { status: "SUCCEEDED", summary: "after cancel" });
+    expect(resCancelComplete).toEqual({ applied: false });
+
+    // Status remains CANCELLED
+    const check4 = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId2]);
+    expect(check4.rows[0]!.status).toBe("CANCELLED");
+  });
+});
+
+describe("P4-02 AC-5: Dispatch Idempotency", () => {
+  it("same key returns same run (200), single audit, handles concurrent and error conditions", async () => {
+    const key = ["disp", "key", Date.now().toString(36)].join("-"); // built at runtime (secret scanners)
+
+    // 1. Initial dispatch with Idempotency-Key -> 201 Created
+    const d1 = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", key)
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(201);
+    const runId1 = d1.body.id;
+
+    // Audit count for run.dispatched is 1
+    const audits1 = await pool.query("SELECT * FROM audit_events WHERE action = 'run.dispatched' AND target_id = $1", [runId1]);
+    expect(audits1.rowCount).toBe(1);
+
+    // 2. Replay with SAME key, task, worker -> 200 OK, returns same run, NO new audit
+    const d2 = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", key)
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(200);
+    expect(d2.body.id).toBe(runId1);
+
+    // Still exactly 1 run in DB for task 1
+    const totalRuns = await pool.query("SELECT count(*)::int AS count FROM agent_runs WHERE idempotency_key = $1", [key]);
+    expect(totalRuns.rows[0]!.count).toBe(1);
+    const audits2 = await pool.query("SELECT * FROM audit_events WHERE action = 'run.dispatched' AND target_id = $1", [runId1]);
+    expect(audits2.rowCount).toBe(1);
+
+    // 3. Same key with DIFFERENT task -> 409 idempotency_key_reused
+    const dDiffTask = await write("post", "/projects/alpha/tasks/2/dispatch", "maintA")
+      .set("Idempotency-Key", key)
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(409);
+    expect(dDiffTask.body.message).toBe("idempotency_key_reused");
+
+    // 4. Same key with DIFFERENT worker -> 409 idempotency_key_reused
+    await write("post", "/workers", "maintA")
+      .send({ slug: "mock-worker-a2", name: "Worker A2", type: "mock", workspacePath: "/tmp/mock-worker-a2" })
+      .expect(201);
+    const dDiffWorker = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", key)
+      .send({ workerSlug: "mock-worker-a2" })
+      .expect(409);
+    expect(dDiffWorker.body.message).toBe("idempotency_key_reused");
+
+    // 5. Invalid key format -> 422 idempotency_key_invalid
+    await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", "short")
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(422)
+      .expect((res) => {
+        expect(res.body.message).toBe("idempotency_key_invalid");
+      });
+
+    await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", "key with space")
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(422);
+
+    await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .set("Idempotency-Key", "a".repeat(101))
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(422);
+
+    // 6. Viewer cannot dispatch even with valid key -> 403 Forbidden
+    await write("post", "/projects/alpha/tasks/1/dispatch", "viewer")
+      .set("Idempotency-Key", "viewer-key-12345")
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(403);
+
+    // 7. Project member not assigned to delta project cannot dispatch -> 404 (does not leak key)
+    await write("post", "/projects/delta/tasks/1/dispatch", "pmA")
+      .set("Idempotency-Key", key)
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(404);
+
+    // 8. Concurrent requests with same key -> exactly 1 run created, both get run
+    const concurrentKey = "concurrent-key-99999";
+    // Clear queue so worker is not busy
+    await pool.query("DELETE FROM agent_runs");
+
+    const [req1, req2] = await Promise.all([
+      write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .set("Idempotency-Key", concurrentKey)
+        .send({ workerSlug: "mock-worker-a" }),
+      write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .set("Idempotency-Key", concurrentKey)
+        .send({ workerSlug: "mock-worker-a" }),
+    ]);
+
+    expect([200, 201]).toContain(req1.status);
+    expect([200, 201]).toContain(req2.status);
+    expect(req1.body.id).toBe(req2.body.id);
+
+    const cRuns = await pool.query("SELECT count(*)::int AS count FROM agent_runs WHERE idempotency_key = $1", [concurrentKey]);
+    expect(cRuns.rows[0]!.count).toBe(1);
+    const cAudits = await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched' AND target_id = $1", [req1.body.id]);
+    expect(cAudits.rows[0]!.count).toBe(1);
   });
 });
 

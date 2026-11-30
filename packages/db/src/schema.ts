@@ -392,14 +392,18 @@ export const agentRuns = pgTable(
     log: text("log"),
     errorCode: text("error_code"),
     createdByUserId: uuid("created_by_user_id").references(() => users.id),
+    availableAt: ts("available_at").notNull().defaultNow(),
+    claimToken: uuid("claim_token"),
+    idempotencyKey: text("idempotency_key"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
     foreignKey({ name: "agent_runs_task_same_org_fk", columns: [t.taskId, t.orgId], foreignColumns: [tasks.id, tasks.orgId] }),
     foreignKey({ name: "agent_runs_worker_same_org_fk", columns: [t.workerId, t.orgId], foreignColumns: [workers.id, workers.orgId] }),
-    index("agent_runs_status_queued_at_idx").on(t.status, t.queuedAt),
+    index("agent_runs_claim_idx").on(t.status, t.availableAt, t.queuedAt),
     index("agent_runs_org_task_idx").on(t.orgId, t.taskId, t.queuedAt),
     index("agent_runs_worker_active_idx").on(t.orgId, t.workerId, t.status),
+    check("agent_runs_idempotency_key_format", sql`${t.idempotencyKey} ~ '^[A-Za-z0-9_-]{8,100}$'`),
   ],
 );
 

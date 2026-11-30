@@ -1,4 +1,4 @@
--- 0018_worktree_leases (up) — P4-05: Git worktree leases and shared locks
+-- 0019_worktree_leases (up) — P4-05: Git worktree leases and shared locks
 ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_id_org_unique UNIQUE (id, org_id);
 
 CREATE TABLE worktree_leases (

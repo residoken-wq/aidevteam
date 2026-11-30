@@ -21,6 +21,7 @@ import { ProjectTaskDependenciesController, TaskDependenciesController } from ".
 import { TaskContractController } from "./tasks/task-contract.controller";
 import { TaskActivityController } from "./tasks/task-activity.controller";
 import { RunsController } from "./runs/runs.controller";
+import { RunQueue } from "./runs/run-queue.service";
 import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
@@ -98,6 +99,7 @@ export class AppModule {
         HealthService,
         RbacService,
         RateLimitService,
+        RunQueue,
         RunWorker,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },

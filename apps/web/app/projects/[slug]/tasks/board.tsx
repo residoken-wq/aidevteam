@@ -13,7 +13,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { sendJson } from "../../../../lib/api-errors";
+import { apiErrorMessage, sendJson } from "../../../../lib/api-errors";
 import { ConfirmDialog } from "../../../../lib/confirm-dialog";
 import {
   buildKanbanQuery,
@@ -841,6 +841,7 @@ function DispatchMockForm({
   const router = useRouter();
   const [selectedWorkerSlug, setSelectedWorkerSlug] = useState(workers[0]?.slug ?? "");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -851,25 +852,38 @@ function DispatchMockForm({
       return;
     }
     setError(null);
+    setIdempotencyKey(crypto.randomUUID());
     setConfirmOpen(true);
   }
 
   async function handleConfirmDispatch() {
     setLoading(true);
     setError(null);
-    const r = await sendJson<{ id: string }>(
-      "POST",
-      `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${taskNumber}/dispatch`,
-      { workerSlug: selectedWorkerSlug },
-    );
-    if (!r.ok) {
-      setError(r.error);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectSlug)}/tasks/${taskNumber}/dispatch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({ workerSlug: selectedWorkerSlug }),
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        setError(apiErrorMessage(res.status, errBody));
+        setLoading(false);
+        setConfirmOpen(false);
+        return;
+      }
+      const data = (await res.json()) as { id: string };
+      setConfirmOpen(false);
+      router.push(`/runs/${data.id}`);
+    } catch {
+      setError("Có lỗi xảy ra. Vui lòng thử lại.");
       setLoading(false);
       setConfirmOpen(false);
-      return;
     }
-    setConfirmOpen(false);
-    router.push(`/runs/${r.data.id}`);
   }
 
   const selectedWorker = workers.find((w) => w.slug === selectedWorkerSlug);

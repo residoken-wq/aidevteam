@@ -104,6 +104,7 @@ export interface OpenApiOperationDef {
   permission?: string;
   request?: z.ZodType;
   query?: z.ZodType;
+  headers?: OpenApiParameter[];
   responses: Record<number | string, z.ZodType | null>;
 }
 
@@ -1161,7 +1162,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     summary: "Dispatch a new agent run for task",
     permission: "dispatch:execute",
     request: DispatchRunSchema,
+    headers: [
+      {
+        name: "Idempotency-Key",
+        in: "header",
+        required: false,
+        description: "Optional idempotency key (8-100 chars, ^[A-Za-z0-9_-]{8,100}$) for idempotent dispatch",
+        schema: {
+          type: "string",
+          pattern: "^[A-Za-z0-9_-]{8,100}$",
+        },
+      },
+    ],
     responses: {
+      200: RunSchema,
       201: RunSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
@@ -1433,6 +1447,11 @@ export function buildOpenApiDocument(): OpenApiDocument {
             schema: properties[qKey],
           });
         }
+      }
+
+      // Extract header parameters if present
+      if (op.headers) {
+        parameters.push(...op.headers);
       }
 
       const opResponses: Record<string, { description: string; content?: { "application/json": { schema: Record<string, unknown> } } }> = {};

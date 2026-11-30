@@ -12,6 +12,8 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  UnprocessableEntityException,
 } from "@nestjs/common";
 import {
   DispatchRunSchema,
@@ -23,7 +25,7 @@ import {
   type RunStatus,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { writeAudit } from "../audit";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
@@ -71,6 +73,7 @@ const toDto = (r: RunRow): Run => ({
 
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{8,100}$/;
 
 @Controller()
 export class RunsController {
@@ -81,6 +84,7 @@ export class RunsController {
   @HttpCode(201)
   async dispatch(
     @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @Param("projectSlug") projectSlug: string,
     @Param("number") numberStr: string,
     @Body() body: unknown,
@@ -90,6 +94,15 @@ export class RunsController {
     const input = parseOr422(DispatchRunSchema, body);
     const org = getOrg(req);
     const auth = getAuth(req);
+
+    const rawKey = req.headers["idempotency-key"];
+    let idempotencyKey: string | undefined;
+    if (rawKey !== undefined) {
+      if (Array.isArray(rawKey) || !IDEMPOTENCY_KEY_RE.test(rawKey)) {
+        throw new UnprocessableEntityException({ statusCode: 422, message: "idempotency_key_invalid" });
+      }
+      idempotencyKey = rawKey;
+    }
 
     const client = await this.pool.connect();
     try {
@@ -122,6 +135,36 @@ export class RunsController {
       if (!taskRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "task_not_found" });
       const task = taskRes.rows[0];
 
+      // Check worker in org
+      const workerRes = await client.query<{ id: string; enabled: boolean; type: string; project_id: string | null }>(
+        "SELECT id, enabled, type, project_id FROM workers WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+        [org.orgId, input.workerSlug],
+      );
+      if (!workerRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "worker_not_found" });
+      const worker = workerRes.rows[0];
+
+      // If idempotency key provided, check if run already exists in org
+      if (idempotencyKey) {
+        const existingRes = await client.query<{ id: string; task_id: string; worker_id: string }>(
+          "SELECT id, task_id, worker_id FROM agent_runs WHERE org_id = $1 AND idempotency_key = $2",
+          [org.orgId, idempotencyKey],
+        );
+        if (existingRes.rows.length > 0) {
+          const existing = existingRes.rows[0]!;
+          if (existing.task_id === task.id && existing.worker_id === worker.id) {
+            const fetchRes = await client.query<RunRow>(
+              `${SELECT_RUN} WHERE r.id = $1 AND r.org_id = $2`,
+              [existing.id, org.orgId],
+            );
+            await client.query("COMMIT");
+            res.status(HttpStatus.OK);
+            return toDto(fetchRes.rows[0]!);
+          } else {
+            throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
+          }
+        }
+      }
+
       // Task must be in TODO or IN_PROGRESS
       if (task.status !== "TODO" && task.status !== "IN_PROGRESS") {
         throw new ConflictException({ statusCode: 409, message: "task_not_dispatchable" });
@@ -139,14 +182,6 @@ export class RunsController {
       if ((blockedRes.rowCount ?? 0) > 0) {
         throw new ConflictException({ statusCode: 409, message: "task_blocked" });
       }
-
-      // Check worker in org
-      const workerRes = await client.query<{ id: string; enabled: boolean; type: string; project_id: string | null }>(
-        "SELECT id, enabled, type, project_id FROM workers WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
-        [org.orgId, input.workerSlug],
-      );
-      if (!workerRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "worker_not_found" });
-      const worker = workerRes.rows[0];
 
       if (!worker.enabled || worker.type !== "mock") {
         throw new ConflictException({ statusCode: 409, message: "worker_not_dispatchable" });
@@ -209,13 +244,24 @@ export class RunsController {
       const attempt = attemptRes.rows[0]?.next_attempt ?? 1;
 
       // Insert run
-      const insertRes = await client.query<{ id: string }>(
-        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, created_by_user_id)
-         VALUES ($1, $2, $3, 'QUEUED', $4, $5)
-         RETURNING id`,
-        [org.orgId, task.id, worker.id, attempt, auth.userId],
-      );
-      const runId = insertRes.rows[0]!.id;
+      let runId: string;
+      try {
+        const insertRes = await client.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, created_by_user_id, idempotency_key)
+           VALUES ($1, $2, $3, 'QUEUED', $4, $5, $6)
+           RETURNING id`,
+          [org.orgId, task.id, worker.id, attempt, auth.userId, idempotencyKey ?? null],
+        );
+        runId = insertRes.rows[0]!.id;
+      } catch (err: unknown) {
+        // Backstop only: the org advisory lock above serialises dispatches, so the key lookup before the insert sees
+        // any earlier run with this key. A unique violation here aborts the transaction (no further queries are
+        // possible), so report it as a reused key instead of trying to read the other run.
+        if (typeof err === "object" && err !== null && (err as { code?: string }).code === "23505" && idempotencyKey) {
+          throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
+        }
+        throw err;
+      }
 
       const fetchRes = await client.query<RunRow>(
         `${SELECT_RUN} WHERE r.id = $1 AND r.org_id = $2`,
@@ -239,6 +285,7 @@ export class RunsController {
       });
 
       await client.query("COMMIT");
+      res.status(HttpStatus.CREATED);
       return toDto(row);
     } catch (err) {
       await client.query("ROLLBACK").catch(() => undefined);
