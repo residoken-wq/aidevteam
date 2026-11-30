@@ -87,11 +87,31 @@ describe("run contracts", () => {
       outputSummary: null,
       log: null,
       errorCode: null,
+      retryOf: null,
+      retryCount: 0,
+      deadLetteredAt: null,
+      deadLetterReason: null,
     };
     expect(RunSchema.parse(validDto)).toEqual(validDto);
 
     // Refuses orgId
     expect(RunSchema.safeParse({ ...validDto, orgId: "a0000000-0000-4000-a000-000000000000" }).success).toBe(false);
+
+    // Valid with retry and dead letter info
+    const retriedDto = {
+      ...validDto,
+      retryOf: "a0000000-0000-4000-a000-000000000002",
+      retryCount: 3,
+      deadLetteredAt: "2026-11-27T08:15:00.000Z",
+      deadLetterReason: "max_retries" as const,
+    };
+    expect(RunSchema.parse(retriedDto)).toEqual(retriedDto);
+
+    // Invalid retryCount (> 3)
+    expect(RunSchema.safeParse({ ...validDto, retryCount: 4 }).success).toBe(false);
+
+    // Invalid deadLetterReason
+    expect(RunSchema.safeParse({ ...validDto, deadLetterReason: "invalid" }).success).toBe(false);
   });
 
   it("StatusListQuerySchema parses single, comma-separated, and array statuses", () => {
