@@ -797,8 +797,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#57; hàng đợi agent_runs: available_at, claim_token, Idempotency-Key; migration 0018",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P1-04",
@@ -833,8 +833,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#58; worker_instances, lease/heartbeat/reaper, apps/api/dist/worker-main.js; migration 0020; tắt êm bằng tín hiệu thật UNVERIFIED (Windows)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-02",
@@ -850,8 +850,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#56; packages/worker-runtime: WorktreeManager + worktree_leases; migration 0019; chưa nối vào dispatch (P5-05)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-04",
@@ -903,8 +903,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "D-2026-11-30-03/06/07; giao agy 30/11",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-02",
