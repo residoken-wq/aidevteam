@@ -244,7 +244,8 @@ async function contextFor(browser, token) {
       // pick it from the DOM instead of assuming task 10 is last, and use a short viewport so the page is taller
       // than the window (with 1600px the card could already be visible and scrollIntoViewIfNeeded did not scroll).
       await page.setViewportSize({ width: 1280, height: 700 });
-      const card = page.getByTestId("col-BACKLOG").locator('[data-testid^="task-"]').last();
+      // Only the card itself has data-testid "task-<n>"; children use "task-<n>-title-btn", "task-<n>-deps"...
+      const card = page.getByTestId("col-BACKLOG").getByTestId(/^task-d+$/).last();
       const n = Number((await card.getAttribute("data-testid")).replace("task-", ""));
       assert.ok(n >= 1, "test setup: last backlog card has a task number");
       await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
