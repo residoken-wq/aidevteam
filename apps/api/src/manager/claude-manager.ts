@@ -7,10 +7,16 @@ import {
   redact,
   redactDeep,
 } from "@aidevteam/contracts";
-import type { Pool, PoolClient } from "@aidevteam/db";
+import type { Pool } from "@aidevteam/db";
 import type { z } from "zod";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
+import {
+  completeProviderUsage,
+  estimateReserveUsdMicros,
+  failProviderUsage,
+  reserveProviderBudget,
+} from "../providers/budget";
 import {
   type ClaudeClientInterface,
   RealClaudeClient,
@@ -129,21 +135,6 @@ export class ClaudeManager {
     });
   }
 
-  private async inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      const out = await fn(client);
-      await client.query("COMMIT");
-      return out;
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
-  }
-
   private async executeRequest<T>(params: {
     orgId: string;
     purpose: "manager_plan" | "manager_review";
@@ -161,61 +152,24 @@ export class ClaudeManager {
 
     // Estimate reserve: prompt total chars / 3 rounded up
     const totalPromptChars = MANAGER_SYSTEM_PROMPT.length + userContent.length;
-    const estimatedInputTokens = Math.ceil(totalPromptChars / 3);
-    const { pricing: initialPricing } = getPricingForModel(initialModel, this.pricingTable);
-    const reserveUsdMicros = Math.round(
-      estimatedInputTokens * initialPricing.inputPer1M + maxTokens * initialPricing.outputPer1M,
+    const reserveUsdMicros = estimateReserveUsdMicros(
+      totalPromptChars,
+      maxTokens,
+      initialModel,
+      this.pricingTable,
     );
 
     const monthlyBudgetUsd = this.config.claudeManager.monthlyBudgetUsd ?? 100;
-    const budgetUsdMicros = BigInt(Math.round(monthlyBudgetUsd * 1_000_000));
 
     // Phase 1: Budget reservation under advisory lock
-    const { budgetExceeded, usageId } = await this.inTransaction(async (dbClient) => {
-      await dbClient.query("SELECT pg_advisory_xact_lock(hashtext('provider_budget:anthropic'))");
-
-      const spentRes = await dbClient.query<{ spent: string }>(`
-        SELECT COALESCE(SUM(
-          CASE
-            WHEN status = 'completed' THEN cost_usd_micros
-            WHEN status = 'reserved' THEN reserved_usd_micros
-            WHEN status = 'failed' THEN COALESCE(cost_usd_micros, 0)
-            ELSE 0
-          END
-        ), 0)::text AS spent
-        FROM provider_usage
-        WHERE provider = 'anthropic'
-          AND created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')
-          AND created_at < ((date_trunc('month', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
-      `);
-
-      const spent = BigInt(spentRes.rows[0]?.spent ?? "0");
-      const reserveBigInt = BigInt(reserveUsdMicros);
-
-      if (spent + reserveBigInt > budgetUsdMicros) {
-        await writeAudit(dbClient, {
-          action: "manager.budget_exceeded",
-          orgId: params.orgId,
-          metadata: {
-            spentUsdMicros: Number(spent),
-            reserveUsdMicros,
-            budgetUsdMicros: Number(budgetUsdMicros),
-            purpose: params.purpose,
-          },
-        });
-        return { budgetExceeded: true, usageId: null };
-      }
-
-      const insertRes = await dbClient.query<{ id: string }>(
-        `INSERT INTO provider_usage (
-           org_id, provider, model, purpose, status, reserved_usd_micros
-         ) VALUES (
-           $1, 'anthropic', $2, $3, 'reserved', $4
-         ) RETURNING id`,
-        [params.orgId, initialModel, params.purpose, reserveUsdMicros],
-      );
-
-      return { budgetExceeded: false, usageId: insertRes.rows[0]!.id };
+    const { budgetExceeded, usageId } = await reserveProviderBudget(this.pool, {
+      orgId: params.orgId,
+      provider: "anthropic",
+      model: initialModel,
+      purpose: params.purpose,
+      reserveUsdMicros,
+      monthlyBudgetUsd,
+      auditActionOnExceeded: "manager.budget_exceeded",
     });
 
     if (budgetExceeded || !usageId) {
@@ -310,29 +264,16 @@ export class ClaudeManager {
     }
 
     // Phase 4: Mark usage completed and log audit
-    await this.pool.query(
-      `UPDATE provider_usage
-          SET status = 'completed',
-              model = $2,
-              cost_usd_micros = $3,
-              input_tokens = $4,
-              output_tokens = $5,
-              cache_read_tokens = $6,
-              cache_write_tokens = $7,
-              request_id = $8,
-              finished_at = now()
-        WHERE id = $1`,
-      [
-        usageId,
-        actualModel,
-        costUsdMicros,
-        actualUsage?.input_tokens ?? 0,
-        actualUsage?.output_tokens ?? 0,
-        actualUsage?.cache_read_input_tokens ?? null,
-        actualUsage?.cache_creation_input_tokens ?? null,
-        response.id ?? null,
-      ],
-    );
+    await completeProviderUsage(this.pool, {
+      usageId,
+      model: actualModel,
+      costUsdMicros,
+      inputTokens: actualUsage?.input_tokens ?? 0,
+      outputTokens: actualUsage?.output_tokens ?? 0,
+      cacheReadTokens: actualUsage?.cache_read_input_tokens ?? null,
+      cacheWriteTokens: actualUsage?.cache_creation_input_tokens ?? null,
+      requestId: response.id ?? null,
+    });
 
     await writeAudit(this.pool, {
       action: params.auditAction,
@@ -363,28 +304,15 @@ export class ClaudeManager {
     } | null,
     costUsdMicros: number,
   ): Promise<void> {
-    await this.pool.query(
-      `UPDATE provider_usage
-          SET status = 'failed',
-              model = COALESCE($2, model),
-              cost_usd_micros = $3,
-              input_tokens = $4,
-              output_tokens = $5,
-              cache_read_tokens = $6,
-              cache_write_tokens = $7,
-              request_id = $8,
-              finished_at = now()
-        WHERE id = $1`,
-      [
-        usageId,
-        response?.model ?? null,
-        costUsdMicros,
-        response?.usage?.input_tokens ?? null,
-        response?.usage?.output_tokens ?? null,
-        response?.usage?.cache_read_input_tokens ?? null,
-        response?.usage?.cache_creation_input_tokens ?? null,
-        response?.id ?? null,
-      ],
-    ).catch(() => {});
+    await failProviderUsage(this.pool, {
+      usageId,
+      model: response?.model,
+      costUsdMicros,
+      inputTokens: response?.usage?.input_tokens,
+      outputTokens: response?.usage?.output_tokens,
+      cacheReadTokens: response?.usage?.cache_read_input_tokens,
+      cacheWriteTokens: response?.usage?.cache_creation_input_tokens,
+      requestId: response?.id,
+    });
   }
 }

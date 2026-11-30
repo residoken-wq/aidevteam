@@ -570,6 +570,7 @@ export const providerUsage = pgTable(
     finishedAt: ts("finished_at"),
   },
   (t) => [
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
   ],
 );
