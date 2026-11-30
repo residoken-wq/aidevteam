@@ -18,12 +18,21 @@
 # Env:
 #   DEPLOY_DIR   state dir (default /opt/aidevteam). Holds compose.yaml, host.env, release.env, release.prev.env, deploy.log
 #   COMPOSE_FILE default "$DEPLOY_DIR/compose.yaml"
+#   COMPOSE_PROJECT compose project name (default "aidevteam" = production). A second stack on the same VPS
+#                (staging) needs BOTH its own DEPLOY_DIR and its own COMPOSE_PROJECT, e.g.
+#                DEPLOY_DIR=/opt/aidevteam-staging COMPOSE_PROJECT=aidevteam-staging. The first real deploy
+#                records the project in $DEPLOY_DIR/.compose-project; later runs with another name are refused,
+#                so a staging deploy can never replace the production containers.
 #   HEALTH_RETRIES (default 20), HEALTH_INTERVAL seconds (default 3)
 
 set -euo pipefail
 umask 077
 
-DEPLOY_DIR="${DEPLOY_DIR:-/opt/aidevteam}"
+DEFAULT_DEPLOY_DIR=/opt/aidevteam
+DEFAULT_PROJECT=aidevteam
+DEPLOY_DIR="${DEPLOY_DIR:-$DEFAULT_DEPLOY_DIR}"
+PROJECT="${COMPOSE_PROJECT:-$DEFAULT_PROJECT}"
+PROJECT_FILE="$DEPLOY_DIR/.compose-project"
 COMPOSE_FILE="${COMPOSE_FILE:-$DEPLOY_DIR/compose.yaml}"
 HEALTH_RETRIES="${HEALTH_RETRIES:-20}"
 HEALTH_INTERVAL="${HEALTH_INTERVAL:-3}"
@@ -76,6 +85,19 @@ for u in "${HEALTH_URLS[@]}"; do
 done
 [[ "$HEALTH_RETRIES" =~ ^[0-9]+$ && "$HEALTH_INTERVAL" =~ ^[0-9]+$ ]] || die "HEALTH_RETRIES/HEALTH_INTERVAL must be integers"
 
+# Stack identity: production is (default dir, default project); any other stack must change both.
+[[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || die "invalid COMPOSE_PROJECT: $PROJECT"
+if [ "$DEPLOY_DIR" = "$DEFAULT_DEPLOY_DIR" ]; then
+  [ "$PROJECT" = "$DEFAULT_PROJECT" ] || die "DEPLOY_DIR must be set to the stack's own directory when COMPOSE_PROJECT is not '$DEFAULT_PROJECT'"
+else
+  [ -n "${COMPOSE_PROJECT:-}" ] || die "COMPOSE_PROJECT must be set when DEPLOY_DIR is not $DEFAULT_DEPLOY_DIR"
+  [ "$PROJECT" != "$DEFAULT_PROJECT" ] || die "COMPOSE_PROJECT must differ from the production project '$DEFAULT_PROJECT' when DEPLOY_DIR is not $DEFAULT_DEPLOY_DIR"
+fi
+if [ -f "$PROJECT_FILE" ]; then
+  recorded="$(head -n 1 "$PROJECT_FILE")"
+  [ "$recorded" = "$PROJECT" ] || die "$DEPLOY_DIR belongs to compose project '$recorded', not '$PROJECT'"
+fi
+
 declare -A NEW=()
 if [ "$ROLLBACK" -eq 1 ]; then
   [ "${#IMAGES[@]}" -eq 0 ] || die "--rollback does not take --image"
@@ -101,13 +123,14 @@ if [ "$DRY_RUN" -eq 0 ]; then
   mkdir -p "$DEPLOY_DIR"
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another deploy is running"
+  [ -f "$PROJECT_FILE" ] || printf '%s\n' "$PROJECT" > "$PROJECT_FILE"
 fi
 
 compose() { # release env file, then compose args. host.env (if present) is loaded first; release env wins.
   local -a envs=()
   [ -f "$HOST_ENV" ] && envs+=(--env-file "$HOST_ENV")
   envs+=(--env-file "$1")
-  run docker compose --project-name aidevteam "${envs[@]}" -f "$COMPOSE_FILE" "${@:2}"
+  run docker compose --project-name "$PROJECT" "${envs[@]}" -f "$COMPOSE_FILE" "${@:2}"
 }
 
 health_ok() {
