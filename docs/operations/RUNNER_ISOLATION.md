@@ -1,6 +1,6 @@
 # P4-06: Kiến trúc và Quy trình Cách ly Runner (Phương án A)
 
-> Quyết định duyệt: **D-2026-11-30-11 (Phương án A)**  
+> Quyết định duyệt: **D-2026-11-30-11 (Phương án A)**, sửa bởi **D-2026-11-30-16**: Docker chạy **rootful kèm `userns-remap`**, không dùng rootless. Lý do: ở chế độ rootless, traffic của container đi qua slirp4netns/RootlessKit, không qua chain `DOCKER-USER` của host, nên firewall egress sẽ không có tác dụng.  
 > Mục tiêu: Cách ly hoàn toàn môi trường thực thi worker/runner trực tiếp trên VPS hiện tại (`192.168.250.30`), không thuê sandbox ngoài.  
 > Trạng thái xác minh trên VPS: `CHƯA CHẠY` (Cấu hình và script được chuẩn bị và kiểm thử tĩnh/dry-run trên máy phát triển; việc chạy và nghiệm thu trên VPS thực tế do Owner/operator thực hiện).
 
@@ -12,7 +12,7 @@
 
 | Mã đe dọa / Rủi ro | Mô tả mối đe dọa | Kịch bản tấn công | Hậu quả nếu không cách ly |
 |---|---|---|---|
-| **T-01 / R-09** | Prompt injection từ task/issue/code | Mã độc được worker tải hoặc sinh ra và thực thi trong container | Chiếm quyền điều khiển môi trường chạy, thực thi lệnh tùy ý |
+| **T-01** | Prompt injection từ task/issue/code | Mã độc được worker tải hoặc sinh ra và thực thi trong container | Chiếm quyền điều khiển môi trường chạy, thực thi lệnh tùy ý |
 | **T-02 / §6.2-1** | Lộ credential Control Center | Kẻ tấn công hoặc script độc đọc `process.env` / `/proc/1/environ` | Lộ `DATABASE_URL`, token GitHub, session secret của Control Center |
 | **Container Escape** | Vượt ranh giới container | Lỗ hổng Linux kernel hoặc cấu hình container lỏng lẻo | Chiếm quyền root trên máy chủ VPS host |
 | **Lateral Movement** | Tấn công mạng nội bộ LAN / Staging / Prod | Runner kết nối tới port nội bộ (`:3001` API, `:5432` PostgreSQL, `:3301` Web, `:3302` Staging) | Chiếm quyền điều khiển database và các dịch vụ khác trên VPS |
@@ -47,7 +47,9 @@ Hệ thống triển khai 7 lớp phòng thủ độc lập:
  6. Allowlist biến môi trường nghiêm ngặt (không env_file, không secret)
          │
          ▼
- 7. Mạng riêng runner_egress (172.30.252.0/24) + Host Firewall (DOCKER-USER chain, default-deny)
+ 7. Mạng riêng runner_egress (172.30.252.0/24) + Host Firewall (DOCKER-USER và INPUT, default-deny)
+         │
+ 8. userns-remap: UID trong container ánh xạ sang dải UID không đặc quyền trên host
          │
    [ Internet / LAN bị chặn mặc định ]
 ```
@@ -80,12 +82,24 @@ Hệ thống triển khai 7 lớp phòng thủ độc lập:
 6. **Chính sách mạng và Tường lửa Egress (Host Firewall):**
    - Network riêng `runner_egress` với subnet `${RUNNER_SUBNET:-172.30.252.0/24}`, tách biệt hoàn toàn khỏi production (`172.30.250.0/24`), staging (`172.30.251.0/24`) và app internal network.
    - Đặt cờ `enable_ipv6: false` trong compose network. Toàn bộ chính sách firewall quản lý qua IPv4.
-   - **Cơ chế lọc Egress ở firewall host:** gVisor không tự động lọc egress network traffic. Vì vậy, script `deploy/runner-firewall.sh` tạo chain `AIDEV-RUNNER` móc vào chuỗi `DOCKER-USER` của iptables trên host.
-   - **Thứ tự thực thi luật tường lửa:**
-     1. Cho phép gói tin kết nối đã thiết lập (`ESTABLISHED,RELATED`).
-     2. **Chặn tuyệt đối** tới metadata (`169.254.169.254`), mạng private/LAN (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), và loopback (`127.0.0.0/8`). Dù allowlist có cấu hình địa chỉ thuộc dải này, luật chặn LAN/metadata vẫn đứng trước và chặn hoàn toàn.
-     3. Cho phép từng dòng trong file allowlist (`<IPv4/CIDR> <tcp|udp> <port>`).
-     4. Ghi log cảnh báo có giới hạn tần suất (`LOG --limit 5/min`) và **DROP** mọi gói tin còn lại.
+   - **Lọc egress ở firewall host:** gVisor không tự lọc traffic đi ra, nên `deploy/runner-firewall.sh` tạo **hai** chain:
+     - `AIDEV-RUNNER`, móc từ `DOCKER-USER` (chain FORWARD). Lọc traffic từ runner đi qua host ra ngoài: Internet, LAN, các container khác.
+     - `AIDEV-RUNNER-IN`, móc từ `INPUT`. Lọc traffic từ runner tới **chính host**: địa chỉ gateway của network runner, IP LAN của host, các port đã publish như `:3301`, `:3302`. Gói tin gửi tới host đi vào INPUT chứ không qua `DOCKER-USER`; thiếu hook này thì runner gọi được mọi dịch vụ đang lắng nghe trên host. Chain này chỉ nhận gói trả lời, còn lại DROP hết.
+   - Chỉ hoạt động với Docker **rootful**. Ở rootless, traffic không qua các chain này (D-2026-11-30-16).
+   - **Thứ tự luật trong `AIDEV-RUNNER`:**
+     1. Cho phép gói tin của kết nối đã thiết lập (`ESTABLISHED,RELATED`).
+     2. **Chặn tuyệt đối**, dù allowlist có ghi:
+        - metadata `169.254.169.254`;
+        - `0.0.0.0/8`;
+        - RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`);
+        - CGNAT `100.64.0.0/10`;
+        - loopback `127.0.0.0/8`;
+        - link-local `169.254.0.0/16`;
+        - multicast `224.0.0.0/4`;
+        - dải dự phòng `240.0.0.0/4`.
+     3. Cho phép từng dòng trong allowlist (`<IPv4/CIDR> <tcp|udp> <port>`).
+     4. Ghi log có giới hạn tần suất (`LOG --limit 5/min`), rồi **DROP** mọi gói còn lại.
+   - Chế độ `--dry-run` và `--apply` dùng **cùng một danh sách luật**: luật in ra khi dry-run đúng là luật sẽ được áp.
    - **Vì sao Allowlist dùng IP/CIDR thay vì tên miền?**
      Tường lửa iptables hoạt động ở tầng Network/Transport (L3/L4), không phân giải tên miền DNS trong runtime. Nếu cho phép tên miền, hệ thống sẽ gặp rủi ro DNS spoofing/poisoning, và việc mở cổng DNS tự do (UDP 53) có thể bị lợi dụng để trích xuất dữ liệu qua DNS tunneling. Mặc định DNS bị chặn; nếu runner cần truy vấn DNS, người vận hành phải chỉ định rõ IP của resolver trong allowlist.
 
@@ -109,24 +123,29 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gviso
 sudo apt-get update && sudo apt-get install -y runsc
 ```
 
-### Bước 2: Đăng ký runtime `runsc` với Docker
-Cấu hình file `/etc/docker/daemon.json` (hoặc `~/.config/docker/daemon.json` nếu chạy Docker Rootless):
+### Bước 2: Đăng ký runtime `runsc` và bật `userns-remap` (Docker rootful)
+
+Sửa `/etc/docker/daemon.json`. Ghép vào file hiện có, **không** ghi đè các cấu hình khác:
 
 ```json
 {
+  "userns-remap": "default",
   "runtimes": {
     "runsc": {
-      "path": "/usr/local/bin/runsc"
+      "path": "<đường dẫn thật của runsc, xem `command -v runsc`>"
     }
   }
 }
 ```
 
-Khởi động lại Docker daemon để áp dụng cấu hình:
+- Tài liệu gVisor cũng có lệnh `sudo runsc install` để tự ghi phần `runtimes`. Đối chiếu tài liệu chính thức trước khi dùng (UNVERIFIED).
+- `userns-remap: "default"` theo tài liệu Docker (https://docs.docker.com/engine/security/userns-remap/). Docker tạo user `dockremap` và một dải UID phụ (`/etc/subuid`, `/etc/subgid`). UID 10001 trong container sẽ thành UID `<gốc dải> + 10001` trên host.
+- ⚠️ **Bật `userns-remap` ảnh hưởng cả các container production và staging đang chạy trên VPS.** Docker dùng thư mục dữ liệu riêng cho chế độ remap, nên image và volume cũ sẽ không thấy nữa. Cần lên kế hoạch như một lần bảo trì: backup, pull lại image, kiểm tra volume. Nếu không muốn ảnh hưởng tới production, cân nhắc phương án B (VPS/VM riêng cho runner).
+- Thư mục workspace mount vào runner phải thuộc UID đã ánh xạ (`<gốc dải> + 10001`), không phải UID 10001 của host.
+
+Khởi động lại Docker daemon:
 ```bash
 sudo systemctl restart docker
-# Hoặc với rootless:
-# systemctl --user restart docker
 ```
 
 Kiểm tra Docker đã nhận runtime:
@@ -174,15 +193,23 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 | 5 | Kết nối tới IP ngoài allowlist bị chặn | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 3 http://93.184.216.34` | Timeout (kết nối bị firewall DROP) | `CHƯA CHẠY` |
 | 6 | Kết nối tới IP LAN `192.168.250.x` bị chặn | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 3 http://192.168.250.30:3001/health/live` | Timeout (bị chặn bởi luật cấm RFC1918) | `CHƯA CHẠY` |
 | 7 | Kết nối tới IP trong allowlist thành công | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 5 https://<IP_TRONG_ALLOWLIST>:<PORT>` | Kết nối thành công, nhận phản hồi HTTP | `CHƯA CHẠY` |
+| 9 | Runner không gọi được dịch vụ trên chính host (chain INPUT) | Từ container runner: kết nối tới IP gateway của network runner (`docker network inspect <runner network>`) và tới port publish trên host | Timeout ở mọi port | `CHƯA CHẠY` |
+| 10 | userns-remap có hiệu lực | Trên host: `ps -o uid,cmd` tìm tiến trình của runner | UID trên host = `<gốc dải subuid> + 10001`, **không** phải 10001 hay 0 | `CHƯA CHẠY` |
+| 11 | DNS qua resolver nhúng của Docker (`127.0.0.11`) | Từ container runner: phân giải một tên miền ngoài allowlist | Ghi lại kết quả. Nếu phân giải được thì DNS là kênh có thể rò rỉ dữ liệu, xem mục 5 | `CHƯA CHẠY` |
 | 8 | Không lộ biến môi trường Control Center | `docker compose -f deploy/compose.runner.yaml run --rm runner env` | Chỉ hiển thị các biến cho phép (`HOME`, `GIT_TERMINAL_PROMPT`, `NODE_ENV`); không có `DATABASE_URL` hay secret nào | `CHƯA CHẠY` |
 
 ---
 
 ## 5. Giới hạn đã biết và Điều kiện nâng cấp lên Phương án B
 
-### Giới hạn của Phương án A (gVisor + Docker rootless):
+### Giới hạn của Phương án A (gVisor + Docker rootful + userns-remap):
+0. **DNS có thể đi vòng qua allowlist (UNVERIFIED).**
+   - Trên network do người dùng tạo, container hỏi DNS qua resolver nhúng `127.0.0.11`.
+   - Docker daemon trên host chuyển tiếp các truy vấn đó ra ngoài. Traffic này xuất phát từ host (chain OUTPUT), không qua `AIDEV-RUNNER`.
+   - Hệ quả: runner có thể đẩy dữ liệu ra ngoài qua truy vấn DNS (DNS tunneling).
+   - Cần xác minh ở checklist mục 11. Nếu đúng như vậy thì cần thêm biện pháp, ví dụ resolver nội bộ có allowlist, hoặc tắt DNS cho runner. Biện pháp cụ thể cần quyết định riêng.
 1. **Không phải máy ảo phần cứng hoàn chỉnh (Hardware VM):** gVisor ảo hóa lớp gọi hệ thống (syscall virtualization) thay vì ảo hóa phần cứng (hardware virtualization). Nếu xuất hiện lỗ hổng zero-day trong cơ chế chuyển tiếp syscall hoặc rò rỉ bộ nhớ nghiêm trọng trong nhân Go của Sentry, ranh giới cách ly có thể bị ảnh hưởng.
-2. **Hiệu năng hệ thống tập tin (File I/O Overhead):** Hệ thống tập tin ảo Gofer của gVisor có độ trễ cao hơn hệ thống tập tin trực tiếp của Linux kernel. Đối với các tác vụ biên dịch lớn hoặc thao tác hàng chục nghìn file nhỏ, tốc độ thực thi có thể chậm hơn 20–40%.
+2. **Hiệu năng hệ thống tập tin (File I/O Overhead):** Hệ thống tập tin ảo Gofer của gVisor có độ trễ cao hơn hệ thống tập tin trực tiếp của Linux kernel. Với tác vụ biên dịch lớn, hoặc thao tác trên rất nhiều file nhỏ, tốc độ có thể chậm hơn đáng kể so với runc. Mức chậm cụ thể chưa đo (UNVERIFIED), cần đo trên VPS.
 3. **Syscall coverage:** Một số syscall nâng cao hoặc chuyên biệt (như io_uring, một số cờ ptrace đặc thù) chưa được hỗ trợ đầy đủ trong gVisor.
 
 ### Khi nào cần nâng cấp lên Phương án B (MicroVM / Sandbox chuyên dụng):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Configures host-level egress firewall for isolated runner container subnet (Plan A).
-# Dedicated iptables chain: AIDEV-RUNNER, hooked from DOCKER-USER.
+# Host-level egress firewall for the isolated runner subnet (Plan A, D-2026-11-30-11/-16:
+# rootful Docker + userns-remap + gVisor). Chains AIDEV-RUNNER (from DOCKER-USER) and AIDEV-RUNNER-IN (from INPUT).
 #
 # Usage:
 #   runner-firewall.sh --allow-file <path> --subnet <cidr> (--dry-run | --apply)
@@ -193,42 +193,90 @@ while IFS= read -r raw_line || [ -n "$raw_line" ]; do
   parsed_rules+=("$target $proto $port")
 done < "$ALLOW_FILE"
 
-if [ "$MODE" = "dry-run" ]; then
-  echo "iptables -N AIDEV-RUNNER 2>/dev/null || true"
-  echo "iptables -F AIDEV-RUNNER"
-  echo "iptables -C DOCKER-USER -s $SUBNET -j AIDEV-RUNNER 2>/dev/null || iptables -I DOCKER-USER -s $SUBNET -j AIDEV-RUNNER"
-  echo "iptables -A AIDEV-RUNNER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
-  echo "iptables -A AIDEV-RUNNER -d 169.254.169.254 -j DROP"
-  echo "iptables -A AIDEV-RUNNER -d 10.0.0.0/8 -j DROP"
-  echo "iptables -A AIDEV-RUNNER -d 172.16.0.0/12 -j DROP"
-  echo "iptables -A AIDEV-RUNNER -d 192.168.0.0/16 -j DROP"
-  echo "iptables -A AIDEV-RUNNER -d 127.0.0.0/8 -j DROP"
-  for rule in ${parsed_rules[@]+"${parsed_rules[@]}"}; do
-    read -r target proto port <<< "$rule"
-    echo "iptables -A AIDEV-RUNNER -p $proto -d $target --dport $port -j ACCEPT"
-  done
-  echo "iptables -A AIDEV-RUNNER -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix \"AIDEV-RUNNER-DROP: \""
-  echo "iptables -A AIDEV-RUNNER -j DROP"
-elif [ "$MODE" = "apply" ]; then
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "ERROR: --apply requires root privileges" >&2
-    exit 1
+# ---------------------------------------------------------------------------------------------
+# One rule list, used by both --dry-run (printed) and --apply (executed), so the two can never
+# drift apart. Each entry is the argument list of one iptables call.
+#
+# Two hooks are needed (rootful Docker + userns-remap, D-2026-11-30-16):
+#   - FORWARD/DOCKER-USER: runner -> anything routed through the host (internet, LAN, other containers).
+#   - INPUT: runner -> the host itself (gateway address, host LAN IP, published ports). These packets
+#     are addressed to the host and never traverse DOCKER-USER, so without this hook the runner could
+#     reach every service listening on the host.
+# ---------------------------------------------------------------------------------------------
+FWD_CHAIN="AIDEV-RUNNER"
+IN_CHAIN="AIDEV-RUNNER-IN"
+
+# Destinations blocked before any allow rule, even if the allowlist names them: cloud metadata,
+# "this network", RFC1918 (LAN, Docker networks incl. production/staging), CGNAT, loopback,
+# link-local, multicast and reserved space.
+BLOCKED_DESTS=(
+  169.254.169.254/32
+  0.0.0.0/8
+  10.0.0.0/8
+  100.64.0.0/10
+  127.0.0.0/8
+  169.254.0.0/16
+  172.16.0.0/12
+  192.168.0.0/16
+  224.0.0.0/4
+  240.0.0.0/4
+)
+
+RULES=()
+add_rule() { RULES+=("$*"); }
+
+# Forward chain (egress through the host).
+add_rule "-A $FWD_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+for dest in "${BLOCKED_DESTS[@]}"; do
+  add_rule "-A $FWD_CHAIN -d $dest -j DROP"
+done
+for rule in ${parsed_rules[@]+"${parsed_rules[@]}"}; do
+  read -r target proto port <<< "$rule"
+  add_rule "-A $FWD_CHAIN -p $proto -d $target --dport $port -j ACCEPT"
+done
+add_rule "-A $FWD_CHAIN -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix AIDEV-RUNNER-DROP:"
+add_rule "-A $FWD_CHAIN -j DROP"
+
+# Input chain (runner -> host). Nothing on the host is reachable from the runner.
+add_rule "-A $IN_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+add_rule "-A $IN_CHAIN -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix AIDEV-RUNNER-IN-DROP:"
+add_rule "-A $IN_CHAIN -j DROP"
+
+run_ipt() {
+  # $1: "dry-run" | "apply"; remaining words: iptables arguments (no shell evaluation).
+  local mode="$1"; shift
+  if [ "$mode" = "dry-run" ]; then
+    echo "iptables $*"
+  else
+    iptables "$@"
   fi
-  iptables -N AIDEV-RUNNER 2>/dev/null || true
-  iptables -F AIDEV-RUNNER
-  if ! iptables -C DOCKER-USER -s "$SUBNET" -j AIDEV-RUNNER 2>/dev/null; then
-    iptables -I DOCKER-USER -s "$SUBNET" -j AIDEV-RUNNER
+}
+
+ensure_chain_and_hook() {
+  # $1 mode, $2 chain, $3 parent chain
+  local mode="$1" chain="$2" parent="$3"
+  if [ "$mode" = "dry-run" ]; then
+    echo "iptables -N $chain (if missing)"
+    echo "iptables -F $chain"
+    echo "iptables -I $parent 1 -s $SUBNET -j $chain (if missing)"
+    return
   fi
-  iptables -A AIDEV-RUNNER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  iptables -A AIDEV-RUNNER -d 169.254.169.254 -j DROP
-  iptables -A AIDEV-RUNNER -d 10.0.0.0/8 -j DROP
-  iptables -A AIDEV-RUNNER -d 172.16.0.0/12 -j DROP
-  iptables -A AIDEV-RUNNER -d 192.168.0.0/16 -j DROP
-  iptables -A AIDEV-RUNNER -d 127.0.0.0/8 -j DROP
-  for rule in ${parsed_rules[@]+"${parsed_rules[@]}"}; do
-    read -r target proto port <<< "$rule"
-    iptables -A AIDEV-RUNNER -p "$proto" -d "$target" --dport "$port" -j ACCEPT
-  done
-  iptables -A AIDEV-RUNNER -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "AIDEV-RUNNER-DROP: "
-  iptables -A AIDEV-RUNNER -j DROP
+  iptables -N "$chain" 2>/dev/null || true
+  iptables -F "$chain"
+  if ! iptables -C "$parent" -s "$SUBNET" -j "$chain" 2>/dev/null; then
+    iptables -I "$parent" 1 -s "$SUBNET" -j "$chain"
+  fi
+}
+
+if [ "$MODE" = "apply" ] && [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: --apply requires root privileges" >&2
+  exit 1
 fi
+
+ensure_chain_and_hook "$MODE" "$FWD_CHAIN" DOCKER-USER
+ensure_chain_and_hook "$MODE" "$IN_CHAIN" INPUT
+for r in "${RULES[@]}"; do
+  # Rules contain only validated tokens (IPs, CIDRs, ports, tcp/udp, fixed words): safe to split.
+  # shellcheck disable=SC2086
+  run_ipt "$MODE" $r
+done

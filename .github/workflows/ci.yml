@@ -65,7 +65,9 @@ jobs:
           fi
 
       - name: Deploy script tests
-        run: bash tests/deploy/test_deploy.sh
+        run: |
+          bash tests/deploy/test_deploy.sh
+          bash tests/deploy/test_runner.sh
 
       - name: Detect Node workspace
         id: detect

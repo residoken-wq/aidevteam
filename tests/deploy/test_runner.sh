@@ -205,13 +205,40 @@ else
   echo "FAIL  expected 2 allow rules, got $allow_rule_count"; fail=$((fail + 1))
 fi
 
-# 3.5 Last rule is DROP
-last_rule=$(echo "$dry_out" | grep -E '^iptables ' | tail -n 1)
+# 3.5 Last rule of the forward chain is DROP
+last_rule=$(echo "$dry_out" | grep -E '^iptables -A AIDEV-RUNNER ' | tail -n 1)
 if [ "$last_rule" = "iptables -A AIDEV-RUNNER -j DROP" ]; then
-  echo "PASS  last rule is DROP"; pass=$((pass + 1))
+  echo "PASS  last rule of AIDEV-RUNNER is DROP"; pass=$((pass + 1))
 else
-  echo "FAIL  last rule is not DROP (got: $last_rule)"; fail=$((fail + 1))
+  echo "FAIL  last rule of AIDEV-RUNNER is not DROP (got: $last_rule)"; fail=$((fail + 1))
 fi
+
+# 3.5b Runner -> host traffic goes through INPUT, not DOCKER-USER: it needs its own hook and chain,
+# and that chain must allow nothing new (only replies), even when the allowlist is non-empty.
+if echo "$dry_out" | grep -q -F "iptables -I INPUT 1 -s 172.30.252.0/24 -j AIDEV-RUNNER-IN"; then
+  echo "PASS  INPUT hook for runner subnet present"; pass=$((pass + 1))
+else
+  echo "FAIL  INPUT hook for runner subnet missing"; fail=$((fail + 1))
+fi
+in_rules=$(echo "$dry_out" | grep -E '^iptables -A AIDEV-RUNNER-IN ')
+in_expected="iptables -A AIDEV-RUNNER-IN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A AIDEV-RUNNER-IN -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix AIDEV-RUNNER-IN-DROP:
+iptables -A AIDEV-RUNNER-IN -j DROP"
+if [ "$in_rules" = "$in_expected" ]; then
+  echo "PASS  AIDEV-RUNNER-IN only accepts replies, then drops"; pass=$((pass + 1))
+else
+  echo "FAIL  AIDEV-RUNNER-IN rules unexpected: $in_rules"; fail=$((fail + 1))
+fi
+
+# 3.5c Extra reserved ranges are blocked before any allow rule (CGNAT, link-local, multicast, reserved)
+for range in 100.64.0.0/10 169.254.0.0/16 224.0.0.0/4 240.0.0.0/4 0.0.0.0/8; do
+  bl=$(echo "$dry_out" | grep -n -F "iptables -A AIDEV-RUNNER -d $range -j DROP" | cut -d: -f1)
+  if [ -n "$bl" ] && [ "$bl" -lt "$first_allow_line" ]; then
+    echo "PASS  $range blocked before allow rules"; pass=$((pass + 1))
+  else
+    echo "FAIL  $range not blocked before allow rules"; fail=$((fail + 1))
+  fi
+done
 
 # 3.6 Allowlist with LAN IP still blocked by preceding LAN block rule
 LAN_FIXTURE="$TMP/lan.allow"
