@@ -4,12 +4,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import type { MockRunner, MockRunnerInput } from "../../src/runs/mock-runner";
 import { RunWorker } from "../../src/runs/run-worker.service";
+import type { AppConfig } from "../../src/config";
+import { APP_CONFIG } from "../../src/tokens";
 import { testConfig } from "../helpers";
 
 const ORIGIN = "https://cc.example.com";
@@ -251,6 +253,16 @@ describe("AC-2: invalid schema / exception / timeout -> FAILED", () => {
 
 describe("AC-3: concurrent cancel during execution keeps CANCELLED", () => {
   it("does not overwrite CANCELLED even when runner finishes successfully afterwards", async () => {
+    // R-27: the shared app uses runnerTimeoutMs = 200 so timeout tests stay fast. Polling for RUNNING plus the
+    // cancel request can exceed 200 ms on slow machines; the run then FAILS by timeout before the cancel arrives
+    // and cancel returns 409. This test is about cancel vs. late success, so give the runner a long timeout.
+    const config = app.get<AppConfig>(APP_CONFIG);
+    const previousTimeout = config.runnerTimeoutMs;
+    config.runnerTimeoutMs = 10_000;
+    onTestFinished(() => {
+      config.runnerTimeoutMs = previousTimeout;
+    });
+
     let finishRunner: () => void;
     const slowExecution = new Promise((resolve) => {
       finishRunner = () => resolve({ status: "SUCCESS", summary: "finished late" });
