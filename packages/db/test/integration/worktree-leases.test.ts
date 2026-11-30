@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", () => {
+describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", { timeout: 30_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -187,7 +187,7 @@ describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", () => {
   });
 
   it("DB enforces cross-org isolation on foreign keys", async () => {
-    const { org1Id, org2Id, worker1Id, worker2Id, run1Id } = await setupFixtures();
+    const { org1Id, org2Id, worker2Id, run1Id } = await setupFixtures();
 
     // Lease with run from different org is rejected
     await expect(

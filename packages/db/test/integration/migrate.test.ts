@@ -31,6 +31,7 @@ const EXPECTED_TABLES = [
   "user_allowlist",
   "users",
   "workers",
+  "worktree_leases",
 ];
 
 describe("migrations up/down (AC-1)", { timeout: 30_000 }, () => {
