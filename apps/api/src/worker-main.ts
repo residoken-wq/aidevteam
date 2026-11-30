@@ -1,7 +1,10 @@
+import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
 import { createPool, type Pool } from "@aidevteam/db";
 import { WorkerProcess } from "./runs/worker-process";
 import { loadWorkerConfig } from "./worker-config";
+
+const logger = new Logger("worker");
 
 // Last line of defence: never let Node print raw error objects (they can contain connection details);
 // log a redacted message and exit so the container restarts cleanly.
@@ -16,7 +19,7 @@ let worker: WorkerProcess | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
-  console.log(`Received ${signal}, shutting down worker gracefully...`);
+  logger.log(`Received ${signal}, shutting down worker gracefully...`);
   try {
     if (worker) {
       await worker.stop();
@@ -48,7 +51,7 @@ async function main(): Promise<void> {
   pool = createPool(config.databaseUrl);
   worker = new WorkerProcess(pool, config);
   const instanceId = await worker.start();
-  console.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
+  logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }
 
 main().catch((err: unknown) => {

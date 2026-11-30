@@ -10,7 +10,6 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
   let queue: RunQueue;
   let orgId: string;
   let projectId: string;
-  let taskId: string;
   let workerId: string;
 
   beforeAll(async () => {
@@ -35,11 +34,10 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
     );
     projectId = projRes.rows[0]!.id;
 
-    const taskRes = await pool.query<{ id: string }>(
+    await pool.query<{ id: string }>(
       "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, 'Task WL') RETURNING id",
       [orgId, projectId],
     );
-    taskId = taskRes.rows[0]!.id;
 
     const workerRes = await pool.query<{ id: string }>(
       "INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'worker-wl', 'Worker WL', 'mock', '/tmp/wl') RETURNING id",
@@ -114,7 +112,7 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
 
   it("AC-3: Dead instance lease expiry & orphan recovery via reaper; stale complete returns applied: false", async () => {
     const instDead = await queue.registerInstance("worker-dead", 1);
-    const instReaper = await queue.registerInstance("worker-reaper", 1);
+    await queue.registerInstance("worker-reaper", 1);
 
     const runId = await createQueuedRun(10);
     // Claim with lease that expires in 100ms
@@ -142,7 +140,7 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
     expect(checkRun.rows[0]!.error_code).toBe("lease_expired");
 
     // Verify exactly 1 audit event for this run
-    const audits = await pool.query<{ action: string; metadata: any }>(
+    const audits = await pool.query<{ action: string; metadata: { to: string; reason: string } }>(
       "SELECT action, metadata FROM audit_events WHERE target_id = $1 AND action = 'run.finished'",
       [runId],
     );
@@ -289,33 +287,37 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
       runnerTimeoutMs: 5000,
     });
 
-    const instId = await worker.start();
-    expect(instId).toBeDefined();
+    try {
+      const instId = await worker.start();
+      expect(instId).toBeDefined();
 
-    // Poll and claim
-    const claimed = await worker.pollAndClaim();
-    expect(claimed).not.toBeNull();
-    expect(claimed!.id).toBe(runId);
+      // The background worker loop automatically claims and processes the job
+      let finished = false;
+      for (let i = 0; i < 30; i++) {
+        const runRes = await pool.query<{ status: string }>(
+          "SELECT status FROM agent_runs WHERE id = $1",
+          [runId],
+        );
+        if (runRes.rows[0]?.status === "SUCCEEDED") {
+          finished = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      expect(finished).toBe(true);
 
-    // Wait briefly for job execution to complete
-    await new Promise((r) => setTimeout(r, 200));
+      // Stop worker gracefully
+      await worker.stop();
 
-    // Verify run is SUCCEEDED
-    const runRes = await pool.query<{ status: string }>(
-      "SELECT status FROM agent_runs WHERE id = $1",
-      [runId],
-    );
-    expect(runRes.rows[0]!.status).toBe("SUCCEEDED");
-
-    // Stop worker gracefully
-    await worker.stop();
-
-    // Verify worker_instances row has stopped_at set
-    const instRow = await pool.query<{ stopped_at: Date | null }>(
-      "SELECT stopped_at FROM worker_instances WHERE id = $1",
-      [instId],
-    );
-    expect(instRow.rows[0]!.stopped_at).not.toBeNull();
+      // Verify worker_instances row has stopped_at set
+      const instRow = await pool.query<{ stopped_at: Date | null }>(
+        "SELECT stopped_at FROM worker_instances WHERE id = $1",
+        [instId],
+      );
+      expect(instRow.rows[0]!.stopped_at).not.toBeNull();
+    } finally {
+      await worker.stop();
+    }
   });
 
   describe("AC-8 Negative Mutation Checks (assert guards must be present)", () => {

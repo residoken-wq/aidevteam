@@ -30,6 +30,7 @@ const EXPECTED_TABLES = [
   "tasks",
   "user_allowlist",
   "users",
+  "worker_instances",
   "workers",
   "worktree_leases",
 ];
