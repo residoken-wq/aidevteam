@@ -3,11 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type {
   ClaudeClientInterface,
   ClaudeMessageCreateParams,
-  ClaudeMessageResponse,
 } from "../../src/manager/claude-client";
 import { ClaudeManager } from "../../src/manager/claude-manager";
 import { ManagerError } from "../../src/manager/errors";
-import { DEFAULT_PRICING_TABLE } from "../../src/manager/pricing";
 import { testConfig } from "../helpers";
 
 describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_000 }, () => {
@@ -103,10 +101,11 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
     // 1. model is claude-opus-5-5
     expect(params.model).toBe("claude-opus-5-5");
     // 2. no tools, temperature, budget_tokens, or disabled thinking
-    expect((params as any).tools).toBeUndefined();
-    expect((params as any).temperature).toBeUndefined();
-    expect((params as any).budget_tokens).toBeUndefined();
-    expect((params as any).thinking).toBeUndefined();
+    const rawParams = params as unknown as Record<string, unknown>;
+    expect(rawParams["tools"]).toBeUndefined();
+    expect(rawParams["temperature"]).toBeUndefined();
+    expect(rawParams["budget_tokens"]).toBeUndefined();
+    expect(rawParams["thinking"]).toBeUndefined();
     // 3. task data wrapped in untrusted tag
     const userMsg = params.messages[0]!.content;
     expect(userMsg).toContain("<untrusted_task_data truncated=\"false\">");
@@ -174,10 +173,11 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
       try {
         await manager.reviewRun(testOrgId, { taskTitle: "Security test", log: "Malware analysis" });
         expect.unreachable();
-      } catch (err: any) {
+      } catch (err: unknown) {
         expect(err).toBeInstanceOf(ManagerError);
-        expect(err.code).toBe("refused");
-        expect(err.details?.category).toBe("cyber");
+        const mErr = err as ManagerError;
+        expect(mErr.code).toBe("refused");
+        expect(mErr.details?.category).toBe("cyber");
       }
 
       const usageRows = await pool.query<{ status: string; cost_usd_micros: string }>(
@@ -253,11 +253,11 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
       expect(callCount).toBe(0);
 
       // Verify audit was logged
-      const audits = await pool.query<{ action: string; metadata: any }>(
+      const audits = await pool.query<{ action: string; metadata: Record<string, unknown> }>(
         "SELECT action, metadata FROM audit_events WHERE action = 'manager.budget_exceeded'",
       );
       expect(audits.rows.length).toBe(1);
-      expect(audits.rows[0]!.metadata.budgetUsdMicros).toBe(10000);
+      expect(audits.rows[0]!.metadata["budgetUsdMicros"]).toBe(10000);
     });
 
     it("handles 10 parallel calls when budget is only enough for N calls", async () => {
@@ -400,19 +400,13 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
       expect(review.verdict).toBe("suggest_approve");
 
       // Verify audit logged for unknown model price
-      const audits = await pool.query<{ action: string; metadata: any }>(
+      const audits = await pool.query<{ action: string; metadata: Record<string, unknown> }>(
         "SELECT action, metadata FROM audit_events WHERE action = 'manager.unknown_model_price'",
       );
       expect(audits.rows.length).toBe(1);
-      expect(audits.rows[0]!.metadata.model).toBe("claude-future-opus-6");
+      expect(audits.rows[0]!.metadata["model"]).toBe("claude-future-opus-6");
 
       // Check cost calculated with 2.5x
-      // max in default table: input 4.0 * 2.5 = 10, output 20.0 * 2.5 = 50, cacheRead 0.2 * 2.5 = 0.5, cacheWrite 5.0 * 2.5 = 12.5
-      // input: 1000 * 10 = 10000
-      // output: 500 * 50 = 25000
-      // cacheRead: 200 * 0.5 = 100
-      // cacheWrite: 100 * 12.5 = 1250
-      // total = 36350 micros
       const usageRow = await pool.query<{ model: string; cost_usd_micros: string }>(
         "SELECT model, cost_usd_micros FROM provider_usage WHERE model = 'claude-future-opus-6'",
       );
@@ -424,7 +418,6 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
   // AC-7: Disabled state and no secret leaks
   describe("AC-7: disabled check and secret leak prevention", () => {
     it("returns manager_disabled and does not create client when ENABLED=false", async () => {
-      let clientInstantiated = false;
       const manager = new ClaudeManager(
         pool,
         testConfig({ claudeManager: { enabled: false, apiKey: null, monthlyBudgetUsd: null } }),

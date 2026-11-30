@@ -8,6 +8,7 @@ import {
   redactDeep,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
+import type { z } from "zod";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import {
@@ -58,7 +59,7 @@ export function formatUntrustedData(input: unknown): string {
   if (typeof input === "string") return input;
   if (!input || typeof input !== "object") return String(input);
   return Object.entries(input as Record<string, unknown>)
-    .filter(([_, v]) => v !== undefined && v !== null && v !== "")
+    .filter(([, v]) => v !== undefined && v !== null && v !== "")
     .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
     .join("\n\n");
 }
@@ -88,6 +89,18 @@ export class ClaudeManager {
       this.client = options.client ?? new RealClaudeClient(this.config.claudeManager.apiKey!);
     } else {
       this.client = options.client ?? null;
+    }
+  }
+
+  /**
+   * Log messages and metadata sanitized through redact/redactDeep.
+   */
+  protected logSanitized(message: string, meta?: unknown): void {
+    const cleanMsg = redact(message);
+    if (meta !== undefined) {
+      console.warn(cleanMsg, redactDeep(meta));
+    } else {
+      console.warn(cleanMsg);
     }
   }
 
@@ -130,7 +143,7 @@ export class ClaudeManager {
     orgId: string;
     purpose: "manager_plan" | "manager_review";
     input: unknown;
-    schema: { safeParse: (data: unknown) => { success: boolean; data?: T; error?: unknown } };
+    schema: z.ZodType<T>;
     auditAction: "manager.plan_suggested" | "manager.review_suggested";
   }): Promise<T> {
     if (!this.config.claudeManager.enabled || !this.client) {
@@ -205,7 +218,7 @@ export class ClaudeManager {
     }
 
     // Phase 2: Call Claude API
-    const outputFormat = zodOutputFormat(params.schema as any);
+    const outputFormat = zodOutputFormat(params.schema);
     const requestParams: ClaudeMessageCreateParams = {
       model: initialModel,
       max_tokens: maxTokens,
@@ -333,7 +346,16 @@ export class ClaudeManager {
 
   private async markUsageFailed(
     usageId: string,
-    response: { id?: string; model?: string; usage?: any } | null,
+    response: {
+      id?: string;
+      model?: string;
+      usage?: {
+        input_tokens?: number | null;
+        output_tokens?: number | null;
+        cache_read_input_tokens?: number | null;
+        cache_creation_input_tokens?: number | null;
+      };
+    } | null,
     costUsdMicros: number,
   ): Promise<void> {
     await this.pool.query(

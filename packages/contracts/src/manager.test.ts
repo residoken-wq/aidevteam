@@ -144,7 +144,7 @@ describe("manager contracts (P4-09, AC-2)", () => {
       expect(
         ManagerReviewSchema.safeParse({
           ...validReview,
-          findings: [{ severity: "critical" as any, text: "Bad severity" }],
+          findings: [{ severity: "critical" as unknown as "info", text: "Bad severity" }],
         }).success,
       ).toBe(false);
 

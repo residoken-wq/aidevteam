@@ -13,7 +13,7 @@ export interface ClaudeMessageCreateParams {
     } | null;
   };
   betas?: string[];
-  fallbacks?: "default" | any[];
+  fallbacks?: "default" | unknown[];
 }
 
 export interface ClaudeMessageResponse {
@@ -47,10 +47,17 @@ export class RealClaudeClient implements ClaudeClientInterface {
       max_tokens: params.max_tokens,
       system: params.system,
       messages: params.messages,
-      output_config: params.output_config as any,
-      betas: params.betas as any,
-      fallbacks: params.fallbacks as any,
+      output_config: params.output_config as Anthropic.Beta.Messages.BetaOutputConfig,
+      betas: params.betas as Array<Anthropic.Beta.AnthropicBeta>,
+      fallbacks: params.fallbacks as Anthropic.Beta.Messages.BetaFallbacksParam,
     });
+
+    const usage = res.usage as {
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_input_tokens?: number | null;
+      cache_creation_input_tokens?: number | null;
+    };
 
     return {
       id: res.id,
@@ -59,10 +66,10 @@ export class RealClaudeClient implements ClaudeClientInterface {
       stop_reason: res.stop_reason,
       stop_details: res.stop_details ? { category: res.stop_details.category } : null,
       usage: {
-        input_tokens: res.usage.input_tokens,
-        output_tokens: res.usage.output_tokens,
-        cache_read_input_tokens: (res.usage as any).cache_read_input_tokens ?? null,
-        cache_creation_input_tokens: (res.usage as any).cache_creation_input_tokens ?? null,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens ?? null,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens ?? null,
       },
     };
   }
