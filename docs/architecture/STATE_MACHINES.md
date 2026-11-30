@@ -36,6 +36,8 @@ QUEUED ─▶ RUNNING ─▶ SUCCEEDED
 ```
 Thành công chỉ khi exit 0 **và** output hợp lệ có `status = SUCCESS` (router §6.2).
 
+Phase 4 (D-2026-11-30-03): **không thêm chuyển trạng thái**. Retry tự động là một **run mới** (`QUEUED`, `attempt + 1`, `retry_of` trỏ run cũ, `available_at` = thời điểm hết backoff); run cũ giữ trạng thái kết thúc. Mất lease (P4-04) dùng chuyển `RUNNING → INTERRUPTED` sẵn có với `error_code = lease_expired`.
+
 ## 3. Release train (sau 0.1; 0.1 làm thủ công theo §5.5)
 
 | Trạng thái đề xuất | Master Plan §6.1 | Tên theo policy |
