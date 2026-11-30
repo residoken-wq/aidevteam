@@ -550,6 +550,30 @@ export const worktreeLeases = pgTable(
   ],
 );
 
+export const providerUsage = pgTable(
+  "provider_usage",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").notNull().references(() => orgs.id),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    purpose: text("purpose").notNull(),
+    status: text("status").notNull().default("reserved"),
+    reservedUsdMicros: bigint("reserved_usd_micros", { mode: "number" }).notNull(),
+    costUsdMicros: bigint("cost_usd_micros", { mode: "number" }),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    requestId: text("request_id"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    index("provider_usage_created_at_idx").on(t.createdAt),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -562,6 +586,7 @@ export const allTables = {
   project_assignments: projectAssignments,
   projects,
   provider_accounts: providerAccounts,
+  provider_usage: providerUsage,
   rate_limit_hits: rateLimitHits,
   release_approvals: releaseApprovals,
   role_bindings: roleBindings,
