@@ -381,4 +381,52 @@ describe("Coding contracts and patch verification (P4-10, AC-2, AC-3)", () => {
       expect(res3.error).toBe("touched_paths_mismatch");
     });
   });
+
+  describe("QA: false positives and case variants", () => {
+    it("accepts a patch whose content merely contains the number 120000", () => {
+      const patch = [
+        "--- a/src/utils.ts",
+        "+++ b/src/utils.ts",
+        "@@ -1,1 +1,1 @@",
+        "-export const TIMEOUT_MS = 60000;",
+        "+export const TIMEOUT_MS = 120000;",
+      ].join("\n");
+      const res = verifyCodingPatch(patch, ["src/utils.ts"], ["src/utils.ts"]);
+      expect(res.valid).toBe(true);
+    });
+
+    it("rejects a symlink index header (mode 120000)", () => {
+      const patch = [
+        "diff --git a/src/utils.ts b/src/utils.ts",
+        "index 1111111..2222222 120000",
+        "--- a/src/utils.ts",
+        "+++ b/src/utils.ts",
+        "@@ -1 +1 @@",
+        "-a",
+        "+b",
+      ].join("\n");
+      const res = verifyCodingPatch(patch, ["src/utils.ts"], ["src/utils.ts"]);
+      expect(res.valid).toBe(false);
+      expect(res.error).toBe("mode_change");
+    });
+
+    it.each([".GitHub/workflows/ci.yml", ".ENV", "app/.Env.local", "Deploy/deploy.sh", "packages/db/Migrations/0001.sql"])(
+      "treats protected paths case-insensitively: %s",
+      (p) => {
+        const patch = [`--- a/${p}`, `+++ b/${p}`, "@@ -1 +1 @@", "-a", "+b"].join("\n");
+        const res = verifyCodingPatch(patch, [p], [p]);
+        expect(res.valid).toBe(false);
+        expect(res.error).toBe("protected_path");
+      },
+    );
+
+    it.each([".GIT/config", "NODE_MODULES/x/index.js", ".Env"])("input schema rejects %s case-insensitively", (p) => {
+      const res = CodingPatchInputSchema.safeParse({
+        taskTitle: "t",
+        taskDescription: "d",
+        files: [{ path: p, content: "x" }],
+      });
+      expect(res.success).toBe(false);
+    });
+  });
 });

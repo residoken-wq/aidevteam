@@ -7,7 +7,8 @@ export function isValidCodingPath(p: string): boolean {
   if (p.startsWith("/") || p.startsWith("\\")) return false;
   if (/^[a-zA-Z]:/.test(p)) return false;
 
-  const normalized = p.replace(/\\/g, "/");
+  // Lower-cased: on case-insensitive checkouts (Windows, macOS) ".GIT" and ".git" are the same directory.
+  const normalized = p.replace(/\\/g, "/").toLowerCase();
   const segments = normalized.split("/");
   for (const seg of segments) {
     if (seg === "" || seg === "." || seg === "..") return false;
@@ -98,7 +99,8 @@ function cleanDiffPath(raw: string): string {
 }
 
 function isProtectedDiffPath(p: string): boolean {
-  const norm = p.replace(/\\/g, "/");
+  // Case-insensitive for the same reason as isValidCodingPath.
+  const norm = p.replace(/\\/g, "/").toLowerCase();
   const segments = norm.split("/");
   if (segments.some((seg) => seg === ".github" || seg.startsWith(".github/"))) return true;
   if (segments.some((seg) => seg === ".env" || seg.startsWith(".env.") || seg.startsWith(".env"))) return true;
@@ -135,7 +137,9 @@ export function verifyCodingPatch(
     /^new mode\s+/m.test(patch) ||
     /^new file mode\s+/m.test(patch) ||
     /^deleted file mode\s+/m.test(patch) ||
-    /\b120000\b/.test(patch)
+    // Symlink mode only in the git "index" header, not anywhere in the content (a 120000 ms
+    // timeout in code must not reject the patch).
+    /^index [0-9a-f]+\.\.[0-9a-f]+ 120000\s*$/m.test(patch)
   ) {
     return { valid: false, error: "mode_change", reason: "File mode changes and symlinks are forbidden" };
   }
