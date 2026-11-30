@@ -606,8 +606,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#45; epic, milestone, sprint; migration 0013",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P2-10",
@@ -640,8 +640,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#44; DAG phụ thuộc, phát hiện chu trình, chặn dispatch task bị chặn; migration 0014",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-02",
@@ -658,16 +658,14 @@
         "phase:3"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#17",
+      "notes": "residoken-wq/aidevteam#17, residoken-wq/aidevteam#51; kéo thả + chuyển trạng thái phía server (#17); bộ lọc trong URL, drawer chi tiết, giữ vị trí cuộn (#51)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-02",
         "output": "Project board",
         "acceptance": "Server-enforced transitions, preserve scroll/filter state",
         "responsible": "Frontend Dev"
-      },
-      "coverage": "partial",
-      "remaining": "filters, task drawer, giữ scroll/filter"
+      }
     },
     {
       "id": "P3-05",
@@ -676,8 +674,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#47; capability + max_active_tasks, 409 agent_at_capacity; quy tắc chặt: agent đầy thì chặn cả gán task BACKLOG (D-2026-11-28-07); migration 0016",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-02,P2-09",
@@ -693,8 +691,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#46; task contract (Zod) + prompt agent tách chỉ dẫn/dữ liệu; giới hạn ký tự path glob; migration 0015",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-02",
@@ -710,15 +708,17 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#48; dòng thời gian hoạt động + bình luận bất biến; migration 0017",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-02,P1-08",
         "output": "Timeline",
         "acceptance": "Events immutable order, sanitized attachments",
         "responsible": "Fullstack Dev"
-      }
+      },
+      "coverage": "partial",
+      "remaining": "đính kèm (attachments) chưa làm"
     },
     {
       "id": "P3-08",
@@ -727,8 +727,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#49; tìm task toàn org (lọc phạm vi trong SQL trước LIMIT), GET /stats/projects",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-04",
@@ -744,8 +744,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#50; run center, dispatch/huỷ có hộp thoại xác nhận; không làm pause (D-2026-11-28-08)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-05",
@@ -761,8 +761,8 @@
         "post-0.1",
         "phase:3"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#52; E2E nghiệm thu 9/9 + integration: tạo→gán→chặn→sẵn sàng→dispatch, không vượt quyền",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-04,P3-07",

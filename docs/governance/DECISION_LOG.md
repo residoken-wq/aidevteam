@@ -65,6 +65,9 @@
 | D-2026-11-28-04 | 28/11/2026 | P2-13 chọn **phương án A**: role org mới `project_member` + bảng `project_assignments` (`read`/`write`), permission `project:assign` chỉ `org_admin`; role cũ giữ quyền toàn org. RBAC mới vẫn `REQUIRES_OWNER_APPROVAL` | Người dùng phiên | Trả lời trong phiên (residoken-wq/aidevteam#42) | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 | D-2026-11-28-05 | 28/11/2026 | Máy 2 chuyển sang **Cách 2**: agy chạy bằng Scheduled Task `aidevteam-agy` trong phiên desktop đang đăng nhập của `Administrator` (đăng nhập Google qua SSH không bền — R-26) | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 | D-2026-11-28-06 | 28/11/2026 | Phase 2 hoàn tất (13/13 task merged); **chuyển sang Phase 3** | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
+| D-2026-11-28-07 | 28/11/2026 | P3-05 chọn **(a) quy tắc chặt**: agent đã đủ `max_active_tasks` thì chặn cả việc gán task đang ở BACKLOG (409 `agent_at_capacity`), không chỉ chặn khi đưa vào làm | Người dùng phiên | Trả lời trong phiên (residoken-wq/aidevteam#47) | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
+| D-2026-11-28-08 | 28/11/2026 | P3-09 chọn **(a) không làm "pause"** run; state machine run (OWNER APPROVED) giữ nguyên, chỉ dispatch và huỷ có hộp thoại xác nhận | Người dùng phiên | Trả lời trong phiên (residoken-wq/aidevteam#50) | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
+| D-2026-11-30-01 | 30/11/2026 | Phase 3 hoàn tất (10/10 task merged: #17, #44–#52; P3-07 thiếu đính kèm — partial). Chuyển Phase 4 **chờ người dùng duyệt** | Claude (ghi nhận) | residoken-wq/aidevteam#51, #52 merged theo đồng ý trong phiên | CHỜ DUYỆT CHUYỂN PHASE |
 | D-2026-11-26-12 | 26/11/2026 | `viewer` được xem `secret_ref` (tham chiếu, không phải secret; có lộ tên biến môi trường) — chấp nhận | Người dùng phiên | Trả lời trong phiên (residoken-wq/aidevteam#13) | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
