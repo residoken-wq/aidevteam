@@ -208,16 +208,13 @@ export class WorkerProcess {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
     if (this.reaperTimer) {
       clearInterval(this.reaperTimer);
       this.reaperTimer = null;
     }
 
-    // Await active jobs up to drain timeout
+    // Await active jobs up to drain timeout. The heartbeat keeps running while draining: without it
+    // the leases of runs still in progress expire and another instance's reaper interrupts them.
     const timeout = drainTimeoutMs ?? this.config.runnerTimeoutMs;
     const runningPromises = Array.from(this.activeJobs.values()).map((j) => j.promise);
     if (runningPromises.length > 0) {
@@ -227,6 +224,10 @@ export class WorkerProcess {
       });
       await Promise.race([Promise.all(runningPromises), drainLimit]);
       if (drainTimer) clearTimeout(drainTimer);
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
     }
 
     if (this.instanceId) {

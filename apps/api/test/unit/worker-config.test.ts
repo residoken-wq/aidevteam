@@ -68,3 +68,22 @@ describe("loadWorkerConfig (AC-7)", () => {
     }
   });
 });
+
+describe("loadWorkerConfig timing bounds (QA)", () => {
+  const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
+
+  it("rejects a heartbeat that is not shorter than half the lease", () => {
+    expect(() => loadWorkerConfig({ ...base, WORKER_LEASE_MS: "1000", WORKER_HEARTBEAT_MS: "1000" })).toThrow(
+      /WORKER_HEARTBEAT_MS/,
+    );
+    expect(() => loadWorkerConfig({ ...base, WORKER_LEASE_MS: "1000", WORKER_HEARTBEAT_MS: "600" })).toThrow(
+      /WORKER_HEARTBEAT_MS/,
+    );
+    expect(loadWorkerConfig({ ...base, WORKER_LEASE_MS: "1000", WORKER_HEARTBEAT_MS: "500" }).heartbeatMs).toBe(500);
+  });
+
+  it("rejects values above the 1 hour ceiling (setInterval overflow)", () => {
+    expect(() => loadWorkerConfig({ ...base, WORKER_LEASE_MS: "99999999999" })).toThrow(/WORKER_LEASE_MS/);
+    expect(() => loadWorkerConfig({ ...base, RUNNER_TIMEOUT_MS: "3600001" })).toThrow(/RUNNER_TIMEOUT_MS/);
+  });
+});

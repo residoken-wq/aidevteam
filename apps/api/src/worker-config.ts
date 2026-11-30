@@ -1,6 +1,9 @@
 import os from "node:os";
 import { z } from "zod";
 
+// Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
+const MAX_MS = 3_600_000;
+
 const WorkerEnvSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   WORKER_LABEL: z
@@ -18,19 +21,23 @@ const WorkerEnvSchema = z.object({
     .regex(/^\d+$/, "WORKER_LEASE_MS must be a positive integer")
     .optional()
     .transform((v) => (v === undefined ? 30_000 : Number(v)))
-    .refine((n) => n >= 100, "WORKER_LEASE_MS must be at least 100 ms"),
+    .refine((n) => n >= 100 && n <= MAX_MS, "WORKER_LEASE_MS must be between 100 ms and 1 hour"),
   WORKER_HEARTBEAT_MS: z
     .string()
     .regex(/^\d+$/, "WORKER_HEARTBEAT_MS must be a positive integer")
     .optional()
     .transform((v) => (v === undefined ? 10_000 : Number(v)))
-    .refine((n) => n >= 50, "WORKER_HEARTBEAT_MS must be at least 50 ms"),
+    .refine((n) => n >= 50 && n <= MAX_MS, "WORKER_HEARTBEAT_MS must be between 50 ms and 1 hour"),
   RUNNER_TIMEOUT_MS: z
     .string()
     .regex(/^\d+$/, "RUNNER_TIMEOUT_MS must be a positive integer")
     .optional()
     .transform((v) => (v === undefined ? 30_000 : Number(v)))
-    .refine((n) => n >= 100, "RUNNER_TIMEOUT_MS must be at least 100 ms"),
+    .refine((n) => n >= 100 && n <= MAX_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
+}).refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
+  // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
+  path: ["WORKER_HEARTBEAT_MS"],
+  message: "WORKER_HEARTBEAT_MS must be at most half of WORKER_LEASE_MS",
 });
 
 export interface WorkerConfig {

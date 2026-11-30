@@ -1,6 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 import type { RunStatus } from "@aidevteam/contracts";
-import type { Pool } from "@aidevteam/db";
+import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { DB_POOL } from "../tokens";
 
@@ -105,18 +105,19 @@ export class RunQueue {
 
       // Concurrency check when instanceId is provided
       if (instanceId) {
-        let limit = maxConcurrency;
-        if (limit === undefined) {
-          const instRes = await client.query<{ max_concurrency: number }>(
-            `SELECT max_concurrency FROM worker_instances WHERE id = $1 AND stopped_at IS NULL`,
-            [instanceId],
-          );
-          if (instRes.rows.length === 0) {
-            await client.query("ROLLBACK");
-            return null;
-          }
-          limit = instRes.rows[0]!.max_concurrency;
+        // Lock the instance row: concurrent claims by the same instance are serialized, so the count
+        // below always sees the previous claim (READ COMMITTED re-reads per statement). A stopped
+        // instance never claims. A caller-supplied limit can only tighten the registered one.
+        const instRes = await client.query<{ max_concurrency: number }>(
+          `SELECT max_concurrency FROM worker_instances WHERE id = $1 AND stopped_at IS NULL FOR UPDATE`,
+          [instanceId],
+        );
+        if (instRes.rows.length === 0) {
+          await client.query("ROLLBACK");
+          return null;
         }
+        const registered = instRes.rows[0]!.max_concurrency;
+        const limit = maxConcurrency === undefined ? registered : Math.min(maxConcurrency, registered);
 
         const countRes = await client.query<{ count: string }>(
           `SELECT count(*) AS count
@@ -267,38 +268,56 @@ export class RunQueue {
    * Runs with lease_expires_at IS NULL (in-process old path) are ignored.
    */
   async reapExpiredRuns(): Promise<ReapedRun[]> {
-    const res = await this.pool.query<{ id: string; org_id: string; task_number: number }>(
-      `UPDATE agent_runs r
-          SET status = 'INTERRUPTED',
-              finished_at = now(),
-              error_code = 'lease_expired'
-         FROM tasks t
-        WHERE r.task_id = t.id
-          AND r.org_id = t.org_id
-          AND r.status = 'RUNNING'
-          AND r.lease_expires_at IS NOT NULL
-          AND r.lease_expires_at < now()
-       RETURNING r.id, r.org_id, t.number AS task_number`,
-    );
+    // The transitions and their audits commit together: an audit failure rolls the transitions back.
+    return this.inTransaction(async (client) => {
+      const res = await client.query<{ id: string; org_id: string; task_number: number }>(
+        `UPDATE agent_runs r
+            SET status = 'INTERRUPTED',
+                finished_at = now(),
+                error_code = 'lease_expired'
+           FROM tasks t
+          WHERE r.task_id = t.id
+            AND r.org_id = t.org_id
+            AND r.status = 'RUNNING'
+            AND r.lease_expires_at IS NOT NULL
+            AND r.lease_expires_at < now()
+         RETURNING r.id, r.org_id, t.number AS task_number`,
+      );
 
-    const reaped: ReapedRun[] = [];
-    for (const row of res.rows) {
-      await writeAudit(this.pool, {
-        orgId: row.org_id,
-        action: "run.finished",
-        targetType: "agent_run",
-        targetId: row.id,
-        metadata: {
-          runId: row.id,
-          taskNumber: row.task_number,
-          from: "RUNNING",
-          to: "INTERRUPTED",
-          reason: "lease_expired",
-        },
-      });
-      reaped.push({ id: row.id, orgId: row.org_id, taskNumber: row.task_number });
+      const reaped: ReapedRun[] = [];
+      for (const row of res.rows) {
+        await writeAudit(client, {
+          orgId: row.org_id,
+          action: "run.finished",
+          targetType: "agent_run",
+          targetId: row.id,
+          metadata: {
+            runId: row.id,
+            taskNumber: row.task_number,
+            from: "RUNNING",
+            to: "INTERRUPTED",
+            reason: "lease_expired",
+          },
+        });
+        reaped.push({ id: row.id, orgId: row.org_id, taskNumber: row.task_number });
+      }
+      return reaped;
+    });
+  }
+
+  private async inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const out = await fn(client);
+      await client.query("COMMIT");
+      return out;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
-    return reaped;
   }
 
   /**
@@ -316,40 +335,43 @@ export class RunQueue {
       return { applied: false };
     }
 
-    const updateRes = await this.pool.query<{ id: string; org_id: string; task_number: number }>(
-      `UPDATE agent_runs r
-          SET status = $3,
-              finished_at = now(),
-              output_summary = $4,
-              log = $5,
-              error_code = $6
-         FROM tasks t
-        WHERE r.id = $1
-          AND r.task_id = t.id
-          AND r.org_id = t.org_id
-          AND r.status = 'RUNNING'
-          AND r.claim_token = $2
-        RETURNING r.id, r.org_id, t.number AS task_number`,
-      [runId, claimToken, result.status, result.summary ?? null, result.log ?? null, result.errorCode ?? null],
-    );
+    // The transition and its audit commit together (same rule as the reaper).
+    return this.inTransaction(async (client): Promise<CompleteRunResult> => {
+      const updateRes = await client.query<{ id: string; org_id: string; task_number: number }>(
+        `UPDATE agent_runs r
+            SET status = $3,
+                finished_at = now(),
+                output_summary = $4,
+                log = $5,
+                error_code = $6
+           FROM tasks t
+          WHERE r.id = $1
+            AND r.task_id = t.id
+            AND r.org_id = t.org_id
+            AND r.status = 'RUNNING'
+            AND r.claim_token = $2
+          RETURNING r.id, r.org_id, t.number AS task_number`,
+        [runId, claimToken, result.status, result.summary ?? null, result.log ?? null, result.errorCode ?? null],
+      );
 
-    if (updateRes.rowCount && updateRes.rowCount > 0) {
-      const row = updateRes.rows[0]!;
-      await writeAudit(this.pool, {
-        orgId: row.org_id,
-        action: "run.finished",
-        targetType: "agent_run",
-        targetId: row.id,
-        metadata: {
-          runId: row.id,
-          taskNumber: row.task_number,
-          from: "RUNNING",
-          to: result.status,
-        },
-      });
-      return { applied: true, status: result.status };
-    }
+      if (updateRes.rowCount && updateRes.rowCount > 0) {
+        const row = updateRes.rows[0]!;
+        await writeAudit(client, {
+          orgId: row.org_id,
+          action: "run.finished",
+          targetType: "agent_run",
+          targetId: row.id,
+          metadata: {
+            runId: row.id,
+            taskNumber: row.task_number,
+            from: "RUNNING",
+            to: result.status,
+          },
+        });
+        return { applied: true, status: result.status };
+      }
 
-    return { applied: false };
+      return { applied: false };
+    });
   }
 }

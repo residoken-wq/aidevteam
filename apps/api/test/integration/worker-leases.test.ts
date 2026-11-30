@@ -168,7 +168,8 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
   });
 
   it("AC-4: Heartbeat extends lease on running run; cancelled run yields 0 renewal and late result does not overwrite CANCELLED", async () => {
-    const inst = await queue.registerInstance("worker-active", 1);
+    // Registered with 2 slots: a caller-supplied limit can only tighten the registered one.
+    const inst = await queue.registerInstance("worker-active", 2);
     const runId = await createQueuedRun(20);
 
     const claimed = await queue.claim(inst, 200);
@@ -318,6 +319,109 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
     } finally {
       await worker.stop();
     }
+  });
+
+  it("QA: concurrent claims by one instance never exceed max_concurrency", async () => {
+    const inst = await queue.registerInstance("worker-qa-race", 1);
+    for (let i = 0; i < 6; i++) await createQueuedRun(200 + i);
+
+    const claims = await Promise.all(
+      Array.from({ length: 6 }, () => queue.claim(inst, 30_000, 1)),
+    );
+    expect(claims.filter((c) => c !== null)).toHaveLength(1);
+
+    const running = await pool.query<{ n: string }>(
+      "SELECT count(*) AS n FROM agent_runs WHERE lease_owner = $1 AND status = 'RUNNING'",
+      [inst],
+    );
+    expect(Number(running.rows[0]!.n)).toBe(1);
+  });
+
+  it("QA: a stopped instance cannot claim, even when the limit is passed explicitly", async () => {
+    const inst = await queue.registerInstance("worker-qa-stopped", 4);
+    await createQueuedRun(210);
+    await queue.stopInstance(inst);
+
+    expect(await queue.claim(inst, 30_000, 4)).toBeNull();
+    expect(await queue.claim(inst, 30_000)).toBeNull();
+  });
+
+  it("QA: graceful stop keeps renewing the lease while draining, so another reaper does not interrupt the run", async () => {
+    const runId = await createQueuedRun(220);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const worker = new WorkerProcess(
+      pool,
+      {
+        databaseUrl: "not_used_in_test",
+        workerLabel: "proc-qa-drain",
+        concurrency: 1,
+        leaseMs: 300,
+        heartbeatMs: 100,
+        runnerTimeoutMs: 5000,
+      },
+      {
+        runner: {
+          async run() {
+            await gate;
+            return { status: "SUCCESS", summary: "slow mock run" };
+          },
+        },
+      },
+    );
+    const otherReaper = new RunQueue(pool);
+    try {
+      await worker.start();
+      for (let i = 0; i < 100 && worker.getActiveJobCount() === 0; i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(worker.getActiveJobCount()).toBe(1);
+
+      const stopping = worker.stop(5000);
+      // Lease is 300 ms; keep another instance's reaper running well past it during the drain.
+      const deadline = Date.now() + 900;
+      while (Date.now() < deadline) {
+        await otherReaper.reapExpiredRuns();
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      release();
+      await stopping;
+
+      const row = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId]);
+      expect(row.rows[0]!.status).toBe("SUCCEEDED");
+    } finally {
+      release();
+      await worker.stop();
+    }
+  });
+
+  it("QA: reaper writes the transition and its audit atomically", async () => {
+    const inst = await queue.registerInstance("worker-qa-atomic", 1);
+    const runId = await createQueuedRun(230);
+    expect(await queue.claim(inst, 30_000)).not.toBeNull();
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+
+    // Make the audit insert fail: the status change must roll back with it.
+    await pool.query(
+      `CREATE OR REPLACE FUNCTION qa_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'qa audit failure'; END $$`,
+    );
+    await pool.query(
+      "CREATE TRIGGER qa_fail_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION qa_fail_audit()",
+    );
+    try {
+      await expect(queue.reapExpiredRuns()).rejects.toThrow();
+    } finally {
+      await pool.query("DROP TRIGGER IF EXISTS qa_fail_audit ON audit_events");
+      await pool.query("DROP FUNCTION IF EXISTS qa_fail_audit()");
+    }
+    const row = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId]);
+    expect(row.rows[0]!.status).toBe("RUNNING");
+
+    const reaped = await queue.reapExpiredRuns();
+    expect(reaped.map((r) => r.id)).toEqual([runId]);
   });
 
   describe("AC-8 Negative Mutation Checks (assert guards must be present)", () => {
