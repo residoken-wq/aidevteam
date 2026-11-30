@@ -903,8 +903,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "D-2026-11-30-03/06/07; giao agy 30/11",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#62; migration 0021_run_retries; retry 3 lần (30s/2m/10m), dead letter max_retries/circuit_open, breaker chỉ ngưng retry (D-2026-11-30-03/06/07); retry bị gate dispatch chặn → audit run.retry_skipped, không dead letter (chờ Owner xác nhận)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-02",
@@ -988,8 +988,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#63; docs/reports/P4-13_LOAD_REPORT.md (số đo cục bộ); sửa BUG-P4-13-1: cleanupStale xoá trùng thư mục lease khi chạy song song",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-04,P4-07",
