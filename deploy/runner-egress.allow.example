@@ -1,0 +1,19 @@
+# Runner egress allowlist example
+# Format: <IPv4 or CIDR> <tcp|udp> <port>
+#
+# Rules:
+# - Domain names are NOT supported (firewall works on IP level and does not resolve DNS).
+# - DNS resolution is blocked by default; if required, explicitly allow specific resolver IP on UDP 53.
+# - LAN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), loopback (127.0.0.0/8), and cloud metadata
+#   (169.254.169.254) are unconditionally blocked before this allowlist is evaluated.
+# - Documentation IP ranges (RFC 5737): 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24.
+#
+# Example entries (synthetic documentation addresses):
+# HTTPS to a specific upstream service
+203.0.113.10 tcp 443
+
+# Specific DNS resolver (if DNS egress is explicitly required)
+# 198.51.100.53 udp 53
+
+# Specific CIDR block
+# 192.0.2.0/28 tcp 443

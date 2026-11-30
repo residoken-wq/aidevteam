@@ -1,0 +1,43 @@
+# Isolated runner execution environment (Plan A: Docker rootless + gVisor runsc).
+# See docs/operations/RUNNER_ISOLATION.md for architecture, threat model, and VPS verification checklist.
+#
+# Defense-in-depth model:
+#   - Kernel isolation: runtime runsc (gVisor sandbox)
+#   - Non-root user: UID/GID 10001
+#   - Read-only root filesystem (read_only: true) with restricted tmpfs
+#   - Dropped Linux capabilities (cap_drop: [ALL]), no-new-privileges
+#   - Resource boundaries: pids_limit, mem_limit, cpus
+#   - Storage isolation: only a single mounted workspace directory, no docker daemon socket, no host paths (/etc, /root, /home)
+#   - Environment variable allowlist: only explicit variables under environment:, no env_file
+#   - Network isolation: dedicated subnet (172.30.252.0/24) with host firewall default-deny egress
+
+networks:
+  runner_egress:
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${RUNNER_SUBNET:-172.30.252.0/24}
+
+services:
+  runner:
+    image: ${IMAGE_RUNNER:?IMAGE_RUNNER must be set (digest reference)}
+    runtime: runsc
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    pids_limit: ${RUNNER_PIDS_LIMIT:-100}
+    mem_limit: ${RUNNER_MEM_LIMIT:-2g}
+    cpus: ${RUNNER_CPUS:-2.0}
+    volumes:
+      - ${RUNNER_WORKSPACE_DIR:?RUNNER_WORKSPACE_DIR must be set}:/workspace:rw
+    environment:
+      HOME: /tmp
+      GIT_TERMINAL_PROMPT: "0"
+      NODE_ENV: production
+    networks:
+      - runner_egress
