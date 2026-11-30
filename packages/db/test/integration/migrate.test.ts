@@ -18,6 +18,7 @@ const EXPECTED_TABLES = [
   "project_assignments",
   "projects",
   "provider_accounts",
+  "provider_usage",
   "rate_limit_hits",
   "release_approvals",
   "role_bindings",

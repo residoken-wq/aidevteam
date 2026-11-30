@@ -16,6 +16,7 @@
   "dependencies": {
     "@aidevteam/contracts": "workspace:*",
     "@aidevteam/db": "workspace:*",
+    "@anthropic-ai/sdk": "1.8.0",
     "@nestjs/common": "12.6.0",
     "@nestjs/core": "12.6.0",
     "@nestjs/platform-express": "12.6.1",
