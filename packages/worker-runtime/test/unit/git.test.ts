@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildSafeGitEnv, safeGit } from "../src/git";
+import { buildSafeGitEnv, execAllowlisted, safeGit } from "../../src/git";
 
 describe("git execution & env allowlist (AC-3)", () => {
   it("buildSafeGitEnv strictly filters environment variables", () => {
@@ -41,9 +41,7 @@ describe("git execution & env allowlist (AC-3)", () => {
     try {
       // Execute node as child process to inspect its received process.env keys
       const script = "console.log(JSON.stringify(Object.keys(process.env)))";
-      const result = await safeGit(["-e", script], {
-        gitBinary: process.execPath,
-      });
+      const result = await execAllowlisted(process.execPath, ["-e", script]);
 
       const childEnvKeys: string[] = JSON.parse(result.stdout.trim());
       expect(childEnvKeys).not.toContain(secretName);
@@ -67,8 +65,7 @@ describe("git execution & env allowlist (AC-3)", () => {
   it("enforces maxBuffer limit", async () => {
     // Generate output that exceeds 100 bytes using node
     await expect(
-      safeGit(["-e", "console.log('x'.repeat(200))"], {
-        gitBinary: process.execPath,
+      execAllowlisted(process.execPath, ["-e", "console.log('x'.repeat(200))"], {
         maxBuffer: 100,
       }),
     ).rejects.toThrow(/maxBuffer/i);
@@ -78,8 +75,7 @@ describe("git execution & env allowlist (AC-3)", () => {
     // Run a script that sleeps 500ms with a 100ms timeout
     const sleepScript = "setTimeout(() => {}, 1000)";
     await expect(
-      safeGit(["-e", sleepScript], {
-        gitBinary: process.execPath,
+      execAllowlisted(process.execPath, ["-e", sleepScript], {
         timeout: 100,
       }),
     ).rejects.toThrow();

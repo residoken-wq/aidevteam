@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", { timeout: 30_000 }, () => {
+describe("AC-4 & AC-7 Migration worktree_leases & constraints", { timeout: 30_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -18,11 +18,13 @@ describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", { timeout: 
     );
     expect(tableCheck.rows.length).toBe(1);
 
-    // Roll back from the latest migration down to and including 0019
-    const idx = all.indexOf("0019");
+    // Roll back from the latest migration down to and including worktree_leases (looked up by name: parallel PRs
+    // renumber migrations at merge time)
+    const version = loadMigrations().find((m) => m.name === "worktree_leases")?.version ?? "";
+    const idx = all.indexOf(version);
     expect(idx).toBeGreaterThanOrEqual(0);
     const rolledBack = await migrateDown(pool, all.length - idx);
-    expect(rolledBack[rolledBack.length - 1]).toBe("0019");
+    expect(rolledBack[rolledBack.length - 1]).toBe(version);
 
     // Verify worktree_leases table is gone
     const tableCheckAfter = await pool.query<{ table_name: string }>(
@@ -30,7 +32,7 @@ describe("AC-4 & AC-7 Migration 0019 & worktree_leases constraints", { timeout: 
     );
     expect(tableCheckAfter.rows.length).toBe(0);
 
-    // Re-apply 0019
+    // Re-apply worktree_leases and everything after it
     const reApplied = await migrateUp(pool);
     expect(reApplied).toEqual(all.slice(idx));
   }, 30000);

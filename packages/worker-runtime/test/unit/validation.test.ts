@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { normalizeLeasePath } from "../../src/leases";
 import {
   FORBIDDEN_BRANCH_NAMES,
   FORBIDDEN_BRANCH_PATTERNS,
@@ -10,7 +11,7 @@ import {
   validatePathInsideRoot,
   validateRunId,
   validateWorktreeRoot,
-} from "../src/validation";
+} from "../../src/validation";
 
 describe("validation (AC-1)", () => {
   describe("exported constants", () => {
@@ -143,5 +144,14 @@ describe("validation (AC-1)", () => {
       const target = path.join(root, "..", "escape");
       expect(() => validatePathInsideRoot(root, target)).toThrow(/Path escape violation/);
     });
+  });
+});
+
+describe("normalizeLeasePath (QA)", () => {
+  it("makes Windows paths case-insensitive and absolute", () => {
+    expect(normalizeLeasePath("C:\\WT\\Run", "win32")).toBe(normalizeLeasePath("c:\\wt\\run", "win32"));
+    expect(normalizeLeasePath("C:\\wt\\a\\..\\run", "win32")).toBe("c:\\wt\\run");
+    expect(normalizeLeasePath("/srv/wt/Run", "linux")).toBe("/srv/wt/Run");
+    expect(normalizeLeasePath("/srv/wt/a/../Run", "linux")).toBe("/srv/wt/Run");
   });
 });

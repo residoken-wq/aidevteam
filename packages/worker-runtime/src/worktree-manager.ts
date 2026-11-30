@@ -251,8 +251,10 @@ export class WorktreeManager {
       // Ignore prune errors
     }
 
-    // Ensure directory is deleted from disk
+    // Ensure directory is deleted from disk. Re-check with realpath first: a symlink or junction planted inside the
+    // root must not make us delete a directory outside it.
     if (fs.existsSync(targetPath)) {
+      validateRealpathInsideRoot(worktreeRoot, targetPath);
       fs.rmSync(targetPath, { recursive: true, force: true });
     }
   }

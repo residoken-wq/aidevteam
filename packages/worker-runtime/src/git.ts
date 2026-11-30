@@ -8,8 +8,6 @@ export interface SafeGitOptions {
   timeout?: number;
   maxBuffer?: number;
   homeDir?: string;
-  gitBinary?: string;
-  envOverrides?: NodeJS.ProcessEnv;
 }
 
 export interface SafeGitResult {
@@ -63,13 +61,14 @@ export function createTempHomeDir(): string {
 }
 
 /**
- * Safely executes git via execFile without invoking a shell.
+ * Runs a binary via execFile (no shell) with the allowlisted environment, a timeout and an output limit.
+ * Exported for tests; production code calls git through safeGit.
  */
-export function safeGit(
+export function execAllowlisted(
+  binary: string,
   argv: string[],
   options: SafeGitOptions = {},
 ): Promise<SafeGitResult> {
-  const gitBinary = options.gitBinary ?? "git";
   const timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
 
@@ -79,11 +78,11 @@ export function safeGit(
     return createdTempHome;
   })();
 
-  const env = options.envOverrides ?? buildSafeGitEnv(homeDir);
+  const env = buildSafeGitEnv(homeDir);
 
   return new Promise<SafeGitResult>((resolve, reject) => {
     execFile(
-      gitBinary,
+      binary,
       argv,
       {
         cwd: options.cwd,
@@ -116,5 +115,24 @@ export function safeGit(
         resolve({ stdout: outStr, stderr: errStr });
       },
     );
+  });
+}
+
+/**
+ * Safely executes git via execFile without invoking a shell.
+ * Hooks and core.fsmonitor live in the repository's shared git dir, which an agent working in a worktree can
+ * write to. They must never execute on the coordinator: every invocation points core.hooksPath at an empty
+ * directory owned by the manager and turns fsmonitor off (command-line -c overrides repository config).
+ */
+export function safeGit(argv: string[], options: SafeGitOptions = {}): Promise<SafeGitResult> {
+  const hooksBase = options.homeDir ?? os.tmpdir();
+  const emptyHooksDir = fs.mkdtempSync(path.join(hooksBase, "no-hooks-"));
+  const hardenedArgv = ["-c", `core.hooksPath=${emptyHooksDir}`, "-c", "core.fsmonitor=false", ...argv];
+  return execAllowlisted("git", hardenedArgv, options).finally(() => {
+    try {
+      fs.rmSync(emptyHooksDir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors
+    }
   });
 }

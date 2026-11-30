@@ -1,3 +1,4 @@
+import nodePath from "node:path";
 import type { Pool } from "@aidevteam/db";
 import { validateBranch } from "./validation";
 import type { WorktreeManager } from "./worktree-manager";
@@ -42,6 +43,15 @@ export interface CleanupStaleOptions {
 }
 
 /**
+ * Lock key for a worktree path: absolute and normalised; lower-cased on Windows, where paths are case-insensitive
+ * (otherwise "C:\wt\x" and "c:\WT\x" would be two different locks for the same directory).
+ */
+export function normalizeLeasePath(p: string, platform: NodeJS.Platform = process.platform): string {
+  const abs = platform === "win32" ? nodePath.win32.resolve(p) : nodePath.posix.resolve(p);
+  return platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+/**
  * Acquires a shared lock lease for a worktree and branch.
  * Throws an error with code "worktree_in_use" if the path or (repoKey, branch) is already leased.
  */
@@ -50,6 +60,7 @@ export async function acquireLease(
   params: AcquireLeaseParams,
 ): Promise<WorktreeLease> {
   validateBranch(params.branch);
+  const leasePath = normalizeLeasePath(params.path);
 
   try {
     const res = await pool.query<{
@@ -66,7 +77,7 @@ export async function acquireLease(
       `INSERT INTO worktree_leases (org_id, worker_id, run_id, repo_key, path, branch)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id, org_id, worker_id, run_id, repo_key, path, branch, acquired_at, released_at`,
-      [params.orgId, params.workerId, params.runId, params.repoKey, params.path, params.branch],
+      [params.orgId, params.workerId, params.runId, params.repoKey, leasePath, params.branch],
     );
 
     const row = res.rows[0]!;

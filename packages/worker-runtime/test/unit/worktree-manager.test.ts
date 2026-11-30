@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { safeGit } from "../src/git";
-import { WorktreeManager } from "../src/worktree-manager";
+import { safeGit } from "../../src/git";
+import { WorktreeManager } from "../../src/worktree-manager";
 
 describe("WorktreeManager (AC-1, AC-2, AC-5)", () => {
   let tmpBase: string;
@@ -327,5 +327,93 @@ describe("WorktreeManager (AC-1, AC-2, AC-5)", () => {
         }),
       ).rejects.toThrow(/Path escape violation/);
     });
+  });
+});
+
+// QA (Claude): an agent working inside a worktree can write to the repository's shared git dir (hooks, config).
+// The manager runs git on the coordinator afterwards; hooks and core.fsmonitor must never execute there.
+describe("WorktreeManager ignores repository hooks and fsmonitor planted by an agent", () => {
+  let tmpBase: string;
+  let testRepo: string;
+  let worktreeRoot: string;
+  let manager: WorktreeManager;
+  let baseSha: string;
+
+  beforeEach(async () => {
+    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "wt-hook-test-"));
+    testRepo = path.join(tmpBase, "repo");
+    worktreeRoot = path.join(tmpBase, "worktrees");
+    fs.mkdirSync(testRepo);
+    fs.mkdirSync(worktreeRoot);
+    manager = new WorktreeManager();
+    await safeGit(["init", "-b", "main"], { cwd: testRepo });
+    await safeGit(
+      ["-c", "user.name=Test User 01", "-c", "user.email=test01@example.com", "commit", "--allow-empty", "-m", "Initial commit"],
+      { cwd: testRepo },
+    );
+    baseSha = (await safeGit(["rev-parse", "HEAD"], { cwd: testRepo })).stdout.trim();
+  });
+
+  afterEach(() => {
+    manager.dispose();
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  });
+
+  const plant = (marker: string) => {
+    const m = marker.split(path.sep).join("/");
+    const script = `#!/bin/sh\necho planted > "${m}"\n`;
+    const hooksDir = path.join(testRepo, ".git", "hooks");
+    fs.mkdirSync(hooksDir, { recursive: true });
+    for (const hook of ["post-checkout", "reference-transaction", "post-index-change"]) {
+      fs.writeFileSync(path.join(hooksDir, hook), script, { mode: 0o755 });
+    }
+    const fsmon = path.join(tmpBase, "fsmonitor.sh");
+    fs.writeFileSync(fsmon, script, { mode: 0o755 });
+    fs.appendFileSync(path.join(testRepo, ".git", "config"), `[core]\n\tfsmonitor = ${fsmon.split(path.sep).join("/")}\n`);
+  };
+
+  it("create, verify and remove do not run planted hooks", async () => {
+    const marker = path.join(tmpBase, "hook-ran.txt");
+    const first = await manager.create({
+      repoPath: testRepo,
+      worktreeRoot,
+      runId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      branch: "ai/hooks-first",
+      baseSha,
+    });
+    plant(marker);
+    await manager.verify({ repoPath: testRepo, path: first.path, branch: "ai/hooks-first", protectedRefs: first.protectedRefs });
+    await manager.remove({ repoPath: testRepo, worktreeRoot, path: first.path });
+    await manager.create({
+      repoPath: testRepo,
+      worktreeRoot,
+      runId: "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff",
+      branch: "ai/hooks-second",
+      baseSha,
+    });
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
+describe("WorktreeManager.remove refuses a link that escapes the root (QA)", () => {
+  it("does not delete a directory outside the root through a planted symlink/junction", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "wt-link-test-"));
+    const root = path.join(base, "worktrees");
+    const outside = path.join(base, "outside");
+    fs.mkdirSync(root);
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "keep.txt"), "keep");
+    const link = path.join(root, "aaaaaaaa-bbbb-4ccc-8ddd-000000000001");
+    fs.symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+    const manager = new WorktreeManager();
+    try {
+      await expect(manager.remove({ repoPath: path.join(base, "repo-missing"), worktreeRoot: root, path: link })).rejects.toThrow(
+        /escape/i,
+      );
+      expect(fs.existsSync(path.join(outside, "keep.txt"))).toBe(true);
+    } finally {
+      manager.dispose();
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 });

@@ -3,12 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { createPool, migrateUp, type Pool } from "@aidevteam/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { acquireLease, cleanupStale, listStaleLeases, releaseLease } from "../src/leases";
-import { WorktreeManager } from "../src/worktree-manager";
+import { acquireLease, cleanupStale, listStaleLeases, normalizeLeasePath, releaseLease } from "../../src/leases";
+import { WorktreeManager } from "../../src/worktree-manager";
 
-const TEST_DB_URL =
-  process.env.TEST_DATABASE_URL ||
-  "postgres://postgres@127.0.0.1:55432/aidevteam_m2_test";
+// Integration tests DESTROY the target schema: require an explicit TEST_DATABASE_URL whose database name ends with
+// "_test" (same guard as packages/db/test/integration/helpers.ts). No default URL.
+const TEST_DB_URL = process.env.TEST_DATABASE_URL ?? "";
+if (!TEST_DB_URL) throw new Error("TEST_DATABASE_URL is required for integration tests (database name must end with _test)");
+if (!/_test$/.test(new URL(TEST_DB_URL).pathname.replace(/^\//, ""))) {
+  throw new Error("refusing to run: TEST_DATABASE_URL database name must end with _test");
+}
 
 describe("worktree lease management (AC-4, AC-5)", () => {
   let pool: Pool;
@@ -229,12 +233,12 @@ describe("worktree lease management (AC-4, AC-5)", () => {
       const stale = await listStaleLeases(pool);
       expect(stale).toHaveLength(4);
       const stalePaths = stale.map((s) => s.path);
-      expect(stalePaths).toContain(wtSuccess);
-      expect(stalePaths).toContain(wtFailed);
-      expect(stalePaths).toContain(wtCancelled);
-      expect(stalePaths).toContain(wtInterrupted);
-      expect(stalePaths).not.toContain(wtRunning);
-      expect(stalePaths).not.toContain(wtQueued);
+      expect(stalePaths).toContain(normalizeLeasePath(wtSuccess));
+      expect(stalePaths).toContain(normalizeLeasePath(wtFailed));
+      expect(stalePaths).toContain(normalizeLeasePath(wtCancelled));
+      expect(stalePaths).toContain(normalizeLeasePath(wtInterrupted));
+      expect(stalePaths).not.toContain(normalizeLeasePath(wtRunning));
+      expect(stalePaths).not.toContain(normalizeLeasePath(wtQueued));
 
       const report = await cleanupStale(pool, manager, {
         repoPath: testRepo,
