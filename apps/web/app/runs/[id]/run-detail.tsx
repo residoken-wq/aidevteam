@@ -39,6 +39,26 @@ export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) 
           <dd>{run.finishedAt ?? "—"}</dd>
           <dt>Mã lỗi</dt>
           <dd data-testid="run-error-code">{run.errorCode ?? "—"}</dd>
+          {run.retryOf ? (
+            <>
+              <dt>Thử lại</dt>
+              <dd data-testid="run-retry-info">
+                Lần thử lại thứ {run.retryCount}{" "}
+                (từ <Link href={`/runs/${encodeURIComponent(run.retryOf)}`}>lượt chạy trước</Link>)
+              </dd>
+            </>
+          ) : null}
+          {run.deadLetterReason === "max_retries" ? (
+            <>
+              <dt>Trạng thái thử lại</dt>
+              <dd data-testid="run-dead-letter">Đã ngừng thử lại: hết lượt</dd>
+            </>
+          ) : run.deadLetterReason === "circuit_open" ? (
+            <>
+              <dt>Trạng thái thử lại</dt>
+              <dd data-testid="run-dead-letter">Đã ngừng thử lại: worker lỗi liên tiếp</dd>
+            </>
+          ) : null}
         </dl>
       </section>
 

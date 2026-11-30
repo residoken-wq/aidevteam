@@ -3,6 +3,7 @@ import type { RunStatus } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { DB_POOL } from "../tokens";
+import { computeRetryDecision, isBreakerOpen, isRetryableErrorCode } from "./retry-policy";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -270,7 +271,15 @@ export class RunQueue {
   async reapExpiredRuns(): Promise<ReapedRun[]> {
     // The transitions and their audits commit together: an audit failure rolls the transitions back.
     return this.inTransaction(async (client) => {
-      const res = await client.query<{ id: string; org_id: string; task_number: number }>(
+      const res = await client.query<{
+        id: string;
+        org_id: string;
+        task_id: string;
+        worker_id: string;
+        task_number: number;
+        retry_count: number;
+        created_by_user_id: string | null;
+      }>(
         `UPDATE agent_runs r
             SET status = 'INTERRUPTED',
                 finished_at = now(),
@@ -281,7 +290,8 @@ export class RunQueue {
             AND r.status = 'RUNNING'
             AND r.lease_expires_at IS NOT NULL
             AND r.lease_expires_at < now()
-         RETURNING r.id, r.org_id, t.number AS task_number`,
+         RETURNING r.id, r.org_id, r.task_id, r.worker_id, t.number AS task_number,
+                   r.retry_count, r.created_by_user_id`,
       );
 
       const reaped: ReapedRun[] = [];
@@ -299,10 +309,91 @@ export class RunQueue {
             reason: "lease_expired",
           },
         });
+
+        await this.handlePostCompletionRetry(client, {
+          id: row.id,
+          orgId: row.org_id,
+          taskId: row.task_id,
+          workerId: row.worker_id,
+          taskNumber: row.task_number,
+          retryCount: row.retry_count,
+          createdByUserId: row.created_by_user_id,
+          errorCode: "lease_expired",
+          status: "INTERRUPTED",
+        });
+
         reaped.push({ id: row.id, orgId: row.org_id, taskNumber: row.task_number });
       }
       return reaped;
     });
+  }
+
+  /**
+   * Bootstrap recovery of unleased RUNNING runs (legacy/in-process path).
+   * Runs each candidate in its own transaction, writing run.finished and scheduling
+   * retry or dead-lettering if applicable.
+   */
+  async recoverUnleasedRuns(): Promise<void> {
+    const candidates = await this.pool.query<{ id: string }>(
+      `SELECT id FROM agent_runs WHERE status = 'RUNNING' AND lease_expires_at IS NULL`,
+    );
+
+    for (const { id } of candidates.rows) {
+      await this.inTransaction(async (client) => {
+        const res = await client.query<{
+          id: string;
+          org_id: string;
+          task_id: string;
+          worker_id: string;
+          task_number: number;
+          retry_count: number;
+          created_by_user_id: string | null;
+        }>(
+          `UPDATE agent_runs r
+              SET status = 'INTERRUPTED',
+                  finished_at = now(),
+                  error_code = 'interrupted'
+             FROM tasks t
+            WHERE r.id = $1
+              AND r.task_id = t.id
+              AND r.org_id = t.org_id
+              AND r.status = 'RUNNING'
+              AND r.lease_expires_at IS NULL
+           RETURNING r.id, r.org_id, r.task_id, r.worker_id, t.number AS task_number,
+                     r.retry_count, r.created_by_user_id`,
+          [id],
+        );
+
+        if (res.rows.length === 0) return;
+        const row = res.rows[0]!;
+
+        await writeAudit(client, {
+          orgId: row.org_id,
+          action: "run.finished",
+          targetType: "agent_run",
+          targetId: row.id,
+          metadata: {
+            runId: row.id,
+            taskNumber: row.task_number,
+            from: "RUNNING",
+            to: "INTERRUPTED",
+            reason: "interrupted",
+          },
+        });
+
+        await this.handlePostCompletionRetry(client, {
+          id: row.id,
+          orgId: row.org_id,
+          taskId: row.task_id,
+          workerId: row.worker_id,
+          taskNumber: row.task_number,
+          retryCount: row.retry_count,
+          createdByUserId: row.created_by_user_id,
+          errorCode: "interrupted",
+          status: "INTERRUPTED",
+        });
+      });
+    }
   }
 
   private async inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -337,7 +428,15 @@ export class RunQueue {
 
     // The transition and its audit commit together (same rule as the reaper).
     return this.inTransaction(async (client): Promise<CompleteRunResult> => {
-      const updateRes = await client.query<{ id: string; org_id: string; task_number: number }>(
+      const updateRes = await client.query<{
+        id: string;
+        org_id: string;
+        task_id: string;
+        worker_id: string;
+        task_number: number;
+        retry_count: number;
+        created_by_user_id: string | null;
+      }>(
         `UPDATE agent_runs r
             SET status = $3,
                 finished_at = now(),
@@ -350,7 +449,8 @@ export class RunQueue {
             AND r.org_id = t.org_id
             AND r.status = 'RUNNING'
             AND r.claim_token = $2
-          RETURNING r.id, r.org_id, t.number AS task_number`,
+          RETURNING r.id, r.org_id, r.task_id, r.worker_id, t.number AS task_number,
+                    r.retry_count, r.created_by_user_id`,
         [runId, claimToken, result.status, result.summary ?? null, result.log ?? null, result.errorCode ?? null],
       );
 
@@ -366,12 +466,217 @@ export class RunQueue {
             taskNumber: row.task_number,
             from: "RUNNING",
             to: result.status,
+            ...(result.errorCode ? { reason: result.errorCode } : {}),
           },
         });
+
+        await this.handlePostCompletionRetry(client, {
+          id: row.id,
+          orgId: row.org_id,
+          taskId: row.task_id,
+          workerId: row.worker_id,
+          taskNumber: row.task_number,
+          retryCount: row.retry_count,
+          createdByUserId: row.created_by_user_id,
+          errorCode: result.errorCode ?? null,
+          status: result.status,
+        });
+
         return { applied: true, status: result.status };
       }
 
       return { applied: false };
     });
+  }
+
+  /**
+   * Re-evaluate the dispatch gates of runs.controller.ts for an automatic retry.
+   * Returns the name of the first failing gate (same codes as the dispatch API), or null when dispatchable.
+   * Keep in sync with RunsController.dispatch.
+   */
+  private async retryGateFailure(
+    client: PoolClient,
+    orgId: string,
+    taskId: string,
+    workerId: string,
+  ): Promise<string | null> {
+    const res = await client.query<{
+      project_archived: boolean | null;
+      task_status: string | null;
+      blocked: boolean;
+      worker_ok: boolean | null;
+      worker_project_ok: boolean | null;
+      agent_ok: boolean | null;
+      provider_ok: boolean | null;
+    }>(
+      `SELECT p.archived_at IS NOT NULL AS project_archived,
+              t.status AS task_status,
+              EXISTS (
+                SELECT 1 FROM task_dependencies td
+                  JOIN tasks dt ON dt.id = td.depends_on_task_id
+                 WHERE td.org_id = t.org_id AND td.project_id = t.project_id AND td.task_id = t.id
+                   AND dt.status <> 'DONE'
+              ) AS blocked,
+              (w.id IS NOT NULL AND w.enabled AND w.type = 'mock' AND w.archived_at IS NULL) AS worker_ok,
+              (w.project_id IS NULL OR w.project_id = t.project_id) AS worker_project_ok,
+              (t.agent_id IS NULL OR (a.id IS NOT NULL AND a.enabled AND a.archived_at IS NULL)) AS agent_ok,
+              (a.provider_account_id IS NULL
+                 OR (pa.id IS NOT NULL AND pa.archived_at IS NULL AND pa.license_status = 'approved')) AS provider_ok
+         FROM tasks t
+         JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+         LEFT JOIN workers w ON w.id = $3 AND w.org_id = t.org_id
+         LEFT JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
+         LEFT JOIN provider_accounts pa ON pa.id = a.provider_account_id AND pa.org_id = t.org_id
+        WHERE t.id = $2 AND t.org_id = $1`,
+      [orgId, taskId, workerId],
+    );
+    const g = res.rows[0];
+    if (!g) return "task_not_found";
+    if (g.project_archived) return "project_archived";
+    if (g.task_status !== "TODO" && g.task_status !== "IN_PROGRESS") return "task_not_dispatchable";
+    if (g.blocked) return "task_blocked";
+    if (!g.worker_ok) return "worker_not_dispatchable";
+    if (!g.worker_project_ok) return "worker_project_mismatch";
+    if (!g.agent_ok) return "agent_not_dispatchable";
+    if (!g.provider_ok) return "provider_account_not_licensed";
+    return null;
+  }
+
+  /**
+   * Handle automatic retry, dead lettering, or circuit breaker evaluation in the same transaction
+   * after a run transitions to a terminal error status.
+   */
+  private async handlePostCompletionRetry(
+    client: PoolClient,
+    run: {
+      id: string;
+      orgId: string;
+      taskId: string;
+      workerId: string;
+      taskNumber: number;
+      retryCount: number;
+      createdByUserId: string | null;
+      errorCode: string | null;
+      status: RunStatus;
+    },
+  ): Promise<void> {
+    if (!isRetryableErrorCode(run.errorCode)) {
+      return;
+    }
+
+    // Circuit breaker: fetch 5 most recent finished runs of this worker (finished_at DESC), including this run
+    const breakerRes = await client.query<{ error_code: string | null; finished_at: Date }>(
+      `SELECT error_code, finished_at
+         FROM agent_runs
+        WHERE org_id = $1 AND worker_id = $2 AND finished_at IS NOT NULL
+        ORDER BY finished_at DESC, id DESC
+        LIMIT 5`,
+      [run.orgId, run.workerId],
+    );
+
+    const recentRuns = breakerRes.rows.map((r) => ({
+      errorCode: r.error_code,
+      finishedAt: r.finished_at,
+    }));
+
+    const breakerOpen = isBreakerOpen(recentRuns);
+
+    const decision = computeRetryDecision(run.errorCode, run.retryCount, breakerOpen, {
+      status: run.status,
+    });
+
+    if (decision.kind === "retry") {
+      // Advisory transaction lock per org to serialize attempts, matching dispatch
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('runs:' || $1::text))", [run.orgId]);
+
+      // A retry is a new dispatch made without a user: it must pass the same gates as POST .../runs
+      // (project, task status, dependencies, worker, agent, provider licence). Anything that changed
+      // since the original dispatch (licence revoked, worker disabled...) stops the retry — fail closed.
+      const gate = await this.retryGateFailure(client, run.orgId, run.taskId, run.workerId);
+      if (gate !== null) {
+        await writeAudit(client, {
+          orgId: run.orgId,
+          action: "run.retry_skipped",
+          targetType: "agent_run",
+          targetId: run.id,
+          metadata: { runId: run.id, taskNumber: run.taskNumber, reason: "not_dispatchable", gate },
+        });
+        return;
+      }
+
+      // Calculate next attempt for the task
+      const attemptRes = await client.query<{ next_attempt: number }>(
+        `SELECT COALESCE(MAX(attempt), 0) + 1 AS next_attempt
+           FROM agent_runs
+          WHERE org_id = $1 AND task_id = $2`,
+        [run.orgId, run.taskId],
+      );
+      const nextAttempt = attemptRes.rows[0]?.next_attempt ?? 1;
+      const nextRetryCount = run.retryCount + 1;
+      const delayMs = decision.delayMs;
+
+      // Retry is not blocked by queue_full or worker_busy checks:
+      // the previous run has finished in the same transaction, and the total
+      // number of retries is strictly bounded by the retry_count limit (<= 3).
+      const insertRes = await client.query<{ id: string }>(
+        `INSERT INTO agent_runs (
+           org_id, task_id, worker_id, status, attempt,
+           retry_of, retry_count, available_at, created_by_user_id, idempotency_key
+         )
+         VALUES (
+           $1, $2, $3, 'QUEUED', $4,
+           $5, $6, now() + ($7 || ' milliseconds')::interval, $8, NULL
+         )
+         ON CONFLICT (retry_of) DO NOTHING
+         RETURNING id`,
+        [
+          run.orgId,
+          run.taskId,
+          run.workerId,
+          nextAttempt,
+          run.id,
+          nextRetryCount,
+          String(delayMs),
+          run.createdByUserId,
+        ],
+      );
+
+      if (insertRes.rows.length > 0) {
+        const newRunId = insertRes.rows[0]!.id;
+        await writeAudit(client, {
+          orgId: run.orgId,
+          action: "run.retry_scheduled",
+          targetType: "agent_run",
+          targetId: newRunId,
+          metadata: {
+            runId: newRunId,
+            retryOf: run.id,
+            retryCount: nextRetryCount,
+            delayMs,
+            reason: run.errorCode,
+          },
+        });
+      }
+    } else if (decision.kind === "dead_letter") {
+      await client.query(
+        `UPDATE agent_runs
+            SET dead_lettered_at = now(),
+                dead_letter_reason = $2
+          WHERE id = $1`,
+        [run.id, decision.reason],
+      );
+
+      await writeAudit(client, {
+        orgId: run.orgId,
+        action: "run.dead_lettered",
+        targetType: "agent_run",
+        targetId: run.id,
+        metadata: {
+          runId: run.id,
+          taskNumber: run.taskNumber,
+          reason: decision.reason,
+        },
+      });
+    }
   }
 }

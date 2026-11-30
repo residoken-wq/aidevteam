@@ -5815,6 +5815,43 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "retryOf": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retryCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "deadLetteredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "deadLetterReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "max_retries",
+                            "circuit_open"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -5829,7 +5866,11 @@
                     "finishedAt",
                     "outputSummary",
                     "log",
-                    "errorCode"
+                    "errorCode",
+                    "retryOf",
+                    "retryCount",
+                    "deadLetteredAt",
+                    "deadLetterReason"
                   ],
                   "additionalProperties": false
                 }
@@ -5907,6 +5948,43 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "retryOf": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retryCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "deadLetteredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "deadLetterReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "max_retries",
+                            "circuit_open"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -5921,7 +5999,11 @@
                     "finishedAt",
                     "outputSummary",
                     "log",
-                    "errorCode"
+                    "errorCode",
+                    "retryOf",
+                    "retryCount",
+                    "deadLetteredAt",
+                    "deadLetterReason"
                   ],
                   "additionalProperties": false
                 }
@@ -6120,6 +6202,43 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "retryOf": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "retryCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 3
+                          },
+                          "deadLetteredAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "deadLetterReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "max_retries",
+                                  "circuit_open"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -6134,7 +6253,11 @@
                           "finishedAt",
                           "outputSummary",
                           "log",
-                          "errorCode"
+                          "errorCode",
+                          "retryOf",
+                          "retryCount",
+                          "deadLetteredAt",
+                          "deadLetterReason"
                         ],
                         "additionalProperties": false
                       }
@@ -10296,6 +10419,43 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "retryOf": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "retryCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 3
+                          },
+                          "deadLetteredAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "deadLetterReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "max_retries",
+                                  "circuit_open"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -10310,7 +10470,11 @@
                           "finishedAt",
                           "outputSummary",
                           "log",
-                          "errorCode"
+                          "errorCode",
+                          "retryOf",
+                          "retryCount",
+                          "deadLetteredAt",
+                          "deadLetterReason"
                         ],
                         "additionalProperties": false
                       }
@@ -10513,6 +10677,43 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "retryOf": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retryCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "deadLetteredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "deadLetterReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "max_retries",
+                            "circuit_open"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -10527,7 +10728,11 @@
                     "finishedAt",
                     "outputSummary",
                     "log",
-                    "errorCode"
+                    "errorCode",
+                    "retryOf",
+                    "retryCount",
+                    "deadLetteredAt",
+                    "deadLetterReason"
                   ],
                   "additionalProperties": false
                 }
@@ -10653,6 +10858,43 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "retryOf": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retryCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "deadLetteredAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "deadLetterReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "max_retries",
+                            "circuit_open"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -10667,7 +10909,11 @@
                     "finishedAt",
                     "outputSummary",
                     "log",
-                    "errorCode"
+                    "errorCode",
+                    "retryOf",
+                    "retryCount",
+                    "deadLetteredAt",
+                    "deadLetterReason"
                   ],
                   "additionalProperties": false
                 }
