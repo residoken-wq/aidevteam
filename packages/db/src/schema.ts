@@ -372,6 +372,22 @@ export const tasks = pgTable(
   ],
 );
 
+export const workerInstances = pgTable(
+  "worker_instances",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    label: text("label").notNull(),
+    startedAt: ts("started_at").notNull().defaultNow(),
+    lastHeartbeatAt: ts("last_heartbeat_at").notNull().defaultNow(),
+    stoppedAt: ts("stopped_at"),
+    maxConcurrency: integer("max_concurrency").notNull().default(1),
+  },
+  (t) => [
+    check("worker_instances_label_format", sql`char_length(${t.label}) <= 100 AND ${t.label} ~ '^[A-Za-z0-9._:-]+$'`),
+    check("worker_instances_max_concurrency_range", sql`${t.maxConcurrency} >= 1 AND ${t.maxConcurrency} <= 16`),
+  ],
+);
+
 export const agentRuns = pgTable(
   "agent_runs",
   {
@@ -395,6 +411,8 @@ export const agentRuns = pgTable(
     availableAt: ts("available_at").notNull().defaultNow(),
     claimToken: uuid("claim_token"),
     idempotencyKey: text("idempotency_key"),
+    leaseOwner: uuid("lease_owner").references(() => workerInstances.id),
+    leaseExpiresAt: ts("lease_expires_at"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
@@ -403,6 +421,7 @@ export const agentRuns = pgTable(
     index("agent_runs_claim_idx").on(t.status, t.availableAt, t.queuedAt),
     index("agent_runs_org_task_idx").on(t.orgId, t.taskId, t.queuedAt),
     index("agent_runs_worker_active_idx").on(t.orgId, t.workerId, t.status),
+    index("agent_runs_status_lease_expires_at_idx").on(t.status, t.leaseExpiresAt),
     check("agent_runs_idempotency_key_format", sql`${t.idempotencyKey} ~ '^[A-Za-z0-9_-]{8,100}$'`),
   ],
 );
@@ -542,5 +561,6 @@ export const allTables = {
   user_allowlist: userAllowlist,
   users,
   workers,
+  worker_instances: workerInstances,
   worktree_leases: worktreeLeases,
 } as const;
