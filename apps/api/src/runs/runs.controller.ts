@@ -254,25 +254,11 @@ export class RunsController {
         );
         runId = insertRes.rows[0]!.id;
       } catch (err: unknown) {
+        // Backstop only: the org advisory lock above serialises dispatches, so the key lookup before the insert sees
+        // any earlier run with this key. A unique violation here aborts the transaction (no further queries are
+        // possible), so report it as a reused key instead of trying to read the other run.
         if (typeof err === "object" && err !== null && (err as { code?: string }).code === "23505" && idempotencyKey) {
-          const racedRes = await client.query<{ id: string; task_id: string; worker_id: string }>(
-            "SELECT id, task_id, worker_id FROM agent_runs WHERE org_id = $1 AND idempotency_key = $2",
-            [org.orgId, idempotencyKey],
-          );
-          if (racedRes.rows.length > 0) {
-            const raced = racedRes.rows[0]!;
-            if (raced.task_id === task.id && raced.worker_id === worker.id) {
-              const fetchRes = await client.query<RunRow>(
-                `${SELECT_RUN} WHERE r.id = $1 AND r.org_id = $2`,
-                [raced.id, org.orgId],
-              );
-              await client.query("COMMIT");
-              res.status(HttpStatus.OK);
-              return toDto(fetchRes.rows[0]!);
-            } else {
-              throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
-            }
-          }
+          throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
         }
         throw err;
       }

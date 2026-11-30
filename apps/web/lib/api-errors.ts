@@ -33,6 +33,8 @@ const CONFLICTS: Record<string, string> = {
   sprint_already_active: "Sprint đã ở trạng thái ACTIVE.",
   cannot_update_closed_sprint: "Sprint đã đóng, không thể sửa đổi.",
   worker_busy: "Worker đang bận thực hiện lượt chạy khác.",
+  idempotency_key_reused: "Yêu cầu chạy này đã được dùng cho task hoặc worker khác. Hãy mở lại hộp thoại và thử lại.",
+  idempotency_key_invalid: "Yêu cầu chạy không hợp lệ. Hãy tải lại trang và thử lại.",
   queue_full: "Hàng đợi đã đầy (tối đa 20 lượt chạy chờ). Vui lòng thử lại sau.",
   worker_not_dispatchable: "Worker không khả dụng hoặc không phải worker mock đang bật.",
   worker_project_mismatch: "Worker đã gắn với dự án khác, không tương thích với dự án của task.",
