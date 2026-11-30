@@ -5,6 +5,7 @@ import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { APP_CONFIG, DB_POOL, MOCK_RUNNER } from "../tokens";
 import type { MockRunner } from "./mock-runner";
+import { RunQueue } from "./run-queue.service";
 
 @Injectable()
 export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -15,6 +16,7 @@ export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown 
     @Inject(DB_POOL) private readonly pool: Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(MOCK_RUNNER) private readonly mockRunner: MockRunner,
+    private readonly runQueue: RunQueue,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -69,40 +71,9 @@ export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown 
   }
 
   async tick(): Promise<{ processed: boolean; runId?: string; status?: RunStatus }> {
-    const client = await this.pool.connect();
-    let job: { id: string; org_id: string; task_id: string; attempt: number; task_number: number };
-    try {
-      await client.query("BEGIN");
-      // Documentation: PostgreSQL 16 "The Locking Clause"
-      // https://www.postgresql.org/docs/16/sql-select.html#SQL-FOR-UPDATE-SHARE
-      // SELECT ... FOR UPDATE SKIP LOCKED acquires an exclusive row-level lock on the selected row
-      // and skips any rows already locked by concurrent transactions.
-      const sel = await client.query<{ id: string; org_id: string; task_id: string; attempt: number; task_number: number }>(
-        `SELECT r.id, r.org_id, r.task_id, r.attempt, t.number AS task_number
-           FROM agent_runs r
-           JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
-          WHERE r.status = 'QUEUED'
-          ORDER BY r.queued_at ASC
-          LIMIT 1
-          FOR UPDATE OF r SKIP LOCKED`,
-      );
-      if (sel.rows.length === 0) {
-        await client.query("ROLLBACK");
-        return { processed: false };
-      }
-      job = sel.rows[0]!;
-      await client.query(
-        `UPDATE agent_runs
-            SET status = 'RUNNING', started_at = now()
-          WHERE id = $1 AND status = 'QUEUED'`,
-        [job.id],
-      );
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw err;
-    } finally {
-      client.release();
+    const job = await this.runQueue.claim();
+    if (!job) {
+      return { processed: false };
     }
 
     let runnerResult: unknown;
@@ -158,31 +129,14 @@ export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown 
     const redactedSummary = redact(summary).slice(0, 2000);
     const redactedLog = redact(log).slice(0, 65536);
 
-    const updateRes = await this.pool.query<{ id: string }>(
-      `UPDATE agent_runs
-          SET status = $2,
-              finished_at = now(),
-              output_summary = $3,
-              log = $4,
-              error_code = $5
-        WHERE id = $1 AND status = 'RUNNING'
-       RETURNING id`,
-      [job.id, finalStatus, redactedSummary, redactedLog, errorCode],
-    );
+    const completeRes = await this.runQueue.complete(job.id, job.claimToken, {
+      status: finalStatus,
+      summary: redactedSummary,
+      log: redactedLog,
+      errorCode,
+    });
 
-    if (updateRes.rowCount && updateRes.rowCount > 0) {
-      await writeAudit(this.pool, {
-        orgId: job.org_id,
-        action: "run.finished",
-        targetType: "agent_run",
-        targetId: job.id,
-        metadata: {
-          runId: job.id,
-          taskNumber: job.task_number,
-          from: "RUNNING",
-          to: finalStatus,
-        },
-      });
+    if (completeRes.applied) {
       return { processed: true, runId: job.id, status: finalStatus };
     }
 
