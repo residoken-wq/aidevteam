@@ -152,8 +152,59 @@ export async function listStaleLeases(pool: Pool): Promise<WorktreeLease[]> {
 }
 
 /**
+ * Cleans one stale lease: removes its worktree directory and releases it, exactly once.
+ *
+ * The lease row is locked (FOR UPDATE SKIP LOCKED) and re-checked under the lock: still active, run
+ * still terminated. The directory is removed while the lock is held and the release commits with it,
+ * so two concurrent cleaners never both remove the same directory, and a cleaner working from an
+ * outdated list never removes a path that a new run has leased since (BUG-P4-13-1).
+ * Returns "skipped" when another cleaner holds or has already released the lease.
+ * When removal fails the transaction rolls back and the lease stays active for a later attempt.
+ */
+export async function cleanupStaleLease(
+  pool: Pool,
+  manager: WorktreeManager,
+  options: CleanupStaleOptions,
+  leaseId: string,
+): Promise<{ status: "cleaned" | "skipped"; path?: string }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const res = await client.query<{ path: string }>(
+      `SELECT wl.path
+       FROM worktree_leases wl
+       JOIN agent_runs ar ON ar.id = wl.run_id AND ar.org_id = wl.org_id
+       WHERE wl.id = $1
+         AND wl.released_at IS NULL
+         AND ar.status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED')
+       FOR UPDATE OF wl SKIP LOCKED`,
+      [leaseId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      await client.query("ROLLBACK");
+      return { status: "skipped" };
+    }
+    await manager.remove({
+      repoPath: options.repoPath,
+      worktreeRoot: options.worktreeRoot,
+      path: row.path,
+    });
+    await client.query("UPDATE worktree_leases SET released_at = now() WHERE id = $1", [leaseId]);
+    await client.query("COMMIT");
+    return { status: "cleaned", path: row.path };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
  * Removes worktree directories and releases leases for terminated agent runs.
- * Individual failures do not block processing of subsequent leases.
+ * Individual failures do not block processing of subsequent leases. Safe to run from several
+ * processes at once: each lease is cleaned by exactly one of them (see cleanupStaleLease).
  */
 export async function cleanupStale(
   pool: Pool,
@@ -169,12 +220,10 @@ export async function cleanupStale(
 
   for (const lease of staleLeases) {
     try {
-      await manager.remove({
-        repoPath: options.repoPath,
-        worktreeRoot: options.worktreeRoot,
-        path: lease.path,
-      });
-      await releaseLease(pool, lease.id);
+      const result = await cleanupStaleLease(pool, manager, options, lease.id);
+      if (result.status === "skipped") {
+        continue;
+      }
       report.cleaned++;
       report.details.push({ id: lease.id, path: lease.path, status: "cleaned" });
     } catch (err: unknown) {
