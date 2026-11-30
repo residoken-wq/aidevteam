@@ -16,5 +16,6 @@ export * from "./dashboard";
 export * from "./approval";
 export * from "./member";
 export * from "./planning";
+export * from "./manager";
 export * from "./error";
 export * from "./openapi";
