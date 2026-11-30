@@ -1,7 +1,6 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
 import { MockOutputSchema, redact, type RunStatus } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
-import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { APP_CONFIG, DB_POOL, MOCK_RUNNER } from "../tokens";
 import type { MockRunner } from "./mock-runner";

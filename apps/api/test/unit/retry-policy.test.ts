@@ -73,6 +73,15 @@ describe("AC-2 retry-policy decision table", () => {
     it("matches requirement D-2026-11-30-06 [30_000, 120_000, 600_000]", () => {
       expect(DEFAULT_BACKOFF_DELAYS_MS).toEqual([30_000, 120_000, 600_000]);
     });
+
+    it("matches requirement D-2026-11-30-05 [timeout, interrupted, lease_expired]", () => {
+      expect(DEFAULT_RETRYABLE_ERROR_CODES).toEqual(["timeout", "interrupted", "lease_expired"]);
+      expect(isRetryableErrorCode("timeout")).toBe(true);
+      expect(isRetryableErrorCode("interrupted")).toBe(true);
+      expect(isRetryableErrorCode("lease_expired")).toBe(true);
+      expect(isRetryableErrorCode("runner_error")).toBe(false);
+      expect(isRetryableErrorCode(null)).toBe(false);
+    });
   });
 
   describe("Injectable config for retry policy testing", () => {

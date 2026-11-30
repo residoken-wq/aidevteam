@@ -28,11 +28,8 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
   };
 
   let orgAId: string;
-  let orgBId: string;
   let projectAId: string;
-  let projectBId: string;
   let workerAId: string;
-  let workerBId: string;
 
   async function sessionFor(githubUserId: number): Promise<string> {
     const token = randomBytes(32).toString("base64url");
@@ -86,8 +83,6 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     // Query org IDs
     const orgARes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
     orgAId = orgARes.rows[0]!.id;
-    const orgBRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-b'");
-    orgBId = orgBRes.rows[0]!.id;
 
     // Create projects
     await write("post", "/projects", "maintA").send({ slug: "alpha-retry", name: "Project Alpha Retry" }).expect(201);
@@ -95,8 +90,6 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     const projARes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'alpha-retry'", [orgAId]);
     projectAId = projARes.rows[0]!.id;
-    const projBRes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'beta-retry'", [orgBId]);
-    projectBId = projBRes.rows[0]!.id;
 
     // Create workers
     await write("post", "/workers", "maintA")
@@ -108,8 +101,6 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     const workerARes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'worker-retry-a'", [orgAId]);
     workerAId = workerARes.rows[0]!.id;
-    const workerBRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'worker-retry-b'", [orgBId]);
-    workerBId = workerBRes.rows[0]!.id;
   });
 
   afterAll(async () => {
@@ -277,7 +268,7 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     // 3 retry_scheduled audits (for run 2, 3, 4)
     const retryAudits = await pool.query<{ metadata: { retryOf: string; retryCount: number; delayMs: number } }>(
-      "SELECT metadata FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' ORDER BY created_at ASC",
+      "SELECT metadata FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' ORDER BY id ASC",
       [orgAId],
     );
     expect(retryAudits.rows.length).toBe(3);
@@ -371,10 +362,10 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     const retryRuns = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
     expect(retryRuns.rows.length).toBe(1);
 
-    // Exactly 1 retry_scheduled audit event
+    // Exactly 1 retry_scheduled audit event for this retry
     const retryAudits = await pool.query(
-      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled'",
-      [orgAId],
+      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' AND metadata->>'retryOf' = $2",
+      [orgAId, runId],
     );
     expect(retryAudits.rows.length).toBe(1);
   });
@@ -385,10 +376,18 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     // Populate 4 previous failures for this worker in the last 5 minutes
     for (let i = 1; i <= 4; i++) {
+      const ins = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id`,
+        [orgAId, taskId, workerAId, i],
+      );
+      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
       await pool.query(
-        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
-         VALUES ($1, $2, $3, 'FAILED', $4, 'timeout', now() - ($5 || ' minutes')::interval)`,
-        [orgAId, taskId, workerAId, i, 5 - i],
+        `UPDATE agent_runs
+            SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval
+          WHERE id = $1`,
+        [ins.rows[0]!.id, 5 - i],
       );
     }
 
@@ -433,14 +432,22 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     // Clean up and test: If one of 5 runs is SUCCEEDED, breaker does not open
     await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
     // 4 runs: 3 failed, 1 succeeded
-    await pool.query(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
-       VALUES ($1, $2, $3, 'FAILED', 1, 'timeout', now() - interval '4 minutes'),
-              ($1, $2, $3, 'SUCCEEDED', 2, NULL, now() - interval '3 minutes'),
-              ($1, $2, $3, 'FAILED', 3, 'timeout', now() - interval '2 minutes'),
-              ($1, $2, $3, 'FAILED', 4, 'timeout', now() - interval '1 minute')`,
-      [orgAId, taskId, workerAId],
-    );
+    for (const [idx, item] of [
+      { status: "FAILED", ec: "timeout", min: 4 },
+      { status: "SUCCEEDED", ec: null, min: 3 },
+      { status: "FAILED", ec: "timeout", min: 2 },
+      { status: "FAILED", ec: "timeout", min: 1 },
+    ].entries()) {
+      const ins = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [orgAId, taskId, workerAId, idx + 1],
+      );
+      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+      await pool.query(
+        `UPDATE agent_runs SET status = $2, error_code = $3, finished_at = now() - ($4 || ' minutes')::interval WHERE id = $1`,
+        [ins.rows[0]!.id, item.status, item.ec, item.min],
+      );
+    }
 
     const runWithSucceededRes = await pool.query<{ id: string }>(
       `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
@@ -464,14 +471,17 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     // Also test: If newest run was > 10 minutes ago, breaker does not open
     await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
     // 4 runs older than 11 minutes
-    await pool.query(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
-       VALUES ($1, $2, $3, 'FAILED', 1, 'timeout', now() - interval '15 minutes'),
-              ($1, $2, $3, 'FAILED', 2, 'timeout', now() - interval '14 minutes'),
-              ($1, $2, $3, 'FAILED', 3, 'timeout', now() - interval '13 minutes'),
-              ($1, $2, $3, 'FAILED', 4, 'timeout', now() - interval '12 minutes')`,
-      [orgAId, taskId, workerAId],
-    );
+    for (let i = 1; i <= 4; i++) {
+      const ins = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [orgAId, taskId, workerAId, i],
+      );
+      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+      await pool.query(
+        `UPDATE agent_runs SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval WHERE id = $1`,
+        [ins.rows[0]!.id, 16 - i],
+      );
+    }
 
     // Only 4 runs, so count < 5 -> retry scheduled!
     const runOldRes = await pool.query<{ id: string }>(
@@ -535,12 +545,19 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     // Create a run in Org A with retryOf and deadLetter
     const rA = await pool.query<{ id: string }>(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count, dead_lettered_at, dead_letter_reason)
-       VALUES ($1, $2, $3, 'FAILED', 1, 3, now(), 'max_retries')
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt, retry_count)
+       VALUES ($1, $2, $3, 1, 3)
        RETURNING id`,
       [orgAId, taskId, workerAId],
     );
     const rAId = rA.rows[0]!.id;
+    await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [rAId]);
+    await pool.query(
+      `UPDATE agent_runs
+          SET status = 'FAILED', dead_lettered_at = now(), dead_letter_reason = 'max_retries'
+        WHERE id = $1`,
+      [rAId],
+    );
 
     // Org A maintainer reads run: succeeds and sees all fields
     const getRes = await read(`/runs/${rAId}`, "maintA").expect(200);

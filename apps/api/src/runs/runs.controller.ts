@@ -427,7 +427,8 @@ export class RunsController {
     const r = await this.pool.query<RunRow & { project_id: string }>(
       `SELECT r.id, p.id AS project_id, p.slug AS project_slug, t.number AS task_number, w.slug AS worker_slug,
               r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
-              r.output_summary, r.log, r.error_code
+              r.output_summary, r.log, r.error_code,
+              r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason
          FROM agent_runs r
          JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
          JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
