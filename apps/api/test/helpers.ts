@@ -15,6 +15,11 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     mockWorkerEnabled: false,
     trustedProxies: [],
     approvalRepo: null,
+    claudeManager: {
+      enabled: false,
+      apiKey: null,
+      monthlyBudgetUsd: null,
+    },
     ...overrides,
   };
 }
