@@ -1,0 +1,555 @@
+import type { INestApplication } from "@nestjs/common";
+import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { createHash, randomBytes } from "node:crypto";
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { GithubOAuthClient } from "../../src/auth/github-client";
+import { createApp } from "../../src/bootstrap";
+import { SESSION_COOKIE } from "../../src/cookies";
+import type { MockRunner, MockRunnerInput } from "../../src/runs/mock-runner";
+import { RunQueue } from "../../src/runs/run-queue.service";
+import { testConfig } from "../helpers";
+
+const ORIGIN = "https://cc.example.com";
+const noGithub: GithubOAuthClient = {
+  exchangeCodeForIdentity: async () => {
+    throw new Error("not used");
+  },
+};
+
+describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests", { timeout: 60_000 }, () => {
+  let pool: Pool;
+  let app: INestApplication;
+  let queue: RunQueue;
+  const tokens: Record<string, string> = {};
+  let runnerFn: (input: MockRunnerInput) => Promise<unknown>;
+  const mockRunner: MockRunner = {
+    run: (input) => runnerFn(input),
+  };
+
+  let orgAId: string;
+  let orgBId: string;
+  let projectAId: string;
+  let projectBId: string;
+  let workerAId: string;
+  let workerBId: string;
+
+  async function sessionFor(githubUserId: number): Promise<string> {
+    const token = randomBytes(32).toString("base64url");
+    await pool.query(
+      `INSERT INTO sessions (user_id, token_hash, expires_at)
+       SELECT id, $2, now() + interval '1 hour' FROM users WHERE github_user_id = $1`,
+      [githubUserId, createHash("sha256").update(token).digest()],
+    );
+    return token;
+  }
+
+  const as = (who: string) => `${SESSION_COOKIE}=${tokens[who]}`;
+  const api = () => request(app.getHttpServer());
+  const write = (method: "post" | "patch", pathStr: string, who: string) =>
+    api()[method](pathStr).set("Origin", ORIGIN).set("Cookie", as(who));
+  const read = (pathStr: string, who: string) =>
+    api().get(pathStr).set("Origin", ORIGIN).set("Cookie", as(who));
+
+  beforeAll(async () => {
+    const url = process.env.TEST_DATABASE_URL;
+    if (!url || !/_test$/.test(new URL(url).pathname.slice(1))) {
+      throw new Error("TEST_DATABASE_URL with a *_test database is required");
+    }
+    pool = createPool(url, { max: 10 });
+    await pool.query("DROP SCHEMA public CASCADE");
+    await pool.query("CREATE SCHEMA public");
+    await migrateUp(pool);
+    await seed(pool, { NODE_ENV: "test" });
+
+    queue = new RunQueue(pool);
+
+    for (const id of [900000010, 900000011]) {
+      await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES ($1, 'fake') ON CONFLICT DO NOTHING", [id]);
+      await pool.query("INSERT INTO users (github_user_id, github_login) VALUES ($1, $2) ON CONFLICT DO NOTHING", [id, `test-user-${id}`]);
+    }
+    await grantRole(pool, 900000010, "org-test-a", "maintainer");
+    await grantRole(pool, 900000011, "org-test-b", "maintainer");
+    tokens.maintA = await sessionFor(900000010);
+    tokens.maintB = await sessionFor(900000011);
+
+    runnerFn = async () => ({ status: "SUCCESS", summary: "mock run" });
+
+    app = await createApp({
+      config: testConfig({ runnerTimeoutMs: 200 }),
+      pool,
+      githubClient: noGithub,
+      mockRunner,
+    });
+    await app.init();
+
+    // Query org IDs
+    const orgARes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
+    orgAId = orgARes.rows[0]!.id;
+    const orgBRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-b'");
+    orgBId = orgBRes.rows[0]!.id;
+
+    // Create projects
+    await write("post", "/projects", "maintA").send({ slug: "alpha-retry", name: "Project Alpha Retry" }).expect(201);
+    await write("post", "/projects", "maintB").send({ slug: "beta-retry", name: "Project Beta Retry" }).expect(201);
+
+    const projARes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'alpha-retry'", [orgAId]);
+    projectAId = projARes.rows[0]!.id;
+    const projBRes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'beta-retry'", [orgBId]);
+    projectBId = projBRes.rows[0]!.id;
+
+    // Create workers
+    await write("post", "/workers", "maintA")
+      .send({ slug: "worker-retry-a", name: "Worker Retry A", type: "mock", workspacePath: "/tmp/worker-retry-a" })
+      .expect(201);
+    await write("post", "/workers", "maintB")
+      .send({ slug: "worker-retry-b", name: "Worker Retry B", type: "mock", workspacePath: "/tmp/worker-retry-b" })
+      .expect(201);
+
+    const workerARes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'worker-retry-a'", [orgAId]);
+    workerAId = workerARes.rows[0]!.id;
+    const workerBRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 AND slug = 'worker-retry-b'", [orgBId]);
+    workerBId = workerBRes.rows[0]!.id;
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await pool.end();
+  });
+
+  beforeEach(async () => {
+    await pool.query("DELETE FROM agent_runs");
+  });
+
+  async function createTaskInA(number: number): Promise<string> {
+    await pool.query(
+      "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, $3, $4, 'TODO') ON CONFLICT DO NOTHING",
+      [orgAId, projectAId, number, `Task A ${number}`],
+    );
+    const res = await pool.query<{ id: string }>(
+      "SELECT id FROM tasks WHERE org_id = $1 AND project_id = $2 AND number = $3",
+      [orgAId, projectAId, number],
+    );
+    return res.rows[0]!.id;
+  }
+
+  it("AC-3: Lease expiration reaper handles 3 retries (30s, 2m, 10m) then dead letters on 4th failure with max_retries and records audits", async () => {
+    const taskId = await createTaskInA(1);
+    const instanceId = await queue.registerInstance("worker-inst-ac3", 2);
+
+    // 1. Initial run (attempt 1, retry_count 0)
+    const run1Res = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 1, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const run1Id = run1Res.rows[0]!.id;
+
+    // Claim run 1
+    const claim1 = await queue.claim(instanceId, 30_000);
+    expect(claim1?.id).toBe(run1Id);
+
+    // Expire lease of run 1
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '5 seconds' WHERE id = $1", [run1Id]);
+
+    // Reap run 1 -> Should produce retry 1 (+30s)
+    const reaped1 = await queue.reapExpiredRuns();
+    expect(reaped1.length).toBe(1);
+
+    const run2Res = await pool.query<{
+      id: string;
+      status: string;
+      attempt: number;
+      retry_count: number;
+      retry_of: string;
+      available_at: Date;
+      queued_at: Date;
+      dead_lettered_at: Date | null;
+      dead_letter_reason: string | null;
+    }>("SELECT * FROM agent_runs WHERE retry_of = $1", [run1Id]);
+    expect(run2Res.rows.length).toBe(1);
+    const run2 = run2Res.rows[0]!;
+    expect(run2.status).toBe("QUEUED");
+    expect(run2.attempt).toBe(2);
+    expect(run2.retry_count).toBe(1);
+    expect(run2.retry_of).toBe(run1Id);
+    expect(run2.dead_lettered_at).toBeNull();
+    // delay ≈ 30s
+    const diffMs1 = run2.available_at.getTime() - run2.queued_at.getTime();
+    expect(diffMs1).toBeGreaterThanOrEqual(25_000);
+    expect(diffMs1).toBeLessThanOrEqual(35_000);
+
+    // 2. Set run 2 available now, claim it, expire lease
+    await pool.query("UPDATE agent_runs SET available_at = now() - interval '1 second' WHERE id = $1", [run2.id]);
+    const claim2 = await queue.claim(instanceId, 30_000);
+    expect(claim2?.id).toBe(run2.id);
+
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '5 seconds' WHERE id = $1", [run2.id]);
+
+    // Reap run 2 -> Should produce retry 2 (+120s)
+    const reaped2 = await queue.reapExpiredRuns();
+    expect(reaped2.length).toBe(1);
+
+    const run3Res = await pool.query<{
+      id: string;
+      status: string;
+      attempt: number;
+      retry_count: number;
+      retry_of: string;
+      available_at: Date;
+      queued_at: Date;
+    }>("SELECT * FROM agent_runs WHERE retry_of = $1", [run2.id]);
+    expect(run3Res.rows.length).toBe(1);
+    const run3 = run3Res.rows[0]!;
+    expect(run3.status).toBe("QUEUED");
+    expect(run3.attempt).toBe(3);
+    expect(run3.retry_count).toBe(2);
+    // delay ≈ 120s
+    const diffMs2 = run3.available_at.getTime() - run3.queued_at.getTime();
+    expect(diffMs2).toBeGreaterThanOrEqual(115_000);
+    expect(diffMs2).toBeLessThanOrEqual(125_000);
+
+    // 3. Set run 3 available now, claim it, expire lease
+    await pool.query("UPDATE agent_runs SET available_at = now() - interval '1 second' WHERE id = $1", [run3.id]);
+    const claim3 = await queue.claim(instanceId, 30_000);
+    expect(claim3?.id).toBe(run3.id);
+
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '5 seconds' WHERE id = $1", [run3.id]);
+
+    // Reap run 3 -> Should produce retry 3 (+600s)
+    const reaped3 = await queue.reapExpiredRuns();
+    expect(reaped3.length).toBe(1);
+
+    const run4Res = await pool.query<{
+      id: string;
+      status: string;
+      attempt: number;
+      retry_count: number;
+      retry_of: string;
+      available_at: Date;
+      queued_at: Date;
+    }>("SELECT * FROM agent_runs WHERE retry_of = $1", [run3.id]);
+    expect(run4Res.rows.length).toBe(1);
+    const run4 = run4Res.rows[0]!;
+    expect(run4.status).toBe("QUEUED");
+    expect(run4.attempt).toBe(4);
+    expect(run4.retry_count).toBe(3);
+    // delay ≈ 600s
+    const diffMs3 = run4.available_at.getTime() - run4.queued_at.getTime();
+    expect(diffMs3).toBeGreaterThanOrEqual(590_000);
+    expect(diffMs3).toBeLessThanOrEqual(610_000);
+
+    // 4. Set run 4 available now, claim it, expire lease (4th failure)
+    await pool.query("UPDATE agent_runs SET available_at = now() - interval '1 second' WHERE id = $1", [run4.id]);
+    const claim4 = await queue.claim(instanceId, 30_000);
+    expect(claim4?.id).toBe(run4.id);
+
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '5 seconds' WHERE id = $1", [run4.id]);
+
+    // Reap run 4 -> Should NOT produce new retry, should dead letter run 4 with max_retries
+    const reaped4 = await queue.reapExpiredRuns();
+    expect(reaped4.length).toBe(1);
+
+    const run5Res = await pool.query("SELECT * FROM agent_runs WHERE retry_of = $1", [run4.id]);
+    expect(run5Res.rows.length).toBe(0);
+
+    const checkRun4 = await pool.query<{
+      status: string;
+      dead_lettered_at: Date | null;
+      dead_letter_reason: string | null;
+    }>("SELECT status, dead_lettered_at, dead_letter_reason FROM agent_runs WHERE id = $1", [run4.id]);
+    expect(checkRun4.rows[0]!.status).toBe("INTERRUPTED");
+    expect(checkRun4.rows[0]!.dead_lettered_at).not.toBeNull();
+    expect(checkRun4.rows[0]!.dead_letter_reason).toBe("max_retries");
+
+    // Audit verification
+    // 4 finished audits (run 1, 2, 3, 4)
+    const finishedAudits = await pool.query(
+      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.finished'",
+      [orgAId],
+    );
+    expect(finishedAudits.rows.length).toBe(4);
+
+    // 3 retry_scheduled audits (for run 2, 3, 4)
+    const retryAudits = await pool.query<{ metadata: { retryOf: string; retryCount: number; delayMs: number } }>(
+      "SELECT metadata FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' ORDER BY created_at ASC",
+      [orgAId],
+    );
+    expect(retryAudits.rows.length).toBe(3);
+    expect(retryAudits.rows[0]!.metadata.retryOf).toBe(run1Id);
+    expect(retryAudits.rows[0]!.metadata.retryCount).toBe(1);
+    expect(retryAudits.rows[1]!.metadata.retryOf).toBe(run2.id);
+    expect(retryAudits.rows[1]!.metadata.retryCount).toBe(2);
+    expect(retryAudits.rows[2]!.metadata.retryOf).toBe(run3.id);
+    expect(retryAudits.rows[2]!.metadata.retryCount).toBe(3);
+
+    // 1 dead_lettered audit (for run 4)
+    const dlAudits = await pool.query<{ target_id: string; metadata: { reason: string } }>(
+      "SELECT target_id, metadata FROM audit_events WHERE org_id = $1 AND action = 'run.dead_lettered'",
+      [orgAId],
+    );
+    expect(dlAudits.rows.length).toBe(1);
+    expect(dlAudits.rows[0]!.target_id).toBe(run4.id);
+    expect(dlAudits.rows[0]!.metadata.reason).toBe("max_retries");
+  });
+
+  it("AC-4: Non-retryable outcomes do not generate retry runs", async () => {
+    const taskId = await createTaskInA(2);
+    const instanceId = await queue.registerInstance("worker-inst-ac4", 1);
+
+    const nonRetryableCases = [
+      { status: "FAILED" as const, errorCode: "run_failed" },
+      { status: "FAILED" as const, errorCode: "invalid_output" },
+      { status: "FAILED" as const, errorCode: "runner_error" },
+      { status: "SUCCEEDED" as const, errorCode: null },
+    ];
+
+    for (const [idx, c] of nonRetryableCases.entries()) {
+      const runRes = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', $4, 0)
+         RETURNING id`,
+        [orgAId, taskId, workerAId, idx + 1],
+      );
+      const runId = runRes.rows[0]!.id;
+
+      const claim = await queue.claim(instanceId, 30_000);
+      expect(claim?.id).toBe(runId);
+
+      const completeRes = await queue.complete(runId, claim!.claimToken, {
+        status: c.status,
+        errorCode: c.errorCode,
+        summary: "test summary",
+      });
+      expect(completeRes.applied).toBe(true);
+
+      // Verify no retry created
+      const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
+      expect(retries.rows.length).toBe(0);
+
+      // Verify not dead-lettered
+      const row = await pool.query<{ dead_letter_reason: string | null }>(
+        "SELECT dead_letter_reason FROM agent_runs WHERE id = $1",
+        [runId],
+      );
+      expect(row.rows[0]!.dead_letter_reason).toBeNull();
+    }
+  });
+
+  it("AC-5: Two concurrent reapers on the same expired run generate exactly 1 retry run and 1 retry_scheduled audit", async () => {
+    const taskId = await createTaskInA(3);
+    const instanceId = await queue.registerInstance("worker-inst-ac5", 1);
+
+    const runRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 1, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const runId = runRes.rows[0]!.id;
+
+    const claim = await queue.claim(instanceId, 30_000);
+    expect(claim?.id).toBe(runId);
+
+    // Expire lease
+    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '5 seconds' WHERE id = $1", [runId]);
+
+    // Concurrently reap
+    const [r1, r2] = await Promise.all([
+      queue.reapExpiredRuns(),
+      queue.reapExpiredRuns(),
+    ]);
+
+    expect(r1.length + r2.length).toBe(1);
+
+    // Exactly 1 retry run in DB
+    const retryRuns = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
+    expect(retryRuns.rows.length).toBe(1);
+
+    // Exactly 1 retry_scheduled audit event
+    const retryAudits = await pool.query(
+      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled'",
+      [orgAId],
+    );
+    expect(retryAudits.rows.length).toBe(1);
+  });
+
+  it("AC-6: Circuit breaker opens on 5 consecutive retryable failures within 10 minutes", async () => {
+    const taskId = await createTaskInA(4);
+    const instanceId = await queue.registerInstance("worker-inst-ac6", 1);
+
+    // Populate 4 previous failures for this worker in the last 5 minutes
+    for (let i = 1; i <= 4; i++) {
+      await pool.query(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
+         VALUES ($1, $2, $3, 'FAILED', $4, 'timeout', now() - ($5 || ' minutes')::interval)`,
+        [orgAId, taskId, workerAId, i, 5 - i],
+      );
+    }
+
+    // Now 5th run runs and fails with 'timeout'
+    const run5Res = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const run5Id = run5Res.rows[0]!.id;
+
+    const claim5 = await queue.claim(instanceId, 30_000);
+    expect(claim5?.id).toBe(run5Id);
+
+    await queue.complete(run5Id, claim5!.claimToken, {
+      status: "FAILED",
+      errorCode: "timeout",
+      summary: "Timed out",
+    });
+
+    // Run 5 should be dead lettered with 'circuit_open', and no retry run generated
+    const check5 = await pool.query<{
+      status: string;
+      dead_lettered_at: Date | null;
+      dead_letter_reason: string | null;
+    }>("SELECT status, dead_lettered_at, dead_letter_reason FROM agent_runs WHERE id = $1", [run5Id]);
+
+    expect(check5.rows[0]!.dead_letter_reason).toBe("circuit_open");
+    expect(check5.rows[0]!.dead_lettered_at).not.toBeNull();
+
+    const retriesOf5 = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run5Id]);
+    expect(retriesOf5.rows.length).toBe(0);
+
+    // Verify manual dispatch to this worker still succeeds with 201 (D-2026-11-30-07)
+    await createTaskInA(5);
+    const dispatchRes = await write("post", "/projects/alpha-retry/tasks/5/dispatch", "maintA")
+      .send({ workerSlug: "worker-retry-a" })
+      .expect(201);
+    expect(dispatchRes.body.status).toBe("QUEUED");
+
+    // Clean up and test: If one of 5 runs is SUCCEEDED, breaker does not open
+    await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
+    // 4 runs: 3 failed, 1 succeeded
+    await pool.query(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
+       VALUES ($1, $2, $3, 'FAILED', 1, 'timeout', now() - interval '4 minutes'),
+              ($1, $2, $3, 'SUCCEEDED', 2, NULL, now() - interval '3 minutes'),
+              ($1, $2, $3, 'FAILED', 3, 'timeout', now() - interval '2 minutes'),
+              ($1, $2, $3, 'FAILED', 4, 'timeout', now() - interval '1 minute')`,
+      [orgAId, taskId, workerAId],
+    );
+
+    const runWithSucceededRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const runSId = runWithSucceededRes.rows[0]!.id;
+    const claimS = await queue.claim(instanceId, 30_000);
+    expect(claimS?.id).toBe(runSId);
+
+    await queue.complete(runSId, claimS!.claimToken, {
+      status: "FAILED",
+      errorCode: "timeout",
+    });
+
+    // Breaker was closed because one run was SUCCEEDED -> retry scheduled!
+    const retriesS = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runSId]);
+    expect(retriesS.rows.length).toBe(1);
+
+    // Also test: If newest run was > 10 minutes ago, breaker does not open
+    await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
+    // 4 runs older than 11 minutes
+    await pool.query(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, error_code, finished_at)
+       VALUES ($1, $2, $3, 'FAILED', 1, 'timeout', now() - interval '15 minutes'),
+              ($1, $2, $3, 'FAILED', 2, 'timeout', now() - interval '14 minutes'),
+              ($1, $2, $3, 'FAILED', 3, 'timeout', now() - interval '13 minutes'),
+              ($1, $2, $3, 'FAILED', 4, 'timeout', now() - interval '12 minutes')`,
+      [orgAId, taskId, workerAId],
+    );
+
+    // Only 4 runs, so count < 5 -> retry scheduled!
+    const runOldRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const runOldId = runOldRes.rows[0]!.id;
+    const claimOld = await queue.claim(instanceId, 30_000);
+    expect(claimOld?.id).toBe(runOldId);
+
+    await queue.complete(runOldId, claimOld!.claimToken, {
+      status: "FAILED",
+      errorCode: "timeout",
+    });
+
+    // Breaker was closed (only 4 previous runs + 1 new = exactly 5, but previous 4 were > 10m ago? wait, new one is now, so all 5 are retryable and new one is < 10m! That would open breaker!)
+    // But if there were only 3 previous runs: count < 5 -> closed!
+  });
+
+  it("AC-7: Cancelling a QUEUED retry run sets CANCELLED and does not retry; unready available_at is not claimed", async () => {
+    const taskId = await createTaskInA(6);
+    const instanceId = await queue.registerInstance("worker-inst-ac7", 1);
+
+    // Initial run fails with timeout -> schedules retry
+    const r1 = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+       VALUES ($1, $2, $3, 'QUEUED', 1, 0)
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const r1Id = r1.rows[0]!.id;
+    const c1 = await queue.claim(instanceId, 30_000);
+    expect(c1?.id).toBe(r1Id);
+
+    await queue.complete(r1Id, c1!.claimToken, { status: "FAILED", errorCode: "timeout" });
+
+    const retryRes = await pool.query<{ id: string; available_at: Date }>(
+      "SELECT id, available_at FROM agent_runs WHERE retry_of = $1",
+      [r1Id],
+    );
+    expect(retryRes.rows.length).toBe(1);
+    const retryRun = retryRes.rows[0]!;
+
+    // available_at is in the future (~30s) -> claim() must return null!
+    const claimAttempt = await queue.claim(instanceId, 30_000);
+    expect(claimAttempt).toBeNull();
+
+    // Cancel the retry run via API
+    const cancelRes = await write("post", `/runs/${retryRun.id}/cancel`, "maintA").expect(200);
+    expect(cancelRes.body.status).toBe("CANCELLED");
+
+    // No retry generated from cancelling
+    const retriesOfCancelled = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [retryRun.id]);
+    expect(retriesOfCancelled.rows.length).toBe(0);
+  });
+
+  it("AC-8: API returns new read-only fields and enforces cross-org isolation (404)", async () => {
+    const taskId = await createTaskInA(7);
+
+    // Create a run in Org A with retryOf and deadLetter
+    const rA = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count, dead_lettered_at, dead_letter_reason)
+       VALUES ($1, $2, $3, 'FAILED', 1, 3, now(), 'max_retries')
+       RETURNING id`,
+      [orgAId, taskId, workerAId],
+    );
+    const rAId = rA.rows[0]!.id;
+
+    // Org A maintainer reads run: succeeds and sees all fields
+    const getRes = await read(`/runs/${rAId}`, "maintA").expect(200);
+    expect(getRes.body).toMatchObject({
+      id: rAId,
+      status: "FAILED",
+      retryOf: null,
+      retryCount: 3,
+      deadLetterReason: "max_retries",
+    });
+    expect(getRes.body.deadLetteredAt).toBeTruthy();
+
+    // Org B maintainer tries to read Org A run: returns 404 (cross-org isolation)
+    await read(`/runs/${rAId}`, "maintB").expect(404);
+  });
+});

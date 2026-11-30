@@ -46,11 +46,16 @@ interface RunRow {
   output_summary: string | null;
   log: string | null;
   error_code: string | null;
+  retry_of: string | null;
+  retry_count: number;
+  dead_lettered_at: Date | null;
+  dead_letter_reason: "max_retries" | "circuit_open" | null;
 }
 
 const SELECT_RUN = `SELECT r.id, p.slug AS project_slug, t.number AS task_number, w.slug AS worker_slug,
                            r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
-                           r.output_summary, r.log, r.error_code
+                           r.output_summary, r.log, r.error_code,
+                           r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason
                       FROM agent_runs r
                       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
                       JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
@@ -69,6 +74,10 @@ const toDto = (r: RunRow): Run => ({
   outputSummary: r.output_summary ? redact(r.output_summary) : null,
   log: r.log ? redact(r.log) : null,
   errorCode: r.error_code,
+  retryOf: r.retry_of ?? null,
+  retryCount: r.retry_count ?? 0,
+  deadLetteredAt: r.dead_lettered_at ? r.dead_lettered_at.toISOString() : null,
+  deadLetterReason: r.dead_letter_reason ?? null,
 });
 
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;

@@ -25,33 +25,8 @@ export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown 
       // (a) Leased runs belonging to stopped/expired instances are reaped by the background reaper
       //     once lease_expires_at < now() without killing runs of other active instances.
       // (b) Unleased runs (in-process legacy/mock worker where lease_expires_at IS NULL)
-      //     are recovered to INTERRUPTED here on startup as before.
-      const interrupted = await this.pool.query<{ id: string; org_id: string; task_number: number }>(
-        `UPDATE agent_runs r
-            SET status = 'INTERRUPTED',
-                finished_at = now(),
-                error_code = 'interrupted'
-           FROM tasks t
-          WHERE r.task_id = t.id
-            AND r.org_id = t.org_id
-            AND r.status = 'RUNNING'
-            AND r.lease_expires_at IS NULL
-          RETURNING r.id, r.org_id, t.number AS task_number`,
-      );
-      for (const row of interrupted.rows) {
-        await writeAudit(this.pool, {
-          orgId: row.org_id,
-          action: "run.finished",
-          targetType: "agent_run",
-          targetId: row.id,
-          metadata: {
-            runId: row.id,
-            taskNumber: row.task_number,
-            from: "RUNNING",
-            to: "INTERRUPTED",
-          },
-        });
-      }
+      //     are recovered to INTERRUPTED here on startup as before, wrapped in per-run transactions.
+      await this.runQueue.recoverUnleasedRuns();
     } catch {
       // Database may be down or unreachable at bootstrap (e.g. unit testing /health/live)
     }
