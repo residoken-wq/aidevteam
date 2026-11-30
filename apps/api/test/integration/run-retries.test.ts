@@ -128,6 +128,90 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     return res.rows[0]!.id;
   }
 
+  describe("QA: an automatic retry re-checks the dispatch gates (fail closed)", () => {
+    async function reapLostRun(taskId: string): Promise<string> {
+      const inst = await queue.registerInstance(`worker-gate-${Date.now()}`, 1);
+      const r = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+        [orgAId, taskId, workerAId],
+      );
+      const runId = r.rows[0]!.id;
+      expect((await queue.claim(inst, 30_000))?.id).toBe(runId);
+      await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+      return runId;
+    }
+
+    async function expectSkipped(runId: string, gate: string): Promise<void> {
+      await queue.reapExpiredRuns();
+      const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
+      expect(retries.rows).toHaveLength(0);
+      const audit = await pool.query<{ metadata: { reason?: string; gate?: string } }>(
+        "SELECT metadata FROM audit_events WHERE action = 'run.retry_skipped' AND target_id = $1",
+        [runId],
+      );
+      expect(audit.rows).toHaveLength(1);
+      expect(audit.rows[0]!.metadata.reason).toBe("not_dispatchable");
+      expect(audit.rows[0]!.metadata.gate).toBe(gate);
+    }
+
+    it("task no longer TODO/IN_PROGRESS", async () => {
+      const taskId = await createTaskInA(701);
+      const runId = await reapLostRun(taskId);
+      await pool.query("UPDATE tasks SET status = 'IN_PROGRESS' WHERE id = $1", [taskId]);
+      await pool.query("UPDATE tasks SET status = 'IN_REVIEW' WHERE id = $1", [taskId]);
+      await expectSkipped(runId, "task_not_dispatchable");
+    });
+
+    it("worker disabled", async () => {
+      const taskId = await createTaskInA(702);
+      const runId = await reapLostRun(taskId);
+      await pool.query("UPDATE workers SET enabled = false WHERE id = $1", [workerAId]);
+      try {
+        await expectSkipped(runId, "worker_not_dispatchable");
+      } finally {
+        await pool.query("UPDATE workers SET enabled = true WHERE id = $1", [workerAId]);
+      }
+    });
+
+    it("project archived", async () => {
+      const taskId = await createTaskInA(703);
+      const runId = await reapLostRun(taskId);
+      await pool.query("UPDATE projects SET archived_at = now() WHERE id = $1", [projectAId]);
+      try {
+        await expectSkipped(runId, "project_archived");
+      } finally {
+        await pool.query("UPDATE projects SET archived_at = NULL WHERE id = $1", [projectAId]);
+      }
+    });
+
+    it("provider account licence revoked", async () => {
+      const taskId = await createTaskInA(704);
+      const secretRef = ["env:AIDEV_SECRET_", "QA_GATE"].join("");
+      const pa = await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'qa-gate-pa', 'QA Gate Provider', 'other', $2, 'approved') RETURNING id`,
+        [orgAId, secretRef],
+      );
+      const ag = await pool.query<{ id: string }>(
+        `INSERT INTO agents (org_id, slug, name, provider_account_id) VALUES ($1, 'qa-gate-agent', 'QA Gate Agent', $2) RETURNING id`,
+        [orgAId, pa.rows[0]!.id],
+      );
+      await pool.query("UPDATE tasks SET agent_id = $2 WHERE id = $1", [taskId, ag.rows[0]!.id]);
+      const runId = await reapLostRun(taskId);
+      await pool.query("UPDATE provider_accounts SET license_status = 'prohibited' WHERE id = $1", [pa.rows[0]!.id]);
+      await expectSkipped(runId, "provider_account_not_licensed");
+    });
+
+    it("a still-dispatchable run is retried (control)", async () => {
+      const taskId = await createTaskInA(705);
+      const runId = await reapLostRun(taskId);
+      await queue.reapExpiredRuns();
+      const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
+      expect(retries.rows).toHaveLength(1);
+    });
+  });
+
   it("AC-3: Lease expiration reaper handles 3 retries (30s, 2m, 10m) then dead letters on 4th failure with max_retries and records audits", async () => {
     const taskId = await createTaskInA(1);
     const instanceId = await queue.registerInstance("worker-inst-ac3", 2);
@@ -258,18 +342,19 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     expect(checkRun4.rows[0]!.dead_lettered_at).not.toBeNull();
     expect(checkRun4.rows[0]!.dead_letter_reason).toBe("max_retries");
 
-    // Audit verification
+    // Audit verification, scoped to this test's runs (other tests in the file also write audits)
+    const chain = [run1Id, run2.id, run3.id, run4.id];
     // 4 finished audits (run 1, 2, 3, 4)
     const finishedAudits = await pool.query(
-      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.finished'",
-      [orgAId],
+      "SELECT id FROM audit_events WHERE org_id = $1 AND action = 'run.finished' AND target_id = ANY($2::text[])",
+      [orgAId, chain],
     );
     expect(finishedAudits.rows.length).toBe(4);
 
     // 3 retry_scheduled audits (for run 2, 3, 4)
     const retryAudits = await pool.query<{ metadata: { retryOf: string; retryCount: number; delayMs: number } }>(
-      "SELECT metadata FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' ORDER BY id ASC",
-      [orgAId],
+      "SELECT metadata FROM audit_events WHERE org_id = $1 AND action = 'run.retry_scheduled' AND target_id = ANY($2::text[]) ORDER BY id ASC",
+      [orgAId, chain],
     );
     expect(retryAudits.rows.length).toBe(3);
     expect(retryAudits.rows[0]!.metadata.retryOf).toBe(run1Id);
@@ -281,8 +366,8 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     // 1 dead_lettered audit (for run 4)
     const dlAudits = await pool.query<{ target_id: string; metadata: { reason: string } }>(
-      "SELECT target_id, metadata FROM audit_events WHERE org_id = $1 AND action = 'run.dead_lettered'",
-      [orgAId],
+      "SELECT target_id, metadata FROM audit_events WHERE org_id = $1 AND action = 'run.dead_lettered' AND target_id = ANY($2::text[])",
+      [orgAId, chain],
     );
     expect(dlAudits.rows.length).toBe(1);
     expect(dlAudits.rows[0]!.target_id).toBe(run4.id);

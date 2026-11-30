@@ -490,6 +490,59 @@ export class RunQueue {
   }
 
   /**
+   * Re-evaluate the dispatch gates of runs.controller.ts for an automatic retry.
+   * Returns the name of the first failing gate (same codes as the dispatch API), or null when dispatchable.
+   * Keep in sync with RunsController.dispatch.
+   */
+  private async retryGateFailure(
+    client: PoolClient,
+    orgId: string,
+    taskId: string,
+    workerId: string,
+  ): Promise<string | null> {
+    const res = await client.query<{
+      project_archived: boolean | null;
+      task_status: string | null;
+      blocked: boolean;
+      worker_ok: boolean | null;
+      worker_project_ok: boolean | null;
+      agent_ok: boolean | null;
+      provider_ok: boolean | null;
+    }>(
+      `SELECT p.archived_at IS NOT NULL AS project_archived,
+              t.status AS task_status,
+              EXISTS (
+                SELECT 1 FROM task_dependencies td
+                  JOIN tasks dt ON dt.id = td.depends_on_task_id
+                 WHERE td.org_id = t.org_id AND td.project_id = t.project_id AND td.task_id = t.id
+                   AND dt.status <> 'DONE'
+              ) AS blocked,
+              (w.id IS NOT NULL AND w.enabled AND w.type = 'mock' AND w.archived_at IS NULL) AS worker_ok,
+              (w.project_id IS NULL OR w.project_id = t.project_id) AS worker_project_ok,
+              (t.agent_id IS NULL OR (a.id IS NOT NULL AND a.enabled AND a.archived_at IS NULL)) AS agent_ok,
+              (a.provider_account_id IS NULL
+                 OR (pa.id IS NOT NULL AND pa.archived_at IS NULL AND pa.license_status = 'approved')) AS provider_ok
+         FROM tasks t
+         JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+         LEFT JOIN workers w ON w.id = $3 AND w.org_id = t.org_id
+         LEFT JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
+         LEFT JOIN provider_accounts pa ON pa.id = a.provider_account_id AND pa.org_id = t.org_id
+        WHERE t.id = $2 AND t.org_id = $1`,
+      [orgId, taskId, workerId],
+    );
+    const g = res.rows[0];
+    if (!g) return "task_not_found";
+    if (g.project_archived) return "project_archived";
+    if (g.task_status !== "TODO" && g.task_status !== "IN_PROGRESS") return "task_not_dispatchable";
+    if (g.blocked) return "task_blocked";
+    if (!g.worker_ok) return "worker_not_dispatchable";
+    if (!g.worker_project_ok) return "worker_project_mismatch";
+    if (!g.agent_ok) return "agent_not_dispatchable";
+    if (!g.provider_ok) return "provider_account_not_licensed";
+    return null;
+  }
+
+  /**
    * Handle automatic retry, dead lettering, or circuit breaker evaluation in the same transaction
    * after a run transitions to a terminal error status.
    */
@@ -535,6 +588,21 @@ export class RunQueue {
     if (decision.kind === "retry") {
       // Advisory transaction lock per org to serialize attempts, matching dispatch
       await client.query("SELECT pg_advisory_xact_lock(hashtext('runs:' || $1::text))", [run.orgId]);
+
+      // A retry is a new dispatch made without a user: it must pass the same gates as POST .../runs
+      // (project, task status, dependencies, worker, agent, provider licence). Anything that changed
+      // since the original dispatch (licence revoked, worker disabled...) stops the retry — fail closed.
+      const gate = await this.retryGateFailure(client, run.orgId, run.taskId, run.workerId);
+      if (gate !== null) {
+        await writeAudit(client, {
+          orgId: run.orgId,
+          action: "run.retry_skipped",
+          targetType: "agent_run",
+          targetId: run.id,
+          metadata: { runId: run.id, taskNumber: run.taskNumber, reason: "not_dispatchable", gate },
+        });
+        return;
+      }
 
       // Calculate next attempt for the task
       const attemptRes = await client.query<{ next_attempt: number }>(
