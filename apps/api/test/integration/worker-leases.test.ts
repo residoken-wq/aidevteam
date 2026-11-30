@@ -346,6 +346,15 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
     expect(await queue.claim(inst, 30_000)).toBeNull();
   });
 
+  it("QA: a caller-supplied limit cannot raise the registered max_concurrency", async () => {
+    const inst = await queue.registerInstance("worker-qa-cap", 1);
+    await createQueuedRun(215);
+    await createQueuedRun(216);
+
+    expect(await queue.claim(inst, 30_000, 4)).not.toBeNull();
+    expect(await queue.claim(inst, 30_000, 4)).toBeNull();
+  });
+
   it("QA: graceful stop keeps renewing the lease while draining, so another reaper does not interrupt the run", async () => {
     const runId = await createQueuedRun(220);
     let release: () => void = () => undefined;
@@ -398,15 +407,37 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
   });
 
   it("QA: reaper writes the transition and its audit atomically", async () => {
-    const inst = await queue.registerInstance("worker-qa-atomic", 1);
-    const runId = await createQueuedRun(230);
+    const inst = await queue.registerInstance("worker-qa-atomic", 2);
+    const runA = await createQueuedRun(230);
+    const runB = await createQueuedRun(231);
     expect(await queue.claim(inst, 30_000)).not.toBeNull();
-    await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+    expect(await queue.claim(inst, 30_000)).not.toBeNull();
+    await pool.query(
+      "UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = ANY($1::uuid[])",
+      [[runA, runB]],
+    );
+    const auditCount = async (): Promise<number> => {
+      const r = await pool.query<{ n: string }>(
+        "SELECT count(*) AS n FROM audit_events WHERE action = 'run.finished' AND target_id = ANY($1::text[])",
+        [[runA, runB]],
+      );
+      return Number(r.rows[0]!.n);
+    };
 
-    // Make the audit insert fail: the status change must roll back with it.
+    // The second run.finished audit of this reap fails (whichever run comes second). Inside one
+    // transaction the first audit is visible to the trigger and both transitions + audits roll back;
+    // an audit written outside the transaction would stay behind as an orphan.
     await pool.query(
       `CREATE OR REPLACE FUNCTION qa_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$
-       BEGIN RAISE EXCEPTION 'qa audit failure'; END $$`,
+       BEGIN
+         IF NEW.action = 'run.finished' AND NEW.target_id IN ('${runA}', '${runB}') AND EXISTS (
+           SELECT 1 FROM audit_events
+            WHERE action = 'run.finished' AND target_id IN ('${runA}', '${runB}')
+         ) THEN
+           RAISE EXCEPTION 'qa audit failure';
+         END IF;
+         RETURN NEW;
+       END $$`,
     );
     await pool.query(
       "CREATE TRIGGER qa_fail_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION qa_fail_audit()",
@@ -417,11 +448,16 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
       await pool.query("DROP TRIGGER IF EXISTS qa_fail_audit ON audit_events");
       await pool.query("DROP FUNCTION IF EXISTS qa_fail_audit()");
     }
-    const row = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [runId]);
-    expect(row.rows[0]!.status).toBe("RUNNING");
+    const rows = await pool.query<{ status: string }>(
+      "SELECT status FROM agent_runs WHERE id = ANY($1::uuid[])",
+      [[runA, runB]],
+    );
+    expect(rows.rows.map((r) => r.status)).toEqual(["RUNNING", "RUNNING"]);
+    expect(await auditCount()).toBe(0);
 
     const reaped = await queue.reapExpiredRuns();
-    expect(reaped.map((r) => r.id)).toEqual([runId]);
+    expect(reaped.map((r) => r.id).sort()).toEqual([runA, runB].sort());
+    expect(await auditCount()).toBe(2);
   });
 
   describe("AC-8 Negative Mutation Checks (assert guards must be present)", () => {
