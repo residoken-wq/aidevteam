@@ -76,6 +76,7 @@
 | D-2026-11-30-07 | 30/11/2026 | P4-08 circuit breaker: **chỉ ngưng retry tự động**. Worker logic có 5 run kết thúc gần nhất đều lỗi retry được (`timeout`/`interrupted`/`lease_expired`), run mới nhất trong 10 phút → không tạo retry, run bị dead letter lý do `circuit_open`. **Không chặn dispatch tay**, không đổi API dispatch. Tự đóng sau 10 phút hoặc khi có run kết thúc khác nhóm lỗi trên | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 | D-2026-11-30-08 | 30/11/2026 | Domain: production `aicenter.conix.cloud`, staging `aicenter-staging.conix.cloud`. OAuth callback lần lượt `https://<domain>/auth/github/callback` (AUTH_SETUP.md) | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 | D-2026-11-30-09 | 30/11/2026 | Repo `residoken-wq/aidevteam` để **public là cố ý**. Hệ quả ghi ở R-28; giả định "private" trong CLAUDE.md O-01/O-02 cần Owner rà lại qua PR sửa CLAUDE.md | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
+| D-2026-11-30-10 | 30/11/2026 | Staging chạy **cùng VPS** `192.168.250.30`, tách stack: project `aidevteam-staging`, cổng `3302`, subnet `172.30.251.0/24`, DB riêng, `staging.env` riêng, OAuth App riêng (CICD.md §3.5) | Người dùng phiên | Trả lời trong phiên | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 | D-2026-11-26-12 | 26/11/2026 | `viewer` được xem `secret_ref` (tham chiếu, không phải secret; có lộ tên biến môi trường) — chấp nhận | Người dùng phiên | Trả lời trong phiên (residoken-wq/aidevteam#13) | NGƯỜI DÙNG PHIÊN ĐỒNG Ý |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)

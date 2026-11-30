@@ -6,7 +6,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SCRIPT="$ROOT/deploy/deploy.sh"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-export DEPLOY_DIR="$TMP" COMPOSE_FILE="$ROOT/deploy/compose.yaml"
+export DEPLOY_DIR="$TMP" COMPOSE_PROJECT=aidevteam-test COMPOSE_FILE="$ROOT/deploy/compose.yaml"
 
 D1="sha256:$(printf 'a%.0s' {1..64})"
 D2="sha256:$(printf 'b%.0s' {1..64})"
@@ -50,6 +50,20 @@ expect "rollback dry-run plan"           0 "DRY-RUN: docker compose" --rollback 
 printf 'WEB_PUBLISH_ADDR=192.168.250.30\nWEB_PUBLISH_PORT=3301\n' > "$TMP/host.env"
 expect "dry-run includes host.env"       0 "--env-file $TMP/host.env --env-file" --image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "http://192.168.250.30:3301/" --dry-run
 rm -f "$TMP/host.env"
+
+# ---------- separate stacks on one VPS (OPS-01: staging next to production) ----------
+ARGS=(--image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "$HEALTH" --dry-run)
+COMPOSE_PROJECT= DEPLOY_DIR=/opt/aidevteam expect "default project name"          0 "--project-name aidevteam " "${ARGS[@]}"
+COMPOSE_PROJECT=aidevteam-staging DEPLOY_DIR="$TMP/staging" expect "staging project name"          0 "--project-name aidevteam-staging " "${ARGS[@]}"
+COMPOSE_PROJECT= DEPLOY_DIR="$TMP/staging" expect "non-default dir needs project" 2 "COMPOSE_PROJECT must be set" "${ARGS[@]}"
+COMPOSE_PROJECT=aidevteam-staging DEPLOY_DIR=/opt/aidevteam expect "non-default project needs dir" 2 "DEPLOY_DIR must be set" "${ARGS[@]}"
+COMPOSE_PROJECT=aidevteam DEPLOY_DIR="$TMP/staging" expect "non-default dir refuses prod project" 2 "must differ from the production project" "${ARGS[@]}"
+COMPOSE_PROJECT='x;id' DEPLOY_DIR="$TMP/staging" expect "rejects bad project name"      2 "invalid COMPOSE_PROJECT" "${ARGS[@]}"
+mkdir -p "$TMP/staging" && printf 'aidevteam-staging
+' > "$TMP/staging/.compose-project"
+COMPOSE_PROJECT=aidevteam-other DEPLOY_DIR="$TMP/staging" expect "rejects project mismatch"      2 "belongs to compose project" "${ARGS[@]}"
+COMPOSE_PROJECT=aidevteam-staging DEPLOY_DIR="$TMP/staging" expect "accepts recorded project"      0 "--project-name aidevteam-staging " "${ARGS[@]}"
+rm -rf "$TMP/staging"
 
 # dry-run must not create state files
 if [ ! -e "$TMP/release.env" ] && [ ! -e "$TMP/deploy.log" ] && [ ! -e "$TMP/release.next.env" ]; then

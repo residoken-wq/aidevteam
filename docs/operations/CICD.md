@@ -114,6 +114,36 @@ Kiểm tra sau khi đặt rule:
 - Chỉ tin header `X-Forwarded-*` khi request đến từ NPM server `192.168.250.10`, không tin mọi nguồn — nếu không, người trong LAN có thể giả IP/giao thức. **Cập nhật P1-06 (26/11/2026):** `TRUSTED_PROXY_IPS` phải là subnet mạng nội bộ compose (`INTERNAL_SUBNET`, mặc định `172.30.250.0/24`), không phải IP NPM — xem `AUTH_SETUP.md` §5. Lưu ý: request đi qua Docker port mapping có thể mang IP nguồn là IP thật của NPM hoặc IP gateway Docker tùy cấu hình (`userland-proxy`) — **phải kiểm tra trên VPS** IP nguồn mà container nhìn thấy trước khi chốt allowlist.
 - Callback URL của GitHub OAuth App dùng domain công khai trên NPM, không dùng `192.168.250.30`.
 
+### 3.5 Staging chạy cùng VPS (OPS-01, D-2026-11-30-08, D-2026-11-30-10)
+
+Production và staging là hai stack compose tách rời trên cùng VPS `192.168.250.30`:
+
+| Hạng mục | Production | Staging |
+|---|---|---|
+| Domain (NPM Proxy Host) | `aicenter.conix.cloud` → `:3301` | `aicenter-staging.conix.cloud` → `:3302` |
+| `DEPLOY_DIR` | `/opt/aidevteam` (mặc định) | `/opt/aidevteam-staging` |
+| `COMPOSE_PROJECT` | `aidevteam` (mặc định) | `aidevteam-staging` |
+| `host.env` mẫu | `deploy/host.env.example` | `deploy/host.env.staging.example` |
+| API loopback (health) | `127.0.0.1:3001` | `127.0.0.1:3002` |
+| `INTERNAL_SUBNET` = `TRUSTED_PROXY_IPS` | `172.30.250.0/24` | `172.30.251.0/24` |
+| File cấu hình + secret | `/etc/aidevteam/app.env` | `/etc/aidevteam/staging.env` |
+| Database | DB production | **DB riêng** (không dùng chung, không restore dữ liệu production vào staging) |
+| GitHub OAuth App | App production, callback `https://aicenter.conix.cloud/auth/github/callback` | **App riêng**, callback `https://aicenter-staging.conix.cloud/auth/github/callback` |
+| Firewall `DOCKER-USER` | rule cho `3301` | thêm rule tương tự cho `3302` |
+
+Deploy staging (người vận hành chạy trên VPS):
+
+```bash
+DEPLOY_DIR=/opt/aidevteam-staging COMPOSE_PROJECT=aidevteam-staging \
+  deploy/deploy.sh --image api=ghcr.io/<owner>/aidevteam-api@sha256:<…> --image web=ghcr.io/<owner>/aidevteam-web@sha256:<…> \
+  --approval-ref <URL comment /approve-uat> --health-url http://127.0.0.1:3002/health/ready
+```
+
+Chốt an toàn trong `deploy.sh` (test: `tests/deploy/test_deploy.sh`):
+- `DEPLOY_DIR` khác mặc định thì bắt buộc `COMPOSE_PROJECT` khác `aidevteam`; `COMPOSE_PROJECT` khác mặc định thì bắt buộc `DEPLOY_DIR` riêng.
+- Lần deploy thật đầu tiên ghi tên project vào `$DEPLOY_DIR/.compose-project`; lần sau khai báo khác tên thì bị từ chối. Nhờ vậy một lệnh staging gõ nhầm không thể thay container production.
+- **Chưa kiểm thử với Docker daemon thật** (chỉ dry-run).
+
 ## 4. Quy trình deploy (thủ công, có kiểm chứng — §5.5)
 
 1. Mở run `build-image` của commit cần release, lấy `image@sha256:...` ở Job summary, ghi vào `docs/releases/<ver>/RELEASE_MANIFEST.md`.
