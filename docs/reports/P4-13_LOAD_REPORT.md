@@ -31,7 +31,7 @@ Thông tin thu thập trực tiếp từ hệ điều hành và cơ sở dữ li
 | **B-2** | Worktree lease: cùng `(repo_key, branch)` (20 calls song song) | **PASS** | 20 lời gọi song song cùng repo_key và branch khác path: đúng 1 thành công, 19 bị từ chối với `{ code: "worktree_in_use" }`. |
 | **B-3** | Worktree lease: chuẩn hoá path (cross-platform & case-insensitive) | **PASS** | Logic `normalizeLeasePath` chuẩn hoá đồng nhất trên cả win32 và linux. Thử nghiệm concurrent với các biến thể (hoa/thường trên win32, dấu `/`, `\`, `.`) chỉ cho phép đúng 1 lease được cấp. |
 | **B-4** | Worktree lease: vòng lặp tranh chấp release & re-acquire (50 vòng) | **PASS** | 50 vòng lặp, mỗi vòng 4 client tranh nhau acquire → người thắng giải phóng (`releaseLease`) → vòng kế tiếp. Mỗi vòng đúng 1 người thắng. Kết thúc không còn lease active. |
-| **B-5** | `listStaleLeases` / `cleanupStale` chạy song song từ 2 client | **FAIL (BUG)** | **Phát hiện lỗi thật `BUG-P4-13-1`**: `cleanupStale` thiếu kiểm soát tranh chấp, dẫn tới việc đếm trùng (`cleaned = 10` trên 5 lease). Test được giữ ở trạng thái `it.fails` theo giao thức. |
+| **B-5** | `listStaleLeases` / `cleanupStale` chạy song song từ 2 client | **PASS (sau khi sửa)** | Lần chạy đầu phát hiện lỗi thật `BUG-P4-13-1`: 5 lease bị dọn 10 lần. Sau khi QA sửa (mục 4): mỗi thư mục bị xoá đúng 1 lần, tổng `cleaned` = 5. Thêm 2 test: cleaner cầm danh sách cũ không xoá path đã có run mới lease; lease của run đang chạy không bị dọn. |
 
 ---
 
@@ -63,7 +63,10 @@ Dưới cấu hình mặc định (4 instance độc lập, mỗi instance 4 slo
      report.cleaned++; // BUG: Tăng cả khi releaseLease trả về false!
      ```
   6. Kết quả: cả hai client đều báo cáo đã dọn sạch 5 lease, tổng số lease được dọn là `5 + 5 = 10 > 5`, vi phạm nguyên tắc "mỗi lease chỉ được dọn đúng một lần".
-- **Trạng thái xử lý theo giao thức:** Không sửa `src/` trong task này. Test tái hiện được giữ ở trạng thái `it.fails(...)` kèm comment `BUG-P4-13-1` trong `packages/worker-runtime/test/integration/lease-contention.test.ts`.
+- **Mức độ (QA bổ sung):** lỗi không chỉ là đếm sai. Cả hai cleaner đều gọi `manager.remove()` trên cùng thư mục. Nếu giữa hai lần gọi có một run mới lease lại đúng path đó, cleaner thứ hai sẽ **xoá worktree đang được dùng**.
+- **Đã sửa (QA, cùng PR):** thêm `cleanupStaleLease()` trong `packages/worker-runtime/src/leases.ts`. Hàm khoá dòng lease (`FOR UPDATE OF wl SKIP LOCKED`), kiểm tra lại dưới khoá rằng lease còn active và run vẫn đã kết thúc, xoá thư mục khi đang giữ khoá, rồi release trong cùng transaction. Nếu xoá lỗi thì rollback, lease vẫn active để lần sau thử lại. `cleanupStale` gọi hàm này cho từng lease và bỏ qua lease mà tiến trình khác đang giữ hoặc đã dọn.
+- **Test:** test B-5 chuyển từ `it.fails` sang `it`, chặt hơn (tổng `cleaned` = 5, mỗi path bị xoá đúng 1 lần), và thêm 2 test mới. Trước khi sửa: 3 test FAIL (`expected 10 to be 5`). Sau khi sửa: 12/12 test integration của `worker-runtime` PASS.
+- **Mutation (QA):** bỏ điều kiện `released_at IS NULL` trong truy vấn khoá → test "cleaner cầm danh sách cũ" FAIL. Đã khôi phục.
 
 ---
 
@@ -85,7 +88,7 @@ Dưới cấu hình mặc định (4 instance độc lập, mỗi instance 4 slo
 
 ## 6. Kiểm Tra Tính Ổn Định (Stability - AC-4)
 
-Cả hai bộ test integration mới không phụ thuộc thứ tự và không dùng `sleep` cố định quá 1 giây (chỉ yield event loop qua `setImmediate` hoặc backoff 10ms khi rỗng hàng đợi). Chạy 3 lần liên tiếp độc lập:
+Ba lần chạy dưới đây là của agent, **trước** khi QA sửa `BUG-P4-13-1` (nên còn "1 expected fail"). Kết quả sau khi sửa ghi ở mục 4. Cả hai bộ test integration mới không phụ thuộc thứ tự và không dùng `sleep` cố định quá 1 giây (chỉ yield event loop qua `setImmediate` hoặc backoff 10ms khi rỗng hàng đợi). Chạy 3 lần liên tiếp độc lập:
 
 - **Lần 1:**
   - `multi-worker-contention.test.ts`: **PASS** (4/4 tests, 11.64s)
@@ -126,7 +129,6 @@ pnpm test:integration
 
 ## 8. Owner Cần Kiểm Tra
 
-1. **Khắc phục lỗi `BUG-P4-13-1` trong `packages/worker-runtime/src/leases.ts`:**
-   - Trong `cleanupStale`: Chỉ tăng `report.cleaned++` và ghi chi tiết thành công nếu `await releaseLease(pool, lease.id)` trả về `true`. Nếu trả về `false` (lease đã được dọn bởi tiến trình khác), bỏ qua hoặc không tính vào `cleaned`.
-   - Hoặc/Đồng thời: Bổ sung cơ chế `FOR UPDATE SKIP LOCKED` trong hàm truy vấn `listStaleLeases` khi chạy trong giao dịch dọn dẹp để ngăn hai tiến trình nhận cùng một tập lease cần xoá.
-2. **Theo dõi giới hạn connection pool:** Khi triển khai nhiều worker tiến trình trên production, cần đảm bảo tổng số kết nối giữa các `pg.Pool` không vượt quá `max_connections` của PostgreSQL cluster (mỗi worker nên giới hạn `max: 5` đến `10`).
+1. **Review bản sửa `BUG-P4-13-1`** trong `packages/worker-runtime/src/leases.ts` (`cleanupStaleLease`). Lưu ý: thư mục được xoá trong lúc giữ transaction, nên một lần xoá chậm sẽ giữ một kết nối DB trong thời gian đó.
+2. **Số đo ở mục 3 là của lần chạy agent** (agy), QA chưa đo lại. Đây là số đo cục bộ, chỉ để tham khảo.
+3. **Theo dõi giới hạn connection pool:** Khi triển khai nhiều worker tiến trình trên production, cần đảm bảo tổng số kết nối giữa các `pg.Pool` không vượt quá `max_connections` của PostgreSQL cluster (mỗi worker nên giới hạn `max: 5` đến `10`).

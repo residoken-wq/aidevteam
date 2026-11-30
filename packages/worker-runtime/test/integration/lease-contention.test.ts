@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   acquireLease,
   cleanupStale,
+  cleanupStaleLease,
   listStaleLeases,
   normalizeLeasePath,
   releaseLease,
@@ -312,13 +313,9 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
   });
 
   describe("B-5: listStaleLeases/cleanupStale chạy song song", () => {
-    // BUG-P4-13-1: cleanupStale lacks concurrency control (no row-level locking such as FOR UPDATE
-    // SKIP LOCKED in listStaleLeases, and cleanupStale does not verify the return value of releaseLease
-    // before incrementing report.cleaned). When two workers run cleanupStale concurrently on the same
-    // stale leases, both workers fetch the same leases and increment their cleaned count, resulting in
-    // double-counting (report1.cleaned + report2.cleaned > totalLeases). Per P4-13 protocol, src/ is not
-    // modified and the reproduction is marked with it.fails and BUG-P4-13-1.
-    it.fails("parallel cleanupStale from 2 clients: each stale lease is cleaned at most once", async () => {
+    // BUG-P4-13-1 (fixed): two concurrent cleanupStale calls both removed the same directory and both
+    // counted it. cleanupStale now locks each lease row and re-checks it before removing.
+    it("parallel cleanupStale from 2 clients: each stale lease is cleaned exactly once", async () => {
       // 1. Create 5 stale leases (associated with terminated runs)
       const staleCount = 5;
       const staleRunIds: string[] = [];
@@ -353,8 +350,12 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
       expect(staleList.length).toBeGreaterThanOrEqual(staleCount);
 
       // Fake worktree manager that removes directory safely without git
+      const removeCalls = new Map<string, number>();
       const fakeManager = {
         remove: async (opts: { path: string }) => {
+          removeCalls.set(opts.path, (removeCalls.get(opts.path) ?? 0) + 1);
+          // Yield so the two cleaners genuinely interleave.
+          await new Promise((r) => setTimeout(r, 20));
           if (fs.existsSync(opts.path)) {
             fs.rmSync(opts.path, { recursive: true, force: true });
           }
@@ -371,7 +372,12 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
         ]);
 
         // Each lease should be cleaned at most once: sum of cleaned count must not exceed staleCount
-        expect(report1.cleaned + report2.cleaned).toBeLessThanOrEqual(staleCount);
+        expect(report1.cleaned + report2.cleaned).toBe(staleCount);
+        expect(report1.failed + report2.failed).toBe(0);
+        // The directory of each lease is removed exactly once.
+        for (const p of stalePaths) {
+          expect(removeCalls.get(normalizeLeasePath(p))).toBe(1);
+        }
 
         // All stale leases must be cleaned from DB
         const remainingStale = await listStaleLeases(adminPool);
@@ -379,6 +385,91 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
       } finally {
         await Promise.all([pool1.end(), pool2.end()]);
       }
+    });
+
+    it("a cleaner working from an outdated list does not remove a path that a new run has leased", async () => {
+      const mkRun = async (finished: boolean) => {
+        const r = await adminPool.query<{ id: string }>(
+          "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
+          [orgId, taskId, workerId],
+        );
+        const id = r.rows[0]!.id;
+        await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [id]);
+        if (finished) {
+          await adminPool.query("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = $1", [id]);
+        }
+        return id;
+      };
+
+      const p = path.join(worktreeRoot, "wt-reused");
+      const oldRun = await mkRun(true);
+      const oldLease = await acquireLease(adminPool, {
+        orgId,
+        workerId,
+        runId: oldRun,
+        repoKey: "repo-reused",
+        path: p,
+        branch: "ai/reused-old",
+      });
+
+      const removed: string[] = [];
+      const manager = {
+        remove: async (opts: { path: string }) => {
+          removed.push(opts.path);
+        },
+      } as unknown as WorktreeManager;
+      const opts = { repoPath: testRepo, worktreeRoot };
+
+      // Cleaner A handles the stale lease; then a new run takes the same path.
+      expect((await cleanupStaleLease(adminPool, manager, opts, oldLease.id)).status).toBe("cleaned");
+      const newRun = await mkRun(false);
+      await acquireLease(adminPool, {
+        orgId,
+        workerId,
+        runId: newRun,
+        repoKey: "repo-reused",
+        path: p,
+        branch: "ai/reused-new",
+      });
+      removed.length = 0;
+
+      // Cleaner B still has the old lease id in the list it fetched before A ran.
+      const result = await cleanupStaleLease(adminPool, manager, opts, oldLease.id);
+      expect(result.status).toBe("skipped");
+      expect(removed).toHaveLength(0);
+      const active = await adminPool.query(
+        "SELECT 1 FROM worktree_leases WHERE run_id = $1 AND released_at IS NULL",
+        [newRun],
+      );
+      expect(active.rowCount).toBe(1);
+    });
+
+    it("a lease whose run is running again is not cleaned", async () => {
+      // Defence in depth: the run-state check is repeated under the row lock.
+      const r = await adminPool.query<{ id: string }>(
+        "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
+        [orgId, taskId, workerId],
+      );
+      const runId = r.rows[0]!.id;
+      await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [runId]);
+      const lease = await acquireLease(adminPool, {
+        orgId,
+        workerId,
+        runId,
+        repoKey: "repo-live",
+        path: path.join(worktreeRoot, "wt-live"),
+        branch: "ai/live",
+      });
+      const removed: string[] = [];
+      const manager = {
+        remove: async (o: { path: string }) => {
+          removed.push(o.path);
+        },
+      } as unknown as WorktreeManager;
+      const result = await cleanupStaleLease(adminPool, manager, { repoPath: testRepo, worktreeRoot }, lease.id);
+      expect(result.status).toBe("skipped");
+      expect(removed).toHaveLength(0);
+      await releaseLease(adminPool, lease.id);
     });
   });
 });
