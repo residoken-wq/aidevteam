@@ -123,8 +123,12 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
   async function createTaskInA(number: number): Promise<string> {
     await pool.query(
-      "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, $3, $4, 'TODO') ON CONFLICT DO NOTHING",
+      "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, $3, $4, 'BACKLOG') ON CONFLICT DO NOTHING",
       [orgAId, projectAId, number, `Task A ${number}`],
+    );
+    await pool.query(
+      "UPDATE tasks SET status = 'TODO' WHERE org_id = $1 AND project_id = $2 AND number = $3",
+      [orgAId, projectAId, number],
     );
     const res = await pool.query<{ id: string }>(
       "SELECT id FROM tasks WHERE org_id = $1 AND project_id = $2 AND number = $3",
