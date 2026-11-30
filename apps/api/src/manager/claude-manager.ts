@@ -153,7 +153,7 @@ export class ClaudeManager {
     const budgetUsdMicros = BigInt(Math.round(monthlyBudgetUsd * 1_000_000));
 
     // Phase 1: Budget reservation under advisory lock
-    const { usageId } = await this.inTransaction(async (dbClient) => {
+    const { budgetExceeded, usageId } = await this.inTransaction(async (dbClient) => {
       await dbClient.query("SELECT pg_advisory_xact_lock(hashtext('provider_budget:anthropic'))");
 
       const spentRes = await dbClient.query<{ spent: string }>(`
@@ -185,7 +185,7 @@ export class ClaudeManager {
             purpose: params.purpose,
           },
         });
-        throw new ManagerError("budget_exceeded", "Claude Manager monthly budget exceeded");
+        return { budgetExceeded: true, usageId: null };
       }
 
       const insertRes = await dbClient.query<{ id: string }>(
@@ -197,8 +197,12 @@ export class ClaudeManager {
         [params.orgId, initialModel, params.purpose, reserveUsdMicros],
       );
 
-      return { usageId: insertRes.rows[0]!.id };
+      return { budgetExceeded: false, usageId: insertRes.rows[0]!.id };
     });
+
+    if (budgetExceeded || !usageId) {
+      throw new ManagerError("budget_exceeded", "Claude Manager monthly budget exceeded");
+    }
 
     // Phase 2: Call Claude API
     const outputFormat = zodOutputFormat(params.schema as any);

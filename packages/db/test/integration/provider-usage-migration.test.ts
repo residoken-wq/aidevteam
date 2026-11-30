@@ -57,7 +57,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
          SELECT 1 FROM information_schema.tables WHERE table_name = 'provider_usage'
        ) AS exists`,
     );
-    expect(checkTable.rows[0].exists).toBe(false);
+    expect(checkTable.rows[0]!.exists).toBe(false);
 
     // Re-apply migrations
     const reApplied = await migrateUp(pool);
@@ -69,7 +69,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
          SELECT 1 FROM information_schema.tables WHERE table_name = 'provider_usage'
        ) AS exists`,
     );
-    expect(checkTableRe.rows[0].exists).toBe(true);
+    expect(checkTableRe.rows[0]!.exists).toBe(true);
   });
 
   it("enforces append-only trigger: prevents DELETE and illegal UPDATEs", async () => {
@@ -79,7 +79,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('test-org', 'Test Org') RETURNING id",
     );
-    const orgId = orgRes.rows[0].id;
+    const orgId = orgRes.rows[0]!.id;
 
     // 1. Insert row in 'reserved' status
     const insertRes = await pool.query<{ id: string }>(
@@ -88,7 +88,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
        RETURNING id`,
       [orgId],
     );
-    const usageId = insertRes.rows[0].id;
+    const usageId = insertRes.rows[0]!.id;
 
     // 2. DELETE is blocked
     await expect(
@@ -143,7 +143,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
        RETURNING id`,
       [orgId],
     );
-    const failId = failRow.rows[0].id;
+    const failId = failRow.rows[0]!.id;
 
     await pool.query(
       `UPDATE provider_usage
@@ -169,7 +169,7 @@ describe("AC-1 Migration provider_usage (P4-09)", () => {
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('test-org-2', 'Test Org 2') RETURNING id",
     );
-    const orgId = orgRes.rows[0].id;
+    const orgId = orgRes.rows[0]!.id;
 
     // provider must be 'anthropic'
     await expect(
