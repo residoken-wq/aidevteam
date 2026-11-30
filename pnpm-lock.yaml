@@ -151,6 +151,22 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.3)(vite@8.3.8(@types/node@24.19.3))
 
+  packages/worker-runtime:
+    dependencies:
+      '@aidevteam/db':
+        specifier: workspace:*
+        version: link:../db
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.3
+        version: 24.19.3
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.1
+        version: 5.1.1(@types/node@24.19.3)(vite@8.3.8(@types/node@24.19.3))
+
 packages:
 
   '@borewit/text-codec@0.2.3':

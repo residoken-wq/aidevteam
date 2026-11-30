@@ -397,6 +397,7 @@ export const agentRuns = pgTable(
     idempotencyKey: text("idempotency_key"),
   },
   (t) => [
+    unique("agent_runs_id_org_unique").on(t.id, t.orgId),
     foreignKey({ name: "agent_runs_task_same_org_fk", columns: [t.taskId, t.orgId], foreignColumns: [tasks.id, tasks.orgId] }),
     foreignKey({ name: "agent_runs_worker_same_org_fk", columns: [t.workerId, t.orgId], foreignColumns: [workers.id, workers.orgId] }),
     index("agent_runs_claim_idx").on(t.status, t.availableAt, t.queuedAt),
@@ -487,6 +488,36 @@ export const taskComments = pgTable(
   ],
 );
 
+export const worktreeLeases = pgTable(
+  "worktree_leases",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    workerId: uuid("worker_id").notNull(),
+    runId: uuid("run_id").notNull(),
+    repoKey: text("repo_key").notNull(),
+    path: text("path").notNull(),
+    branch: text("branch").notNull(),
+    acquiredAt: ts("acquired_at").notNull().defaultNow(),
+    releasedAt: ts("released_at"),
+  },
+  (t) => [
+    foreignKey({
+      name: "worktree_leases_run_same_org_fk",
+      columns: [t.runId, t.orgId],
+      foreignColumns: [agentRuns.id, agentRuns.orgId],
+    }),
+    foreignKey({
+      name: "worktree_leases_worker_same_org_fk",
+      columns: [t.workerId, t.orgId],
+      foreignColumns: [workers.id, workers.orgId],
+    }),
+    index("worktree_leases_org_run_idx").on(t.orgId, t.runId),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -511,4 +542,5 @@ export const allTables = {
   user_allowlist: userAllowlist,
   users,
   workers,
+  worktree_leases: worktreeLeases,
 } as const;
