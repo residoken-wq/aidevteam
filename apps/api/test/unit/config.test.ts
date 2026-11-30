@@ -69,4 +69,109 @@ describe("loadConfig", () => {
   it("rejects malformed trusted proxy lists", () => {
     expect(() => loadConfig({ ...validEnv, TRUSTED_PROXY_IPS: "evil.example.com" })).toThrow(/TRUSTED_PROXY_IPS/);
   });
+
+  describe("Claude Manager config (AC-7)", () => {
+    const fakeKey = ["sk", "-ant-", "test-", "key-", "1234"].join("");
+
+    it("defaults to disabled when unset or false", () => {
+      const c1 = loadConfig(validEnv);
+      expect(c1.claudeManager.enabled).toBe(false);
+      expect(c1.claudeManager.apiKey).toBeNull();
+      expect(c1.claudeManager.monthlyBudgetUsd).toBeNull();
+
+      const c2 = loadConfig({ ...validEnv, CLAUDE_MANAGER_ENABLED: "false" });
+      expect(c2.claudeManager.enabled).toBe(false);
+    });
+
+    it("throws when enabled but ANTHROPIC_API_KEY is missing or empty", () => {
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "100",
+        }),
+      ).toThrow(/ANTHROPIC_API_KEY/);
+
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: "   ",
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "100",
+        }),
+      ).toThrow(/ANTHROPIC_API_KEY/);
+    });
+
+    it("throws when enabled but budget is missing or invalid", () => {
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+        }),
+      ).toThrow(/CLAUDE_MANAGER_MONTHLY_BUDGET_USD/);
+
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "0",
+        }),
+      ).toThrow(/CLAUDE_MANAGER_MONTHLY_BUDGET_USD/);
+
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "-50",
+        }),
+      ).toThrow(/CLAUDE_MANAGER_MONTHLY_BUDGET_USD/);
+
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "10001",
+        }),
+      ).toThrow(/CLAUDE_MANAGER_MONTHLY_BUDGET_USD/);
+
+      expect(() =>
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "not_a_number",
+        }),
+      ).toThrow(/CLAUDE_MANAGER_MONTHLY_BUDGET_USD/);
+    });
+
+    it("parses valid config when enabled", () => {
+      const c = loadConfig({
+        ...validEnv,
+        CLAUDE_MANAGER_ENABLED: "true",
+        ANTHROPIC_API_KEY: fakeKey,
+        CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "100",
+      });
+      expect(c.claudeManager.enabled).toBe(true);
+      expect(c.claudeManager.apiKey).toBe(fakeKey);
+      expect(c.claudeManager.monthlyBudgetUsd).toBe(100);
+    });
+
+    it("never echoes API key in error messages", () => {
+      try {
+        loadConfig({
+          ...validEnv,
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "invalid",
+        });
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).not.toContain(fakeKey);
+      }
+    });
+  });
 });

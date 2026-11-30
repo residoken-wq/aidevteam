@@ -46,6 +46,37 @@ const EnvSchema = z.object({
       const trimmed = v.trim();
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) ? trimmed : null;
     }),
+  CLAUDE_MANAGER_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  CLAUDE_MANAGER_MONTHLY_BUDGET_USD: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
+}).superRefine((data, ctx) => {
+  if (data.CLAUDE_MANAGER_ENABLED) {
+    if (!data.ANTHROPIC_API_KEY || data.ANTHROPIC_API_KEY.trim() === "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ANTHROPIC_API_KEY"],
+        message: "ANTHROPIC_API_KEY is required when CLAUDE_MANAGER_ENABLED is true",
+      });
+    }
+    if (
+      data.CLAUDE_MANAGER_MONTHLY_BUDGET_USD === undefined ||
+      isNaN(data.CLAUDE_MANAGER_MONTHLY_BUDGET_USD) ||
+      data.CLAUDE_MANAGER_MONTHLY_BUDGET_USD <= 0 ||
+      data.CLAUDE_MANAGER_MONTHLY_BUDGET_USD > 10000
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CLAUDE_MANAGER_MONTHLY_BUDGET_USD"],
+        message: "CLAUDE_MANAGER_MONTHLY_BUDGET_USD must be a positive number up to 10000 when CLAUDE_MANAGER_ENABLED is true",
+      });
+    }
+  }
 });
 
 export interface AppConfig {
@@ -66,6 +97,11 @@ export interface AppConfig {
   trustedProxies: string[];
   /** Optional GitHub repo (owner/repo) for deep-linking PR comment approvals (P6-06). */
   approvalRepo: string | null;
+  claudeManager: {
+    enabled: boolean;
+    apiKey: string | null;
+    monthlyBudgetUsd: number | null;
+  };
 }
 
 /**
@@ -93,5 +129,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     sessionTtlMinutes: e.SESSION_TTL_MINUTES,
     trustedProxies: e.TRUSTED_PROXY_IPS,
     approvalRepo: e.APPROVAL_REPO ?? null,
+    claudeManager: {
+      enabled: e.CLAUDE_MANAGER_ENABLED ?? false,
+      apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
+      monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
+    },
   };
 }
