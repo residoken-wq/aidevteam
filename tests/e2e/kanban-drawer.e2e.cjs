@@ -240,18 +240,24 @@ async function contextFor(browser, token) {
         await inCol(page, "BACKLOG", i).waitFor();
       }
 
-      // Scroll down to task 10 at the end of the list
-      const card = page.getByTestId("task-10");
-      await card.scrollIntoViewIfNeeded();
+      // Scroll down to the LAST card of the backlog column. Its position depends on the column's sort order, so
+      // pick it from the DOM instead of assuming task 10 is last, and use a short viewport so the page is taller
+      // than the window (with 1600px the card could already be visible and scrollIntoViewIfNeeded did not scroll).
+      await page.setViewportSize({ width: 1280, height: 700 });
+      const card = page.getByTestId("col-BACKLOG").locator('[data-testid^="task-"]').last();
+      const n = Number((await card.getAttribute("data-testid")).replace("task-", ""));
+      assert.ok(n >= 1, "test setup: last backlog card has a task number");
+      await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForFunction(() => globalThis.window.scrollY > 100);
       const scrollBefore = await page.evaluate(() => globalThis.window.scrollY);
       assert.ok(scrollBefore > 100, `test setup: page should be scrolled down (scrollY=${scrollBefore})`);
 
-      // Move task 10 to TODO
+      // Move the card to TODO
       await card.getByLabel("Chuyển sang").selectOption({ label: "Cần làm" });
-      const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/tasks/10/transitions"));
+      const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
       await card.getByRole("button", { name: "Chuyển", exact: true }).click();
       await done;
-      await inCol(page, "TODO", 10).waitFor();
+      await inCol(page, "TODO", n).waitFor();
 
       // Verify scroll position deviation <= 50px
       await page.waitForFunction(
@@ -273,7 +279,7 @@ async function contextFor(browser, token) {
 
       // Reload page with same URL and verify scroll restored
       await page.reload();
-      await inCol(page, "TODO", 10).waitFor();
+      await inCol(page, "TODO", n).waitFor();
       await page.waitForFunction(
         (target) => {
           const max = Math.max(0, globalThis.document.documentElement.scrollHeight - globalThis.window.innerHeight);
