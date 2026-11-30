@@ -29,10 +29,10 @@
 
 | Hạng mục | Giá trị | Trạng thái |
 |---|---|---|
-| Repo | `residoken-wq/aidevteam` (private, tài khoản cá nhân) | Đã xác minh (truy cập qua API) |
+| Repo | `residoken-wq/aidevteam` (**public**, tài khoản cá nhân) | Đã xác minh qua API 30/11/2026 (`visibility: public`); Owner xác nhận public là **cố ý** (D-2026-11-30-09) |
 | Gói | Free (theo CLAUDE.md §3 O-02) — Owner sẽ nâng Pro trước 05/12 | `UNVERIFIED` (không đọc được thông tin gói) |
-| Branch protection `main` | Chưa bật | `DEFINED – NOT ENFORCED (plan: free)` |
-| Protected environment có required reviewer | Không có trên gói Pro cho private repo (O-01) | `NOT AVAILABLE ON PLAN` |
+| Branch protection `main` | Chưa bật (API 30/11/2026: "Branch not protected") | `DEFINED – NOT ENFORCED`. Repo public dùng được branch protection ở mọi gói — Owner bật theo `docs/operations/BRANCH_PROTECTION.md` |
+| Protected environment có required reviewer | O-01 dựa trên giả định repo private. Với repo public, theo GitHub Docs required reviewers có ở mọi gói (https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) | `UNVERIFIED` — chưa thử; thay đổi cơ chế duyệt là quyết định của Owner, approval vẫn theo O-01 (comment `/approve-*`) cho tới khi có quyết định khác |
 | GitHub Actions | Đã bật (CI chạy trên PR #2 trở đi) | Đã xác minh |
 | Package ghcr.io | `aidevteam-api`, `aidevteam-web` — push khi merge `main` | Quyền đọc cho tài khoản máy: `CHƯA CẤU HÌNH` |
 | OAuth App (ADR-005) | — | `CHƯA CẤU HÌNH` (Owner đăng ký) |
@@ -48,8 +48,9 @@
 | Mạng nội bộ compose | `172.30.250.0/24` (`INTERNAL_SUBNET`) | Đề xuất — kiểm tra không trùng mạng VPS |
 | `TRUSTED_PROXY_IPS` | = `INTERNAL_SUBNET` | Xem `AUTH_SETUP.md` §5 |
 | Firewall `DOCKER-USER` chỉ cho NPM vào `:3301` | Lệnh đã soạn (CICD.md §3.4) | `CHƯA CHẠY` |
-| Domain production | — | `CHƯA CẤU HÌNH` (cần cho OAuth callback) |
-| Domain / môi trường staging | — | `CHƯA CẤU HÌNH` |
+| Domain production | `aicenter.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
+| Domain staging | `aicenter-staging.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
+| Vị trí stack staging (VPS, cổng, DB, OAuth App riêng) | — | `CHƯA CẤU HÌNH`. `deploy/deploy.sh` đang ghi cứng `--project-name aidevteam` nên **chưa** chạy được staging và production trên cùng VPS |
 | PostgreSQL production: phiên bản, vị trí | — | `UNVERIFIED` (SQL dùng tính năng từ PG 13; test trên 16) |
 | Tách role DB (migrate/owner vs ứng dụng) | — | `CHƯA CẤU HÌNH` |
 | Backup DB: công cụ, tần suất, nơi lưu, RPO/RTO | Owner xác nhận "đã có" | Chi tiết `CHƯA CẤU HÌNH` |
@@ -67,6 +68,8 @@
 | `policy_version` đang hiệu lực | v1.0.1 — file `SOURCE_MISSING` |
 
 ## Owner cần kiểm tra
-- [ ] Cung cấp: domain production + staging, phiên bản/vị trí PostgreSQL production, thông tin backup (không ghi secret).
+- [x] Domain production `aicenter.conix.cloud`, staging `aicenter-staging.conix.cloud` (30/11/2026).
+- [ ] Cung cấp: vị trí stack staging, phiên bản/vị trí PostgreSQL production, thông tin backup (không ghi secret).
+- [ ] Đăng ký **2 OAuth App** (production và staging; callback `https://<domain>/auth/github/callback`).
 - [ ] Xác nhận subnet `172.30.250.0/24` không trùng mạng trên VPS.
 - [ ] Đăng ký OAuth App, tạo tài khoản máy pull ghcr.io, chạy rule `DOCKER-USER`.
