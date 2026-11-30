@@ -272,7 +272,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
         orgId,
         metadata: {
           usageId,
-          reason: patchValidation.error,
+          reason: patchValidation.error ?? "unknown",
         },
       });
       throw new ManagerError("invalid_output", `Patch verification failed: ${patchValidation.reason}`, {
