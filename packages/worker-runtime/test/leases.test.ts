@@ -28,6 +28,7 @@ describe("worktree lease management (AC-4, AC-5)", () => {
 
   beforeAll(async () => {
     pool = createPool(TEST_DB_URL, { max: 5 });
+    await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
     await migrateUp(pool);
   });
 
