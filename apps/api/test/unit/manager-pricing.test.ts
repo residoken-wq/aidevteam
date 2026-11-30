@@ -19,6 +19,22 @@ describe("manager pricing & untrusted data (P4-09, AC-3, AC-6)", () => {
       expect(escaped).not.toContain("</UNTRUSTED_TASK_DATA>");
       expect(escaped).toBe("before <\\/untrusted_task_data> middle <\\/untrusted_task_data> after");
     });
+
+    it("escapes closing-tag variants with whitespace and opening tags too", () => {
+      const variants = [
+        "</ untrusted_task_data>",
+        "</untrusted_task_data >",
+        "</\tUntrusted_Task_Data\n>",
+        "<untrusted_task_data>",
+        '<untrusted_task_data truncated="false">',
+      ];
+      for (const v of variants) {
+        const { content } = buildUntrustedContent(`a ${v} b`);
+        // Exactly one opening and one closing wrapper tag: the ones the manager adds itself.
+        expect(content.match(/<\s*untrusted_task_data\b/gi)).toHaveLength(1);
+        expect(content.match(/<\/\s*untrusted_task_data\s*>/gi)).toHaveLength(1);
+      }
+    });
   });
 
   describe("buildUntrustedContent", () => {

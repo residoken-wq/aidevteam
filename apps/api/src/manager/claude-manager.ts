@@ -51,8 +51,13 @@ export interface ClaudeManagerOptions {
   pricingTable?: PricingTable;
 }
 
+/**
+ * Neutralises any opening or closing wrapper tag inside untrusted data, including variants with
+ * whitespace or different case ("</ Untrusted_Task_Data >"), so the data cannot close the wrapper
+ * early or open a second one. Output: "<\untrusted_task_data" / "<\/untrusted_task_data".
+ */
 export function escapeUntrustedData(data: string): string {
-  return data.replace(/<\/untrusted_task_data>/gi, "<\\/untrusted_task_data>");
+  return data.replace(/<\s*(\/?)\s*untrusted_task_data/gi, (_m, slash: string) => `<\\${slash}untrusted_task_data`);
 }
 
 export function formatUntrustedData(input: unknown): string {
