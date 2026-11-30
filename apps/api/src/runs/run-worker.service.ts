@@ -21,14 +21,21 @@ export class RunWorker implements OnApplicationBootstrap, OnApplicationShutdown 
 
   async onApplicationBootstrap(): Promise<void> {
     try {
-      // Interrupted recovery on startup: RUNNING -> INTERRUPTED (STATE_MACHINES §2, CLAUDE.md §6.2-6)
+      // Interrupted recovery on startup:
+      // (a) Leased runs belonging to stopped/expired instances are reaped by the background reaper
+      //     once lease_expires_at < now() without killing runs of other active instances.
+      // (b) Unleased runs (in-process legacy/mock worker where lease_expires_at IS NULL)
+      //     are recovered to INTERRUPTED here on startup as before.
       const interrupted = await this.pool.query<{ id: string; org_id: string; task_number: number }>(
         `UPDATE agent_runs r
             SET status = 'INTERRUPTED',
                 finished_at = now(),
                 error_code = 'interrupted'
            FROM tasks t
-          WHERE r.task_id = t.id AND r.status = 'RUNNING'
+          WHERE r.task_id = t.id
+            AND r.org_id = t.org_id
+            AND r.status = 'RUNNING'
+            AND r.lease_expires_at IS NULL
           RETURNING r.id, r.org_id, t.number AS task_number`,
       );
       for (const row of interrupted.rows) {

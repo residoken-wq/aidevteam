@@ -1,0 +1,237 @@
+import { Logger } from "@nestjs/common";
+import { MockOutputSchema, redact, type RunStatus } from "@aidevteam/contracts";
+import type { Pool } from "@aidevteam/db";
+import type { WorkerConfig } from "../worker-config";
+import { defaultMockRunner, type MockRunner } from "./mock-runner";
+import { type ClaimedRun, RunQueue } from "./run-queue.service";
+
+export interface ActiveJob {
+  job: ClaimedRun;
+  aborted: boolean;
+  promise: Promise<void>;
+}
+
+export class WorkerProcess {
+  private readonly logger = new Logger("WorkerProcess");
+  private readonly runQueue: RunQueue;
+  private readonly runner: MockRunner;
+  private instanceId: string | null = null;
+  private stopping = false;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private reaperTimer: NodeJS.Timeout | null = null;
+  private pollTimer: NodeJS.Timeout | null = null;
+  private readonly activeJobs = new Map<string, ActiveJob>();
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly config: WorkerConfig,
+    options?: {
+      runQueue?: RunQueue;
+      runner?: MockRunner;
+    },
+  ) {
+    this.runQueue = options?.runQueue ?? new RunQueue(pool);
+    this.runner = options?.runner ?? defaultMockRunner;
+  }
+
+  getInstanceId(): string | null {
+    return this.instanceId;
+  }
+
+  getActiveJobCount(): number {
+    return this.activeJobs.size;
+  }
+
+  async start(): Promise<string> {
+    this.instanceId = await this.runQueue.registerInstance(
+      this.config.workerLabel,
+      this.config.concurrency,
+    );
+    this.logger.log(`Worker instance registered: ${this.instanceId} (${this.config.workerLabel})`);
+
+    // Start heartbeat
+    this.heartbeatTimer = setInterval(() => {
+      this.tickHeartbeat().catch((err) => {
+        this.logger.error(`Heartbeat error: ${err instanceof Error ? redact(err.message) : String(err)}`);
+      });
+    }, this.config.heartbeatMs);
+
+    // Start reaper
+    this.reaperTimer = setInterval(() => {
+      this.tickReaper().catch((err) => {
+        this.logger.error(`Reaper error: ${err instanceof Error ? redact(err.message) : String(err)}`);
+      });
+    }, this.config.heartbeatMs);
+
+    // Start polling loop
+    this.scheduleNextPoll(0);
+
+    return this.instanceId;
+  }
+
+  private scheduleNextPoll(delayMs = 200): void {
+    if (this.stopping) return;
+    this.pollTimer = setTimeout(() => {
+      this.pollAndClaim()
+        .catch((err) => {
+          this.logger.error(`Poll error: ${err instanceof Error ? redact(err.message) : String(err)}`);
+        })
+        .finally(() => {
+          if (!this.stopping) {
+            this.scheduleNextPoll();
+          }
+        });
+    }, delayMs);
+  }
+
+  async pollAndClaim(): Promise<ClaimedRun | null> {
+    if (this.stopping || !this.instanceId) return null;
+    if (this.activeJobs.size >= this.config.concurrency) {
+      return null;
+    }
+
+    const job = await this.runQueue.claim(
+      this.instanceId,
+      this.config.leaseMs,
+      this.config.concurrency,
+    );
+    if (!job) return null;
+
+    const activeJob: ActiveJob = {
+      job,
+      aborted: false,
+      promise: Promise.resolve(),
+    };
+    activeJob.promise = this.executeJob(activeJob)
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.activeJobs.delete(job.id);
+      });
+    this.activeJobs.set(job.id, activeJob);
+
+    return job;
+  }
+
+  async tickHeartbeat(): Promise<{ renewed: string[]; lost: string[] }> {
+    if (!this.instanceId) return { renewed: [], lost: [] };
+    const activeList = Array.from(this.activeJobs.values()).map((aj) => ({
+      runId: aj.job.id,
+      claimToken: aj.job.claimToken,
+    }));
+    const result = await this.runQueue.heartbeat(this.instanceId, activeList, this.config.leaseMs);
+    for (const lostId of result.lost) {
+      const active = this.activeJobs.get(lostId);
+      if (active) {
+        active.aborted = true;
+      }
+    }
+    return result;
+  }
+
+  async tickReaper(): Promise<void> {
+    await this.runQueue.reapExpiredRuns();
+  }
+
+  async executeJob(activeJob: ActiveJob): Promise<{ applied: boolean; status?: RunStatus }> {
+    const { job } = activeJob;
+    let runnerResult: unknown;
+    let runnerFailed = false;
+    let errorCode: string | null = null;
+    let summary = "";
+    let log = "";
+
+    const timeoutMs = this.config.runnerTimeoutMs;
+    let timeoutTimer: NodeJS.Timeout | undefined;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutTimer = setTimeout(() => reject(new Error("RUNNER_TIMEOUT")), timeoutMs);
+    });
+
+    try {
+      const runnerPromise = this.runner.run({ runId: job.id, attempt: job.attempt });
+      runnerResult = await Promise.race([runnerPromise, timeoutPromise]);
+    } catch (err: unknown) {
+      runnerFailed = true;
+      if (err instanceof Error && err.message === "RUNNER_TIMEOUT") {
+        errorCode = "timeout";
+        summary = "Run timed out";
+        log = "Execution exceeded configured timeout";
+      } else {
+        errorCode = "runner_error";
+        summary = err instanceof Error ? err.message : String(err);
+        log = summary;
+      }
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+    }
+
+    if (activeJob.aborted) {
+      // Run was lost during execution (cancelled or lease expired) — discard result without overwriting DB
+      return { applied: false };
+    }
+
+    if (!runnerFailed) {
+      const parsed = MockOutputSchema.safeParse(runnerResult);
+      if (!parsed.success) {
+        runnerFailed = true;
+        errorCode = "invalid_output";
+        summary = "Output failed schema validation";
+        log = typeof runnerResult === "object" && runnerResult !== null ? JSON.stringify(runnerResult) : String(runnerResult);
+      } else if (parsed.data.status !== "SUCCESS") {
+        runnerFailed = true;
+        errorCode = "run_failed";
+        summary = parsed.data.summary;
+        log = JSON.stringify(parsed.data);
+      } else {
+        summary = parsed.data.summary;
+        log = JSON.stringify(parsed.data);
+      }
+    }
+
+    const finalStatus: RunStatus = runnerFailed ? "FAILED" : "SUCCEEDED";
+    const redactedSummary = redact(summary).slice(0, 2000);
+    const redactedLog = redact(log).slice(0, 65536);
+
+    const completeRes = await this.runQueue.complete(job.id, job.claimToken, {
+      status: finalStatus,
+      summary: redactedSummary,
+      log: redactedLog,
+      errorCode,
+    });
+
+    return completeRes;
+  }
+
+  async stop(drainTimeoutMs?: number): Promise<void> {
+    this.stopping = true;
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.reaperTimer) {
+      clearInterval(this.reaperTimer);
+      this.reaperTimer = null;
+    }
+
+    // Await active jobs up to drain timeout
+    const timeout = drainTimeoutMs ?? this.config.runnerTimeoutMs;
+    const runningPromises = Array.from(this.activeJobs.values()).map((j) => j.promise);
+    if (runningPromises.length > 0) {
+      let drainTimer: NodeJS.Timeout | undefined;
+      const drainLimit = new Promise((resolve) => {
+        drainTimer = setTimeout(resolve, timeout);
+      });
+      await Promise.race([Promise.all(runningPromises), drainLimit]);
+      if (drainTimer) clearTimeout(drainTimer);
+    }
+
+    if (this.instanceId) {
+      await this.runQueue.stopInstance(this.instanceId).catch(() => undefined);
+    }
+    this.logger.log(`Worker instance stopped: ${this.instanceId}`);
+  }
+}
