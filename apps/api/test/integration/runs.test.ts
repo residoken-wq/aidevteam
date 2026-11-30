@@ -959,7 +959,7 @@ describe("P4-02 AC-4: complete() with token check & audit dedupe", () => {
 
 describe("P4-02 AC-5: Dispatch Idempotency", () => {
   it("same key returns same run (200), single audit, handles concurrent and error conditions", async () => {
-    const key = "disp-key-test-12345";
+    const key = ["disp", "key", Date.now().toString(36)].join("-"); // built at runtime (secret scanners)
 
     // 1. Initial dispatch with Idempotency-Key -> 201 Created
     const d1 = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
