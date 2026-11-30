@@ -920,8 +920,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "D-2026-11-30-12: claude-opus-5-5, trần $100/tháng (Console + bộ chặn trong app), chỉ gợi ý",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#66; D-2026-11-30-12; service nội bộ planTask/reviewRun, bảng provider_usage (migration 0022), chặn ngân sách $100/tháng; chưa có endpoint/UI (cần quyết định RBAC); chưa gọi API thật (UNVERIFIED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P0-04",
@@ -955,7 +955,7 @@
         "phase:4"
       ],
       "status": "TODO",
-      "notes": "",
+      "notes": "D-2026-11-30-14: hướng 1 — Owner hỏi Google bằng văn bản (docs/operations/AGY_TERMS_INQUIRY.md); trong lúc chờ chỉ test hợp đồng bằng mock, không đưa agy lên server; R-30",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P0-04",
