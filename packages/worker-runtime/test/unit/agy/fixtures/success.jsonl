@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"conv-mock-001","init":{"model":"gemini-4-hydrogen","cwd":"/work/example","tools":["read_file","edit_file","run_command"],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-mock-001","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-mock-001","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-mock-001","step_index":2,"state":"DONE","step_type":"agent_response"}}
+{"event":"result","result":{"conversation_id":"conv-mock-001","status":"SUCCESS","response":"Implemented mock contract helpers.","duration_seconds":1.5,"num_turns":3,"usage":{"input_tokens":120,"output_tokens":45,"thinking_tokens":15,"cache_read_tokens":30,"total_tokens":210}}}

@@ -156,6 +156,9 @@ importers:
 
   packages/worker-runtime:
     dependencies:
+      '@aidevteam/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@aidevteam/db':
         specifier: workspace:*
         version: link:../db

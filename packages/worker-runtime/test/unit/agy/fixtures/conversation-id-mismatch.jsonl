@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"conv-mock-007","init":{"model":"gemini-4-hydrogen","cwd":"/work/example","tools":["read_file"],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-mock-999","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"result","result":{"conversation_id":"conv-mock-007","status":"SUCCESS","response":"ok","duration_seconds":0.5,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":5,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":15}}}

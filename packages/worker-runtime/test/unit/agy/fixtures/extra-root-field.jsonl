@@ -1,0 +1,2 @@
+{"event":"init","conversation_id":"conv-mock-010","init":{"model":"gemini-4-hydrogen","cwd":"/work/example","tools":["read_file"],"permission_mode":"always-proceed"},"unexpected_root":true}
+{"event":"result","result":{"conversation_id":"conv-mock-010","status":"SUCCESS","response":"ok","duration_seconds":0.5,"num_turns":1,"usage":{"input_tokens":1,"output_tokens":1,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":2}}}
