@@ -402,6 +402,8 @@ export class GithubHttpClient {
     const init: RequestInit = {
       method: opts.method,
       headers,
+      // Never follow redirects: fetch would carry the Authorization header to the redirect target (QA).
+      redirect: "error",
       signal: AbortSignal.timeout(this.timeoutMs),
     };
     if (opts.body !== undefined) {

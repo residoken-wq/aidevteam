@@ -55,6 +55,18 @@ describe("GithubHttpClient (AC-3)", () => {
     expect(captured[0]!.headers.get("Authorization")).toBe("Bearer tok_secret_value");
   });
 
+  it("QA: never follows redirects (token must not be forwarded)", async () => {
+    const inits: RequestInit[] = [];
+    const fakeFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      inits.push(init ?? {});
+      return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    await client.listOpenPullRequests("tok_test_1", "owner", "repo");
+    expect(inits.length).toBeGreaterThan(0);
+    for (const init of inits) expect(init.redirect).toBe("error");
+  });
+
   it("stops pagination at 10 pages even if Link rel=next continues", async () => {
     let page = 0;
     const fakeFetch = vi.fn(async () => {
