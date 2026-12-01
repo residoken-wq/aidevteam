@@ -333,7 +333,8 @@ describe("AC-1 Seed dữ liệu giả and independent COUNT verification", () =>
       await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM projects WHERE org_id = $1 AND archived_at IS NULL", [orgAId])
     ).rows[0]!.count;
     expect(res.body.projects.active).toBe(activeProjectsCount);
-    expect(res.body.projects.active).toBe(2);
+    // 1 seeded active project (example-project) + 2 created in this test
+    expect(res.body.projects.active).toBe(3);
 
     const enabledAgentsCount = (
       await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agents WHERE org_id = $1 AND enabled = true AND archived_at IS NULL", [orgAId])

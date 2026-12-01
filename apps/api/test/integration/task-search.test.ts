@@ -340,7 +340,8 @@ describe("P3-08 AC-4: Stats by project with status breakdown", () => {
   it("returns status breakdown per project for org_admin and viewer", async () => {
     const res = await send("get", "/stats/projects", "admin_a");
     expect(res.status).toBe(200);
-    expect(res.body.items).toHaveLength(2);
+    // 1 seeded project (example-project) + proj-a1 + proj-a2
+    expect(res.body.items).toHaveLength(3);
 
     const a1 = res.body.items.find((i: { projectSlug: string }) => i.projectSlug === "proj-a1");
     expect(a1).toBeDefined();
