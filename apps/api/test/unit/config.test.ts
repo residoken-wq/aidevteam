@@ -174,4 +174,65 @@ describe("loadConfig", () => {
       }
     });
   });
+
+  describe("GitHub Webhook config (AC-6)", () => {
+    const validSecret = "fake-webhook-secret-at-least-32-chars!!";
+
+    it("defaults to disabled and does not require a secret", () => {
+      const c1 = loadConfig(validEnv);
+      expect(c1.githubWebhook.enabled).toBe(false);
+      expect(c1.githubWebhook.secret).toBeNull();
+      expect(c1.githubWebhook.appId).toBeNull();
+
+      const c2 = loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "false", GITHUB_WEBHOOK_SECRET: "", GITHUB_APP_ID: "" });
+      expect(c2.githubWebhook.enabled).toBe(false);
+      expect(c2.githubWebhook.secret).toBeNull();
+      expect(c2.githubWebhook.appId).toBeNull();
+    });
+
+    it("throws when enabled and GITHUB_WEBHOOK_SECRET is missing or < 32 chars", () => {
+      expect(() => loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true" })).toThrow(/GITHUB_WEBHOOK_SECRET/);
+      expect(() => loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true", GITHUB_WEBHOOK_SECRET: "too-short" })).toThrow(
+        /GITHUB_WEBHOOK_SECRET/,
+      );
+      expect(() => loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true", GITHUB_WEBHOOK_SECRET: "a".repeat(31) })).toThrow(
+        /GITHUB_WEBHOOK_SECRET/,
+      );
+      expect(() => loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true", GITHUB_WEBHOOK_SECRET: " ".repeat(40) })).toThrow(
+        /GITHUB_WEBHOOK_SECRET/,
+      );
+    });
+
+    it("never echoes webhook secret in error messages", () => {
+      const shortSecret = "super-secret-short-value-do-not-leak";
+      try {
+        loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true", GITHUB_WEBHOOK_SECRET: "short-secret-123", GITHUB_APP_ID: "bad" });
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).not.toContain("short-secret-123");
+      }
+      try {
+        loadConfig({ ...validEnv, GITHUB_WEBHOOK_ENABLED: "true", GITHUB_WEBHOOK_SECRET: shortSecret, GITHUB_APP_ID: "bad" });
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).not.toContain(shortSecret);
+      }
+    });
+
+    it("parses valid webhook config and optional positive integer GITHUB_APP_ID", () => {
+      const c = loadConfig({
+        ...validEnv,
+        GITHUB_WEBHOOK_ENABLED: "true",
+        GITHUB_WEBHOOK_SECRET: validSecret,
+        GITHUB_APP_ID: "123456",
+      });
+      expect(c.githubWebhook.enabled).toBe(true);
+      expect(c.githubWebhook.secret).toBe(validSecret);
+      expect(c.githubWebhook.appId).toBe(123456);
+    });
+
+    it.each(["0", "-1", "abc", "12.5"])("rejects invalid GITHUB_APP_ID %s", (badId) => {
+      expect(() => loadConfig({ ...validEnv, GITHUB_APP_ID: badId })).toThrow(/GITHUB_APP_ID/);
+    });
+  });
 });

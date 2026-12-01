@@ -28,6 +28,8 @@ import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { EpicsController, MilestonesController, SprintsController } from "./planning";
+import { WebhookController } from "./github/webhook.controller";
+import { WebhookService } from "./github/webhook.service";
 import { RateLimitService } from "./rate-limit";
 import { RbacGuard } from "./rbac/rbac.guard";
 import { RbacService } from "./rbac/rbac.service";
@@ -57,6 +59,7 @@ export const APP_CONTROLLERS: Type[] = [
   EpicsController,
   MilestonesController,
   SprintsController,
+  WebhookController,
 ];
 
 export interface AppOptions {
@@ -99,6 +102,7 @@ export class AppModule {
         HealthService,
         RbacService,
         RateLimitService,
+        WebhookService,
         RunQueue,
         RunWorker,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.

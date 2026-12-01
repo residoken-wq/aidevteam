@@ -55,7 +55,37 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
+  GITHUB_WEBHOOK_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  GITHUB_WEBHOOK_SECRET: z.string().optional(),
+  GITHUB_APP_ID: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
 }).superRefine((data, ctx) => {
+  if (data.GITHUB_APP_ID !== null) {
+    if (!/^[1-9]\d{0,15}$/.test(data.GITHUB_APP_ID) || !Number.isSafeInteger(Number(data.GITHUB_APP_ID))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_ID"],
+        message: "GITHUB_APP_ID must be a positive integer",
+      });
+    }
+  }
+  if (data.GITHUB_WEBHOOK_ENABLED) {
+    if (!data.GITHUB_WEBHOOK_SECRET || data.GITHUB_WEBHOOK_SECRET.trim().length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_WEBHOOK_SECRET"],
+        message: "GITHUB_WEBHOOK_SECRET must be at least 32 characters when GITHUB_WEBHOOK_ENABLED is true",
+      });
+    }
+  }
   if (data.CLAUDE_MANAGER_ENABLED) {
     if (!data.ANTHROPIC_API_KEY || data.ANTHROPIC_API_KEY.trim() === "") {
       ctx.addIssue({
@@ -102,6 +132,11 @@ export interface AppConfig {
     apiKey: string | null;
     monthlyBudgetUsd: number | null;
   };
+  githubWebhook: {
+    enabled: boolean;
+    secret: string | null;
+    appId: number | null;
+  };
 }
 
 /**
@@ -133,6 +168,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       enabled: e.CLAUDE_MANAGER_ENABLED ?? false,
       apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
+    },
+    githubWebhook: {
+      enabled: e.GITHUB_WEBHOOK_ENABLED ?? false,
+      secret: e.GITHUB_WEBHOOK_ENABLED ? (e.GITHUB_WEBHOOK_SECRET ?? null) : null,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
     },
   };
 }
