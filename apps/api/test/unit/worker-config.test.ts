@@ -21,6 +21,15 @@ describe("loadWorkerConfig (AC-7)", () => {
     expect(c.heartbeatMs).toBe(10_000);
     expect(c.runnerTimeoutMs).toBe(30_000);
     expect(c.workerLabel).toMatch(/^[A-Za-z0-9._:-]{1,100}$/);
+    expect(c.githubSyncEnabled).toBe(false);
+  });
+
+  it("enables GITHUB_SYNC_ENABLED only when set to 'true' (AC-8)", () => {
+    expect(loadWorkerConfig(validEnv).githubSyncEnabled).toBe(false);
+    expect(loadWorkerConfig({ ...validEnv, GITHUB_SYNC_ENABLED: "false" }).githubSyncEnabled).toBe(false);
+    expect(loadWorkerConfig({ ...validEnv, GITHUB_SYNC_ENABLED: "1" }).githubSyncEnabled).toBe(false);
+    expect(loadWorkerConfig({ ...validEnv, GITHUB_SYNC_ENABLED: "TRUE" }).githubSyncEnabled).toBe(false);
+    expect(loadWorkerConfig({ ...validEnv, GITHUB_SYNC_ENABLED: "true" }).githubSyncEnabled).toBe(true);
   });
 
   it("parses valid optional configuration overrides", () => {

@@ -1,6 +1,8 @@
 import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
 import { createPool, type Pool } from "@aidevteam/db";
+import { GithubSyncLoop } from "./github/sync/sync-loop";
+import { GithubSyncService } from "./github/sync/sync.service";
 import { WorkerProcess } from "./runs/worker-process";
 import { loadWorkerConfig } from "./worker-config";
 
@@ -16,14 +18,16 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const) {
 }
 
 let worker: WorkerProcess | null = null;
+let githubSyncLoop: GithubSyncLoop | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
   logger.log(`Received ${signal}, shutting down worker gracefully...`);
   try {
-    if (worker) {
-      await worker.stop();
-    }
+    await Promise.all([
+      worker ? worker.stop() : Promise.resolve(),
+      githubSyncLoop ? githubSyncLoop.stop() : Promise.resolve(),
+    ]);
   } finally {
     if (pool) {
       await pool.end();
@@ -51,6 +55,12 @@ async function main(): Promise<void> {
   pool = createPool(config.databaseUrl);
   worker = new WorkerProcess(pool, config);
   const instanceId = await worker.start();
+  if (config.githubSyncEnabled) {
+    const syncService = new GithubSyncService(pool);
+    githubSyncLoop = new GithubSyncLoop(syncService, { enabled: true });
+    githubSyncLoop.start();
+    logger.log("github sync loop started (interval=5000ms)");
+  }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }
 
