@@ -36,6 +36,7 @@
 | GitHub Actions | Đã bật (CI chạy trên PR #2 trở đi) | Đã xác minh |
 | Package ghcr.io | `aidevteam-api`, `aidevteam-web` — push khi merge `main` | Quyền đọc cho tài khoản máy: `CHƯA CẤU HÌNH` |
 | OAuth App (ADR-005) | — | `CHƯA CẤU HÌNH` (Owner đăng ký) |
+| GitHub App (P5-01) | Tên `conixaicenter`, App ID `6002521`, quyền giai đoạn 1 (chỉ đọc, D-2026-12-01-04). Installation ID, danh sách repo đã cài: `CHƯA CẤU HÌNH` | Owner đăng ký 01/12/2026; quyền thực tế trên GitHub chưa đối chiếu (`UNVERIFIED`, checklist GITHUB_APP.md §4) |
 | 2FA tài khoản Owner | Chưa bật | Rủi ro R-11 |
 
 ## 4. Hạ tầng production / staging

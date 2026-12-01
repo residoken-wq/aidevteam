@@ -1008,7 +1008,7 @@
         "phase:5"
       ],
       "status": "IN_PROGRESS",
-      "notes": "docs/operations/GITHUB_APP.md: ma trận quyền đề xuất (REQUIRES_OWNER_APPROVAL); Owner đăng ký App + cài đặt; chưa đăng ký",
+      "notes": "D-2026-12-01-04: ma trận quyền giai đoạn 1 Owner duyệt; App conixaicenter (App ID 6002521) đã đăng ký; chờ Installation ID + danh sách repo và checklist xác minh (GITHUB_APP.md §4)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P0-04,P1-07",

@@ -1,6 +1,6 @@
 # P5-01: GitHub App cho Control Center
 
-> **Trạng thái:** `REQUIRES_OWNER_APPROVAL`. Ma trận quyền dưới đây là **đề xuất**. App **chưa được đăng ký**.
+> **Trạng thái:** ma trận quyền giai đoạn 1 **Owner đã duyệt** (D-2026-12-01-04). App đã đăng ký: tên `conixaicenter`, App ID `6002521`. Installation ID và danh sách repo: `CHƯA CẤU HÌNH`. Giai đoạn 2 vẫn `REQUIRES_OWNER_APPROVAL`.
 >
 > **Ai làm:** Owner (`residoken-wq`) đăng ký và cài đặt App trên GitHub. Claude không thao tác cấu hình GitHub (CLAUDE.md §7).
 >
