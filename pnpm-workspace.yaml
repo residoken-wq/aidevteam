@@ -1,3 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# Security overrides (SCA). Remove an entry once every dependent depends on a patched version on its own.
+overrides:
+  # GHSA-ghv9-86vm-4v8m / CVE-2026-137199 (critical, Windows command injection), via eslint (dev only).
+  # Patched in 7.1.0; 7.1.2 is the latest 7.x (MIT). Added 01/12/2026.
+  "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
