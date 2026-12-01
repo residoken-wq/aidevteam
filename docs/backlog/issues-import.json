@@ -1181,8 +1181,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "Owner đồng ý quy tắc hiển thị 01/12: chỉ repo đã liên kết với project có project:read (verifyProjectScope), chỉ đọc",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#81; GET /projects/:slug/github + trang /projects/[slug]/github chỉ đọc: PR, SHA 7 ký tự, tổng hợp check, check lỗi nổi bật; chỉ repo đã liên kết với project có project:read (verifyProjectScope); seed dữ liệu giả example-org/example-repo",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-03",

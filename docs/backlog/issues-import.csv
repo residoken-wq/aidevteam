@@ -67,7 +67,7 @@ P5-07,[P5-07] Trusted claude-review status check publishing,"post-0.1;phase:5",T
 P5-08,[P5-08] Auto fix-review loop capped retries,"post-0.1;phase:5",TODO,,,"P5-06,P4-08","Retry ceiling; BLOCKED with feedback and human escalation"
 P5-09,[P5-09] CI + staging deploy + smoke/E2E,"post-0.1;phase:5",TODO,,,P5-07,Preview URL & artifacts accessible only authorized
 P5-10,[P5-10] Security scans/branch rulesets validation,"post-0.1;phase:5",TODO,,,P5-09,Bot approval cannot substitute required human gate
-P5-11,[P5-11] Project GitHub/PR/checks UI,post-0.1;phase:5,IN_PROGRESS,"Owner đồng ý quy tắc hiển thị 01/12: chỉ repo đã liên kết với project có project:read (verifyProjectScope), chỉ đọc",,P5-03,"Display actual checks, SHA, failures"
+P5-11,[P5-11] Project GitHub/PR/checks UI,post-0.1;phase:5,MERGED,"residoken-wq/aidevteam#81; GET /projects/:slug/github + trang /projects/[slug]/github chỉ đọc: PR, SHA 7 ký tự, tổng hợp check, check lỗi nổi bật; chỉ repo đã liên kết với project có project:read (verifyProjectScope); seed dữ liệu giả example-org/example-repo",,P5-03,"Display actual checks, SHA, failures"
 P6-01,[P6-01] Import policy v1.0.1 & versioned evaluator,"post-0.1;phase:6",TODO,,,"P1-06,P5-09",Fail closed on missing/unrecognized policy
 P6-02,[P6-02] Release manifest builder + SHA/digest,"post-0.1;phase:6",TODO,,,"P6-01,P5-03",Stable digest with deterministic canonicalization
 P6-03,[P6-03] Daily train aggregator per project,"post-0.1;phase:6",TODO,,,P6-02,"No >1 train/day/project; no runtime until time configured"
