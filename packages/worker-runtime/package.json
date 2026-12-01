@@ -15,6 +15,7 @@
     "test:integration": "vitest run --dir test/integration --no-file-parallelism"
   },
   "dependencies": {
+    "@aidevteam/contracts": "workspace:*",
     "@aidevteam/db": "workspace:*"
   },
   "devDependencies": {

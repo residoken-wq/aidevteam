@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"conv-mock-008","init":{"model":"gemini-4-hydrogen","cwd":"/work/example","tools":["read_file","edit_file"],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"conv-mock-008","step_index":0,"state":"DONE","step_type":"agent_response"}}
+{"event":"result","result":{"conversation_id":"conv-mock-008","status":"SUCCESS","response":"Long enough mock output to exceed a small maxBytes threshold in unit tests.","duration_seconds":1.0,"num_turns":1,"usage":{"input_tokens":50,"output_tokens":20,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":70}}}
