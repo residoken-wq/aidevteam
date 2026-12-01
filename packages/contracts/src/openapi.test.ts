@@ -103,6 +103,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "PUT /projects/{projectSlug}/tasks/{number}/contract",
       "POST /platform/orgs",
       "PATCH /platform/orgs/{slug}",
+      "POST /webhooks/github",
     ]);
 
     for (const [pathKey, pathItem] of Object.entries(doc.paths)) {

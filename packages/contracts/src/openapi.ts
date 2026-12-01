@@ -94,6 +94,7 @@ import {
   SprintUpdateSchema,
 } from "./planning";
 import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
+import { GithubWebhookResponseSchema } from "./github-webhook";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1344,6 +1345,30 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+
+  // WebhookController (/webhooks/github)
+  {
+    method: "POST",
+    path: "/webhooks/github",
+    summary: "Receive and verify GitHub webhook deliveries",
+    permission: "public",
+    headers: [
+      { name: "X-Hub-Signature-256", in: "header", required: true, schema: { type: "string" } },
+      { name: "X-GitHub-Event", in: "header", required: true, schema: { type: "string" } },
+      { name: "X-GitHub-Delivery", in: "header", required: true, schema: { type: "string" } },
+    ],
+    request: z.record(z.string(), z.unknown()),
+    responses: {
+      200: GithubWebhookResponseSchema,
+      202: GithubWebhookResponseSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      413: ErrorResponseSchema,
+      429: ErrorResponseSchema,
     },
   },
 ];
