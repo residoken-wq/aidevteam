@@ -399,6 +399,11 @@ describe("AC-5: Comment validation, audit, terminal task commenting, and rate li
         .set("Cookie", `${SESSION_COOKIE}=${rateToken}`)
         .send({ body: b });
 
+    // The limiter uses fixed 1-minute windows: if the 31 requests straddle a window boundary the 31st lands in a
+    // fresh window and is allowed (R-29). Start right after a boundary when the current window is nearly over.
+    const msLeftInWindow = 60_000 - (Date.now() % 60_000);
+    if (msLeftInWindow < 20_000) await new Promise((r) => setTimeout(r, msLeftInWindow + 250));
+
     // Send 30 comments
     for (let i = 1; i <= 30; i++) {
       const res = await sendRateReq(`Rate comment ${i}`);
@@ -409,5 +414,5 @@ describe("AC-5: Comment validation, audit, terminal task commenting, and rate li
     const r31 = await sendRateReq("Rate comment 31");
     expect(r31.status).toBe(429);
     expect(r31.body.message).toBe("rate_limit_exceeded");
-  }, 15_000);
+  }, 45_000);
 });
