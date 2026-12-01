@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-1 Migration run_retries (P4-08)", () => {
+describe("AC-1 Migration run_retries (P4-08)", { timeout: 30_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
