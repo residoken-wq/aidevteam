@@ -1,10 +1,15 @@
 import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
 import { createPool, type Pool } from "@aidevteam/db";
+import { GithubAppJwtSigner } from "./github/client/app-jwt";
+import { GithubHttpClient } from "./github/client/github-http";
+import { InstallationTokenProvider } from "./github/client/installation-token";
+import { GithubReconcileLoop } from "./github/reconcile/reconcile-loop";
+import { createGithubReconcileClient, GithubReconcileService } from "./github/reconcile/reconcile.service";
 import { GithubSyncLoop } from "./github/sync/sync-loop";
 import { GithubSyncService } from "./github/sync/sync.service";
 import { WorkerProcess } from "./runs/worker-process";
-import { loadWorkerConfig } from "./worker-config";
+import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
 
 const logger = new Logger("worker");
 
@@ -19,6 +24,7 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const) {
 
 let worker: WorkerProcess | null = null;
 let githubSyncLoop: GithubSyncLoop | null = null;
+let githubReconcileLoop: GithubReconcileLoop | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
@@ -27,6 +33,7 @@ async function shutdown(signal: string): Promise<void> {
     await Promise.all([
       worker ? worker.stop() : Promise.resolve(),
       githubSyncLoop ? githubSyncLoop.stop() : Promise.resolve(),
+      githubReconcileLoop ? githubReconcileLoop.stop() : Promise.resolve(),
     ]);
   } finally {
     if (pool) {
@@ -52,6 +59,8 @@ process.on("SIGINT", () => {
 
 async function main(): Promise<void> {
   const config = loadWorkerConfig(process.env);
+  const githubPrivateKeyPem = readGithubAppPrivateKey(config);
+
   pool = createPool(config.databaseUrl);
   worker = new WorkerProcess(pool, config);
   const instanceId = await worker.start();
@@ -60,6 +69,32 @@ async function main(): Promise<void> {
     githubSyncLoop = new GithubSyncLoop(syncService, { enabled: true });
     githubSyncLoop.start();
     logger.log("github sync loop started (interval=5000ms)");
+  }
+  if (
+    config.githubReconcile?.enabled &&
+    githubPrivateKeyPem !== null &&
+    config.githubReconcile.appId !== null &&
+    config.githubReconcile.installationId !== null
+  ) {
+    const signer = new GithubAppJwtSigner(config.githubReconcile.appId, githubPrivateKeyPem);
+    const httpClient = new GithubHttpClient();
+    const tokenProvider = new InstallationTokenProvider({
+      installationId: config.githubReconcile.installationId,
+      signer,
+      httpClient,
+    });
+    const reconcileClient = createGithubReconcileClient(httpClient, tokenProvider);
+    const reconcileService = new GithubReconcileService(
+      pool,
+      reconcileClient,
+      config.githubReconcile.installationId,
+    );
+    githubReconcileLoop = new GithubReconcileLoop(reconcileService, {
+      enabled: true,
+      intervalMs: config.githubReconcile.intervalSeconds * 1000,
+    });
+    githubReconcileLoop.start();
+    logger.log(`github reconcile loop started (interval=${config.githubReconcile.intervalSeconds}s)`);
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }

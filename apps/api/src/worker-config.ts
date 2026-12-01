@@ -1,48 +1,168 @@
+import fs from "node:fs";
 import os from "node:os";
 import { z } from "zod";
+import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
 // Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
 const MAX_MS = 3_600_000;
+const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
+const MIN_RECONCILE_INTERVAL_SECONDS = 60;
+const MAX_RECONCILE_INTERVAL_SECONDS = 86_400;
 
-const WorkerEnvSchema = z.object({
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  WORKER_LABEL: z
-    .string()
-    .regex(/^[A-Za-z0-9._:-]{1,100}$/, "WORKER_LABEL must match ^[A-Za-z0-9._:-]{1,100}$")
-    .optional(),
-  WORKER_CONCURRENCY: z
-    .string()
-    .regex(/^\d+$/, "WORKER_CONCURRENCY must be an integer between 1 and 16")
-    .optional()
-    .transform((v) => (v === undefined ? 1 : Number(v)))
-    .refine((n) => n >= 1 && n <= 16, "WORKER_CONCURRENCY must be between 1 and 16"),
-  WORKER_LEASE_MS: z
-    .string()
-    .regex(/^\d+$/, "WORKER_LEASE_MS must be a positive integer")
-    .optional()
-    .transform((v) => (v === undefined ? 30_000 : Number(v)))
-    .refine((n) => n >= 100 && n <= MAX_MS, "WORKER_LEASE_MS must be between 100 ms and 1 hour"),
-  WORKER_HEARTBEAT_MS: z
-    .string()
-    .regex(/^\d+$/, "WORKER_HEARTBEAT_MS must be a positive integer")
-    .optional()
-    .transform((v) => (v === undefined ? 10_000 : Number(v)))
-    .refine((n) => n >= 50 && n <= MAX_MS, "WORKER_HEARTBEAT_MS must be between 50 ms and 1 hour"),
-  RUNNER_TIMEOUT_MS: z
-    .string()
-    .regex(/^\d+$/, "RUNNER_TIMEOUT_MS must be a positive integer")
-    .optional()
-    .transform((v) => (v === undefined ? 30_000 : Number(v)))
-    .refine((n) => n >= 100 && n <= MAX_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
-  GITHUB_SYNC_ENABLED: z
-    .string()
-    .optional()
-    .transform((v) => v === "true"),
-}).refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
-  // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
-  path: ["WORKER_HEARTBEAT_MS"],
-  message: "WORKER_HEARTBEAT_MS must be at most half of WORKER_LEASE_MS",
-});
+const optionalTrimmedString = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return null;
+    const t = v.trim();
+    return t === "" ? null : t;
+  });
+
+const WorkerEnvSchema = z
+  .object({
+    DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+    WORKER_LABEL: z
+      .string()
+      .regex(/^[A-Za-z0-9._:-]{1,100}$/, "WORKER_LABEL must match ^[A-Za-z0-9._:-]{1,100}$")
+      .optional(),
+    WORKER_CONCURRENCY: z
+      .string()
+      .regex(/^\d+$/, "WORKER_CONCURRENCY must be an integer between 1 and 16")
+      .optional()
+      .transform((v) => (v === undefined ? 1 : Number(v)))
+      .refine((n) => n >= 1 && n <= 16, "WORKER_CONCURRENCY must be between 1 and 16"),
+    WORKER_LEASE_MS: z
+      .string()
+      .regex(/^\d+$/, "WORKER_LEASE_MS must be a positive integer")
+      .optional()
+      .transform((v) => (v === undefined ? 30_000 : Number(v)))
+      .refine((n) => n >= 100 && n <= MAX_MS, "WORKER_LEASE_MS must be between 100 ms and 1 hour"),
+    WORKER_HEARTBEAT_MS: z
+      .string()
+      .regex(/^\d+$/, "WORKER_HEARTBEAT_MS must be a positive integer")
+      .optional()
+      .transform((v) => (v === undefined ? 10_000 : Number(v)))
+      .refine((n) => n >= 50 && n <= MAX_MS, "WORKER_HEARTBEAT_MS must be between 50 ms and 1 hour"),
+    RUNNER_TIMEOUT_MS: z
+      .string()
+      .regex(/^\d+$/, "RUNNER_TIMEOUT_MS must be a positive integer")
+      .optional()
+      .transform((v) => (v === undefined ? 30_000 : Number(v)))
+      .refine((n) => n >= 100 && n <= MAX_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
+    GITHUB_SYNC_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    GITHUB_RECONCILE_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    GITHUB_RECONCILE_INTERVAL_SECONDS: optionalTrimmedString,
+    GITHUB_APP_ID: optionalTrimmedString,
+    GITHUB_APP_INSTALLATION_ID: optionalTrimmedString,
+    GITHUB_APP_PRIVATE_KEY_FILE: optionalTrimmedString,
+    // Explicitly reject any attempt to supply PEM content directly via environment variables.
+    GITHUB_APP_PRIVATE_KEY: optionalTrimmedString,
+    GITHUB_APP_PRIVATE_KEY_PEM: optionalTrimmedString,
+  })
+  .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
+    // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
+    path: ["WORKER_HEARTBEAT_MS"],
+    message: "WORKER_HEARTBEAT_MS must be at most half of WORKER_LEASE_MS",
+  })
+  .superRefine((e, ctx) => {
+    if (e.GITHUB_APP_PRIVATE_KEY !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_PRIVATE_KEY"],
+        message: "GITHUB_APP_PRIVATE_KEY is not allowed; use GITHUB_APP_PRIVATE_KEY_FILE",
+      });
+    }
+    if (e.GITHUB_APP_PRIVATE_KEY_PEM !== null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_PRIVATE_KEY_PEM"],
+        message: "GITHUB_APP_PRIVATE_KEY_PEM is not allowed; use GITHUB_APP_PRIVATE_KEY_FILE",
+      });
+    }
+
+    if (e.GITHUB_RECONCILE_INTERVAL_SECONDS !== null) {
+      if (!/^\d+$/.test(e.GITHUB_RECONCILE_INTERVAL_SECONDS)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["GITHUB_RECONCILE_INTERVAL_SECONDS"],
+          message: "GITHUB_RECONCILE_INTERVAL_SECONDS must be an integer between 60 and 86400",
+        });
+      } else {
+        const secs = Number(e.GITHUB_RECONCILE_INTERVAL_SECONDS);
+        if (secs < MIN_RECONCILE_INTERVAL_SECONDS || secs > MAX_RECONCILE_INTERVAL_SECONDS) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["GITHUB_RECONCILE_INTERVAL_SECONDS"],
+            message: "GITHUB_RECONCILE_INTERVAL_SECONDS must be between 60 and 86400",
+          });
+        }
+      }
+    }
+
+    for (const [key, raw] of [
+      ["GITHUB_APP_ID", e.GITHUB_APP_ID],
+      ["GITHUB_APP_INSTALLATION_ID", e.GITHUB_APP_INSTALLATION_ID],
+    ] as const) {
+      if (raw !== null && (!/^[1-9]\d{0,15}$/.test(raw) || !Number.isSafeInteger(Number(raw)))) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${key} must be a positive integer`,
+        });
+      }
+    }
+
+    if (
+      e.GITHUB_APP_PRIVATE_KEY_FILE !== null &&
+      (e.GITHUB_APP_PRIVATE_KEY_FILE.includes("-----BEGIN") ||
+        e.GITHUB_APP_PRIVATE_KEY_FILE.includes("\n") ||
+        e.GITHUB_APP_PRIVATE_KEY_FILE.includes("\r"))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
+        message: "GITHUB_APP_PRIVATE_KEY_FILE must be a file path, not inline PEM content",
+      });
+    }
+
+    if (e.GITHUB_RECONCILE_ENABLED) {
+      if (e.GITHUB_APP_ID === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["GITHUB_APP_ID"],
+          message: "GITHUB_APP_ID is required when GITHUB_RECONCILE_ENABLED is true",
+        });
+      }
+      if (e.GITHUB_APP_INSTALLATION_ID === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["GITHUB_APP_INSTALLATION_ID"],
+          message: "GITHUB_APP_INSTALLATION_ID is required when GITHUB_RECONCILE_ENABLED is true",
+        });
+      }
+      if (e.GITHUB_APP_PRIVATE_KEY_FILE === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
+          message: "GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_RECONCILE_ENABLED is true",
+        });
+      }
+    }
+  });
+
+export interface GithubReconcileConfig {
+  enabled: boolean;
+  intervalSeconds: number;
+  appId: number | null;
+  installationId: number | null;
+  privateKeyFile: string | null;
+}
 
 export interface WorkerConfig {
   databaseUrl: string;
@@ -52,6 +172,7 @@ export interface WorkerConfig {
   heartbeatMs: number;
   runnerTimeoutMs: number;
   githubSyncEnabled?: boolean;
+  githubReconcile?: GithubReconcileConfig;
 }
 
 export function defaultWorkerLabel(): string {
@@ -80,5 +201,46 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     heartbeatMs: e.WORKER_HEARTBEAT_MS,
     runnerTimeoutMs: e.RUNNER_TIMEOUT_MS,
     githubSyncEnabled: e.GITHUB_SYNC_ENABLED,
+    githubReconcile: {
+      enabled: e.GITHUB_RECONCILE_ENABLED,
+      intervalSeconds:
+        e.GITHUB_RECONCILE_INTERVAL_SECONDS !== null
+          ? Number(e.GITHUB_RECONCILE_INTERVAL_SECONDS)
+          : DEFAULT_RECONCILE_INTERVAL_SECONDS,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
+    },
   };
+}
+
+export type ReadFileUtf8Fn = (filePath: string, encoding: "utf8") => string;
+
+/**
+ * Read and validate the GitHub App RSA private key PEM from GITHUB_APP_PRIVATE_KEY_FILE at startup.
+ * Never reads the file when reconcile is disabled, and never logs or echoes the path or key contents.
+ */
+export function readGithubAppPrivateKey(
+  config: WorkerConfig,
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  const rec = config.githubReconcile;
+  if (!rec || !rec.enabled) {
+    return null;
+  }
+  if (!rec.privateKeyFile) {
+    throw new Error("GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_RECONCILE_ENABLED is true");
+  }
+  let pem: string;
+  try {
+    pem = readFileFn(rec.privateKeyFile, "utf8");
+  } catch {
+    throw new Error("failed to read GITHUB_APP_PRIVATE_KEY_FILE");
+  }
+  try {
+    parseGithubAppPrivateKey(pem);
+  } catch {
+    throw new Error("invalid RSA private key in GITHUB_APP_PRIVATE_KEY_FILE");
+  }
+  return pem;
 }
