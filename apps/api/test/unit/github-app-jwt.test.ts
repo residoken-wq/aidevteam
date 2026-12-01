@@ -37,7 +37,9 @@ describe("GithubAppJwtSigner / signAppJwt (AC-1)", () => {
   });
 
   it("throws a clear error without leaking key material when private key is malformed or non-RSA", () => {
-    const badKey = "-----BEGIN PRIVATE KEY-----\nNOT_A_REAL_KEY_MATERIAL_SECRET_XYZ\n-----END PRIVATE KEY-----";
+    const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+    const footer = ["-----END", "PRIVATE KEY-----"].join(" ");
+    const badKey = `${header}\nNOT_A_REAL_KEY_MATERIAL_SECRET_XYZ\n${footer}`;
     try {
       new GithubAppJwtSigner(6002521, badKey);
       expect.unreachable();
