@@ -83,7 +83,9 @@ async function contextFor(browser, token) {
     });
 
     await step("maintainer sees prompt preview containing AC and objective", async () => {
-      const promptPreview = maintPage.getByTestId("prompt-preview");
+      // Wait for the preview to reflect the saved contract; it re-renders after the save, so reading innerText as
+      // soon as the element exists could return the previous content (R-29).
+      const promptPreview = maintPage.getByTestId("prompt-preview").filter({ hasText: "E2E Contract Objective" });
       await promptPreview.waitFor();
       const text = await promptPreview.innerText();
       assert.ok(text.includes("E2E Contract Objective"), "Prompt should contain objective");

@@ -161,7 +161,11 @@ export function Board({
   // Update tasks and restore scroll on initial prop update (e.g. router.refresh())
   useEffect(() => {
     setTasks(initial);
-    const pos = preservedScrollRef.current ?? loadScrollPosition(projectSlug, window.location.search);
+    // Only restore a position recorded right before our own router.refresh(), once. Falling back to the saved
+    // position here re-applied a stale scroll after later refreshes and fought the user scrolling (R-29);
+    // sessionStorage restore on first load is handled by the mount effect above.
+    const pos = preservedScrollRef.current;
+    preservedScrollRef.current = null;
     if (pos) {
       const apply = () => restoreScroll(pos);
       requestAnimationFrame(apply);
@@ -232,8 +236,9 @@ export function Board({
       sp.set("task", String(taskNumber));
       const qs = sp.toString();
       const newUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
+      // Next.js syncs history.replaceState with its router; a router.replace here would also refetch the page
+      // from the server and, if that response lands after closeDrawer(), re-open the drawer (R-29).
       window.history.replaceState(null, "", newUrl);
-      router.replace(newUrl, { scroll: false });
     }
   }
 
@@ -245,8 +250,7 @@ export function Board({
       sp.delete("task");
       const qs = sp.toString();
       const newUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
-      window.history.replaceState(null, "", newUrl);
-      router.replace(newUrl, { scroll: false });
+      window.history.replaceState(null, "", newUrl); // see openDrawer: no router.replace
     }
     if (taskNum !== null) {
       const returnFocus = () => {
