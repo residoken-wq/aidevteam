@@ -1,0 +1,351 @@
+import type { INestApplication } from "@nestjs/common";
+import { ProjectGithubResponseSchema } from "@aidevteam/contracts";
+import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { createHash, randomBytes } from "node:crypto";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { GithubOAuthClient } from "../../src/auth/github-client";
+import { createApp } from "../../src/bootstrap";
+import { SESSION_COOKIE } from "../../src/cookies";
+import { testConfig } from "../helpers";
+
+/**
+ * P5-11 Project GitHub read-only API integration tests (AC-2).
+ * Fake data only: example-org/* repositories and 9000000xxx IDs.
+ */
+
+const ORIGIN = "https://cc.example.com";
+const noGithub: GithubOAuthClient = {
+  exchangeCodeForIdentity: async () => {
+    throw new Error("not used");
+  },
+};
+
+const SHA_BASE = "0".repeat(40);
+const SHA_PR1_CURRENT = "a".repeat(40);
+const SHA_PR1_OLD = "b".repeat(40);
+const SHA_PR2_MERGED = "c".repeat(40);
+const SHA_OTHER_PROJ = "d".repeat(40);
+const SHA_UNLINKED = "e".repeat(40);
+
+let pool: Pool;
+let app: INestApplication;
+const tokens: Record<string, string> = {};
+
+async function sessionFor(githubUserId: number): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  await pool.query(
+    `INSERT INTO sessions (user_id, token_hash, expires_at)
+     SELECT id, $2, now() + interval '1 hour' FROM users WHERE github_user_id = $1`,
+    [githubUserId, createHash("sha256").update(token).digest()],
+  );
+  return token;
+}
+
+const as = (who: string) => `${SESSION_COOKIE}=${tokens[who]}`;
+const api = () => request(app.getHttpServer());
+
+let orgAId: string;
+let orgBId: string;
+let projMainId: string;
+let projOtherId: string;
+
+beforeAll(async () => {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url || !/_test$/.test(new URL(url).pathname.slice(1))) {
+    throw new Error("TEST_DATABASE_URL with a *_test database is required");
+  }
+  pool = createPool(url, { max: 5 });
+  await pool.query("DROP SCHEMA public CASCADE");
+  await pool.query("CREATE SCHEMA public");
+  await migrateUp(pool);
+  await seed(pool, { NODE_ENV: "test" });
+
+  // Verify seed is idempotent (calling twice succeeds without duplicating)
+  await seed(pool, { NODE_ENV: "test" });
+
+  for (const id of [900000003, 900000004, 900000005, 900000006, 900000007]) {
+    await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES ($1, 'fake') ON CONFLICT DO NOTHING", [id]);
+    await pool.query("INSERT INTO users (github_user_id, github_login) VALUES ($1, $2) ON CONFLICT DO NOTHING", [
+      id,
+      `test-user-${id}`,
+    ]);
+  }
+
+  await grantRole(pool, 900000001, "org-test-a", "org_admin");
+  await grantRole(pool, 900000002, "org-test-a", "viewer");
+  await grantRole(pool, 900000003, "org-test-a", "maintainer");
+  await grantRole(pool, 900000004, "org-test-b", "org_admin");
+  await grantRole(pool, 900000005, "org-test-a", "project_member"); // assigned to proj-gh-main
+  await grantRole(pool, 900000006, "org-test-a", "project_member"); // unassigned
+  // 900000007 has no org roles
+
+  for (const [who, id] of [
+    ["adminA", 900000001],
+    ["viewerA", 900000002],
+    ["maintA", 900000003],
+    ["adminB", 900000004],
+    ["pmAssigned", 900000005],
+    ["pmUnassigned", 900000006],
+    ["noRole", 900000007],
+  ] as const) {
+    tokens[who] = await sessionFor(id);
+  }
+
+  app = await createApp({
+    config: testConfig({ databaseUrl: url }),
+    githubClient: noGithub,
+    pool,
+  });
+  await app.init();
+
+  orgAId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'")).rows[0]!.id;
+  orgBId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-b'")).rows[0]!.id;
+
+  // Create projects in org-test-a and org-test-b
+  projMainId = (
+    await pool.query<{ id: string }>(
+      "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-gh-main', 'Proj GH Main') RETURNING id",
+      [orgAId],
+    )
+  ).rows[0]!.id;
+  projOtherId = (
+    await pool.query<{ id: string }>(
+      "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-gh-other', 'Proj GH Other') RETURNING id",
+      [orgAId],
+    )
+  ).rows[0]!.id;
+  await pool.query(
+    "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-gh-empty', 'Proj GH Empty')",
+    [orgAId],
+  );
+  await pool.query(
+    "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-gh-b', 'Proj GH B')",
+    [orgBId],
+  );
+
+  // Assign pmAssigned to proj-gh-main (read)
+  const pmAssignedUserId = (
+    await pool.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = 900000005")
+  ).rows[0]!.id;
+  await pool.query(
+    "INSERT INTO project_assignments (org_id, project_id, user_id, access) VALUES ($1, $2, $3, 'read')",
+    [orgAId, projMainId, pmAssignedUserId],
+  );
+
+  // Insert 3 fake repos:
+  // 9000000910 -> linked to proj-gh-main
+  // 9000000911 -> linked to proj-gh-other
+  // 9000000912 -> unlinked
+  await pool.query(
+    `INSERT INTO github_repositories (id, full_name, private, archived, removed_at)
+     VALUES
+       (9000000910, 'example-org/repo-main', false, false, NULL),
+       (9000000911, 'example-org/repo-other', true, false, now()),
+       (9000000912, 'example-org/repo-unlinked', false, false, NULL)`,
+  );
+
+  await pool.query(
+    `INSERT INTO project_repositories (org_id, project_id, repo_id)
+     VALUES
+       ($1, $2, 9000000910),
+       ($1, $3, 9000000911)`,
+    [orgAId, projMainId, projOtherId],
+  );
+
+  // Insert PRs:
+  // - repo-main #1 (open, valid https://github.com/ url)
+  // - repo-main #2 (open, untrusted javascript: url -> must become null)
+  // - repo-main #3 (closed + merged, untrusted https://evil.example/ url -> must become null)
+  // - repo-other #1 (open, belongs to proj-gh-other -> must not appear in proj-gh-main)
+  // - repo-unlinked #1 (open, unlinked -> must not appear anywhere)
+  await pool.query(
+    `INSERT INTO github_pull_requests (
+       repo_id, number, gh_id, title, state, merged, draft,
+       head_ref, head_sha, base_ref, base_sha, author_login, html_url, gh_updated_at
+     )
+     VALUES
+       (9000000910, 1, 9000000951, 'PR #1 <img src=x onerror=alert(1)>', 'open', false, false,
+        'feat/one', $1, 'main', $5, 'test-user-01', 'https://github.com/example-org/repo-main/pull/1', '2026-12-01T12:00:00Z'),
+       (9000000910, 2, 9000000952, 'PR #2 bad js url', 'open', false, true,
+        'feat/two', $2, 'main', $5, NULL, 'javascript:alert(1)', '2026-12-01T11:00:00Z'),
+       (9000000910, 3, 9000000953, 'PR #3 merged evil url', 'closed', true, false,
+        'fix/three', $3, 'main', $5, 'test-user-02', 'https://evil.example/phish', '2026-12-01T10:00:00Z'),
+       (9000000911, 1, 9000000954, 'Other project PR', 'open', false, false,
+        'feat/other', $4, 'main', $5, 'test-user-01', 'https://github.com/example-org/repo-other/pull/1', '2026-12-01T13:00:00Z'),
+       (9000000912, 1, 9000000955, 'Unlinked repo PR', 'open', false, false,
+        'feat/unlinked', $6, 'main', $5, 'test-user-01', 'https://github.com/example-org/repo-unlinked/pull/1', '2026-12-01T14:00:00Z')`,
+    [SHA_PR1_CURRENT, SHA_PR1_OLD, SHA_PR2_MERGED, SHA_OTHER_PROJ, SHA_BASE, SHA_UNLINKED],
+  );
+
+  // Check runs for repo-main PR #1:
+  // - 9000000961: current head_sha -> must appear
+  // - 9000000962: old SHA (different from PR #1 head_sha, wait: PR #2 has SHA_PR1_OLD, so use another SHA for PR #1 stale check!)
+  const SHA_PR1_STALE = "f".repeat(40);
+  await pool.query(
+    `INSERT INTO github_check_runs (id, repo_id, head_sha, name, status, conclusion, app_id, app_slug, completed_at)
+     VALUES
+       (9000000961, 9000000910, $1, 'ci', 'completed', 'success', 9000000971, 'example-app', '2026-12-01T11:55:00Z'),
+       (9000000962, 9000000910, $1, 'claude-review', 'completed', 'failure', 9000000971, 'example-app', '2026-12-01T11:56:00Z'),
+       (9000000963, 9000000910, $2, 'stale-old-commit-check', 'completed', 'failure', 9000000971, 'example-app', '2026-12-01T08:00:00Z')`,
+    [SHA_PR1_CURRENT, SHA_PR1_STALE],
+  );
+
+  // Commit statuses for repo-main PR #1 (SHA_PR1_CURRENT):
+  // - context 'ci/deploy' has two rows at different gh_updated_at -> only newest ('success') must appear!
+  // - context 'ci/lint' has one row ('pending')
+  await pool.query(
+    `INSERT INTO github_commit_statuses (id, repo_id, sha, context, state, gh_updated_at)
+     VALUES
+       (9000000981, 9000000910, $1, 'ci/deploy', 'failure', '2026-12-01T11:00:00Z'),
+       (9000000982, 9000000910, $1, 'ci/deploy', 'success', '2026-12-01T11:59:00Z'),
+       (9000000983, 9000000910, $1, 'ci/lint', 'pending', '2026-12-01T11:50:00Z')`,
+    [SHA_PR1_CURRENT],
+  );
+});
+
+afterAll(async () => {
+  await app.close();
+  await pool.end();
+});
+
+describe("P5-11 GET /projects/:slug/github", () => {
+  it("AC-2: maintainer, viewer, and assigned project_member can read; unassigned project_member and cross-org user get 404", async () => {
+    for (const who of ["maintA", "viewerA", "pmAssigned"]) {
+      const res = await api().get("/projects/proj-gh-main/github").set("Cookie", as(who)).expect(200);
+      const parsed = ProjectGithubResponseSchema.parse(res.body);
+      expect(parsed.repos).toHaveLength(1);
+      expect(parsed.repos[0]?.fullName).toBe("example-org/repo-main");
+      expect(parsed.pulls).toHaveLength(2); // default state=open excludes PR #3
+    }
+
+    // Unassigned project_member -> 404
+    await api().get("/projects/proj-gh-main/github").set("Cookie", as("pmUnassigned")).expect(404);
+
+    // Other org user -> 404
+    await api().get("/projects/proj-gh-main/github").set("Cookie", as("adminB")).expect(404);
+    await api().get("/projects/proj-gh-b/github").set("Cookie", as("adminA")).expect(404);
+
+    // Unauthenticated -> 401, no org role -> 403
+    await api().get("/projects/proj-gh-main/github").expect(401);
+    await api().get("/projects/proj-gh-main/github").set("Cookie", as("noRole")).expect(403);
+  });
+
+  it("AC-2: excludes repos linked to other projects and unlinked repos", async () => {
+    const res = await api().get("/projects/proj-gh-main/github?state=all").set("Cookie", as("maintA")).expect(200);
+    const body = ProjectGithubResponseSchema.parse(res.body);
+
+    const repoFullNames = body.repos.map((r) => r.fullName);
+    expect(repoFullNames).toEqual(["example-org/repo-main"]);
+    expect(repoFullNames).not.toContain("example-org/repo-other");
+    expect(repoFullNames).not.toContain("example-org/repo-unlinked");
+
+    const prRepos = body.pulls.map((p) => p.repoFullName);
+    expect(prRepos.every((name) => name === "example-org/repo-main")).toBe(true);
+
+    // Verify repo-other is visible under its own project proj-gh-other, with removed=true
+    const otherRes = await api().get("/projects/proj-gh-other/github").set("Cookie", as("maintA")).expect(200);
+    const otherBody = ProjectGithubResponseSchema.parse(otherRes.body);
+    expect(otherBody.repos).toEqual([
+      {
+        id: 9000000911,
+        fullName: "example-org/repo-other",
+        private: true,
+        archived: false,
+        removed: true,
+      },
+    ]);
+    expect(otherBody.pulls).toHaveLength(1);
+    expect(otherBody.pulls[0]?.title).toBe("Other project PR");
+  });
+
+  it("AC-2: filters checks by exact head_sha, returns only latest commit status per context, and sanitizes htmlUrl", async () => {
+    const res = await api().get("/projects/proj-gh-main/github?state=all").set("Cookie", as("maintA")).expect(200);
+    const body = ProjectGithubResponseSchema.parse(res.body);
+
+    // Sorted by ghUpdatedAt DESC: PR #1 (12:00), PR #2 (11:00), PR #3 (10:00)
+    expect(body.pulls.map((p) => p.number)).toEqual([1, 2, 3]);
+
+    const pr1 = body.pulls[0]!;
+    expect(pr1.htmlUrl).toBe("https://github.com/example-org/repo-main/pull/1");
+    expect(pr1.checks.map((c) => c.name)).toEqual(["ci", "claude-review"]);
+    expect(pr1.checks.map((c) => c.name)).not.toContain("stale-old-commit-check");
+    expect(pr1.statuses).toEqual([
+      {
+        context: "ci/deploy",
+        state: "success",
+        ghUpdatedAt: "2026-12-01T11:59:00.000Z",
+      },
+      {
+        context: "ci/lint",
+        state: "pending",
+        ghUpdatedAt: "2026-12-01T11:50:00.000Z",
+      },
+    ]);
+    expect(pr1.summary).toBe("failure");
+
+    const pr2 = body.pulls[1]!;
+    expect(pr2.htmlUrl).toBeNull(); // javascript:alert(1) sanitized to null
+    expect(pr2.draft).toBe(true);
+    expect(pr2.summary).toBe("none");
+
+    const pr3 = body.pulls[2]!;
+    expect(pr3.htmlUrl).toBeNull(); // https://evil.example/phish sanitized to null
+    expect(pr3.state).toBe("closed");
+    expect(pr3.merged).toBe(true);
+  });
+
+  it("AC-2: supports state=closed, limit, empty repo state, and 422 on invalid query params", async () => {
+    const closedRes = await api().get("/projects/proj-gh-main/github?state=closed").set("Cookie", as("maintA")).expect(200);
+    const closedBody = ProjectGithubResponseSchema.parse(closedRes.body);
+    expect(closedBody.pulls.map((p) => p.number)).toEqual([3]);
+
+    const limitRes = await api().get("/projects/proj-gh-main/github?state=all&limit=1").set("Cookie", as("maintA")).expect(200);
+    expect(limitRes.body.pulls).toHaveLength(1);
+    expect(limitRes.body.pulls[0].number).toBe(1);
+
+    const emptyRes = await api().get("/projects/proj-gh-empty/github").set("Cookie", as("maintA")).expect(200);
+    expect(emptyRes.body).toEqual({ repos: [], pulls: [] });
+
+    // Validation failures -> 422
+    await api().get("/projects/proj-gh-main/github?limit=101").set("Cookie", as("maintA")).expect(422);
+    await api().get("/projects/proj-gh-main/github?limit=0").set("Cookie", as("maintA")).expect(422);
+    await api().get("/projects/proj-gh-main/github?state=invalid").set("Cookie", as("maintA")).expect(422);
+    await api().get("/projects/proj-gh-main/github?extra=1").set("Cookie", as("maintA")).expect(422);
+  });
+
+  it("reads seeded fake project and repo data", async () => {
+    const openRes = await api().get("/projects/example-project/github").set("Cookie", as("maintA")).expect(200);
+    const openBody = ProjectGithubResponseSchema.parse(openRes.body);
+    expect(openBody.repos).toEqual([
+      {
+        id: 9000000901,
+        fullName: "example-org/example-repo",
+        private: false,
+        archived: false,
+        removed: false,
+      },
+    ]);
+    expect(openBody.pulls).toHaveLength(1);
+    expect(openBody.pulls[0]).toMatchObject({
+      number: 1,
+      state: "open",
+      summary: "failure",
+    });
+
+    const allRes = await api().get("/projects/example-project/github?state=all").set("Cookie", as("viewerA")).expect(200);
+    const allBody = ProjectGithubResponseSchema.parse(allRes.body);
+    expect(allBody.pulls.map((p) => p.number)).toEqual([1, 2]);
+    expect(allBody.pulls[1]).toMatchObject({
+      number: 2,
+      state: "closed",
+      merged: true,
+    });
+  });
+
+  it("is strictly read-only (no write routes)", async () => {
+    await api().post("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).send({}).expect(404);
+    await api().patch("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).send({}).expect(404);
+    await api().delete("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).expect(404);
+  });
+});

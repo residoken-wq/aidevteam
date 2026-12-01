@@ -20,6 +20,7 @@
 | `a11y.e2e.cjs` | P2-11: a11y — skip link, keyboard navigation, accessible form labels, single h1, html lang="vi", profile trang chỉ đọc không lộ email/token |
 | `app-shell.e2e.cjs` | P2-01: App shell — sidebar theo RBAC, header có logout, mobile viewport không cuộn ngang, aria-current="page" |
 | `task-acceptance.e2e.cjs` | P3-10: Luồng task tạo → gán → bị chặn → sẵn sàng → dispatch; không vượt quyền |
+| `project-github.e2e.cjs` | P5-11: GitHub PR & checks chỉ đọc trong project từ seed — SHA 7 ký tự, tổng hợp "Lỗi", lọc "Tất cả" thấy PR #2 Merged, viewer xem được, project_member không được giao bị 404 |
 
 ## Chạy cục bộ
 

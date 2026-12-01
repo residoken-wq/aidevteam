@@ -28,6 +28,7 @@ import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { EpicsController, MilestonesController, SprintsController } from "./planning";
+import { ProjectGithubController } from "./github/project-github.controller";
 import { WebhookController } from "./github/webhook.controller";
 import { WebhookService } from "./github/webhook.service";
 import { RateLimitService } from "./rate-limit";
@@ -59,6 +60,7 @@ export const APP_CONTROLLERS: Type[] = [
   EpicsController,
   MilestonesController,
   SprintsController,
+  ProjectGithubController,
   WebhookController,
 ];
 

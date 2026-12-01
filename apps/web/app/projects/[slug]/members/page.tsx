@@ -32,6 +32,9 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
         <Link href={`/projects/${slug}/planning`} style={{ marginRight: "1rem" }}>
           Kế hoạch
         </Link>
+        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+          GitHub
+        </Link>
         <strong>Thành viên dự án</strong>
       </nav>
 
