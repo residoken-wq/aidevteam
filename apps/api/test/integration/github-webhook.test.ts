@@ -327,6 +327,51 @@ describe("GitHub webhook receiver E2E (P5-02)", () => {
     expect(serialized).toContain("[REDACTED]");
   });
 
+  it("QA: redaction keeps the fields P5-03 needs (commit SHAs, numeric IDs, refs)", async () => {
+    const deliveryId = randomUUID();
+    const headSha = "3f2a9c1e7b4d5a6f8e9d0c1b2a3f4e5d6c7b8a90";
+    const baseSha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    const body = JSON.stringify({
+      action: "synchronize",
+      number: 42,
+      installation: { id: 77001234 },
+      repository: { id: 123456789012, full_name: "example-org/example-repo" },
+      pull_request: {
+        id: 9000000001,
+        title: "[P5-03] Test PR",
+        head: { ref: "ai/P5-03-sync", sha: headSha },
+        base: { ref: "main", sha: baseSha },
+        user: { login: "test-user", email: "test-user@example.com" },
+      },
+    });
+
+    await request(app.getHttpServer())
+      .post("/webhooks/github")
+      .set("Content-Type", "application/json")
+      .set("X-GitHub-Event", "pull_request")
+      .set("X-GitHub-Delivery", deliveryId)
+      .set("X-Hub-Signature-256", sign(body))
+      .send(body)
+      .expect(202);
+
+    interface PrPayload {
+      pull_request: { head: { ref: string; sha: string }; base: { sha: string } };
+      repository: { id: number };
+    }
+    const rows = await pool.query<{ payload: PrPayload; installation_id: string | null; action: string | null }>(
+      "SELECT payload, installation_id, action FROM github_webhook_deliveries WHERE delivery_id = $1",
+      [deliveryId],
+    );
+    const row = rows.rows[0]!;
+    expect(row.payload.pull_request.head.sha).toBe(headSha);
+    expect(row.payload.pull_request.base.sha).toBe(baseSha);
+    expect(row.payload.pull_request.head.ref).toBe("ai/P5-03-sync");
+    expect(row.payload.repository.id).toBe(123456789012);
+    expect(String(row.installation_id)).toBe("77001234");
+    expect(row.action).toBe("synchronize");
+    expect(JSON.stringify(row.payload)).not.toContain("test-user@example.com");
+  });
+
   it("AC-5: 10 concurrent deliveries with same delivery ID produce exactly 1 row and only 202/200 (no 500)", async () => {
     const deliveryId = randomUUID();
     const body = JSON.stringify({ ref: "refs/heads/main", after: "0".repeat(40) });
