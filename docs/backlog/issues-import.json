@@ -867,8 +867,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "D-2026-11-30-11/-16: rootful + userns-remap + gVisor; deploy/compose.runner.yaml, deploy/runner-firewall.sh (DOCKER-USER + INPUT), test tĩnh/dry-run; xác minh trên VPS CHƯA CHẠY",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#68; D-2026-11-30-11/-16: rootful + userns-remap + gVisor; deploy/compose.runner.yaml, deploy/runner-firewall.sh (DOCKER-USER + INPUT), test tĩnh/dry-run 45 test; xác minh trên VPS CHƯA CHẠY; DNS qua resolver nhúng là hạn chế còn mở",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-04",
@@ -937,8 +937,8 @@
         "post-0.1",
         "phase:4"
       ],
-      "status": "TODO",
-      "notes": "D-2026-11-30-13: không dùng 9router; adapter API chính thức, Claude trước",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#69; D-2026-11-30-13: ClaudeCodingAdapter chỉ đề xuất patch (không áp), verifyCodingPatch fail closed, dùng chung ngân sách provider_usage (migration 0023); chưa nối vào dispatch; chưa gọi API thật (UNVERIFIED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P0-04",
