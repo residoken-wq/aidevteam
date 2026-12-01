@@ -60,6 +60,9 @@ async function contextFor(browser, token) {
       await page.getByLabel("Mã (slug)").fill(PROJECT_SLUG);
       await page.getByLabel("Tên").fill("Planning E2E");
       await page.getByRole("button", { name: "Tạo dự án" }).click();
+      // Wait until the project is created before navigating away; a goto() right after the click could abort the
+      // in-flight create request (R-29).
+      await page.getByTestId(`project-${PROJECT_SLUG}`).waitFor();
       await page.goto(PLANNING_URL);
       await page.getByRole("heading", { name: /Kế hoạch/ }).waitFor();
     });

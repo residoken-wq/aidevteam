@@ -52,7 +52,7 @@ async function contextFor(browser, token) {
       await page.waitForURL(`${BASE}/projects/example-project/github`);
       await page.getByRole("heading", { name: /GitHub — Example Project/ }).waitFor();
 
-      await page.getByText("example-org/example-repo").waitFor();
+      await page.getByTestId("repo-9000000901").getByText("example-org/example-repo").waitFor();
 
       const pr1 = page.getByTestId("pr-9000000901-1");
       await pr1.waitFor();
