@@ -621,13 +621,20 @@ describe("GitHub sync service integration (AC-2..AC-6)", { timeout: 30_000 }, ()
         });
       }
 
-      const worker1 = new GithubSyncService(pool);
-      const worker2 = new GithubSyncService(pool);
+      const pause = () => new Promise<void>((r) => setTimeout(r, 15));
+      const worker1 = new GithubSyncService(pool, {
+        onBeforeApplyOperation: (op) => (op.kind === "upsert_pull_request" ? pause() : undefined),
+      });
+      const worker2 = new GithubSyncService(pool, {
+        onBeforeApplyOperation: (op) => (op.kind === "upsert_pull_request" ? pause() : undefined),
+      });
 
       const [res1, res2] = await Promise.all([worker1.processBatch(20), worker2.processBatch(20)]);
 
       expect(res1.failed + res2.failed).toBe(0);
       expect(res1.retried + res2.retried).toBe(0);
+      expect(res1.done).toBeGreaterThan(0);
+      expect(res2.done).toBeGreaterThan(0);
       expect(res1.done + res2.done).toBe(20);
       expect(res1.processed + res2.processed).toBe(20);
 
