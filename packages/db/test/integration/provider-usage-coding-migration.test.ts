@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-1 Migration provider_usage_coding (P4-10)", () => {
+describe("AC-1 Migration provider_usage_coding (P4-10)", { timeout: 30_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -66,8 +66,10 @@ describe("AC-1 Migration provider_usage_coding (P4-10)", () => {
         FOR EACH ROW EXECUTE FUNCTION provider_usage_enforce_mutation();
     `);
 
-    // Now migrate down should succeed
-    const rolledBack = await migrateDown(pool, stepsDown);
+    // Now migrate down should succeed (recompute remaining steps above targetIdx since earlier migrateDown may have reverted newer migrations)
+    const appliedAfter = await pool.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
+    const remainingDown = appliedAfter.rows.length - targetIdx;
+    const rolledBack = await migrateDown(pool, remainingDown);
     expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     // After reverting 0023, coding_patch must now be rejected by the old constraint

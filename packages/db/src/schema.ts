@@ -575,11 +575,33 @@ export const providerUsage = pgTable(
   ],
 );
 
+export const githubWebhookDeliveries = pgTable(
+  "github_webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    deliveryId: text("delivery_id").notNull().unique(),
+    bodySha256: text("body_sha256").notNull().unique(),
+    event: text("event").notNull(),
+    action: text("action"),
+    installationId: bigint("installation_id", { mode: "number" }),
+    hookId: bigint("hook_id", { mode: "number" }),
+    status: text("status", { enum: ["received", "ignored"] }).notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown> | null>(),
+    receivedAt: ts("received_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("github_webhook_deliveries_body_sha256_check", sql`${t.bodySha256} ~ '^[0-9a-f]{64}$'`),
+    check("github_webhook_deliveries_status_check", sql`${t.status} IN ('received', 'ignored')`),
+    index("github_webhook_deliveries_received_at_idx").on(t.receivedAt),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   epics,
+  github_webhook_deliveries: githubWebhookDeliveries,
   milestones,
   oauth_login_states: oauthLoginStates,
   orgs,
