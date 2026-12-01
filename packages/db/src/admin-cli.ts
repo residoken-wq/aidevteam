@@ -8,8 +8,22 @@
  *   node dist/admin-cli.js platform grant  <github_user_id> [note...]
  *   node dist/admin-cli.js platform revoke <github_user_id>
  *   node dist/admin-cli.js platform list
+ *   node dist/admin-cli.js repo link   <org_slug> <project_slug> <owner/name>
+ *   node dist/admin-cli.js repo unlink <org_slug> <project_slug> <owner/name>
+ *   node dist/admin-cli.js repo list   <org_slug>
  */
-import { createOrg, grantPlatformAdmin, grantRole, listBindings, listPlatformAdmins, revokePlatformAdmin, revokeRole } from "./admin";
+import {
+  createOrg,
+  grantPlatformAdmin,
+  grantRole,
+  linkProjectRepo,
+  listBindings,
+  listPlatformAdmins,
+  listProjectRepos,
+  revokePlatformAdmin,
+  revokeRole,
+  unlinkProjectRepo,
+} from "./admin";
 import { parseGithubUserId } from "./allowlist";
 import { createPool } from "./client";
 
@@ -35,9 +49,17 @@ async function main(): Promise<void> {
       console.warn((await revokePlatformAdmin(pool, parseGithubUserId(rest[0]))) ? "revoke ok" : "no change (not a platform admin)");
     } else if (area === "platform" && cmd === "list" && rest.length === 0) {
       console.warn(JSON.stringify(await listPlatformAdmins(pool)));
+    } else if (area === "repo" && cmd === "link" && rest.length === 3) {
+      const changed = await linkProjectRepo(pool, rest[0]!, rest[1]!, rest[2]!);
+      console.warn(changed ? "link ok" : "no change (already linked)");
+    } else if (area === "repo" && cmd === "unlink" && rest.length === 3) {
+      const changed = await unlinkProjectRepo(pool, rest[0]!, rest[1]!, rest[2]!);
+      console.warn(changed ? "unlink ok" : "no change (link not found)");
+    } else if (area === "repo" && cmd === "list" && rest.length === 1) {
+      console.warn(JSON.stringify(await listProjectRepos(pool, rest[0]!)));
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug>",
       );
     }
   } finally {

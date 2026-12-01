@@ -588,11 +588,153 @@ export const githubWebhookDeliveries = pgTable(
     status: text("status", { enum: ["received", "ignored"] }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown> | null>(),
     receivedAt: ts("received_at").notNull().defaultNow(),
+    processState: text("process_state", { enum: ["pending", "done", "skipped", "failed"] }).notNull(),
+    processAttempts: integer("process_attempts").notNull().default(0),
+    processedAt: ts("processed_at"),
+    lastError: text("last_error"),
+    nextAttemptAt: ts("next_attempt_at"),
   },
   (t) => [
     check("github_webhook_deliveries_body_sha256_check", sql`${t.bodySha256} ~ '^[0-9a-f]{64}$'`),
     check("github_webhook_deliveries_status_check", sql`${t.status} IN ('received', 'ignored')`),
+    check("github_webhook_deliveries_process_state_check", sql`${t.processState} IN ('pending', 'done', 'skipped', 'failed')`),
+    check("github_webhook_deliveries_process_attempts_check", sql`${t.processAttempts} >= 0`),
+    check("github_webhook_deliveries_last_error_len_check", sql`${t.lastError} IS NULL OR char_length(${t.lastError}) <= 500`),
     index("github_webhook_deliveries_received_at_idx").on(t.receivedAt),
+  ],
+);
+
+export const githubRepositories = pgTable("github_repositories", {
+  id: bigint("id", { mode: "number" }).primaryKey(),
+  installationId: bigint("installation_id", { mode: "number" }),
+  fullName: text("full_name").notNull().unique(),
+  private: boolean("private"),
+  archived: boolean("archived"),
+  defaultBranch: text("default_branch"),
+  removedAt: ts("removed_at"),
+  ghUpdatedAt: ts("gh_updated_at"),
+  syncedAt: ts("synced_at").notNull().defaultNow(),
+});
+
+export const projectRepositories = pgTable(
+  "project_repositories",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => githubRepositories.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.repoId] }),
+    unique("project_repositories_org_id_repo_id_key").on(t.orgId, t.repoId),
+    foreignKey({
+      name: "project_repositories_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+  ],
+);
+
+export const githubPullRequests = pgTable(
+  "github_pull_requests",
+  {
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => githubRepositories.id),
+    number: integer("number").notNull(),
+    ghId: bigint("gh_id", { mode: "number" }).notNull(),
+    title: text("title").notNull(),
+    state: text("state", { enum: ["open", "closed"] }).notNull(),
+    merged: boolean("merged").notNull().default(false),
+    draft: boolean("draft").notNull().default(false),
+    headRef: text("head_ref").notNull(),
+    headSha: text("head_sha").notNull(),
+    baseRef: text("base_ref").notNull(),
+    baseSha: text("base_sha").notNull(),
+    authorLogin: text("author_login"),
+    htmlUrl: text("html_url"),
+    ghUpdatedAt: ts("gh_updated_at").notNull(),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repoId, t.number] }),
+    check("github_pull_requests_number_check", sql`${t.number} > 0`),
+    check("github_pull_requests_title_check", sql`char_length(${t.title}) <= 500`),
+    check("github_pull_requests_state_check", sql`${t.state} IN ('open', 'closed')`),
+    check("github_pull_requests_head_sha_check", sql`${t.headSha} ~ '^[0-9a-f]{40}$'`),
+    check("github_pull_requests_base_sha_check", sql`${t.baseSha} ~ '^[0-9a-f]{40}$'`),
+  ],
+);
+
+export const githubIssues = pgTable(
+  "github_issues",
+  {
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => githubRepositories.id),
+    number: integer("number").notNull(),
+    ghId: bigint("gh_id", { mode: "number" }).notNull(),
+    title: text("title").notNull(),
+    state: text("state", { enum: ["open", "closed"] }).notNull(),
+    authorLogin: text("author_login"),
+    htmlUrl: text("html_url"),
+    ghUpdatedAt: ts("gh_updated_at").notNull(),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repoId, t.number] }),
+    check("github_issues_number_check", sql`${t.number} > 0`),
+    check("github_issues_title_check", sql`char_length(${t.title}) <= 500`),
+    check("github_issues_state_check", sql`${t.state} IN ('open', 'closed')`),
+  ],
+);
+
+export const githubCheckRuns = pgTable(
+  "github_check_runs",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => githubRepositories.id),
+    headSha: text("head_sha").notNull(),
+    name: text("name").notNull(),
+    status: text("status", { enum: ["queued", "in_progress", "completed", "waiting", "requested", "pending"] }).notNull(),
+    conclusion: text("conclusion"),
+    appId: bigint("app_id", { mode: "number" }),
+    appSlug: text("app_slug"),
+    startedAt: ts("started_at"),
+    completedAt: ts("completed_at"),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("github_check_runs_head_sha_check", sql`${t.headSha} ~ '^[0-9a-f]{40}$'`),
+    check("github_check_runs_status_check", sql`${t.status} IN ('queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending')`),
+    index("github_check_runs_repo_sha_idx").on(t.repoId, t.headSha),
+  ],
+);
+
+export const githubCommitStatuses = pgTable(
+  "github_commit_statuses",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey(),
+    repoId: bigint("repo_id", { mode: "number" })
+      .notNull()
+      .references(() => githubRepositories.id),
+    sha: text("sha").notNull(),
+    context: text("context").notNull(),
+    state: text("state", { enum: ["error", "failure", "pending", "success"] }).notNull(),
+    ghUpdatedAt: ts("gh_updated_at").notNull(),
+    syncedAt: ts("synced_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("github_commit_statuses_sha_check", sql`${t.sha} ~ '^[0-9a-f]{40}$'`),
+    check("github_commit_statuses_state_check", sql`${t.state} IN ('error', 'failure', 'pending', 'success')`),
+    index("github_commit_statuses_repo_sha_idx").on(t.repoId, t.sha),
   ],
 );
 
@@ -601,12 +743,18 @@ export const allTables = {
   agents,
   audit_events: auditEvents,
   epics,
+  github_check_runs: githubCheckRuns,
+  github_commit_statuses: githubCommitStatuses,
+  github_issues: githubIssues,
+  github_pull_requests: githubPullRequests,
+  github_repositories: githubRepositories,
   github_webhook_deliveries: githubWebhookDeliveries,
   milestones,
   oauth_login_states: oauthLoginStates,
   orgs,
   platform_admins: platformAdmins,
   project_assignments: projectAssignments,
+  project_repositories: projectRepositories,
   projects,
   provider_accounts: providerAccounts,
   provider_usage: providerUsage,

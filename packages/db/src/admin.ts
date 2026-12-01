@@ -7,6 +7,7 @@ import type { Pool, PoolClient } from "pg";
  */
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+const REPO_FULL_NAME_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
@@ -134,4 +135,146 @@ export async function listPlatformAdmins(pool: Pool): Promise<Array<{ githubUser
     "SELECT u.github_user_id, pa.note FROM platform_admins pa JOIN users u ON u.id = pa.user_id ORDER BY u.github_user_id",
   );
   return r.rows.map((x) => ({ githubUserId: Number(x.github_user_id), note: x.note }));
+}
+
+export interface ProjectRepoBinding {
+  projectSlug: string;
+  repoId: number;
+  fullName: string;
+  removedAt: Date | null;
+  createdAt: Date;
+}
+
+async function resolveOrgProjectAndRepo(
+  c: PoolClient,
+  orgSlug: string,
+  projectSlug: string,
+  repoFullName: string,
+): Promise<{ orgId: string; projectId: string; repoId: number }> {
+  if (!SLUG_RE.test(orgSlug)) throw new Error("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  if (!SLUG_RE.test(projectSlug)) throw new Error("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  if (!REPO_FULL_NAME_RE.test(repoFullName)) throw new Error("repository must be in owner/name format");
+
+  const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [orgSlug]);
+  if (!org.rows[0]) throw new Error("org not found");
+  const orgId = org.rows[0].id;
+
+  const proj = await c.query<{ id: string }>(
+    "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+    [orgId, projectSlug],
+  );
+  if (!proj.rows[0]) throw new Error("project not found in org");
+  const projectId = proj.rows[0].id;
+
+  const repo = await c.query<{ id: string }>(
+    "SELECT id::text AS id FROM github_repositories WHERE full_name = $1",
+    [repoFullName],
+  );
+  if (!repo.rows[0]) throw new Error("repository not found in github_repositories");
+  const repoId = Number(repo.rows[0].id);
+
+  return { orgId, projectId, repoId };
+}
+
+/**
+ * Link a synced GitHub repository to a project within an org (P5-03).
+ * Enforces one-project-per-repo-per-org via UNIQUE(org_id, repo_id) and writes an audit event.
+ */
+export async function linkProjectRepo(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  repoFullName: string,
+): Promise<boolean> {
+  return tx(pool, async (c) => {
+    const { orgId, projectId, repoId } = await resolveOrgProjectAndRepo(c, orgSlug, projectSlug, repoFullName);
+    const existing = await c.query<{ project_id: string }>(
+      "SELECT project_id FROM project_repositories WHERE org_id = $1 AND repo_id = $2",
+      [orgId, repoId],
+    );
+    if (existing.rows[0]) {
+      if (existing.rows[0].project_id !== projectId) {
+        throw new Error("repository is already linked to another project in this org");
+      }
+      return false;
+    }
+
+    await c.query(
+      "INSERT INTO project_repositories (org_id, project_id, repo_id) VALUES ($1, $2, $3)",
+      [orgId, projectId, repoId],
+    );
+    await audit(c, "admin.repo_linked", orgId, "project_repository", `${projectId}:${repoId}`, {
+      orgSlug,
+      projectSlug,
+      repoFullName,
+      repoId: String(repoId),
+    });
+    return true;
+  });
+}
+
+/**
+ * Unlink a GitHub repository from a project within an org (P5-03).
+ */
+export async function unlinkProjectRepo(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  repoFullName: string,
+): Promise<boolean> {
+  return tx(pool, async (c) => {
+    const { orgId, projectId, repoId } = await resolveOrgProjectAndRepo(c, orgSlug, projectSlug, repoFullName);
+    const del = await c.query(
+      "DELETE FROM project_repositories WHERE org_id = $1 AND project_id = $2 AND repo_id = $3",
+      [orgId, projectId, repoId],
+    );
+    if (del.rowCount === 1) {
+      await audit(c, "admin.repo_unlinked", orgId, "project_repository", `${projectId}:${repoId}`, {
+        orgSlug,
+        projectSlug,
+        repoFullName,
+        repoId: String(repoId),
+      });
+    }
+    return del.rowCount === 1;
+  });
+}
+
+/**
+ * List GitHub repositories linked to projects in an org (P5-03), recording an audit event.
+ */
+export async function listProjectRepos(pool: Pool, orgSlug: string): Promise<ProjectRepoBinding[]> {
+  if (!SLUG_RE.test(orgSlug)) throw new Error("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  return tx(pool, async (c) => {
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [orgSlug]);
+    if (!org.rows[0]) throw new Error("org not found");
+    const orgId = org.rows[0].id;
+
+    const r = await c.query<{
+      project_slug: string;
+      repo_id: string;
+      full_name: string;
+      removed_at: Date | null;
+      created_at: Date;
+    }>(
+      `SELECT p.slug AS project_slug, gr.id::text AS repo_id, gr.full_name, gr.removed_at, pr.created_at
+         FROM project_repositories pr
+         JOIN projects p ON p.id = pr.project_id AND p.org_id = pr.org_id
+         JOIN github_repositories gr ON gr.id = pr.repo_id
+        WHERE pr.org_id = $1
+        ORDER BY p.slug, gr.full_name`,
+      [orgId],
+    );
+    await audit(c, "admin.repo_listed", orgId, "org", orgId, {
+      orgSlug,
+      count: String(r.rows.length),
+    });
+    return r.rows.map((x) => ({
+      projectSlug: x.project_slug,
+      repoId: Number(x.repo_id),
+      fullName: x.full_name,
+      removedAt: x.removed_at,
+      createdAt: x.created_at,
+    }));
+  });
 }
