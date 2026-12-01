@@ -83,6 +83,9 @@ export default async function TasksPage({
         <Link href={`/projects/${slug}/planning`} style={{ marginRight: "1rem" }}>
           Kế hoạch
         </Link>
+        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+          GitHub
+        </Link>
         {can(me, "project:assign") ? (
           <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
         ) : null}

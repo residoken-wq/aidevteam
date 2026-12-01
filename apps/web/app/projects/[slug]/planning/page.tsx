@@ -52,6 +52,9 @@ export default async function PlanningPage({ params }: { params: Promise<{ slug:
           Task
         </Link>
         <strong style={{ marginRight: "1rem" }}>Kế hoạch</strong>
+        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+          GitHub
+        </Link>
         {can(me, "project:assign") ? (
           <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
         ) : null}
