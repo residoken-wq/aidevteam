@@ -1007,15 +1007,17 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "D-2026-12-01-04: ma trận quyền giai đoạn 1 Owner duyệt; App conixaicenter (App ID 6002521), Installation ID 187716338 trên 5 repo đã chọn; còn checklist GITHUB_APP.md §4 mục 1 (đối chiếu quyền), 3–5 (sau khi bật webhook)",
+      "status": "DONE",
+      "notes": "docs/operations/GITHUB_APP.md (#73, #74, #79); D-2026-12-01-04: quyền giai đoạn 1 Owner duyệt và đã đối chiếu trên GitHub; App conixaicenter (App ID 6002521), Installation ID 187716338, 5 repo đã chọn",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P0-04,P1-07",
         "output": "GitHub App config",
         "acceptance": "Least privilege, installation verified by Owner",
         "responsible": "DevOps"
-      }
+      },
+      "coverage": "partial",
+      "remaining": "Checklist GITHUB_APP.md §4 mục 3–5 (ping webhook, header target, không có private key trong repo) sau khi bật webhook trên server"
     },
     {
       "id": "P5-02",
@@ -1024,8 +1026,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#75; POST /webhooks/github (tắt mặc định), HMAC trên raw body, dedupe delivery ID + SHA-256 body, rate limit IP, payload redact (migration 0024); chưa bật trên server",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-01",
@@ -1041,15 +1043,17 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#78; P5-03a: xử lý webhook đã lưu → repo/PR/issue/check run/status (migration 0025), SKIP LOCKED, không ghi đè dữ liệu mới, retry 5 lần; link repo ↔ project qua CLI admin (D-2026-12-01-05); tắt mặc định",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-02",
         "output": "GitHub sync jobs",
         "acceptance": "Consistent eventual sync and retry",
         "responsible": "Backend Dev"
-      }
+      },
+      "coverage": "partial",
+      "remaining": "P5-03b: reconcile qua GitHub API (JWT App + installation token) sau khi private key ở secret manager"
     },
     {
       "id": "P5-04",
@@ -1177,8 +1181,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "Owner đồng ý quy tắc hiển thị 01/12: chỉ repo đã liên kết với project có project:read (verifyProjectScope), chỉ đọc",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-03",

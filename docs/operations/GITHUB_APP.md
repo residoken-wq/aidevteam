@@ -76,7 +76,7 @@ Tài liệu: https://docs.github.com/en/apps/creating-github-apps/registering-a-
 
 | # | Kiểm tra | Cách làm | Trạng thái |
 |---|---|---|---|
-| 1 | Quyền đúng giai đoạn 1 | Owner chụp trang *Permissions* của App, đối chiếu mục 2 | `CHƯA CHẠY` |
+| 1 | Quyền đúng giai đoạn 1 | Owner chụp trang *Permissions* của App, đối chiếu mục 2 | Owner đã đối chiếu 01/12/2026 (OWNER CONFIRMED) |
 | 2 | Chỉ cài trên repo đã chọn | Trang *Installed GitHub Apps → Configure* | Owner báo 01/12/2026: 5 repo đã chọn (OWNER CONFIRMED) |
 | 3 | Webhook `ping` tới được và chữ ký đúng | Sau khi deploy P5-02 và bật `GITHUB_WEBHOOK_ENABLED`: tab *Advanced → Recent Deliveries* thấy `ping` → 202; bảng `github_webhook_deliveries` có 1 dòng | `CHƯA CHẠY` |
 | 4 | Header target của webhook App | Ghi giá trị `X-GitHub-Hook-Installation-Target-Type/ID` của lần `ping`. Chỉ đặt `GITHUB_APP_ID` khi đã xác nhận Target-ID bằng App ID. Tài liệu GitHub không định nghĩa rõ giá trị này cho App (`UNVERIFIED`) | `CHƯA CHẠY` |
