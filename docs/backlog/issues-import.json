@@ -1008,7 +1008,7 @@
         "phase:5"
       ],
       "status": "IN_PROGRESS",
-      "notes": "D-2026-12-01-04: ma trận quyền giai đoạn 1 Owner duyệt; App conixaicenter (App ID 6002521) đã đăng ký; chờ Installation ID + danh sách repo và checklist xác minh (GITHUB_APP.md §4)",
+      "notes": "D-2026-12-01-04: ma trận quyền giai đoạn 1 Owner duyệt; App conixaicenter (App ID 6002521), Installation ID 187716338 trên 5 repo đã chọn; còn checklist GITHUB_APP.md §4 mục 1 (đối chiếu quyền), 3–5 (sau khi bật webhook)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P0-04,P1-07",
