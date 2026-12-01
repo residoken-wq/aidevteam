@@ -95,6 +95,7 @@ import {
 } from "./planning";
 import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
 import { GithubWebhookResponseSchema } from "./github-webhook";
+import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-project";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -493,6 +494,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/github",
+    summary: "List linked GitHub repositories, pull requests, checks, and statuses for project",
+    permission: "project:read",
+    query: ProjectGithubQuerySchema,
+    responses: {
+      200: ProjectGithubResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
       422: ErrorResponseSchema,
     },
   },
