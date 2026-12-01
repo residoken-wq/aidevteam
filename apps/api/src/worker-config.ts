@@ -34,6 +34,10 @@ const WorkerEnvSchema = z.object({
     .optional()
     .transform((v) => (v === undefined ? 30_000 : Number(v)))
     .refine((n) => n >= 100 && n <= MAX_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
+  GITHUB_SYNC_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
 }).refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
   // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
   path: ["WORKER_HEARTBEAT_MS"],
@@ -47,6 +51,7 @@ export interface WorkerConfig {
   leaseMs: number;
   heartbeatMs: number;
   runnerTimeoutMs: number;
+  githubSyncEnabled?: boolean;
 }
 
 export function defaultWorkerLabel(): string {
@@ -74,5 +79,6 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     leaseMs: e.WORKER_LEASE_MS,
     heartbeatMs: e.WORKER_HEARTBEAT_MS,
     runnerTimeoutMs: e.RUNNER_TIMEOUT_MS,
+    githubSyncEnabled: e.GITHUB_SYNC_ENABLED,
   };
 }

@@ -1,6 +1,17 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createOrg, grantPlatformAdmin, grantRole, listBindings, listPlatformAdmins, revokePlatformAdmin, revokeRole } from "../../src/admin";
+import {
+  createOrg,
+  grantPlatformAdmin,
+  grantRole,
+  linkProjectRepo,
+  listBindings,
+  listPlatformAdmins,
+  listProjectRepos,
+  revokePlatformAdmin,
+  revokeRole,
+  unlinkProjectRepo,
+} from "../../src/admin";
 import { addToAllowlist } from "../../src/allowlist";
 import { migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
@@ -58,5 +69,62 @@ describe("platform administrators (P2-03)", () => {
   it("refuses users who are not on the allowlist", async () => {
     await expect(grantPlatformAdmin(pool, 900000029)).rejects.toThrow(/allowlist/);
     expect(await listPlatformAdmins(pool)).toEqual([]);
+  });
+});
+
+describe("AC-7 project repository admin commands (P5-03)", () => {
+  it("links, lists, unlinks, and re-links repos with audit events and cross-project/cross-org guards", async () => {
+    const orgA = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-admin-test'");
+    const orgAId = orgA.rows[0]!.id;
+    const orgBId = await createOrg(pool, "org-repo-b", "Org Repo B");
+
+    await pool.query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-a1', 'Proj A1')", [orgAId]);
+    await pool.query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-a2', 'Proj A2')", [orgAId]);
+    await pool.query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-b1', 'Proj B1')", [orgBId]);
+
+    await pool.query(
+      "INSERT INTO github_repositories (id, full_name) VALUES (700001, 'example-org/example-repo')",
+    );
+
+    // Reject unknown repo
+    await expect(linkProjectRepo(pool, "org-admin-test", "proj-a1", "example-org/missing")).rejects.toThrow(
+      /github_repositories/,
+    );
+
+    // Reject project not belonging to org
+    await expect(linkProjectRepo(pool, "org-admin-test", "proj-b1", "example-org/example-repo")).rejects.toThrow(
+      /project not found in org/,
+    );
+
+    // Link succeeds and is idempotent on same project
+    expect(await linkProjectRepo(pool, "org-admin-test", "proj-a1", "example-org/example-repo")).toBe(true);
+    expect(await linkProjectRepo(pool, "org-admin-test", "proj-a1", "example-org/example-repo")).toBe(false);
+
+    // Same repo cannot be linked to another project in the SAME org
+    await expect(linkProjectRepo(pool, "org-admin-test", "proj-a2", "example-org/example-repo")).rejects.toThrow(
+      /already linked/,
+    );
+
+    // List writes audit and returns linked repo
+    const listed = await listProjectRepos(pool, "org-admin-test");
+    expect(listed).toHaveLength(1);
+    expect(listed[0]!.projectSlug).toBe("proj-a1");
+    expect(listed[0]!.repoId).toBe(700001);
+    expect(listed[0]!.fullName).toBe("example-org/example-repo");
+
+    // Unlink works, and then linking to another project in the same org succeeds
+    expect(await unlinkProjectRepo(pool, "org-admin-test", "proj-a1", "example-org/example-repo")).toBe(true);
+    expect(await unlinkProjectRepo(pool, "org-admin-test", "proj-a1", "example-org/example-repo")).toBe(false);
+    expect(await linkProjectRepo(pool, "org-admin-test", "proj-a2", "example-org/example-repo")).toBe(true);
+
+    const audits = await pool.query<{ action: string }>(
+      "SELECT action FROM audit_events WHERE action LIKE 'admin.repo_%' ORDER BY id",
+    );
+    expect(audits.rows.map((r) => r.action)).toEqual([
+      "admin.repo_linked",
+      "admin.repo_listed",
+      "admin.repo_unlinked",
+      "admin.repo_linked",
+    ]);
   });
 });

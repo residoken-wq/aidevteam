@@ -1,6 +1,7 @@
 export * from "./common";
 export * from "./health";
 export * from "./github-webhook";
+export * from "./github-sync";
 export * from "./project";
 export * from "./provider-account";
 export * from "./rbac";
