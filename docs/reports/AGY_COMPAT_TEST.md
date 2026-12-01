@@ -26,8 +26,8 @@ Các dữ kiện `observed` được ghi nhận từ 32 lần chạy qua `.agent
 | `--settings <path>` | Có | `true` | `UNVERIFIED` | `argv.test.ts` (tương đối, không `..`, không tuyệt đối, đuôi `.json`) |
 | `--output-format stream-json` | Có | `true` | `UNVERIFIED` | `argv.test.ts` + `stream.test.ts` (JSON Lines schema) |
 | `--print-timeout <N[smh]>` | Có | `true` | `UNVERIFIED` | `argv.test.ts` (regex `^[1-9][0-9]{0,3}[smh]$`, chặn `0m`, `10`, `5d`) |
-| `--disable-slash-commands` | Không (chỉ có ở router v0.1) | `false` | `UNVERIFIED` | `argv.test.ts` khẳng định **không** đưa vào argv |
-| `--conversation` | Không (chỉ có ở router v0.1) | `false` | `UNVERIFIED` | `argv.test.ts` khẳng định **không** đưa vào argv |
+| `--disable-slash-commands` | Không (chỉ có ở router v0.1) | `false` (có trong `agy --help` 1.5.20, 01/12) | `UNVERIFIED` | `argv.test.ts` khẳng định **không** đưa vào argv |
+| `--conversation` | Không (chỉ có ở router v0.1) | `false` (có trong `agy --help` 1.5.20, alias `-r`/`--resume`) | `UNVERIFIED` | `argv.test.ts` khẳng định **không** đưa vào argv |
 
 ---
 
@@ -48,7 +48,8 @@ Schema Zod được định nghĩa tại [`packages/contracts/src/agy.ts`](../..
 | Exit code | Trạng thái quan sát thực tế | Phân loại trong `classifyAgyRun` (mock) |
 |---|---|---|
 | `0` | Đã quan sát (32/32 lần chạy qua `dispatch.sh`) | Chỉ `SUCCEEDED` khi **đồng thời**: không `timedOut`, không `signal`, `stream.ok`, `result !== null`, và `result.status === "SUCCESS"`. Nếu thiếu `result` → `FAILED/missing_result`; nếu `status !== "SUCCESS"` → `FAILED/result_not_success`; nếu stream lỗi → `FAILED/stream_invalid`. |
-| Khác `0` (ví dụ `1`, `2`, ...) | `CHƯA QUAN SÁT` | Fail-closed: `FAILED/nonzero_exit` (kể cả khi stream có `SUCCESS`). |
+| `1` | Đã quan sát 01/12/2026 (agy 1.5.20, máy 2): `--model` không hợp lệ → thông báo lỗi ở stderr, thoát sau ~3 giây, stdout không có event nào | Fail-closed: `FAILED/nonzero_exit` |
+| Khác `0` và `1` | `CHƯA QUAN SÁT` | Fail-closed: `FAILED/nonzero_exit` (kể cả khi stream có `SUCCESS`). |
 | Signal (`SIGTERM`, `SIGKILL`, ...) | `CHƯA QUAN SÁT` | Fail-closed: `FAILED/killed_by_signal` (ưu tiên cao hơn `nonzero_exit`). |
 | Timeout (`timedOut = true`) | `CHƯA QUAN SÁT` | Fail-closed: `FAILED/timed_out` (ưu tiên cao nhất, kể cả khi `exitCode === 0`). |
 
@@ -82,3 +83,13 @@ Schema Zod được định nghĩa tại [`packages/contracts/src/agy.ts`](../..
 2. **Tài liệu chính thức các flag CLI:** Đối chiếu lại `-p`, `--model`, `--settings`, `--output-format stream-json`, `--print-timeout` (và xác nhận bỏ `--disable-slash-commands`, `--conversation`) với tài liệu chính thức của `agy` khi có xác nhận từ Google.
 3. **Hành vi lỗi thực tế của `agy`:** Chưa quan sát được mã exit khác `0`, giá trị `result.status` khi lỗi (ngoài `SUCCESS`), và hành vi khi timeout/signal từ `agy` thật. Khi được phép thử nghiệm có kiểm soát, cần chạy test đối chiếu và cập nhật bảng Exit Code / Event ở mục 3 và 4.
 4. **Cơ chế cách ly tài khoản và đăng nhập (R-26):** Nếu được phép chạy `agy` trên worker host chuyên biệt, phải thiết kế cô lập ở mức OS user/VM/container riêng thay vì chỉ đổi `HOME`/`USERPROFILE`.
+
+---
+
+## 8. Đối chiếu QA (Claude, 01/12/2026)
+
+- **Log thật, chỉ chạy cục bộ, không commit:** `parseAgyStream` + `classifyAgyRun` (exit 0) chạy trên 25 log `stream-json` thật: 24 log agy 1.5.x của máy điều phối và 1 log agy **1.5.20** của máy 2 (task P4-11). Kết quả: 25/25 `ok` → `SUCCEEDED`. Hợp đồng mock khớp với output thật đã có. Đây vẫn **không** phải test tương thích có kiểm soát theo mục 7.
+- **agy 1.5.20 đổi danh sách model:** `gemini-3.8-flash-high` không còn. ID hiện tại lấy bằng subcommand `agy models` (ví dụ `gemini-4-hydrogen-high`). Regex `--model` vẫn khớp các ID mới, nhưng tên model **phải** đối chiếu với `agy models` lúc chạy, không hard-code.
+- **Changelog 1.5.20** (CLI tự mô tả, không phải tài liệu chính thức): `-p` với `--conversation` có ID không tồn tại trước đây vẫn exit `0`, giờ exit khác `0`. Điều này củng cố quy tắc fail closed theo exit code.
+- `agy --help` 1.5.20 còn liệt kê các flag `--effort`, `--json-schema`, `--sandbox`, `--mode`, `--dangerously-skip-permissions`. Hợp đồng **không** dùng các flag này. Muốn thêm flag nào phải có quyết định riêng.
+
