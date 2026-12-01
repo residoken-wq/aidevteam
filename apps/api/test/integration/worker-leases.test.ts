@@ -367,8 +367,9 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
         databaseUrl: "not_used_in_test",
         workerLabel: "proc-qa-drain",
         concurrency: 1,
-        leaseMs: 300,
-        heartbeatMs: 100,
+        // Lease/heartbeat ratio 5x: a 300/100 ms pair expired on loaded runners when one heartbeat ran late (R-29).
+        leaseMs: 1000,
+        heartbeatMs: 200,
         runnerTimeoutMs: 5000,
       },
       {
@@ -389,8 +390,8 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
       expect(worker.getActiveJobCount()).toBe(1);
 
       const stopping = worker.stop(5000);
-      // Lease is 300 ms; keep another instance's reaper running well past it during the drain.
-      const deadline = Date.now() + 900;
+      // Lease is 1000 ms; keep another instance's reaper running well past it during the drain.
+      const deadline = Date.now() + 2500;
       while (Date.now() < deadline) {
         await otherReaper.reapExpiredRuns();
         await new Promise((r) => setTimeout(r, 50));
