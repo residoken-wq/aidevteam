@@ -1,7 +1,7 @@
-# P4-06: Kiến trúc và Quy trình Cách ly Runner (Phương án A)
+# P4-06: Kiến trúc và Quy trình Cách ly Runner (Phương án B — VPS riêng)
 
-> Quyết định duyệt: **D-2026-11-30-11 (Phương án A)**, sửa bởi **D-2026-11-30-16**: Docker chạy **rootful kèm `userns-remap`**, không dùng rootless. Lý do: ở chế độ rootless, traffic của container đi qua slirp4netns/RootlessKit, không qua chain `DOCKER-USER` của host, nên firewall egress sẽ không có tác dụng.  
-> Mục tiêu: Cách ly hoàn toàn môi trường thực thi worker/runner trực tiếp trên VPS hiện tại (`192.168.250.30`), không thuê sandbox ngoài.  
+> Quyết định duyệt: **D-2026-11-30-11 (Phương án A)**, sửa bởi **D-2026-11-30-16** và **D-2026-12-01-01** (chuyển sang phương án B). Theo D-2026-11-30-16: Docker chạy **rootful kèm `userns-remap`**, không dùng rootless. Lý do: ở chế độ rootless, traffic của container đi qua slirp4netns/RootlessKit, không qua chain `DOCKER-USER` của host, nên firewall egress sẽ không có tác dụng.  
+> **D-2026-12-01-01 (Phương án B):** runner chạy trên **VPS/VM riêng**, tách khỏi VPS production/staging (`192.168.250.30`). Toàn bộ lớp bảo vệ bên dưới giữ nguyên trên VPS runner. Không thuê sandbox ngoài (code PACE không rời hạ tầng của PACE). Thông số, IP, chi phí VPS runner: `CHƯA CẤU HÌNH` (Owner cung cấp).
 > Trạng thái xác minh trên VPS: `CHƯA CHẠY` (Cấu hình và script được chuẩn bị và kiểm thử tĩnh/dry-run trên máy phát triển; việc chạy và nghiệm thu trên VPS thực tế do Owner/operator thực hiện).
 
 ---
@@ -105,7 +105,9 @@ Hệ thống triển khai 7 lớp phòng thủ độc lập:
 
 ---
 
-## 3. Các bước cài đặt và cấu hình trên VPS (`192.168.250.30`)
+## 3. Các bước cài đặt và cấu hình trên VPS runner (`CHƯA CẤU HÌNH`)
+
+> Mọi bước dưới đây làm trên **VPS runner riêng**, **không** làm trên VPS production/staging `192.168.250.30`.
 
 > [!IMPORTANT]
 > Toàn bộ các bước dưới đây do **Owner/operator** thực hiện trực tiếp trên VPS. Các lệnh và flag cần được đối chiếu lại với tài liệu chính thức tại thời điểm cài đặt (`UNVERIFIED`).
@@ -140,7 +142,7 @@ Sửa `/etc/docker/daemon.json`. Ghép vào file hiện có, **không** ghi đè
 
 - Tài liệu gVisor cũng có lệnh `sudo runsc install` để tự ghi phần `runtimes`. Đối chiếu tài liệu chính thức trước khi dùng (UNVERIFIED).
 - `userns-remap: "default"` theo tài liệu Docker (https://docs.docker.com/engine/security/userns-remap/). Docker tạo user `dockremap` và một dải UID phụ (`/etc/subuid`, `/etc/subgid`). UID 10001 trong container sẽ thành UID `<gốc dải> + 10001` trên host.
-- ⚠️ **Bật `userns-remap` ảnh hưởng cả các container production và staging đang chạy trên VPS.** Docker dùng thư mục dữ liệu riêng cho chế độ remap, nên image và volume cũ sẽ không thấy nữa. Cần lên kế hoạch như một lần bảo trì: backup, pull lại image, kiểm tra volume. Nếu không muốn ảnh hưởng tới production, cân nhắc phương án B (VPS/VM riêng cho runner).
+- `userns-remap` là cấu hình toàn daemon. Với phương án B, daemon trên VPS runner chỉ chạy runner nên **không** ảnh hưởng container production/staging. Nếu sau này có thêm container khác trên VPS runner, chúng cũng chạy dưới remap.
 - Thư mục workspace mount vào runner phải thuộc UID đã ánh xạ (`<gốc dải> + 10001`), không phải UID 10001 của host.
 
 Khởi động lại Docker daemon:
@@ -179,6 +181,14 @@ sudo netfilter-persistent save
 
 ---
 
+### Bước 5: Kết nối VPS runner ↔ Control Center (CHƯA THIẾT KẾ)
+
+- Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.30` hay mạng LAN.
+- Cách VPS runner nhận job và trả kết quả (chiều kết nối, xác thực, mã hoá, ai giữ credential) cần thiết kế và Owner duyệt riêng trước khi nối runner vào dispatch. Đề xuất ban đầu: một agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner.
+- VPS runner **không** giữ secret của Control Center (`DATABASE_URL`, session secret, OAuth secret).
+
+---
+
 ## 4. Checklist xác minh trên VPS
 
 Bảng kiểm tra xác minh mức độ cách ly của runner trên môi trường VPS thực tế.  
@@ -200,9 +210,9 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 
 ---
 
-## 5. Giới hạn đã biết và Điều kiện nâng cấp lên Phương án B
+## 5. Giới hạn đã biết và Điều kiện nâng cấp lên MicroVM / sandbox chuyên dụng
 
-### Giới hạn của Phương án A (gVisor + Docker rootful + userns-remap):
+### Giới hạn của cấu hình hiện tại (gVisor + Docker rootful + userns-remap, trên VPS runner riêng):
 0. **DNS có thể đi vòng qua allowlist (UNVERIFIED).**
    - Trên network do người dùng tạo, container hỏi DNS qua resolver nhúng `127.0.0.11`.
    - Docker daemon trên host chuyển tiếp các truy vấn đó ra ngoài. Traffic này xuất phát từ host (chain OUTPUT), không qua `AIDEV-RUNNER`.
@@ -212,7 +222,7 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 2. **Hiệu năng hệ thống tập tin (File I/O Overhead):** Hệ thống tập tin ảo Gofer của gVisor có độ trễ cao hơn hệ thống tập tin trực tiếp của Linux kernel. Với tác vụ biên dịch lớn, hoặc thao tác trên rất nhiều file nhỏ, tốc độ có thể chậm hơn đáng kể so với runc. Mức chậm cụ thể chưa đo (UNVERIFIED), cần đo trên VPS.
 3. **Syscall coverage:** Một số syscall nâng cao hoặc chuyên biệt (như io_uring, một số cờ ptrace đặc thù) chưa được hỗ trợ đầy đủ trong gVisor.
 
-### Khi nào cần nâng cấp lên Phương án B (MicroVM / Sandbox chuyên dụng):
+### Khi nào cần nâng cấp lên MicroVM / sandbox chuyên dụng (ngoài phương án B):
 - Khi hệ thống yêu cầu chạy workload không tin cậy của bên thứ ba trong mô hình đa khách hàng (multi-tenant) với SLA bảo mật pháp lý cao.
 - Khi tác vụ cần quyền `root` thực sự hoặc cần nạp kernel module riêng.
 - Khi tải I/O biên dịch vượt quá ngưỡng chấp nhận được của gVisor, cần chuyển sang MicroVM (Firecracker / Cloud Hypervisor) hoặc dịch vụ external sandbox có kiểm soát.
