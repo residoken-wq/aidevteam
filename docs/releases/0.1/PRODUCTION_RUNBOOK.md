@@ -9,7 +9,7 @@
 > - api `ghcr.io/residoken-wq/aidevteam-api@sha256:98645c3a01b30136914d97947da428b2a623083712b89419a21bbc3e961c822d`;
 > - web `ghcr.io/residoken-wq/aidevteam-web@sha256:bcefbe31966c884ae4ba25a8d5f55cd421a45504a80a26c1b66f872ae2d2c153`.
 >
-> **Trạng thái:** mọi lệnh dưới đây **chưa chạy với Docker thật** (`UNVERIFIED`). Lần chạy đầu sẽ là trên production (E-1). Nếu một bước cho kết quả khác "Kết quả mong đợi" thì **dừng lại**, chưa sang bước sau, và gửi output cho Claude. Nhớ xoá secret khỏi output trước khi gửi.
+> **Trạng thái:** đã chạy thật ngày 02/12/2026 cho Release 0.1 (xem `POST_RELEASE_REPORT.md`); runbook đã sửa theo các lỗi gặp khi chạy. Trước đó (`UNVERIFIED`): Lần chạy đầu sẽ là trên production (E-1). Nếu một bước cho kết quả khác "Kết quả mong đợi" thì **dừng lại**, chưa sang bước sau, và gửi output cho Claude. Nhớ xoá secret khỏi output trước khi gửi.
 
 Ở mỗi bước, đánh dấu `[x]` khi xong và ghi giờ.
 
@@ -52,10 +52,11 @@
   ```
   **Kết quả mong đợi:** `grep WEB_PUBLISH /opt/aidevteam/host.env` cho ra `192.168.250.40` và `3301`.
 
-- [ ] **B3. Đăng nhập ghcr.io.** Dán token vào stdin; token không nằm trong lịch sử shell.
+- [ ] **B3. Đăng nhập ghcr.io.** Lệnh có dấu nhắc; token không hiện lên màn hình và không vào lịch sử shell. Dán token rồi Enter.
   ```bash
-  sudo docker login ghcr.io -u residoken-wq --password-stdin
+  read -rsp "GHCR token: " GHCR_TOKEN && echo && printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u residoken-wq --password-stdin; unset GHCR_TOKEN
   ```
+  Dùng thẳng `docker login … --password-stdin` thì lệnh **chờ EOF** (trông như bị treo): dán token, Enter, rồi **Ctrl+D**. Cách đó còn hiện token lên terminal (02/12).
   **Kết quả mong đợi:** `Login Succeeded`. Sau đó chạy:
   ```bash
   sudo docker pull ghcr.io/residoken-wq/aidevteam-api@sha256:98645c3a01b30136914d97947da428b2a623083712b89419a21bbc3e961c822d
@@ -64,8 +65,7 @@
 
 - [ ] **B4. Tạo `/etc/aidevteam/app.env`** (quyền `600`, chủ sở hữu root). Tên biến lấy theo `.env.example`; **giá trị thật chỉ nằm trên VPS**:
   ```
-  PORT=3001
-  DATABASE_URL=<postgres://… DB production>
+  DATABASE_URL=postgres://aidevteam:<password hex ở B5>@192.168.250.40:5432/aidevteam
   PUBLIC_BASE_URL=https://aicenter.conix.cloud
   GITHUB_OAUTH_CLIENT_ID=<từ A1>
   GITHUB_OAUTH_CLIENT_SECRET=<từ A1>
@@ -77,18 +77,30 @@
   ```
   - **Không** đặt `GITHUB_WEBHOOK_*`, `GITHUB_SYNC_*`, `ANTHROPIC_API_KEY` cho 0.1 (manifest §2).
   - Không thêm `NODE_ENV`; image đã đặt sẵn `production`.
+  - **Không thêm `PORT`.** `compose.yaml` nạp file này cho **cả** `api` và `web`; `PORT=3001` làm `web` nghe nhầm cổng 3001 thay vì 3000 → `:3301` bị `connection refused/reset` (gặp khi deploy 02/12). Mỗi image đã tự đặt cổng.
+  - `DB_HOST` là IP LAN của VPS, **không** `localhost`: trong container, `localhost` là chính container.
 
   ```bash
   sudo chown root:root /etc/aidevteam/app.env && sudo chmod 600 /etc/aidevteam/app.env
   ```
 
-- [ ] **B5. DB production.**
-  - DB **rỗng**; user ứng dụng có quyền tạo bảng.
-  - Lấy password từ `.pgpass` (quyền `600`), **không** dùng `PGPASSWORD`.
-  - Kiểm tra từ VPS:
-    ```bash
-    psql "<DATABASE_URL không kèm password>" -c 'select 1'
-    ```
+- [ ] **B5. DB production (PostgreSQL trên chính VPS).** Ngày 02/12 VPS chỉ có client (`psql`, `pg_dump`), chưa có server.
+  1. Cài server **cùng major** với `pg_dump` (`psql --version`): `apt-get install -y postgresql` rồi `systemctl enable --now postgresql`. Kiểm tra: `sudo -u postgres psql -Atc 'select version()'` (≥ 13).
+  2. Password chỉ gồm hex (không phải mã hoá URL): `openssl rand -hex 24`. Không gửi đi đâu.
+  3. User + DB:
+     ```bash
+     sudo -u postgres psql -v ON_ERROR_STOP=1 -c 'CREATE ROLE aidevteam LOGIN' -c 'CREATE DATABASE aidevteam OWNER aidevteam' -c 'REVOKE ALL ON DATABASE aidevteam FROM PUBLIC' && sudo -u postgres psql -c 'password aidevteam'
+     ```
+  4. `postgresql.conf`: `listen_addresses = 'localhost,192.168.250.40'`, rồi `systemctl restart postgresql`.
+  5. `pg_hba.conf` (đường dẫn: `sudo -u postgres psql -Atc 'show hba_file'`) — **cả hai dòng, trước mục C**, rồi `select pg_reload_conf()`:
+     ```
+     host  aidevteam  aidevteam  192.168.250.40/32  scram-sha-256
+     host  aidevteam  aidevteam  172.30.250.0/24    scram-sha-256
+     ```
+     Dòng 2 cho mạng container. Bước C chạy `--network host` nên **không** phát hiện thiếu dòng này; 02/12 thiếu dòng này làm `/health/ready` trả 503 (`no pg_hba.conf entry for host "172.30.250.x"`).
+  6. Chặn 5432 khỏi LAN: chỉ cho `127.0.0.1`, `192.168.250.40`, `172.30.250.0/24` (ufw hoặc iptables INPUT).
+  7. `/root/.pgpass` (quyền `600`): `192.168.250.40:5432:aidevteam:aidevteam:<password>`.
+  8. Kiểm tra: `psql "host=192.168.250.40 dbname=aidevteam user=aidevteam" -c 'select 1'` (không hỏi password).
 
 - [ ] **B6. Firewall: chỉ NPM được vào `:3301`** (CICD.md §3.4).
   ```bash
@@ -117,15 +129,15 @@ Lệnh dùng `--network host` để container tới được DB theo `DATABASE_U
 - [ ] **C3. Kiểm tra lại.** Chạy lại `status`. **Kết quả mong đợi:** cả 25 migration đã áp.
 - [ ] **C4. Backup sau migrate** (E-1c). Ghi tên file và checksum vào mục F.
   ```bash
-  sudo PGHOST=<host> PGUSER=<user> PGDATABASE=<db> BACKUP_DIR=/var/backups/aidevteam /opt/aidevteam/backup.sh
+  PGHOST=192.168.250.40 PGUSER=aidevteam PGDATABASE=aidevteam BACKUP_DIR=/var/backups/aidevteam /opt/aidevteam/backup.sh && ls -l /var/backups/aidevteam
   ```
   Password đọc từ `.pgpass` của root.
 
 ## D. Approval rồi deploy
 
-- [ ] **D1. Dry-run.** `<approval-url>` tạm dùng link comment ký ngoại lệ hoặc link PR manifest; script chỉ kiểm tra định dạng.
+- [ ] **D1. Dry-run.** Chưa có comment approval, nên dùng URL **giả đúng định dạng** `"https://github.com/residoken-wq/aidevteam/pull/<PR manifest>#issuecomment-1"` (đặt trong ngoặc kép; để nguyên `<…>` thì bash hiểu `<` là chuyển hướng). Dry-run không ghi `deploy.log`.
   ```bash
-  sudo /opt/aidevteam/deploy.sh --dry-run --image api=ghcr.io/residoken-wq/aidevteam-api@sha256:98645c3a01b30136914d97947da428b2a623083712b89419a21bbc3e961c822d --image web=ghcr.io/residoken-wq/aidevteam-web@sha256:bcefbe31966c884ae4ba25a8d5f55cd421a45504a80a26c1b66f872ae2d2c153 --approval-ref <approval-url> --health-url http://127.0.0.1:3001/health/ready --health-url http://192.168.250.40:3301/health
+  sudo /opt/aidevteam/deploy.sh --dry-run --image api=ghcr.io/residoken-wq/aidevteam-api@sha256:98645c3a01b30136914d97947da428b2a623083712b89419a21bbc3e961c822d --image web=ghcr.io/residoken-wq/aidevteam-web@sha256:bcefbe31966c884ae4ba25a8d5f55cd421a45504a80a26c1b66f872ae2d2c153 --approval-ref "https://github.com/residoken-wq/aidevteam/pull/84#issuecomment-1" --health-url http://127.0.0.1:3001/health/ready --health-url http://192.168.250.40:3301/health
   ```
   **Kết quả mong đợi:** in ra các lệnh `docker compose … pull/up` và `DRY-RUN: health check`; không có `die`.
 - [ ] **D2. Owner duyệt.** Comment trên **PR manifest mới nhất** (PR chứa runbook này):
@@ -157,10 +169,10 @@ Lệnh dùng `--network host` để container tới được DB theo `DATABASE_U
   sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/allowlist-cli.js add 228839459 "Owner"
   ```
   ```bash
-  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/admin-cli.js org create <org-slug> "<Tên tổ chức>"
+  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/admin-cli.js org create conix "Conix"
   ```
   ```bash
-  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/admin-cli.js role grant 228839459 <org-slug> org_admin
+  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/admin-cli.js role grant 228839459 conix org_admin
   ```
   ```bash
   sudo docker run --rm --network host --env-file /etc/aidevteam/app.env $IMG node node_modules/@aidevteam/db/dist/admin-cli.js platform grant 228839459 "Owner"
@@ -169,7 +181,11 @@ Lệnh dùng `--network host` để container tới được DB theo `DATABASE_U
   - **Không** chạy `seed`; seed bị chặn khi `NODE_ENV=production`.
 - [ ] **E3. UAT trên production** theo `UAT_CHECKLIST.md`. Mục 0 và mục 9 thay "staging" bằng production. Dùng **dữ liệu giả** (`Test …`, `@example.com`).
   - Các mục "Chặn" (1, 2, 8) fail → rollback (mục G).
-  - Ký UAT ở mục 9.
+  - Ký UAT bằng comment `/approve-uat <digest>` trên PR manifest (ô "Add a comment", không dùng Submit review).
+  - Restore thử (U8-1) — vào DB thử, **không** đụng DB production; chạy bằng user `postgres` qua Unix socket (`restore.sh` bắt buộc `PGHOST`):
+    ```bash
+    D=<tên file .dump>; install -d -m 700 -o postgres /tmp/uat-restore && install -m 600 -o postgres /var/backups/aidevteam/$D /var/backups/aidevteam/$D.sha256 /tmp/uat-restore/ && sudo -u postgres createdb aidevteam_restore_test && sudo -u postgres env PGHOST=/var/run/postgresql /opt/aidevteam/restore.sh --file /tmp/uat-restore/$D --target-db aidevteam_restore_test --yes; sudo -u postgres dropdb --if-exists aidevteam_restore_test; rm -rf /tmp/uat-restore
+    ```
 
 ## F. Ghi nhận
 
