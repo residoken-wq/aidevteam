@@ -151,10 +151,10 @@ printf 'sha256:%s\n' "$(git show <manifest_pr_head_sha>:docs/releases/0.1/RELEAS
 | G-02 | Staging chạy, E2E phạm vi 0.1 pass trên staging | 03/12 | ❌ staging `CHƯA CẤU HÌNH` |
 | G-03 | UAT ký bởi `residoken-wq` | 03/12 | ❌ chưa làm |
 | G-04 | GitHub Pro + branch protection `main` bật | 04/12 | ❌ `DEFINED – NOT ENFORCED (plan: free)` |
-| G-05 | v1.0.2 xác nhận **hoặc** Owner ký ngoại lệ bằng văn bản cho 0.1 | 04/12 | ❌ chưa có — thiếu cả hai → **NO_GO** |
+| G-05 | v1.0.2 xác nhận **hoặc** Owner ký ngoại lệ bằng văn bản cho 0.1 | 04/12 | ❌ (27/11) → ✅ 02/12: Owner ký `EXCEPTION_RELEASE_0.1.md` E-1…E-5 (D-2026-12-02-06) |
 | G-06 | Manifest cuối có SHA, digest, rollback plan | 04/12 | 🟡 bản nháp này |
-| G-07 | OAuth App production đăng ký, callback đúng domain | trước staging | ❌ `CHƯA CẤU HÌNH` |
-| G-08 | `ttl_minutes` có giá trị (đang `null` → **chặn deploy**, D-OWN-10) | 04/12 | ❌ `CHƯA CẤU HÌNH` |
+| G-07 | OAuth App production đăng ký, callback đúng domain | trước deploy | ❌ `CHƯA CẤU HÌNH` — runbook A1 |
+| G-08 | `ttl_minutes` có giá trị (đang `null` → **chặn deploy**, D-OWN-10) | 04/12 | ❌ (27/11) → ✅ 02/12: 120 phút (D-2026-12-02-07) |
 | G-09 | Owner duyệt đúng SHA + digest (`/approve-uat`, `/approve-production`) | 05/12 | ❌ chưa tới bước |
 
 ### Blocker
@@ -169,6 +169,10 @@ printf 'sha256:%s\n' "$(git show <manifest_pr_head_sha>:docs/releases/0.1/RELEAS
 | B-06 | v1.0.2 chưa xác nhận / chưa có ngoại lệ bằng văn bản | Owner |
 
 **Kết luận hiện tại (27/11): code-complete; release production `NO_GO` cho tới khi B-01…B-06 được xử lý.** Chưa đề xuất dời ngày — còn 6 ngày tới hạn 04/12; nếu B-02 chưa xong vào 02/12 thì UAT 03/12 không kịp → đề xuất dời.
+
+## 9b. Runbook
+
+Thứ tự thao tác production: `PRODUCTION_RUNBOOK.md` (chuẩn bị GitHub/VPS → migrate trước → dry-run → `/approve-production` → deploy → UAT → ghi nhận; rollback).
 
 ## 10. Rủi ro còn mở liên quan release
 

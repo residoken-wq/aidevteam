@@ -1,6 +1,6 @@
 # Release 0.1 — Phiếu ngoại lệ gate release (cần Owner ký)
 
-> **Trạng thái: `CHỜ OWNER KÝ`** · Soạn 02/12/2026 · Người soạn: Claude (AI). Phiếu này **chưa có hiệu lực** cho tới khi Owner ký.
+> **Trạng thái: `OWNER SIGNED — E-1, E-2, E-3, E-4, E-5`** (02/12/2026, trả lời trong phiên; D-2026-12-02-06) · Soạn 02/12/2026 · Người soạn: Claude (AI).
 >
 > **Cơ sở:**
 > - CLAUDE.md §5.5: thiếu xác nhận v1.0.2 thì cần ngoại lệ bằng văn bản, thiếu cả hai là `NO_GO`.
@@ -42,7 +42,7 @@ Claude **không** được tự bỏ gate (CLAUDE.md §2 quy tắc 12). Các gat
 | `release_manifest_generated` | 🟡 Manifest freeze 02/12; digest tính trên PR manifest |
 | `owner_approval_valid`: `/approve-production` khớp đúng SHA + digest | ❌ Chưa tới bước |
 | OAuth App **production** (callback `https://aicenter.conix.cloud/auth/github/callback`), client secret chỉ nằm trong `/etc/aidevteam/app.env` | ❌ `CHƯA CẤU HÌNH` (G-07) |
-| `ttl_minutes` có giá trị (đang `null` → chặn deploy, D-OWN-10) | ❌ Owner cần chọn giá trị |
+| `ttl_minutes` có giá trị | ✅ 120 phút (D-2026-12-02-07) |
 | Token pull image: classic PAT `residoken-wq` **chỉ** `read:packages`, có hạn (D-2026-12-02-04) | ❌ `CHƯA CẤU HÌNH` |
 | `/etc/aidevteam/app.env` (quyền `600`), DB production, NPM Proxy Host `aicenter.conix.cloud → 192.168.250.40:3301`, rule `DOCKER-USER` | ❌ `CHƯA CẤU HÌNH` |
 | Seed dữ liệu giả **không** chạy trên production (bị chặn khi `NODE_ENV=production`) | ✅ Code chặn; người vận hành không chạy `seed` |
@@ -61,7 +61,7 @@ Người vận hành chép vào bảng dưới.
 
 | Trường | Giá trị |
 |---|---|
-| Owner (GitHub user ID số) | `CHƯA KÝ` |
-| Các mục được ký | `CHƯA KÝ` |
-| Thời điểm (Asia/Ho_Chi_Minh) | `CHƯA KÝ` |
-| Link comment / bằng chứng | `CHƯA KÝ` |
+| Owner (GitHub user ID số) | `228839459` (`residoken-wq`) |
+| Các mục được ký | E-1, E-2, E-3, E-4, E-5 (toàn bộ) |
+| Thời điểm (Asia/Ho_Chi_Minh) | 02/12/2026 |
+| Link comment / bằng chứng | Trả lời trong phiên Claude Code, nguyên văn: "Ký ngoại lệ … → trả lời trong phiên" cho câu hỏi ký `/sign-exception release-0.1 E-1 E-2 E-3 E-4 E-5`; ghi tại D-2026-12-02-06 |
