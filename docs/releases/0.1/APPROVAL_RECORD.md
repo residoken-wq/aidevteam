@@ -28,7 +28,7 @@ Thêm ngoài 9 trường (bằng chứng): `source_comment_url` (`https://github
 - [ ] Digest trong comment = digest manifest tính lại từ commit PR manifest (lệnh ở `RELEASE_MANIFEST.md` §8).
 - [ ] `target_sha` + digest image trong manifest = thứ sắp deploy (`deploy.sh --dry-run`).
 - [ ] `pipeline_run_id` là run xanh của đúng `target_sha`.
-- [ ] Comment còn trong hạn `ttl_minutes` — **hiện `null` → chặn deploy** (D-OWN-10). Owner phải đặt giá trị trước.
+- [ ] Comment còn trong hạn `ttl_minutes` = **120 phút** (D-2026-12-02-07) tính từ thời điểm comment tới lúc chạy `deploy.sh` thật.
 - [ ] Release Policy áp dụng đã có trong repo, hoặc Owner đã ký ngoại lệ bằng văn bản cho 0.1 (§5.5).
 
 ## 3. Bản ghi
