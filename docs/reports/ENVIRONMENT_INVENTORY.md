@@ -43,7 +43,7 @@
 
 | Hạng mục | Giá trị | Trạng thái |
 |---|---|---|
-| VPS chạy Docker | IP LAN `192.168.250.30` | Người dùng cung cấp 25/11/2026 |
+| VPS chạy Docker | IP LAN `192.168.250.40`, NPM forward tới `:3301` | Owner đổi 02/12/2026 (D-2026-12-02-05; trước đó ghi `192.168.250.30`) |
 | Cổng publish cho NPM | `3301` → container `web:3000` | Người dùng cung cấp |
 | Reverse proxy / TLS | Nginx Proxy Manager riêng, IP `192.168.250.10` | Người dùng cung cấp |
 | Mạng nội bộ compose | `172.30.250.0/24` (`INTERNAL_SUBNET`) | Đề xuất — kiểm tra không trùng mạng VPS |
@@ -55,7 +55,7 @@
 | PostgreSQL production: phiên bản, vị trí | — | `UNVERIFIED` (SQL dùng tính năng từ PG 13; test trên 16) |
 | Tách role DB (migrate/owner vs ứng dụng) | — | `CHƯA CẤU HÌNH` |
 | Backup DB: công cụ, tần suất, nơi lưu, RPO/RTO | Owner xác nhận "đã có" | Chi tiết `CHƯA CẤU HÌNH` |
-| Tài khoản máy pull ghcr.io (`read:packages`) | — | `CHƯA CẤU HÌNH` |
+| Token pull ghcr.io | Classic PAT `residoken-wq`, chỉ `read:packages`, có hạn (D-2026-12-02-04) | `CHƯA CẤU HÌNH` |
 | `/etc/aidevteam/app.env`, `/opt/aidevteam/host.env` | Mẫu: `.env.example`, `deploy/host.env.example` | `CHƯA CẤU HÌNH` |
 
 ## 5. Tham số policy (CLAUDE.md §4)
@@ -73,4 +73,4 @@
 - [ ] Cung cấp: vị trí stack staging, phiên bản/vị trí PostgreSQL production, thông tin backup (không ghi secret).
 - [ ] Đăng ký **2 OAuth App** (production và staging; callback `https://<domain>/auth/github/callback`).
 - [ ] Xác nhận subnet `172.30.250.0/24` không trùng mạng trên VPS.
-- [ ] Đăng ký OAuth App, tạo tài khoản máy pull ghcr.io, chạy rule `DOCKER-USER`.
+- [ ] Đăng ký OAuth App production, tạo classic PAT `read:packages` cho VPS, chạy rule `DOCKER-USER`. Staging: không dùng (D-2026-12-02-03).

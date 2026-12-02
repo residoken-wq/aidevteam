@@ -109,7 +109,7 @@ Bảng dưới đây nêu rõ sự khác biệt thiết kế giữa môi trườ
 | **Image API & Web** | Build trực tiếp từ source Dockerfile cục bộ | Pull từ GHCR theo digest bất biến (`@sha256:...`) |
 | **Image PostgreSQL** | Pin theo digest cố định như CI (`postgres:16-bookworm@sha256:...`) | N/A |
 | **Cấu hình Secret** | `dev/dev.env` (cam kết an toàn, toàn bộ là fake) | `/etc/aidevteam/app.env` trên VPS (không commit, quản lý bí mật) |
-| **Network & Binding** | Loopback (`127.0.0.1`) cho mọi service | Web bind LAN VPS (`192.168.250.30:3301`) cho NPM reverse proxy; API loopback `127.0.0.1:3001` |
+| **Network & Binding** | Loopback (`127.0.0.1`) cho mọi service | Web bind LAN VPS (`192.168.250.40:3301`) cho NPM reverse proxy; API loopback `127.0.0.1:3001` |
 | **Internal Subnet** | Docker default bridge | Cố định `172.30.250.0/24` (để API xác minh proxy hop) |
 | **Profiles** | `postgres` mặc định; `app` bật thêm `api` & `web` | Cả `api` và `web` luôn chạy đồng thời |
 | **Hardening** | `no-new-privileges`, `cap_drop: [ALL]`, cấm `docker.sock` | Tối đa: `read_only: true`, tmpfs, cap_drop, json-file logging limits |

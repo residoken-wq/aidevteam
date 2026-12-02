@@ -6,7 +6,7 @@
 # Services below follow the PROPOSED stack (apps/api, apps/web). Align with ADR-001/002 when ACCEPTED.
 #
 # Network (host settings in $DEPLOY_DIR/host.env, see deploy/host.env.example):
-#   - web: published on WEB_PUBLISH_ADDR:WEB_PUBLISH_PORT (production: 192.168.250.30:3301) so the
+#   - web: published on WEB_PUBLISH_ADDR:WEB_PUBLISH_PORT (production: 192.168.250.40:3301) so the
 #     separate Nginx Proxy Manager (NPM) server can reach it over the LAN. NPM terminates TLS.
 #     Default without host.env is 127.0.0.1 (not reachable from the LAN) — fail safe.
 #   - api: loopback only (127.0.0.1:API_PORT) for health checks on the VPS. Not exposed to the LAN;
