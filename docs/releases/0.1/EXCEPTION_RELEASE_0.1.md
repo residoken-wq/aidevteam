@@ -43,8 +43,8 @@ Claude **không** được tự bỏ gate (CLAUDE.md §2 quy tắc 12). Các gat
 | `owner_approval_valid`: `/approve-production` khớp đúng SHA + digest | ❌ Chưa tới bước |
 | OAuth App **production** (callback `https://aicenter.conix.cloud/auth/github/callback`), client secret chỉ nằm trong `/etc/aidevteam/app.env` | ❌ `CHƯA CẤU HÌNH` (G-07) |
 | `ttl_minutes` có giá trị (đang `null` → chặn deploy, D-OWN-10) | ❌ Owner cần chọn giá trị |
-| Tài khoản máy pull image (`read:packages`), **không** dùng token `residoken-wq` | ❌ `CHƯA CẤU HÌNH` |
-| `/etc/aidevteam/app.env` (quyền `600`), DB production, NPM Proxy Host `aicenter.conix.cloud → 192.168.250.30:3301`, rule `DOCKER-USER` | ❌ `CHƯA CẤU HÌNH` |
+| Token pull image: classic PAT `residoken-wq` **chỉ** `read:packages`, có hạn (D-2026-12-02-04) | ❌ `CHƯA CẤU HÌNH` |
+| `/etc/aidevteam/app.env` (quyền `600`), DB production, NPM Proxy Host `aicenter.conix.cloud → 192.168.250.40:3301`, rule `DOCKER-USER` | ❌ `CHƯA CẤU HÌNH` |
 | Seed dữ liệu giả **không** chạy trên production (bị chặn khi `NODE_ENV=production`) | ✅ Code chặn; người vận hành không chạy `seed` |
 | Thêm Owner vào allowlist và gán role bằng CLI admin sau khi deploy | Làm trong UAT |
 | Không bật biến tính năng post-0.1 (manifest §2) | Người vận hành kiểm tra `app.env` |
