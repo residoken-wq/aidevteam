@@ -44,8 +44,9 @@
   sudo mkdir -p /opt/aidevteam /etc/aidevteam /var/backups/aidevteam
   ```
   ```bash
-  git clone --depth 1 https://github.com/residoken-wq/aidevteam.git /tmp/aidevteam-src
+  rm -rf /tmp/aidevteam-src && git clone --depth 1 --branch main https://github.com/residoken-wq/aidevteam.git /tmp/aidevteam-src && git -C /tmp/aidevteam-src log --oneline -1 && ls /tmp/aidevteam-src/deploy
   ```
+  **Bắt buộc `--branch main`:** branch mặc định của repo trên GitHub đang là `claude/eager-hamilton-m9n8ig` (không có `deploy/`). Kết quả mong đợi: commit `main` mới nhất và 5 file `compose.yaml`, `deploy.sh`, `backup.sh`, `restore.sh`, `host.env.example`.
   ```bash
   sudo cp /tmp/aidevteam-src/deploy/{compose.yaml,deploy.sh,backup.sh,restore.sh} /opt/aidevteam/ && sudo cp /tmp/aidevteam-src/deploy/host.env.example /opt/aidevteam/host.env && sudo chmod 755 /opt/aidevteam/*.sh
   ```
