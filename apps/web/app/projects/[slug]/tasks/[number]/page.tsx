@@ -1,4 +1,4 @@
-import type { Project, Task, TaskActivityResponse, TaskDependencies } from "@aidevteam/contracts";
+import type { Project, Task, TaskActivityResponse, TaskDependencies, TaskPullRequestsResponse } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../../lib/server-api";
@@ -33,6 +33,9 @@ export default async function TaskDetailPage({
   const project = await apiGet<Project>(`/projects/${slug}`);
   const task = await apiGet<Task>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}`);
   const deps = await apiGet<TaskDependencies>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/dependencies`);
+  const pullRequests = await apiGet<TaskPullRequestsResponse>(
+    `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/pull-requests`,
+  );
   const activity = await apiGet<TaskActivityResponse>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/activity`);
 
   if (project === null || task === null || deps === null) notFound();
@@ -49,6 +52,7 @@ export default async function TaskDetailPage({
         projectSlug={slug}
         task={task}
         initialDeps={deps}
+        initialPullRequests={pullRequests?.items ?? []}
         canWrite={canWrite}
       />
       <hr style={{ margin: "1rem 0" }} />
