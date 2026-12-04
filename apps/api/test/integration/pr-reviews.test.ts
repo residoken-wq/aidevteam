@@ -996,11 +996,33 @@ describe("AC-5 Idempotency, concurrency, SKIP LOCKED, and lease expiry", () => {
     const wA = buildReviewWorker({ fetchFn: noopFetch, claudeClient: noopClaude });
     const wB = buildReviewWorker({ fetchFn: noopFetch, claudeClient: noopClaude });
 
-    // With FOR UPDATE SKIP LOCKED, both concurrent claimNextReview calls succeed with distinct IDs.
-    const [claimA, claimB] = await Promise.all([wA.claimNextReview(), wB.claimNextReview()]);
-    expect(claimA).not.toBeNull();
-    expect(claimB).not.toBeNull();
-    expect(claimA!.id).not.toBe(claimB!.id);
+    // Lock the oldest queued review (#10) in an open transaction; with FOR UPDATE SKIP LOCKED,
+    // wB must immediately skip #10 and claim #11 without blocking.
+    const lockClient = await pool.connect();
+    try {
+      await lockClient.query("BEGIN");
+      const locked = await lockClient.query<{ id: string }>(
+        "SELECT id FROM pr_reviews WHERE pr_number = 10 AND status = 'queued' FOR UPDATE",
+      );
+      expect(locked.rows).toHaveLength(1);
+
+      const claimResult = await Promise.race([
+        wB.claimNextReview(),
+        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 500)),
+      ]);
+      expect(claimResult).not.toBe("timeout");
+      expect(claimResult).not.toBeNull();
+      expect((claimResult as { prNumber: number }).prNumber).toBe(11);
+
+      await lockClient.query("COMMIT");
+    } finally {
+      lockClient.release();
+    }
+
+    // Now wA claims the remaining review (#10)
+    const remainingClaim = await wA.claimNextReview();
+    expect(remainingClaim).not.toBeNull();
+    expect(remainingClaim!.prNumber).toBe(10);
 
     // Clean up running rows, then test 1 review + 2 concurrent processNextReview calls -> 1 Claude call
     await pool.query("DELETE FROM pr_reviews");
