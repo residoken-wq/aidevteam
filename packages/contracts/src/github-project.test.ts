@@ -229,4 +229,27 @@ describe("computePullRequestCheckSummary (AC-3)", () => {
   it("returns success when only commit statuses are present and all are success", () => {
     expect(computePullRequestCheckSummary([], [{ state: "success" }])).toBe("success");
   });
+
+  it("never counts untrusted claude-review success as passing", () => {
+    expect(
+      computePullRequestCheckSummary(
+        [{ name: "claude-review", status: "completed", conclusion: "success", trusted: false }],
+        [],
+      ),
+    ).toBe("none");
+
+    expect(
+      computePullRequestCheckSummary(
+        [{ name: "claude-review", status: "completed", conclusion: "success" }],
+        [],
+      ),
+    ).toBe("none");
+
+    expect(
+      computePullRequestCheckSummary(
+        [{ name: "claude-review", status: "completed", conclusion: "success", trusted: true }],
+        [],
+      ),
+    ).toBe("success");
+  });
 });

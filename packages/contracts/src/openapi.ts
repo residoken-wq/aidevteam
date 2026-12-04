@@ -1244,6 +1244,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       429: ErrorResponseSchema,
     },
   },
+  {
+    method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/reviews/{reviewId}/publish",
+    summary: "Publish a completed Claude PR review as a claude-review GitHub check run (org_admin or maintainer only)",
+    permission: "task:write",
+    responses: {
+      200: PrReviewSchema,
+      201: PrReviewSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      502: ErrorResponseSchema,
+    },
+  },
 
   // RunsController (/projects/:projectSlug/tasks/:number/dispatch, /runs/:id, etc.)
   {
