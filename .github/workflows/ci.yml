@@ -68,6 +68,7 @@ jobs:
         run: |
           bash tests/deploy/test_deploy.sh
           bash tests/deploy/test_runner.sh
+          bash tests/backup/test_offsite_encrypt.sh
 
       - name: Detect Node workspace
         id: detect
