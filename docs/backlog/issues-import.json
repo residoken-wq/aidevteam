@@ -1094,8 +1094,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#95; Claude review PR đã gắn task: verdict PASS/CHANGES_REQUIRED/INCONCLUSIVE do server quyết định (major/not_met → CHANGES_REQUIRED; truncated/unclear/lỗi → không PASS), hàng đợi pr_reviews (migration 0028) xử lý ở worker, redact diff, token pull_requests:read; cờ CLAUDE_PR_REVIEW_ENABLED tắt mặc định; chưa gọi API thật (UNVERIFIED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-09,P5-05",
