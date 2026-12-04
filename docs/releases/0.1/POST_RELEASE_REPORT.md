@@ -66,8 +66,8 @@ Kết quả Owner gửi lần cuối (công cụ checklist): **PASS 23 / FAIL 1*
 |---|---|---|
 | Đã xác minh từ output (U0-1, U0-2, U0-3, U0-6/U1-3, U0-7, U8-2) | PASS | Có bằng chứng output |
 | Owner kiểm tra (U0-4, U1-1, U1-2, U1-4, U1-5, U2-3, U3-5, U6-3/U6-4, U8-4, U8-5) | PASS | Theo Owner. Claude không nhận output U8-4 / U8-5 |
-| U8-1 restore thử | Owner báo đã chạy lại | **Output chưa gửi cho Claude: `UNVERIFIED`** |
-| Nhóm mặc định N/A Owner đổi thành PASS | PASS (theo Owner) | **U5-2/U5-4** (mock worker tắt trên production) và **U8-3** (release đầu, chưa có bản trước) không thể chạy trên production → Claude ghi **N/A**. **E1 firewall LAN**: Owner trước đó báo bỏ qua → **`UNVERIFIED`** cho tới khi có kết quả `curl` từ máy LAN khác. Các mục khác (nhiều role, project/task/Kanban, run center, quản trị org): có E2E trên CI; phần thao tác thật trên production theo Owner |
+| U8-1 restore thử | **PASS** | Bằng chứng 2026-12-04T01:06:08Z: `restore ok target=aidevteam_restore_test schema_version=0025`, sha256 `b5de827b…7a0af` khớp backup C4; DB thử đã xoá |
+| Nhóm mặc định N/A Owner đổi thành PASS | PASS (theo Owner) | **U5-2/U5-4** (mock worker tắt trên production) và **U8-3** (release đầu, chưa có bản trước) không thể chạy trên production → Claude ghi **N/A**. **E1 firewall LAN**: **PASS**, bằng chứng 04/12/2026: `curl -m 5 -I http://192.168.250.40:3301/` từ một máy LAN khác → `Connection timed out after 5001 milliseconds`. Các mục khác (nhiều role, project/task/Kanban, run center, quản trị org): có E2E trên CI; phần thao tác thật trên production theo Owner |
 
 ## 6. Trạng thái gate sau release
 
@@ -76,7 +76,7 @@ Kết quả Owner gửi lần cuối (công cụ checklist): **PASS 23 / FAIL 1*
 | CI trên `target_sha` | ✅ |
 | Manifest + digest | ✅ |
 | Owner duyệt production đúng SHA + digest, trong TTL | ✅ |
-| UAT (sau deploy, E-2) | ✅ đã ký; U8-1 và firewall LAN chờ bằng chứng |
+| UAT (sau deploy, E-2) | ✅ đã ký; U8-1 và firewall LAN có bằng chứng (04/12) |
 | Rollback plan | ✅ (dừng stack, runbook G); chưa diễn tập |
 | `APPROVAL_RECORD.md` | ❌ người vận hành chưa điền |
 | G-04: GitHub Pro + branch protection `main` | ❌ còn mở |
@@ -85,7 +85,7 @@ Kết quả Owner gửi lần cuối (công cụ checklist): **PASS 23 / FAIL 1*
 ## 7. Việc tiếp theo
 
 1. Owner điền `APPROVAL_RECORD.md` (production + UAT). Claude đã chuẩn bị giá trị trong phiên.
-2. Gửi output U8-1 (`restore ok … schema_version …`) và kết quả `curl -m 5 -I http://192.168.250.40:3301/` từ một máy LAN khác.
+2. ~~Bằng chứng U8-1 và firewall LAN~~ — đã có (04/12).
 3. Lên lịch backup định kỳ (cron `backup.sh`) và nhắc thay token `read:packages` trước khi hết hạn (R-32).
 4. G-04: nâng GitHub Pro + bật branch protection cho `main`, hoặc ghi quyết định khác.
 5. Dữ liệu tạo trong UAT trên production: archive, không xoá.
