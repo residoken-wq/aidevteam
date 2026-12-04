@@ -1,4 +1,5 @@
 import {
+  CLAUDE_REVIEW_CHECK_NAME,
   GITHUB_FAILURE_CHECK_CONCLUSIONS,
   safeGithubHtmlUrl,
   type ProjectGithubCheck,
@@ -176,6 +177,8 @@ export function ProjectGithubView({
                             {pr.checks.map((c) => {
                               const failed = isCheckFailure(c);
                               const statusText = c.conclusion ? `${c.status} / ${c.conclusion}` : c.status;
+                              const isUntrustedClaudeReview =
+                                c.name === CLAUDE_REVIEW_CHECK_NAME && c.trusted !== true;
                               return (
                                 <li
                                   key={c.id}
@@ -185,6 +188,23 @@ export function ProjectGithubView({
                                   <span>{c.name}</span>
                                   {c.appSlug ? <span> ({c.appSlug})</span> : null}
                                   <span>: {statusText}</span>
+                                  {isUntrustedClaudeReview ? (
+                                    <span
+                                      data-testid={`check-untrusted-${c.id}`}
+                                      style={{
+                                        marginLeft: "0.35rem",
+                                        padding: "0.05rem 0.3rem",
+                                        backgroundColor: "#ffebe9",
+                                        color: "#cf222e",
+                                        border: "1px solid #cf222e",
+                                        borderRadius: "3px",
+                                        fontSize: "0.8em",
+                                        fontWeight: 600,
+                                      }}
+                                    >
+                                      Không tin cậy (App khác)
+                                    </span>
+                                  ) : null}
                                 </li>
                               );
                             })}

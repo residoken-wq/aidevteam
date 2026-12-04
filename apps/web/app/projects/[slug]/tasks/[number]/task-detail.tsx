@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  CLAUDE_REVIEW_CHECK_NAME,
   safeGithubHtmlUrl,
   taskBranchName,
   taskPullRequestTitle,
@@ -26,6 +27,14 @@ const LABELS: Record<TaskStatus, string> = {
 };
 const PRIORITY: Record<Task["priority"], string> = { low: "Thấp", medium: "Trung bình", high: "Cao" };
 
+function formatDateTimeVi(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+  } catch {
+    return iso;
+  }
+}
+
 export function TaskDetailView({
   projectSlug,
   task,
@@ -33,7 +42,9 @@ export function TaskDetailView({
   initialPullRequests = [],
   initialPrReviews = [],
   claudePrReviewEnabled = false,
+  githubChecksPublishEnabled = false,
   canRequestPrReview = false,
+  initialPublishConfirmReviewId = null,
   canWrite,
 }: {
   projectSlug: string;
@@ -42,13 +53,17 @@ export function TaskDetailView({
   initialPullRequests?: TaskPullRequest[];
   initialPrReviews?: PrReview[];
   claudePrReviewEnabled?: boolean;
+  githubChecksPublishEnabled?: boolean;
   canRequestPrReview?: boolean;
+  initialPublishConfirmReviewId?: string | null;
   canWrite: boolean;
 }) {
   const router = useRouter();
   const [deps, setDeps] = useState<TaskDependencies>(initialDeps);
   const [prReviews, setPrReviews] = useState<PrReview[]>(initialPrReviews);
   const [reviewBusyKey, setReviewBusyKey] = useState<string | null>(null);
+  const [publishConfirmReviewId, setPublishConfirmReviewId] = useState<string | null>(initialPublishConfirmReviewId);
+  const [publishBusyReviewId, setPublishBusyReviewId] = useState<string | null>(null);
   const [reviewReloading, setReviewReloading] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +100,23 @@ export function TaskDetailView({
       setReviewError(r.error);
       return;
     }
+    await reloadReviews();
+    router.refresh();
+  }
+
+  async function publishReviewCheck(reviewId: string) {
+    setPublishBusyReviewId(reviewId);
+    setReviewError(null);
+    const r = await sendJson<PrReview>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/reviews/${encodeURIComponent(reviewId)}/publish`,
+    );
+    setPublishBusyReviewId(null);
+    if (!r.ok) {
+      setReviewError(r.error);
+      return;
+    }
+    setPublishConfirmReviewId(null);
     await reloadReviews();
     router.refresh();
   }
@@ -266,6 +298,41 @@ export function TaskDetailView({
                     <code>{pr.headRef}</code>{" "}
                     <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code>
                   </div>
+                  {pr.checks && pr.checks.length > 0 ? (
+                    <ul
+                      data-testid={`pr-${pr.number}-checks`}
+                      style={{ margin: "0.25rem 0", paddingLeft: "1.2rem", fontSize: "0.85em" }}
+                    >
+                      {pr.checks.map((c) => {
+                        const statusText = c.conclusion ? `${c.status} / ${c.conclusion}` : c.status;
+                        const isUntrustedClaudeReview =
+                          c.name === CLAUDE_REVIEW_CHECK_NAME && c.trusted !== true;
+                        return (
+                          <li key={c.id}>
+                            <span>{c.name}</span>
+                            {c.appSlug ? <span> ({c.appSlug})</span> : null}
+                            <span>: {statusText}</span>
+                            {isUntrustedClaudeReview ? (
+                              <span
+                                data-testid={`pr-${pr.number}-untrusted-check-${c.id}`}
+                                style={{
+                                  marginLeft: "0.35rem",
+                                  padding: "0.05rem 0.3rem",
+                                  backgroundColor: "#ffebe9",
+                                  color: "#cf222e",
+                                  border: "1px solid #cf222e",
+                                  borderRadius: "3px",
+                                  fontWeight: 600,
+                                }}
+                              >
+                                Không tin cậy (App khác)
+                              </span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
                   {latestReview ? (
                     <div
                       data-testid={`pr-${pr.number}-review-box`}
@@ -321,7 +388,87 @@ export function TaskDetailView({
                             >
                               {reviewReloading ? "Đang tải…" : "Tải lại"}
                             </button>
+                            {latestReview.status === "completed" &&
+                            !latestReview.stale &&
+                            latestReview.headSha !== null &&
+                            !latestReview.checkRunId &&
+                            !latestReview.publishedAt &&
+                            canRequestPrReview &&
+                            githubChecksPublishEnabled ? (
+                              <>
+                                {" "}
+                                <button
+                                  type="button"
+                                  data-testid={`publish-check-btn-${pr.number}`}
+                                  disabled={publishBusyReviewId === latestReview.id}
+                                  onClick={() => setPublishConfirmReviewId(latestReview.id)}
+                                >
+                                  Đăng lên GitHub
+                                </button>
+                              </>
+                            ) : null}
                           </div>
+                          {latestReview.publishedAt ? (
+                            <div data-testid={`pr-${pr.number}-review-published`} style={{ marginTop: "0.25rem", fontSize: "0.9em" }}>
+                              <span>Đã đăng lúc {formatDateTimeVi(latestReview.publishedAt)}</span>
+                              {(() => {
+                                const safeCheckUrl = safeGithubHtmlUrl(latestReview.checkRunUrl);
+                                return safeCheckUrl ? (
+                                  <>
+                                    {" "}
+                                    <a
+                                      href={safeCheckUrl}
+                                      rel="noopener noreferrer"
+                                      target="_blank"
+                                      data-testid={`pr-${pr.number}-review-check-link`}
+                                    >
+                                      Xem check trên GitHub
+                                    </a>
+                                  </>
+                                ) : null;
+                              })()}
+                            </div>
+                          ) : null}
+                          {publishConfirmReviewId === latestReview.id &&
+                          latestReview.status === "completed" &&
+                          !latestReview.stale &&
+                          !latestReview.checkRunId &&
+                          !latestReview.publishedAt &&
+                          canRequestPrReview &&
+                          githubChecksPublishEnabled ? (
+                            <div
+                              role="region"
+                              aria-label="Xác nhận đăng check claude-review lên GitHub"
+                              data-testid={`publish-check-confirm-${pr.number}`}
+                              style={{
+                                marginTop: "0.4rem",
+                                padding: "0.5rem",
+                                border: "1px solid #d4a72c",
+                                backgroundColor: "#fff8c5",
+                                borderRadius: "4px",
+                              }}
+                            >
+                              <p style={{ margin: "0 0 0.4rem 0" }}>
+                                Kết quả sẽ hiện trên PR dưới dạng check <code>claude-review</code>, không phải phê duyệt.
+                              </p>
+                              <button
+                                type="button"
+                                data-testid={`publish-check-confirm-btn-${pr.number}`}
+                                disabled={publishBusyReviewId === latestReview.id}
+                                onClick={() => publishReviewCheck(latestReview.id)}
+                              >
+                                {publishBusyReviewId === latestReview.id ? "Đang đăng…" : "Xác nhận đăng"}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`publish-check-cancel-btn-${pr.number}`}
+                                disabled={publishBusyReviewId === latestReview.id}
+                                onClick={() => setPublishConfirmReviewId(null)}
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : null}
                           <div data-testid={`pr-${pr.number}-review-disclaimer`} style={{ color: "#57606a", fontSize: "0.85em" }}>
                             Kết quả tham khảo của AI, không phải phê duyệt
                           </div>

@@ -49,6 +49,8 @@ const CONFLICTS: Record<string, string> = {
   pr_review_rate_limit_exceeded: "Quá nhiều yêu cầu review PR trong thời gian ngắn (tối đa 10 lần/giờ). Vui lòng thử lại sau.",
   contract_not_approved: "Hợp đồng chưa được duyệt hoặc đã thay đổi sau khi duyệt.",
   contract_missing: "Task chưa có hợp đồng hợp lệ để duyệt.",
+  review_not_completed: "Review chưa hoàn tất hoặc thiếu commit SHA, không thể đăng lên GitHub.",
+  review_stale: "Review đã cũ so với commit hiện tại của PR, không thể đăng lên GitHub.",
 };
 
 const UPSTREAM_502: Record<string, string> = {

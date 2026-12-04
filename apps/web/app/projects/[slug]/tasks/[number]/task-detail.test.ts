@@ -289,3 +289,232 @@ describe("TaskDetailView PR Reviews (AC-7 / P5-06)", () => {
     expect(html).toContain('data-testid="pr-101-review-reload-btn"');
   });
 });
+
+describe("TaskDetailView Check Publish & Untrusted Badge (AC-7 / P5-07)", () => {
+  const baseReview: PrReview = {
+    id: "33333333-3333-4333-8333-333333333333",
+    repoId: 7001,
+    repoFullName: "example-org/example-repo",
+    prNumber: 101,
+    headSha: HEAD_SHA,
+    baseSha: BASE_SHA,
+    status: "completed",
+    verdict: "PASS",
+    inconclusiveReason: null,
+    findings: [],
+    acceptance: [],
+    summary: "All good",
+    truncated: false,
+    model: "claude-opus-5-5",
+    requestedAt: "2026-12-04T10:05:00.000Z",
+    startedAt: "2026-12-04T10:05:01.000Z",
+    completedAt: "2026-12-04T10:05:10.000Z",
+    stale: false,
+    checkRunId: null,
+    checkRunUrl: null,
+    publishedAt: null,
+  };
+
+  const prsWithChecks: TaskPullRequest[] = [
+    {
+      repoId: 7001,
+      repoFullName: "example-org/example-repo",
+      number: 101,
+      title: "Add feature",
+      state: "open",
+      merged: false,
+      draft: false,
+      headRef: "ai/t42-add-feature",
+      headSha: HEAD_SHA,
+      baseRef: "main",
+      baseSha: BASE_SHA,
+      matchedBy: "branch",
+      htmlUrl: "https://github.com/example-org/example-repo/pull/101",
+      ghUpdatedAt: "2026-12-04T10:00:00.000Z",
+      checks: [
+        {
+          id: 9001,
+          name: "claude-review",
+          status: "completed",
+          conclusion: "success",
+          appSlug: "other-app",
+          appId: 9999999,
+          completedAt: "2026-12-04T10:06:00.000Z",
+          trusted: false,
+        },
+      ],
+    },
+  ];
+
+  it("does not use window.confirm or confirm() in task-detail.tsx", () => {
+    const detailSrc = fs.readFileSync(path.resolve(__dirname, "task-detail.tsx"), "utf-8");
+    expect(detailSrc).not.toContain("window.confirm");
+    expect(detailSrc).not.toMatch(/\bconfirm\s*\(/);
+  });
+
+  it("shows Đăng lên GitHub button only for org_admin/maintainer when flag is enabled, review completed, non-stale, and unpublished", () => {
+    const shown = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [baseReview],
+        claudePrReviewEnabled: true,
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(shown).toContain("Đăng lên GitHub");
+    expect(shown).toContain('data-testid="publish-check-btn-101"');
+
+    // Flag disabled -> hidden
+    const flagOff = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [baseReview],
+        claudePrReviewEnabled: true,
+        githubChecksPublishEnabled: false,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(flagOff).not.toContain('data-testid="publish-check-btn-101"');
+
+    // Non-admin/maintainer -> hidden
+    const roleOff = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [baseReview],
+        claudePrReviewEnabled: true,
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: false,
+        canWrite: true,
+      }),
+    );
+    expect(roleOff).not.toContain('data-testid="publish-check-btn-101"');
+
+    // Stale -> hidden
+    const staleHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [{ ...baseReview, stale: true }],
+        claudePrReviewEnabled: true,
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(staleHtml).not.toContain('data-testid="publish-check-btn-101"');
+  });
+
+  it("renders inline confirmation step explaining check is not human approval", () => {
+    const html = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [baseReview],
+        claudePrReviewEnabled: true,
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: true,
+        initialPublishConfirmReviewId: baseReview.id,
+        canWrite: true,
+      }),
+    );
+
+    expect(html).toContain('data-testid="publish-check-confirm-101"');
+    expect(html).toContain("claude-review");
+    expect(html).toContain("không phải phê duyệt");
+    expect(html).toContain('data-testid="publish-check-confirm-btn-101"');
+    expect(html).toContain('data-testid="publish-check-cancel-btn-101"');
+  });
+
+  it("renders published timestamp and safe GitHub check URL only", () => {
+    const safePublished = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [
+          {
+            ...baseReview,
+            checkRunId: 55501,
+            checkRunUrl: "https://github.com/example-org/example-repo/runs/55501",
+            publishedAt: "2026-12-04T10:10:00.000Z",
+          },
+        ],
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(safePublished).toContain("Đã đăng lúc");
+    expect(safePublished).toContain('href="https://github.com/example-org/example-repo/runs/55501"');
+    expect(safePublished).not.toContain('data-testid="publish-check-btn-101"');
+
+    const unsafePublished = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        initialPrReviews: [
+          {
+            ...baseReview,
+            checkRunId: 55501,
+            checkRunUrl: "javascript:alert(1)",
+            publishedAt: "2026-12-04T10:10:00.000Z",
+          },
+        ],
+        githubChecksPublishEnabled: true,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(unsafePublished).toContain("Đã đăng lúc");
+    expect(unsafePublished).not.toContain("javascript:");
+    expect(unsafePublished).not.toContain('data-testid="pr-101-review-check-link"');
+  });
+
+  it("renders untrusted badge for spoofed claude-review check and omits it when trusted", () => {
+    const untrustedHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: prsWithChecks,
+        canWrite: false,
+      }),
+    );
+    expect(untrustedHtml).toContain("Không tin cậy (App khác)");
+
+    const trustedHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: [
+          {
+            ...prsWithChecks[0]!,
+            checks: [{ ...prsWithChecks[0]!.checks![0]!, appId: 6002521, trusted: true }],
+          },
+        ],
+        canWrite: false,
+      }),
+    );
+    expect(trustedHtml).not.toContain("Không tin cậy (App khác)");
+  });
+});
