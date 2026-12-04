@@ -1044,16 +1044,14 @@
         "phase:5"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#78; P5-03a: xử lý webhook đã lưu → repo/PR/issue/check run/status (migration 0025), SKIP LOCKED, không ghi đè dữ liệu mới, retry 5 lần; link repo ↔ project qua CLI admin (D-2026-12-01-05); tắt mặc định",
+      "notes": "residoken-wq/aidevteam#78, #88; P5-03a: xử lý webhook đã lưu → repo/PR/issue/check run/status (migration 0025), SKIP LOCKED, không ghi đè dữ liệu mới, retry 5 lần; link repo ↔ project qua CLI admin (D-2026-12-01-05). P5-03b: reconcile qua GitHub API (JWT App RS256 + installation token quyền tối thiểu, allowlist endpoint, redirect:error); tắt mặc định",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-02",
         "output": "GitHub sync jobs",
         "acceptance": "Consistent eventual sync and retry",
         "responsible": "Backend Dev"
-      },
-      "coverage": "partial",
-      "remaining": "P5-03b: reconcile qua GitHub API (JWT App + installation token) sau khi private key ở secret manager"
+      }
     },
     {
       "id": "P5-04",
@@ -1062,8 +1060,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#91; duyệt contract bằng nút riêng (hash SHA-256 canonical, trigger xoá duyệt khi sửa contract, migration 0026); tạo issue từ contract đã duyệt (org_admin/maintainer, khoá dòng chống tạo trùng, mention/cross-ref vô hiệu hoá); cờ GITHUB_ISSUES_ENABLED tắt mặc định",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-06,P5-03",
