@@ -61,7 +61,7 @@ let fakeCalls: FakeCall[] = [];
 let nextIssueNumber = 100;
 let issueHandler: (url: string, init?: RequestInit) => Promise<Response> | Response;
 
-function defaultIssueHandler(_url: string, _init?: RequestInit): Response {
+function defaultIssueHandler(): Response {
   const num = ++nextIssueNumber;
   return new Response(
     JSON.stringify({
