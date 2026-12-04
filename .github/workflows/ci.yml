@@ -193,8 +193,10 @@ jobs:
   # *_test database with fake data. OAuth values inside run-local.sh are fake; no secrets are used.
   e2e:
     needs: changes
+    # !cancelled(): run even if `changes` failed — a broken filter must not silently skip E2E (fail-safe).
     if: >-
-      github.event_name != 'push' && (
+      !cancelled() && github.event_name != 'push' && (
+        needs.changes.result != 'success' ||
         needs.changes.outputs.app == 'true' ||
         github.event_name == 'workflow_dispatch' ||
         contains(github.event.pull_request.labels.*.name, 'run-e2e')

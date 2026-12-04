@@ -12,7 +12,7 @@ Trigger: `pull_request`, `push` lên `main`, `workflow_dispatch`.
 |---|---|---|
 | `changes` | Luôn chạy | Checkout `fetch-depth: 0`, chạy [`.github/scripts/changes.sh`](../../.github/scripts/changes.sh) bằng `git diff --name-only <base>...<head>`. Đặt `app=true` nếu đổi `apps/**`, `packages/**`, `tests/e2e/**`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.nvmrc`, `.github/workflows/ci.yml`, hoặc khi không xác định được diff / chạy `workflow_dispatch` (fail-safe). |
 | `ci` | **Luôn chạy** (không bỏ qua) | `gitleaks` toàn bộ lịch sử, kiểm tra file bí mật, deploy/CI script tests (`test_deploy.sh`, `test_smoke.sh`, `test_runner.sh`, `test_offsite_encrypt.sh`, `test_changes_filter.sh`), `pnpm audit --audit-level high`, lint, typecheck, unit test, `openapi:check`, `test:scripts`, integration test, backup/restore test. |
-| `e2e` | `needs: changes` và `github.event_name != 'push'` và (`app == 'true'` hoặc PR có nhãn `run-e2e` hoặc `workflow_dispatch`) | Browser E2E (`tests/e2e/run-local.sh`). Khi fail chỉ upload `/tmp/e2e-api.log` và `/tmp/e2e-web.log` (7 ngày), không upload trace hay screenshot Playwright. Không chạy lại khi `push` lên `main`. |
+| `e2e` | `needs: changes` và `github.event_name != 'push'` và (job `changes` lỗi — fail-safe — hoặc `app == 'true'` hoặc PR có nhãn `run-e2e` hoặc `workflow_dispatch`) | Browser E2E (`tests/e2e/run-local.sh`). Khi fail chỉ upload `/tmp/e2e-api.log` và `/tmp/e2e-web.log` (7 ngày), không upload trace hay screenshot Playwright. Không chạy lại khi `push` lên `main`. |
 
 ### Workflow `build-image` (`.github/workflows/build-image.yml`)
 
@@ -26,7 +26,7 @@ Trigger: `pull_request`, `push` lên `main`, `workflow_dispatch`.
 ## 2. Cách ép chạy E2E thủ công
 
 Khi PR chỉ sửa tài liệu/cấu hình (`app=false`) nhưng vẫn muốn chạy `e2e`:
-1. Gắn nhãn **`run-e2e`** vào PR (mở lại check bằng synchronize hoặc re-run).
+1. Gắn nhãn **`run-e2e`** vào PR. Gắn nhãn **không** tự kích hoạt CI (workflow chỉ nghe `opened`/`synchronize`/`reopened`, để không chạy lại cả job `ci` mỗi lần đổi nhãn): nhãn có hiệu lực ở lần push kế tiếp, hoặc bấm **Re-run all jobs** trên lần chạy mới nhất.
 2. Hoặc vào GitHub Actions → workflow **ci** → **Run workflow** (`workflow_dispatch`).
 
 ## 3. Hành vi khi job bị bỏ qua bởi `if:` (Required Status Checks)
