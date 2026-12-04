@@ -212,4 +212,87 @@ describe("ProjectGithubView security & rendering (AC-4 / P5-11)", () => {
     expect(html).not.toContain("Mở trên GitHub");
     expect(html).not.toContain("javascript:");
   });
+
+  it("shows untrusted badge for untrusted claude-review checks and omits it when trusted (AC-7 / P5-07)", () => {
+    const data: ProjectGithubResponse = {
+      repos: [
+        {
+          id: 9000000901,
+          fullName: "example-org/example-repo",
+          private: false,
+          archived: false,
+          removed: false,
+        },
+      ],
+      pulls: [
+        {
+          repoId: 9000000901,
+          repoFullName: "example-org/example-repo",
+          number: 20,
+          title: "Spoofed check PR",
+          state: "open",
+          draft: false,
+          merged: false,
+          headRef: "feat/spoof",
+          headSha: SHA40_1,
+          baseRef: "main",
+          baseSha: BASE_SHA,
+          authorLogin: "test-user-01",
+          htmlUrl: "https://github.com/example-org/example-repo/pull/20",
+          ghUpdatedAt: "2026-12-04T10:00:00.000Z",
+          checks: [
+            {
+              id: 9000000991,
+              name: "claude-review",
+              status: "completed",
+              conclusion: "success",
+              appSlug: "other-bot",
+              appId: 9999999,
+              completedAt: "2026-12-04T10:01:00.000Z",
+              trusted: false,
+            },
+          ],
+          statuses: [],
+          summary: "none",
+        },
+        {
+          repoId: 9000000901,
+          repoFullName: "example-org/example-repo",
+          number: 21,
+          title: "Trusted check PR",
+          state: "open",
+          draft: false,
+          merged: false,
+          headRef: "feat/trusted",
+          headSha: SHA40_2,
+          baseRef: "main",
+          baseSha: BASE_SHA,
+          authorLogin: "test-user-01",
+          htmlUrl: "https://github.com/example-org/example-repo/pull/21",
+          ghUpdatedAt: "2026-12-04T10:02:00.000Z",
+          checks: [
+            {
+              id: 9000000992,
+              name: "claude-review",
+              status: "completed",
+              conclusion: "success",
+              appSlug: "conixaicenter",
+              appId: 6002521,
+              completedAt: "2026-12-04T10:03:00.000Z",
+              trusted: true,
+            },
+          ],
+          statuses: [],
+          summary: "success",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ProjectGithubView, { slug: "example-project", state: "open", data }),
+    );
+    expect(html).toContain('data-testid="check-untrusted-9000000991"');
+    expect(html).toContain("Không tin cậy (App khác)");
+    expect(html).not.toContain('data-testid="check-untrusted-9000000992"');
+  });
 });

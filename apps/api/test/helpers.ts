@@ -37,6 +37,13 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       installationId: null,
       privateKeyFile: null,
     },
+    githubChecksPublish: {
+      enabled: false,
+      appId: null,
+      installationId: null,
+      privateKeyFile: null,
+    },
+    trustedReviewAppId: null,
     ...overrides,
   };
 }

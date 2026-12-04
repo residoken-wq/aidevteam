@@ -823,6 +823,10 @@ export const prReviews = pgTable(
     startedAt: ts("started_at"),
     completedAt: ts("completed_at"),
     leaseExpiresAt: ts("lease_expires_at"),
+    checkRunId: bigint("check_run_id", { mode: "number" }),
+    checkRunUrl: text("check_run_url"),
+    publishedAt: ts("published_at"),
+    publishedBy: uuid("published_by").references(() => users.id),
   },
   (t) => [
     check("pr_reviews_head_sha_check", sql`${t.headSha} IS NULL OR ${t.headSha} ~ '^[0-9a-f]{40}$'`),
@@ -831,6 +835,15 @@ export const prReviews = pgTable(
     check("pr_reviews_verdict_check", sql`${t.verdict} IS NULL OR ${t.verdict} IN ('PASS', 'CHANGES_REQUIRED', 'INCONCLUSIVE')`),
     check("pr_reviews_completed_iff_verdict", sql`(${t.status} = 'completed') = (${t.verdict} IS NOT NULL)`),
     check("pr_reviews_failed_has_reason", sql`${t.status} <> 'failed' OR ${t.inconclusiveReason} IS NOT NULL`),
+    check("pr_reviews_check_run_id_check", sql`${t.checkRunId} IS NULL OR ${t.checkRunId} > 0`),
+    check(
+      "pr_reviews_publication_group_check",
+      sql`(${t.checkRunId} IS NULL) = (${t.publishedAt} IS NULL) AND (${t.checkRunId} IS NULL) = (${t.publishedBy} IS NULL) AND (${t.checkRunId} IS NOT NULL OR ${t.checkRunUrl} IS NULL)`,
+    ),
+    check(
+      "pr_reviews_published_requires_completed_check",
+      sql`${t.checkRunId} IS NULL OR (${t.status} = 'completed' AND ${t.headSha} IS NOT NULL)`,
+    ),
     foreignKey({
       name: "pr_reviews_task_same_org_fk",
       columns: [t.taskId, t.orgId],
@@ -849,6 +862,9 @@ export const prReviews = pgTable(
     uniqueIndex("pr_reviews_active_pr_uniq")
       .on(t.repoId, t.prNumber)
       .where(sql`${t.status} IN ('queued', 'running')`),
+    uniqueIndex("pr_reviews_repo_check_run_uniq")
+      .on(t.repoId, t.checkRunId)
+      .where(sql`${t.checkRunId} IS NOT NULL`),
     index("pr_reviews_org_task_requested_idx").on(t.orgId, t.taskId, t.requestedAt, t.id),
     index("pr_reviews_status_requested_idx").on(t.status, t.requestedAt, t.id),
   ],

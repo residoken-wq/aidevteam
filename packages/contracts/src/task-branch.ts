@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { formatTaskBracketTitle } from "./github-issue";
+import { ProjectGithubCheckSchema } from "./github-project";
 import { GITHUB_ISSUE_PR_STATES, GithubSha40Schema } from "./github-sync";
 
 export const TASK_BRANCH_SLUG_MAX_LENGTH = 40;
@@ -90,6 +91,7 @@ export const TaskPullRequestSchema = z
     matchedBy: z.enum(TASK_PR_MATCHED_BY),
     htmlUrl: z.string().nullable(),
     ghUpdatedAt: z.string(),
+    checks: z.array(ProjectGithubCheckSchema).optional(),
   })
   .strict();
 export type TaskPullRequest = z.infer<typeof TaskPullRequestSchema>;

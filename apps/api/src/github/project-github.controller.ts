@@ -4,10 +4,8 @@ import {
   ProjectGithubQuerySchema,
   safeGithubHtmlUrl,
   SlugSchema,
-  type GithubCheckRunStatus,
   type GithubCommitStatusState,
   type GithubIssuePrState,
-  type ProjectGithubCheck,
   type ProjectGithubPullRequest,
   type ProjectGithubRepo,
   type ProjectGithubResponse,
@@ -15,11 +13,13 @@ import {
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request } from "express";
+import type { AppConfig } from "../config";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { verifyProjectScope } from "../rbac/project-scope";
-import { DB_POOL } from "../tokens";
+import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
+import { groupCheckRunsByRepoSha, type GithubCheckRunRow } from "./check-run-read";
 
 interface RepoRow {
   id: string;
@@ -46,18 +46,6 @@ interface PullRow {
   gh_updated_at: Date;
 }
 
-interface CheckRow {
-  id: string;
-  repo_id: string;
-  head_sha: string;
-  name: string;
-  status: GithubCheckRunStatus;
-  conclusion: string | null;
-  app_slug: string | null;
-  app_id: string | null;
-  completed_at: Date | null;
-}
-
 interface StatusRow {
   repo_id: string;
   sha: string;
@@ -73,7 +61,10 @@ interface StatusRow {
  */
 @Controller("projects/:slug/github")
 export class ProjectGithubController {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @RequirePermission("project:read")
   @Get()
@@ -159,7 +150,7 @@ export class ProjectGithubController {
     const headShas = pullRes.rows.map((p) => p.head_sha);
 
     const [checkRes, statusRes] = await Promise.all([
-      this.pool.query<CheckRow>(
+      this.pool.query<GithubCheckRunRow>(
         `SELECT gcr.id::text AS id,
                 gcr.repo_id::text AS repo_id,
                 gcr.head_sha,
@@ -204,24 +195,7 @@ export class ProjectGithubController {
       ),
     ]);
 
-    const checksByKey = new Map<string, ProjectGithubCheck[]>();
-    for (const c of checkRes.rows) {
-      const key = `${c.repo_id}:${c.head_sha}`;
-      let list = checksByKey.get(key);
-      if (!list) {
-        list = [];
-        checksByKey.set(key, list);
-      }
-      list.push({
-        id: Number(c.id),
-        name: c.name,
-        status: c.status,
-        conclusion: c.conclusion,
-        appSlug: c.app_slug,
-        appId: c.app_id !== null ? Number(c.app_id) : null,
-        completedAt: c.completed_at ? c.completed_at.toISOString() : null,
-      });
-    }
+    const checksByKey = groupCheckRunsByRepoSha(checkRes.rows, this.config.trustedReviewAppId ?? null);
 
     const statusesByKey = new Map<string, ProjectGithubStatus[]>();
     for (const s of statusRes.rows) {

@@ -1,8 +1,10 @@
 import {
+  BadGatewayException,
   ConflictException,
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
   HttpException,
   HttpStatus,
   Inject,
@@ -13,9 +15,12 @@ import {
   Res,
 } from "@nestjs/common";
 import {
+  mapReviewVerdictToCheckConclusion,
   PrReviewAcceptanceItemSchema,
   PrReviewFindingSchema,
   redact,
+  renderClaudeReviewCheckOutput,
+  safeGithubHtmlUrl,
   SlugSchema,
   type PrReview,
   type PrReviewStatus,
@@ -27,6 +32,11 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
+import {
+  classifyGithubCheckRunError,
+  GithubCheckRunService,
+  type CreatedGithubCheckRunResult,
+} from "../github/check-run.service";
 import { RateLimitService, type RateLimitRule } from "../rate-limit";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
@@ -35,6 +45,7 @@ import { APP_CONFIG, DB_POOL } from "../tokens";
 
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;
 const REPO_ID_RE = /^[1-9][0-9]{0,17}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const PR_REVIEW_RATE_LIMIT: RateLimitRule = {
   scope: "tasks.pr_review",
@@ -61,6 +72,9 @@ interface PrReviewRow {
   started_at: Date | null;
   completed_at: Date | null;
   stale: boolean;
+  check_run_id: string | null;
+  check_run_url: string | null;
+  published_at: Date | null;
 }
 
 const FindingsArraySchema = z.array(PrReviewFindingSchema);
@@ -100,6 +114,9 @@ function toDto(row: PrReviewRow): PrReview {
     startedAt: row.started_at ? row.started_at.toISOString() : null,
     completedAt: row.completed_at ? row.completed_at.toISOString() : null,
     stale: Boolean(row.stale),
+    checkRunId: row.check_run_id !== null ? Number(row.check_run_id) : null,
+    checkRunUrl: safeGithubHtmlUrl(row.check_run_url),
+    publishedAt: row.published_at ? row.published_at.toISOString() : null,
   };
 }
 
@@ -121,7 +138,10 @@ const SELECT_PR_REVIEW = `
          r.requested_at,
          r.started_at,
          r.completed_at,
-         (r.head_sha IS NOT NULL AND gpr.head_sha IS NOT NULL AND r.head_sha <> gpr.head_sha) AS stale
+         (r.head_sha IS NOT NULL AND gpr.head_sha IS NOT NULL AND r.head_sha <> gpr.head_sha) AS stale,
+         r.check_run_id::text AS check_run_id,
+         r.check_run_url,
+         r.published_at
     FROM pr_reviews r
     LEFT JOIN github_repositories gr ON gr.id = r.repo_id
     LEFT JOIN github_pull_requests gpr ON gpr.repo_id = r.repo_id AND gpr.number = r.pr_number
@@ -133,6 +153,7 @@ export class TaskPrReviewsController {
     @Inject(DB_POOL) private readonly pool: Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly rateLimit: RateLimitService,
+    private readonly githubCheckRunService: GithubCheckRunService,
   ) {}
 
   @RequirePermission("task:read")
@@ -180,6 +201,7 @@ export class TaskPrReviewsController {
     return {
       items: res.rows.map(toDto),
       claudePrReviewEnabled: Boolean(this.config.claudePrReview?.enabled),
+      githubChecksPublishEnabled: this.githubCheckRunService.isEnabled(),
     };
   }
 
@@ -303,7 +325,10 @@ export class TaskPrReviewsController {
                 r.requested_at,
                 r.started_at,
                 r.completed_at,
-                (r.head_sha IS NOT NULL AND gpr.head_sha IS NOT NULL AND r.head_sha <> gpr.head_sha) AS stale
+                (r.head_sha IS NOT NULL AND gpr.head_sha IS NOT NULL AND r.head_sha <> gpr.head_sha) AS stale,
+                r.check_run_id::text AS check_run_id,
+                r.check_run_url,
+                r.published_at
            FROM pr_reviews r
            LEFT JOIN github_repositories gr ON gr.id = r.repo_id
            LEFT JOIN github_pull_requests gpr ON gpr.repo_id = r.repo_id AND gpr.number = r.pr_number
@@ -380,6 +405,221 @@ export class TaskPrReviewsController {
       settled = true;
       res.status(HttpStatus.ACCEPTED);
       return toDto(created);
+    } catch (err) {
+      if (!settled) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  @RequirePermission("task:write")
+  @Post("reviews/:reviewId/publish")
+  @HttpCode(201)
+  async publishReview(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("projectSlug") projectSlug: string,
+    @Param("number") numberStr: string,
+    @Param("reviewId") reviewId: string,
+  ): Promise<PrReview> {
+    if (
+      !SlugSchema.safeParse(projectSlug).success ||
+      !NUMBER_RE.test(numberStr) ||
+      !UUID_RE.test(reviewId)
+    ) {
+      throw new NotFoundException();
+    }
+    const taskNumber = Number(numberStr);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug,
+    });
+    if (!hasOrgWideAccess(org.roles, "write")) {
+      throw new ForbiddenException();
+    }
+
+    if (!this.githubCheckRunService.isEnabled()) {
+      throw new NotFoundException();
+    }
+
+    const requestId = (req.headers["x-request-id"] as string) ?? null;
+    const client = await this.pool.connect();
+    let settled = false;
+    try {
+      await client.query("BEGIN");
+
+      const rowRes = await client.query<
+        PrReviewRow & {
+          task_id: string;
+          repo_removed_at: Date | null;
+          current_pr_head_sha: string | null;
+        }
+      >(
+        `SELECT r.id,
+                r.task_id,
+                r.repo_id::text AS repo_id,
+                gr.full_name AS repo_full_name,
+                gr.removed_at AS repo_removed_at,
+                r.pr_number,
+                r.head_sha,
+                r.base_sha,
+                r.status,
+                r.verdict,
+                r.inconclusive_reason,
+                r.findings,
+                r.acceptance,
+                r.summary,
+                r.truncated,
+                r.model,
+                r.requested_at,
+                r.started_at,
+                r.completed_at,
+                (r.head_sha IS NOT NULL AND gpr.head_sha IS NOT NULL AND r.head_sha <> gpr.head_sha) AS stale,
+                r.check_run_id::text AS check_run_id,
+                r.check_run_url,
+                r.published_at,
+                gpr.head_sha AS current_pr_head_sha
+           FROM pr_reviews r
+           JOIN tasks t
+             ON t.id = r.task_id
+            AND t.org_id = r.org_id
+            AND t.project_id = r.project_id
+           LEFT JOIN github_repositories gr ON gr.id = r.repo_id
+           LEFT JOIN github_pull_requests gpr ON gpr.repo_id = r.repo_id AND gpr.number = r.pr_number
+          WHERE r.id = $1
+            AND r.org_id = $2
+            AND r.project_id = $3
+            AND t.number = $4
+          FOR UPDATE OF r`,
+        [reviewId, org.orgId, project.id, taskNumber],
+      );
+
+      const row = rowRes.rows[0];
+      if (!row) {
+        await client.query("ROLLBACK");
+        settled = true;
+        throw new NotFoundException();
+      }
+
+      // Idempotent: already published -> 200 with existing record, zero GitHub calls.
+      if (row.check_run_id !== null) {
+        await client.query("COMMIT");
+        settled = true;
+        res.status(HttpStatus.OK);
+        return toDto(row);
+      }
+
+      if (row.status !== "completed" || row.head_sha === null || row.verdict === null) {
+        await client.query("ROLLBACK");
+        settled = true;
+        throw new ConflictException({ statusCode: 409, message: "review_not_completed" });
+      }
+
+      if (row.current_pr_head_sha === null || row.head_sha !== row.current_pr_head_sha) {
+        await client.query("ROLLBACK");
+        settled = true;
+        throw new ConflictException({ statusCode: 409, message: "review_stale" });
+      }
+
+      if (!row.repo_full_name || row.repo_removed_at !== null) {
+        await client.query("ROLLBACK");
+        settled = true;
+        throw new NotFoundException();
+      }
+
+      const parsedFindings = FindingsArraySchema.safeParse(row.findings);
+      const findings = parsedFindings.success ? parsedFindings.data : [];
+      const conclusion = mapReviewVerdictToCheckConclusion(row.verdict);
+      const output = renderClaudeReviewCheckOutput({
+        projectSlug: project.slug,
+        taskNumber,
+        reviewId: row.id,
+        prNumber: row.pr_number,
+        verdict: row.verdict,
+        inconclusiveReason: row.inconclusive_reason,
+        summary: row.summary,
+        findings,
+        truncated: row.truncated,
+        publicBaseUrl: this.config.publicBaseUrl,
+      });
+
+      let created: CreatedGithubCheckRunResult;
+      try {
+        created = await this.githubCheckRunService.createCheckRun({
+          repoId: Number(row.repo_id),
+          fullName: row.repo_full_name,
+          headSha: row.head_sha,
+          externalId: row.id,
+          conclusion,
+          output,
+        });
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        settled = true;
+        const errorKind = classifyGithubCheckRunError(err);
+        await writeAudit(this.pool, {
+          action: "github.check_run_publish_failed",
+          orgId: org.orgId,
+          actorUserId: auth.userId,
+          actorGithubUserId: auth.githubUserId,
+          targetType: "pr_review",
+          targetId: row.id,
+          requestId,
+          metadata: {
+            taskId: row.task_id,
+            taskNumber,
+            repoId: Number(row.repo_id),
+            prNumber: row.pr_number,
+            headSha: row.head_sha,
+            errorKind,
+          },
+        });
+        throw new BadGatewayException({ statusCode: 502, message: errorKind });
+      }
+
+      await client.query(
+        `UPDATE pr_reviews
+            SET check_run_id = $1,
+                check_run_url = $2,
+                published_at = now(),
+                published_by = $3
+          WHERE id = $4 AND org_id = $5`,
+        [created.checkRunId, created.htmlUrl, auth.userId, row.id, org.orgId],
+      );
+
+      await writeAudit(client, {
+        action: "github.check_run_published",
+        orgId: org.orgId,
+        actorUserId: auth.userId,
+        actorGithubUserId: auth.githubUserId,
+        targetType: "pr_review",
+        targetId: row.id,
+        requestId,
+        metadata: {
+          taskId: row.task_id,
+          taskNumber,
+          repoId: Number(row.repo_id),
+          prNumber: row.pr_number,
+          headSha: row.head_sha,
+          verdict: row.verdict,
+          checkRunId: created.checkRunId,
+        },
+      });
+
+      const updated = await this.fetchById(client, row.id);
+      await client.query("COMMIT");
+      settled = true;
+      return toDto(updated);
     } catch (err) {
       if (!settled) {
         await client.query("ROLLBACK").catch(() => undefined);

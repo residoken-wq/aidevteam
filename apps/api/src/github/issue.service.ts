@@ -2,7 +2,7 @@ import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common"
 import { readGithubIssuesPrivateKey, type AppConfig } from "../config";
 import { APP_CONFIG, GITHUB_ISSUE_FETCH, GITHUB_ISSUE_PRIVATE_KEY } from "../tokens";
 import { GithubAppJwtSigner } from "./client/app-jwt";
-import { GithubClientInputError, GithubHttpError } from "./client/errors";
+import { classifyGithubClientError, GithubClientInputError } from "./client/errors";
 import { GithubHttpClient } from "./client/github-http";
 import {
   InstallationTokenProvider,
@@ -21,11 +21,7 @@ export interface CreatedGithubIssueResult {
   htmlUrl: string;
 }
 
-export function classifyGithubIssueError(err: unknown): string {
-  if (err instanceof GithubHttpError) return err.kind;
-  if (err instanceof GithubClientInputError) return "invalid_input";
-  return "github_error";
-}
+export const classifyGithubIssueError = classifyGithubClientError;
 
 @Injectable()
 export class GithubIssueService {

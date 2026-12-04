@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig, parsePort, readGithubIssuesPrivateKey } from "../../src/config";
+import { loadConfig, parsePort, readGithubChecksPublishPrivateKey, readGithubIssuesPrivateKey } from "../../src/config";
 
 describe("parsePort", () => {
   it("uses the fallback when unset or empty", () => {
@@ -354,6 +354,65 @@ describe("loadConfig", () => {
       expect(c.claudePrReview?.enabled).toBe(true);
       expect(c.claudePrReview?.appId).toBe(6002521);
       expect(c.claudePrReview?.installationId).toBe(187716338);
+    });
+  });
+
+  describe("GitHub Checks Publish & Trusted App ID config (P5-07)", () => {
+    const fullChecksEnv = {
+      ...validEnv,
+      GITHUB_CHECKS_PUBLISH_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    it("defaults to disabled and does not read private key when disabled", () => {
+      const c = loadConfig({
+        ...validEnv,
+        GITHUB_APP_PRIVATE_KEY_FILE: "/nonexistent/must-not-read.pem",
+      });
+      expect(c.githubChecksPublish?.enabled).toBe(false);
+      expect(c.trustedReviewAppId).toBeNull();
+      const readSpy = vi.fn(() => {
+        throw new Error("should not be called");
+      });
+      expect(readGithubChecksPublishPrivateKey(c, readSpy)).toBeNull();
+      expect(readSpy).not.toHaveBeenCalled();
+    });
+
+    it("throws when GITHUB_CHECKS_PUBLISH_ENABLED=true and App config is missing", () => {
+      expect(() => loadConfig({ ...fullChecksEnv, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+      expect(() => loadConfig({ ...fullChecksEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+        /GITHUB_APP_INSTALLATION_ID/,
+      );
+      expect(() => loadConfig({ ...fullChecksEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY_FILE/,
+      );
+    });
+
+    it("defaults GITHUB_TRUSTED_REVIEW_APP_ID from GITHUB_APP_ID when set, or fails closed (null) when unset", () => {
+      expect(loadConfig(validEnv).trustedReviewAppId).toBeNull();
+      expect(loadConfig({ ...validEnv, GITHUB_APP_ID: "6002521" }).trustedReviewAppId).toBe(6002521);
+      expect(
+        loadConfig({
+          ...validEnv,
+          GITHUB_APP_ID: "6002521",
+          GITHUB_TRUSTED_REVIEW_APP_ID: "7000001",
+        }).trustedReviewAppId,
+      ).toBe(7000001);
+      expect(() => loadConfig({ ...validEnv, GITHUB_TRUSTED_REVIEW_APP_ID: "abc" })).toThrow(
+        /GITHUB_TRUSTED_REVIEW_APP_ID/,
+      );
+    });
+
+    it("reads and validates private key when GITHUB_CHECKS_PUBLISH_ENABLED=true", () => {
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const cfg = loadConfig(fullChecksEnv);
+      expect(readGithubChecksPublishPrivateKey(cfg, () => privateKey)).toBe(privateKey);
     });
   });
 });

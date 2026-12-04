@@ -67,6 +67,7 @@ export default async function TaskDetailPage({
         initialPullRequests={pullRequests?.items ?? []}
         initialPrReviews={prReviews?.items ?? []}
         claudePrReviewEnabled={prReviews?.claudePrReviewEnabled ?? false}
+        githubChecksPublishEnabled={prReviews?.githubChecksPublishEnabled ?? false}
         canRequestPrReview={canRequestPrReview}
         canWrite={canWrite}
       />

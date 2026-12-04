@@ -279,4 +279,61 @@ describe("GithubHttpClient (AC-3)", () => {
       "https://api.github.com/repos/example-org/repo-one/pulls/12/files?per_page=100&page=2",
     ]);
   });
+
+  it("createCheckRun hits POST /repos/{owner}/{repo}/check-runs and rejects unsafe html_url", async () => {
+    const captured: Array<{ url: string; method: string; body: unknown }> = [];
+    const fakeFetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      captured.push({
+        url: String(url),
+        method: init?.method ?? "GET",
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          id: 99100,
+          name: "claude-review",
+          head_sha: VALID_SHA,
+          status: "completed",
+          conclusion: "success",
+          html_url: "https://github.com/example-org/repo-one/runs/99100",
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const created = await client.createCheckRun("tok_test_check", "example-org", "repo-one", {
+      name: "claude-review",
+      head_sha: VALID_SHA,
+      status: "completed",
+      external_id: "11111111-1111-4111-8111-111111111111",
+      conclusion: "success",
+      output: { title: "PASS", summary: "AI quality check — not a human approval", text: "No findings." },
+    });
+    expect(created.id).toBe(99100);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.url).toBe("https://api.github.com/repos/example-org/repo-one/check-runs");
+    expect(captured[0]!.method).toBe("POST");
+
+    const badUrlFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          id: 99101,
+          html_url: "https://evil.example/runs/99101",
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    const client2 = new GithubHttpClient({ fetchFn: badUrlFetch });
+    await expect(
+      client2.createCheckRun("tok_test_check", "example-org", "repo-one", {
+        name: "claude-review",
+        head_sha: VALID_SHA,
+        status: "completed",
+        external_id: "11111111-1111-4111-8111-111111111111",
+        conclusion: "neutral",
+        output: { title: "INCONCLUSIVE", summary: "summary" },
+      }),
+    ).rejects.toThrow(GithubHttpError);
+  });
 });

@@ -56,3 +56,9 @@ export class GithubHttpError extends Error {
     this.endpoint = opts.endpoint;
   }
 }
+
+export function classifyGithubClientError(err: unknown): string {
+  if (err instanceof GithubHttpError) return err.kind;
+  if (err instanceof GithubClientInputError) return "invalid_input";
+  return "github_error";
+}

@@ -1,5 +1,12 @@
 import { z } from "zod";
+import { sanitizeUntrustedGithubMarkdown, truncateSafe } from "./github-issue";
 import { GithubSha40Schema } from "./github-sync";
+import { redact } from "./redact";
+
+export const CLAUDE_REVIEW_CHECK_NAME = "claude-review" as const;
+export const GITHUB_CHECK_OUTPUT_MAX_LENGTH = 60_000;
+export const GITHUB_CHECK_CONCLUSIONS = ["success", "failure", "neutral"] as const;
+export type GithubCheckConclusion = (typeof GITHUB_CHECK_CONCLUSIONS)[number];
 
 export const PR_REVIEW_VERDICTS = ["PASS", "CHANGES_REQUIRED", "INCONCLUSIVE"] as const;
 export type PrReviewVerdict = (typeof PR_REVIEW_VERDICTS)[number];
@@ -65,6 +72,9 @@ export const PrReviewSchema = z
     startedAt: z.string().nullable(),
     completedAt: z.string().nullable(),
     stale: z.boolean(),
+    checkRunId: z.number().int().positive().nullable().optional(),
+    checkRunUrl: z.string().nullable().optional(),
+    publishedAt: z.string().nullable().optional(),
   })
   .strict();
 export type PrReview = z.infer<typeof PrReviewSchema>;
@@ -73,6 +83,7 @@ export const TaskPrReviewsResponseSchema = z
   .object({
     items: z.array(PrReviewSchema),
     claudePrReviewEnabled: z.boolean(),
+    githubChecksPublishEnabled: z.boolean().optional(),
   })
   .strict();
 export type TaskPrReviewsResponse = z.infer<typeof TaskPrReviewsResponseSchema>;
@@ -152,5 +163,141 @@ export function decideReviewVerdict(input: DecideReviewVerdictInput): DecideRevi
   return {
     verdict: "PASS",
     inconclusiveReason: null,
+  };
+}
+
+/**
+ * Pure mapping from PR review verdict to GitHub check run conclusion.
+ * Only PASS maps to "success"; any unexpected value throws (fail-closed).
+ */
+export function mapReviewVerdictToCheckConclusion(verdict: string): GithubCheckConclusion {
+  switch (verdict) {
+    case "PASS":
+      return "success";
+    case "CHANGES_REQUIRED":
+      return "failure";
+    case "INCONCLUSIVE":
+      return "neutral";
+    default:
+      throw new Error(`Invalid PR review verdict: ${String(verdict)}`);
+  }
+}
+
+export interface ClaudeReviewCheckCandidate {
+  name: string;
+  appId?: number | null;
+  app_id?: number | null;
+}
+
+/**
+ * Pure check-run source pinning (fail-closed):
+ * returns true only when name === "claude-review", trustedAppId is a valid positive integer,
+ * and the check run's app_id matches trustedAppId.
+ */
+export function isTrustedClaudeReviewCheck(
+  checkRun: ClaudeReviewCheckCandidate,
+  trustedAppId: number | null | undefined,
+): boolean {
+  if (
+    trustedAppId === null ||
+    trustedAppId === undefined ||
+    !Number.isSafeInteger(trustedAppId) ||
+    trustedAppId <= 0
+  ) {
+    return false;
+  }
+  if (checkRun.name !== CLAUDE_REVIEW_CHECK_NAME) {
+    return false;
+  }
+  const appId = checkRun.appId !== undefined ? checkRun.appId : checkRun.app_id;
+  if (appId === null || appId === undefined || !Number.isSafeInteger(appId) || appId <= 0) {
+    return false;
+  }
+  return appId === trustedAppId;
+}
+
+export interface RenderClaudeReviewCheckInput {
+  projectSlug: string;
+  taskNumber: number;
+  reviewId: string;
+  prNumber: number;
+  verdict: PrReviewVerdict;
+  inconclusiveReason?: string | null;
+  summary?: string | null;
+  findings: readonly PrReviewFinding[];
+  truncated?: boolean;
+  publicBaseUrl?: string;
+}
+
+export interface RenderedClaudeReviewCheckOutput {
+  title: string;
+  summary: string;
+  text: string;
+}
+
+function capCheckFieldWithMarker(content: string, maxLen: number = GITHUB_CHECK_OUTPUT_MAX_LENGTH): string {
+  if (content.length <= maxLen) return content;
+  const suffix = "\n\n...[truncated]";
+  const budget = Math.max(0, maxLen - suffix.length);
+  return `${truncateSafe(content, budget)}${suffix}`;
+}
+
+/**
+ * Pure renderer for GitHub check run `output` from a completed PR review.
+ * Never embeds user names, emails, or author_login; redacts secrets/PII and neutralizes untrusted Markdown.
+ */
+export function renderClaudeReviewCheckOutput(
+  input: RenderClaudeReviewCheckInput,
+): RenderedClaudeReviewCheckOutput {
+  // Validate verdict via fail-closed mapper first.
+  mapReviewVerdictToCheckConclusion(input.verdict);
+
+  let majorCount = 0;
+  let minorCount = 0;
+  let infoCount = 0;
+  for (const f of input.findings) {
+    if (f.severity === "major") majorCount++;
+    else if (f.severity === "minor") minorCount++;
+    else if (f.severity === "info") infoCount++;
+  }
+
+  const taskPath = `/projects/${encodeURIComponent(input.projectSlug)}/tasks/${input.taskNumber}`;
+  const controlCenterUrl = input.publicBaseUrl
+    ? `${input.publicBaseUrl.replace(/\/+$/, "")}${taskPath}`
+    : taskPath;
+
+  const reasonSuffix =
+    input.inconclusiveReason && input.inconclusiveReason.trim().length > 0
+      ? ` (${sanitizeUntrustedGithubMarkdown(redact(input.inconclusiveReason.trim()))})`
+      : "";
+
+  const summarySections: string[] = [
+    "AI quality check — not a human approval",
+    "",
+    `- **Verdict:** ${input.verdict}${reasonSuffix}`,
+    `- **Findings:** major=${majorCount}, minor=${minorCount}, info=${infoCount}${input.truncated ? " (truncated)" : ""}`,
+    `- **Control Center:** ${controlCenterUrl}`,
+  ];
+
+  if (input.summary && input.summary.trim().length > 0) {
+    summarySections.push("", "## Summary", sanitizeUntrustedGithubMarkdown(redact(input.summary.trim())));
+  }
+
+  const findingLines =
+    input.findings.length === 0
+      ? "No findings."
+      : input.findings
+          .map((f) => {
+            const safeFile = f.file ? sanitizeUntrustedGithubMarkdown(redact(f.file)) : null;
+            const loc = safeFile ? `${safeFile}${f.line !== undefined ? `:${f.line}` : ""}` : null;
+            const safeText = sanitizeUntrustedGithubMarkdown(redact(f.text));
+            return `- **[${f.severity}]** ${loc ? `\`${loc}\` — ` : ""}${safeText}`;
+          })
+          .join("\n");
+
+  return {
+    title: input.verdict,
+    summary: capCheckFieldWithMarker(summarySections.join("\n")),
+    text: capCheckFieldWithMarker(findingLines),
   };
 }

@@ -5,6 +5,7 @@ import {
   GITHUB_ISSUE_PR_STATES,
   GithubSha40Schema,
 } from "./github-sync";
+import { CLAUDE_REVIEW_CHECK_NAME } from "./pr-review";
 
 export const PROJECT_GITHUB_PR_STATES = ["open", "closed", "all"] as const;
 export type ProjectGithubPrState = (typeof PROJECT_GITHUB_PR_STATES)[number];
@@ -50,6 +51,7 @@ export const ProjectGithubCheckSchema = z
     appSlug: z.string().nullable(),
     appId: z.number().int().positive().nullable(),
     completedAt: z.string().nullable(),
+    trusted: z.boolean().optional(),
   })
   .strict();
 
@@ -127,21 +129,29 @@ export function safeGithubHtmlUrl(url: string | null | undefined): string | null
 }
 
 /**
- * Compute aggregate check/status summary for a PR head commit (P5-11).
+ * Compute aggregate check/status summary for a PR head commit (P5-11, P5-07).
+ * Untrusted claude-review checks must never contribute to a passing ("success") summary.
  */
 export function computePullRequestCheckSummary(
-  checks: ReadonlyArray<{ status: string; conclusion: string | null }>,
+  checks: ReadonlyArray<{ name?: string; status: string; conclusion: string | null; trusted?: boolean }>,
   statuses: ReadonlyArray<{ state: string }>,
 ): ProjectGithubCheckSummary {
-  if (checks.length === 0 && statuses.length === 0) return "none";
+  const effectiveChecks = checks.filter((c) => {
+    const isUntrustedClaudeReview = c.name === CLAUDE_REVIEW_CHECK_NAME && c.trusted !== true;
+    const isUntrusted = isUntrustedClaudeReview || c.trusted === false;
+    if (!isUntrusted) return true;
+    return c.status === "completed" && c.conclusion !== null && GITHUB_FAILURE_CHECK_CONCLUSIONS.has(c.conclusion);
+  });
 
-  const hasFailedCheck = checks.some(
+  if (effectiveChecks.length === 0 && statuses.length === 0) return "none";
+
+  const hasFailedCheck = effectiveChecks.some(
     (c) => c.status === "completed" && c.conclusion !== null && GITHUB_FAILURE_CHECK_CONCLUSIONS.has(c.conclusion),
   );
   const hasFailedStatus = statuses.some((s) => s.state === "failure" || s.state === "error");
   if (hasFailedCheck || hasFailedStatus) return "failure";
 
-  const hasPendingCheck = checks.some((c) => c.status !== "completed");
+  const hasPendingCheck = effectiveChecks.some((c) => c.status !== "completed");
   const hasPendingStatus = statuses.some((s) => s.state === "pending");
   if (hasPendingCheck || hasPendingStatus) return "pending";
 
