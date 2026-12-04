@@ -1111,8 +1111,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#98; đăng check claude-review khi người bấm (org_admin/maintainer), conclusion success/failure/neutral từ verdict, token checks:write, migration 0029; isTrustedClaudeReviewCheck ghim App ID — check cùng tên từ App khác là không tin cậy; cờ GITHUB_CHECKS_PUBLISH_ENABLED tắt mặc định; chưa gọi API thật (UNVERIFIED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-06",
@@ -1128,8 +1128,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#99; vòng review → sửa do người bấm (không tự động — D-2026-12-04-01), trần FIX_LOOP_MAX_ATTEMPTS=2 (run FAILED tính trần), hết lượt → fix loop blocked + escalation + audit; RunDispatchService dùng chung; migration 0030; không thêm status BLOCKED cho task (chờ Owner quyết)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-06,P4-08",
@@ -1145,8 +1145,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#100; không staging (D-2026-12-02-03); E2E chỉ chạy khi PR đổi mã/test, nhãn run-e2e hoặc workflow_dispatch (fail-safe khi bộ lọc lỗi), build image PR theo thay đổi; deploy/smoke.sh chạy tay sau deploy (D-2026-12-04-01); docs/operations/CI.md",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-07",
