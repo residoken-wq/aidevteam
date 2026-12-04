@@ -172,10 +172,47 @@ export const TaskContractSchema = z
 
 export type TaskContract = z.infer<typeof TaskContractSchema>;
 
+export const ContractApprovalActorSchema = z
+  .object({
+    userId: z.string().uuid(),
+    githubUserId: z.number().int().positive(),
+    githubLogin: z.string().nullable(),
+  })
+  .strict();
+
+export type ContractApprovalActor = z.infer<typeof ContractApprovalActorSchema>;
+
+export const ContractApprovalStatusSchema = z
+  .object({
+    approvedAt: z.string().nullable(),
+    approvedBy: ContractApprovalActorSchema.nullable(),
+    approvedSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    currentSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    matchesCurrentContract: z.boolean(),
+  })
+  .strict();
+
+export type ContractApprovalStatus = z.infer<typeof ContractApprovalStatusSchema>;
+
+export const TaskGithubIssueSchema = z
+  .object({
+    repoId: z.number().int().positive(),
+    repoFullName: z.string().min(1),
+    number: z.number().int().positive(),
+    url: z.string().nullable(),
+    createdAt: z.string(),
+  })
+  .strict();
+
+export type TaskGithubIssue = z.infer<typeof TaskGithubIssueSchema>;
+
 export const TaskContractResponseSchema = z
   .object({
     contract: TaskContractSchema.nullable(),
     effectiveForbiddenPaths: z.array(z.string()),
+    approval: ContractApprovalStatusSchema,
+    githubIssue: TaskGithubIssueSchema.nullable(),
+    githubIssuesEnabled: z.boolean(),
   })
   .strict();
 

@@ -46,6 +46,18 @@ const CONFLICTS: Record<string, string> = {
   cannot_change_own_roles: "Không thể tự thay đổi vai trò của chính mình.",
   last_org_admin: "Không thể gỡ vai trò quản trị viên (org_admin) cuối cùng của tổ chức.",
   rate_limit_exceeded: "Quá nhiều bình luận trong thời gian ngắn (tối đa 30 bình luận/phút). Vui lòng thử lại sau.",
+  contract_not_approved: "Hợp đồng chưa được duyệt hoặc đã thay đổi sau khi duyệt.",
+  contract_missing: "Task chưa có hợp đồng hợp lệ để duyệt.",
+};
+
+const UPSTREAM_502: Record<string, string> = {
+  rate_limited: "GitHub API đang giới hạn tốc độ (rate limit). Vui lòng thử lại sau.",
+  forbidden: "GitHub App không có quyền tạo issue trên repository này.",
+  unauthorized: "Xác thực GitHub App thất bại.",
+  not_found: "Không tìm thấy repository trên GitHub.",
+  server_error: "GitHub đang gặp sự cố phía máy chủ. Vui lòng thử lại sau.",
+  network: "Không thể kết nối tới GitHub API.",
+  invalid_response: "Phản hồi từ GitHub API không hợp lệ.",
 };
 
 const SPECIFIC_422: Record<string, string> = {
@@ -79,6 +91,8 @@ export function apiErrorMessage(status: number, body: unknown): string {
     return b.issues.map((i) => `${String(i.path ?? "")}: ${String(i.message ?? "")}`).join("; ");
   }
   if ((status === 409 || status === 429) && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(CONFLICTS, b.message)) return CONFLICTS[b.message]!;
+  if (status === 502 && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(UPSTREAM_502, b.message)) return UPSTREAM_502[b.message]!;
+  if (status === 502) return "Lỗi kết nối tới GitHub API. Vui lòng thử lại sau.";
   if (status === 429) return "Hàng đợi đã đầy hoặc có quá nhiều yêu cầu. Vui lòng thử lại sau.";
   if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
   if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";

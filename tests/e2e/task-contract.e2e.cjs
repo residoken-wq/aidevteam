@@ -110,6 +110,19 @@ async function contextFor(browser, token) {
       const formCount = await viewerPage.getByRole("form", { name: "Biểu mẫu hợp đồng task" }).count();
       assert.equal(formCount, 0, "Viewer must not see edit form");
     });
+
+    await step("P5-04: maintainer approves contract and revokes approval; viewer sees status without buttons", async () => {
+      await maintPage.getByTestId("approve-contract-btn").click();
+      await maintPage.getByText(/Đã duyệt bởi/).waitFor();
+
+      await viewerPage.reload();
+      await viewerPage.getByText(/Đã duyệt bởi/).waitFor();
+      assert.equal(await viewerPage.getByTestId("approve-contract-btn").count(), 0);
+      assert.equal(await viewerPage.getByTestId("create-github-issue-btn").count(), 0);
+
+      await maintPage.getByTestId("revoke-approval-btn").click();
+      await maintPage.getByText("Chưa được duyệt.").waitFor();
+    });
   } finally {
     await browser.close();
   }

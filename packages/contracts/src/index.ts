@@ -3,6 +3,7 @@ export * from "./health";
 export * from "./github-webhook";
 export * from "./github-sync";
 export * from "./github-project";
+export * from "./github-issue";
 export * from "./project";
 export * from "./provider-account";
 export * from "./rbac";

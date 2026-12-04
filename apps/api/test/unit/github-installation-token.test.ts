@@ -4,6 +4,7 @@ import { GithubAppJwtSigner } from "../../src/github/client/app-jwt";
 import { GithubHttpClient } from "../../src/github/client/github-http";
 import {
   InstallationTokenProvider,
+  ISSUE_CREATE_GITHUB_PERMISSIONS,
   RECONCILE_GITHUB_PERMISSIONS,
 } from "../../src/github/client/installation-token";
 
@@ -146,5 +147,46 @@ describe("InstallationTokenProvider (AC-2)", () => {
       expect(msg).not.toContain(FAKE_TOKEN_1);
       expect(msg).toContain("401");
     }
+  });
+
+  it("scopes installation tokens to exact repository_ids and separates cache entries per repo", async () => {
+    const nowMs = Date.UTC(2026, 11, 1, 12, 0, 0);
+    const expiresAt = new Date(nowMs + 60 * 60 * 1000).toISOString();
+    const bodies: unknown[] = [];
+
+    const fakeFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      bodies.push(init?.body ? JSON.parse(String(init.body)) : null);
+      return new Response(
+        JSON.stringify({ token: `tok_repo_${bodies.length}`, expires_at: expiresAt }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const http = new GithubHttpClient({ fetchFn: fakeFetch, now: () => nowMs });
+    const provider = new InstallationTokenProvider({
+      installationId: 187716338,
+      signer: createTestSigner(),
+      httpClient: http,
+      now: () => nowMs,
+    });
+
+    const t1 = await provider.getToken(ISSUE_CREATE_GITHUB_PERMISSIONS, undefined, [900000901]);
+    const t1Again = await provider.getToken(ISSUE_CREATE_GITHUB_PERMISSIONS, undefined, [900000901]);
+    const t2 = await provider.getToken(ISSUE_CREATE_GITHUB_PERMISSIONS, undefined, [900000902]);
+
+    expect(t1).toBe("tok_repo_1");
+    expect(t1Again).toBe("tok_repo_1");
+    expect(t2).toBe("tok_repo_2");
+    expect(fakeFetch).toHaveBeenCalledTimes(2);
+    expect(bodies).toEqual([
+      {
+        permissions: { issues: "write", metadata: "read" },
+        repository_ids: [900000901],
+      },
+      {
+        permissions: { issues: "write", metadata: "read" },
+        repository_ids: [900000902],
+      },
+    ]);
   });
 });

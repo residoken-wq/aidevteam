@@ -1,4 +1,6 @@
+import fs from "node:fs";
 import { z } from "zod";
+import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
 /** Parse PORT from the environment. Fails closed on invalid values instead of guessing. */
 export function parsePort(raw: string | undefined, fallback = 3001): number {
@@ -67,13 +69,106 @@ const EnvSchema = z.object({
       if (v === undefined || v.trim() === "") return null;
       return v.trim();
     }),
+  GITHUB_ISSUES_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  GITHUB_APP_INSTALLATION_ID: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
+  GITHUB_APP_PRIVATE_KEY_FILE: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
+  GITHUB_APP_PRIVATE_KEY: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
+  GITHUB_APP_PRIVATE_KEY_PEM: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
 }).superRefine((data, ctx) => {
+  if (data.GITHUB_APP_PRIVATE_KEY !== null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["GITHUB_APP_PRIVATE_KEY"],
+      message: "GITHUB_APP_PRIVATE_KEY is not allowed; use GITHUB_APP_PRIVATE_KEY_FILE",
+    });
+  }
+  if (data.GITHUB_APP_PRIVATE_KEY_PEM !== null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["GITHUB_APP_PRIVATE_KEY_PEM"],
+      message: "GITHUB_APP_PRIVATE_KEY_PEM is not allowed; use GITHUB_APP_PRIVATE_KEY_FILE",
+    });
+  }
   if (data.GITHUB_APP_ID !== null) {
     if (!/^[1-9]\d{0,15}$/.test(data.GITHUB_APP_ID) || !Number.isSafeInteger(Number(data.GITHUB_APP_ID))) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["GITHUB_APP_ID"],
         message: "GITHUB_APP_ID must be a positive integer",
+      });
+    }
+  }
+  if (data.GITHUB_APP_INSTALLATION_ID !== null) {
+    if (
+      !/^[1-9]\d{0,15}$/.test(data.GITHUB_APP_INSTALLATION_ID) ||
+      !Number.isSafeInteger(Number(data.GITHUB_APP_INSTALLATION_ID))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_INSTALLATION_ID"],
+        message: "GITHUB_APP_INSTALLATION_ID must be a positive integer",
+      });
+    }
+  }
+  if (
+    data.GITHUB_APP_PRIVATE_KEY_FILE !== null &&
+    (data.GITHUB_APP_PRIVATE_KEY_FILE.includes("-----BEGIN") ||
+      data.GITHUB_APP_PRIVATE_KEY_FILE.includes("\n") ||
+      data.GITHUB_APP_PRIVATE_KEY_FILE.includes("\r"))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
+      message: "GITHUB_APP_PRIVATE_KEY_FILE must be a file path, not inline PEM content",
+    });
+  }
+  if (data.GITHUB_ISSUES_ENABLED) {
+    if (data.GITHUB_APP_ID === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_ID"],
+        message: "GITHUB_APP_ID is required when GITHUB_ISSUES_ENABLED is true",
+      });
+    }
+    if (data.GITHUB_APP_INSTALLATION_ID === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_INSTALLATION_ID"],
+        message: "GITHUB_APP_INSTALLATION_ID is required when GITHUB_ISSUES_ENABLED is true",
+      });
+    }
+    if (data.GITHUB_APP_PRIVATE_KEY_FILE === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
+        message: "GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_ISSUES_ENABLED is true",
       });
     }
   }
@@ -137,6 +232,12 @@ export interface AppConfig {
     secret: string | null;
     appId: number | null;
   };
+  githubIssues: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
 }
 
 /**
@@ -174,5 +275,41 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       secret: e.GITHUB_WEBHOOK_ENABLED ? (e.GITHUB_WEBHOOK_SECRET ?? null) : null,
       appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
     },
+    githubIssues: {
+      enabled: e.GITHUB_ISSUES_ENABLED ?? false,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+    },
   };
+}
+
+export type ReadFileUtf8Fn = (filePath: string, encoding: "utf8") => string;
+
+/**
+ * Read and validate the GitHub App RSA private key PEM from GITHUB_APP_PRIVATE_KEY_FILE when GITHUB_ISSUES_ENABLED is true.
+ * Never reads the file when GITHUB_ISSUES_ENABLED is false, and never echoes the path or key contents in errors.
+ */
+export function readGithubIssuesPrivateKey(
+  config: AppConfig,
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  if (!config.githubIssues.enabled) {
+    return null;
+  }
+  if (!config.githubIssues.privateKeyFile) {
+    throw new Error("GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_ISSUES_ENABLED is true");
+  }
+  let pem: string;
+  try {
+    pem = readFileFn(config.githubIssues.privateKeyFile, "utf8");
+  } catch {
+    throw new Error("failed to read GITHUB_APP_PRIVATE_KEY_FILE");
+  }
+  try {
+    parseGithubAppPrivateKey(pem);
+  } catch {
+    throw new Error("invalid RSA private key in GITHUB_APP_PRIVATE_KEY_FILE");
+  }
+  return pem;
 }

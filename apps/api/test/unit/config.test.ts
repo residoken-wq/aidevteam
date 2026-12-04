@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { loadConfig, parsePort } from "../../src/config";
+import { generateKeyPairSync } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { loadConfig, parsePort, readGithubIssuesPrivateKey } from "../../src/config";
 
 describe("parsePort", () => {
   it("uses the fallback when unset or empty", () => {
@@ -233,6 +234,85 @@ describe("loadConfig", () => {
 
     it.each(["0", "-1", "abc", "12.5"])("rejects invalid GITHUB_APP_ID %s", (badId) => {
       expect(() => loadConfig({ ...validEnv, GITHUB_APP_ID: badId })).toThrow(/GITHUB_APP_ID/);
+    });
+  });
+
+  describe("GitHub Issues config (AC-6)", () => {
+    const fullIssuesEnv = {
+      ...validEnv,
+      GITHUB_ISSUES_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    it("defaults to disabled and never reads private key file when disabled", () => {
+      const c = loadConfig({
+        ...validEnv,
+        GITHUB_APP_PRIVATE_KEY_FILE: "/nonexistent/secret-key.pem",
+      });
+      expect(c.githubIssues.enabled).toBe(false);
+      const readSpy = vi.fn(() => {
+        throw new Error("should not be called");
+      });
+      expect(readGithubIssuesPrivateKey(c, readSpy)).toBeNull();
+      expect(readSpy).not.toHaveBeenCalled();
+    });
+
+    it("throws when GITHUB_ISSUES_ENABLED=true and required variables are missing", () => {
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+        /GITHUB_APP_INSTALLATION_ID/,
+      );
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY_FILE/,
+      );
+    });
+
+    it("rejects inline PEM content in env vars", () => {
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_PRIVATE_KEY_FILE: privateKey })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY_FILE/,
+      );
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_PRIVATE_KEY: privateKey })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY/,
+      );
+      expect(() => loadConfig({ ...fullIssuesEnv, GITHUB_APP_PRIVATE_KEY_PEM: privateKey })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY_PEM/,
+      );
+    });
+
+    it("reads and validates RSA key from GITHUB_APP_PRIVATE_KEY_FILE when enabled without leaking path or PEM", () => {
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const cfg = loadConfig(fullIssuesEnv);
+      const loaded = readGithubIssuesPrivateKey(cfg, () => privateKey);
+      expect(loaded).toBe(privateKey);
+
+      try {
+        readGithubIssuesPrivateKey(cfg, () => {
+          throw new Error("ENOENT /run/secrets/github-app.pem");
+        });
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).toContain("GITHUB_APP_PRIVATE_KEY_FILE");
+        expect(String(err)).not.toContain("/run/secrets/github-app.pem");
+      }
+
+      try {
+        readGithubIssuesPrivateKey(cfg, () => "not-a-valid-pem-secret");
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).toContain("GITHUB_APP_PRIVATE_KEY_FILE");
+        expect(String(err)).not.toContain("not-a-valid-pem-secret");
+      }
     });
   });
 });

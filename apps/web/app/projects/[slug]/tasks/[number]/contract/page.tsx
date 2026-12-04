@@ -1,7 +1,13 @@
-import type { TaskContractResponse, TaskPromptResponse } from "@aidevteam/contracts";
+import type {
+  ProjectGithubResponse,
+  Task,
+  TaskContractResponse,
+  TaskPromptResponse,
+} from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../../../lib/server-api";
+import { ContractActions } from "./contract-actions";
 import { ContractEditForm } from "./contract-form";
 
 export const dynamic = "force-dynamic";
@@ -34,18 +40,45 @@ export default async function TaskContractPage({
   );
   if (contractData === null) notFound();
 
-  const promptData = await apiGet<TaskPromptResponse>(
-    `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/contract/prompt`,
-  );
+  const [taskData, promptData] = await Promise.all([
+    apiGet<Task>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}`),
+    apiGet<TaskPromptResponse>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/contract/prompt`),
+  ]);
 
   const canWrite = can(me, "task:write");
+  const roles = me?.activeOrg?.roles ?? [];
+  const canApproveOrCreateIssue = roles.includes("org_admin") || roles.includes("maintainer");
+
+  let linkedRepos: ProjectGithubResponse["repos"] = [];
+  if (canApproveOrCreateIssue && contractData.githubIssuesEnabled && contractData.githubIssue === null) {
+    const githubData = await apiGet<ProjectGithubResponse>(`/projects/${encodeURIComponent(slug)}/github`);
+    if (githubData) {
+      linkedRepos = githubData.repos.filter((r) => !r.removed);
+    }
+  }
+
+  const taskTitle = taskData?.title ?? `Task #${numberStr}`;
 
   return (
     <div>
       <p>
         <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
       </p>
-      <h1>Hợp đồng task #{numberStr} — {slug}</h1>
+      <h1>
+        Hợp đồng task #{numberStr} — {taskTitle}
+      </h1>
+
+      <ContractActions
+        slug={slug}
+        taskNumber={numberStr}
+        taskTitle={taskTitle}
+        hasContract={contractData.contract !== null}
+        approval={contractData.approval}
+        githubIssue={contractData.githubIssue}
+        githubIssuesEnabled={contractData.githubIssuesEnabled}
+        linkedRepos={linkedRepos}
+        canApproveOrCreateIssue={canApproveOrCreateIssue}
+      />
 
       <section aria-labelledby="contract-details-heading">
         <h2 id="contract-details-heading">Chi tiết hợp đồng</h2>

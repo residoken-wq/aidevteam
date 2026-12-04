@@ -6,6 +6,7 @@ import {
   GithubSha40Schema,
   GithubTimestampSchema,
   GithubUserRefSchema,
+  safeGithubHtmlUrl,
 } from "@aidevteam/contracts";
 import { z } from "zod";
 import { GithubClientInputError, GithubHttpError, type GithubHttpErrorKind } from "./errors";
@@ -217,6 +218,17 @@ const InstallationAccessTokenResponseSchema = z.object({
   expires_at: GithubTimestampSchema,
 });
 
+export const GithubApiCreatedIssueSchema = z.object({
+  id: GithubIdSchema.optional(),
+  number: z.number().int().positive(),
+  title: z.string().optional(),
+  state: z.enum(GITHUB_ISSUE_PR_STATES).optional(),
+  html_url: z.string().url(),
+  created_at: GithubTimestampSchema.optional(),
+  updated_at: GithubTimestampSchema.optional(),
+});
+export type GithubApiCreatedIssue = z.infer<typeof GithubApiCreatedIssueSchema>;
+
 export interface GithubHttpClientOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
@@ -244,11 +256,19 @@ export class GithubHttpClient {
     jwt: string,
     installationId: number,
     permissions: Record<string, string>,
+    repositoryIds?: readonly number[],
   ): Promise<{ token: string; expires_at: string }> {
+    const body: { permissions: Record<string, string>; repository_ids?: number[] } = { permissions };
+    if (repositoryIds !== undefined) {
+      if (repositoryIds.length === 0) {
+        throw new GithubClientInputError("invalid GitHub parameter: repositoryIds must not be empty");
+      }
+      body.repository_ids = repositoryIds.map((id) => validatePositiveInt(id, "repositoryId"));
+    }
     const { data } = await this.requestJson<unknown>({
       request: { endpoint: GithubEndpoint.CreateInstallationAccessToken, installationId },
       bearerToken: jwt,
-      body: { permissions },
+      body,
       secrets: [jwt],
     });
     const parsed = InstallationAccessTokenResponseSchema.safeParse(data);
@@ -258,6 +278,30 @@ export class GithubHttpClient {
         endpoint: GithubEndpoint.CreateInstallationAccessToken,
         message: "invalid GitHub installation token response",
         secrets: [jwt],
+      });
+    }
+    return parsed.data;
+  }
+
+  async createIssue(
+    token: string,
+    owner: string,
+    repo: string,
+    payload: { title: string; body: string },
+  ): Promise<GithubApiCreatedIssue> {
+    const { data } = await this.requestJson<unknown>({
+      request: { endpoint: GithubEndpoint.CreateIssue, owner, repo },
+      bearerToken: token,
+      body: { title: payload.title, body: payload.body },
+      secrets: [token],
+    });
+    const parsed = GithubApiCreatedIssueSchema.safeParse(data);
+    if (!parsed.success || safeGithubHtmlUrl(parsed.data.html_url) === null) {
+      throw new GithubHttpError({
+        kind: "invalid_response",
+        endpoint: GithubEndpoint.CreateIssue,
+        message: "invalid GitHub create issue response",
+        secrets: [token],
       });
     }
     return parsed.data;
