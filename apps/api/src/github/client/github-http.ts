@@ -25,6 +25,8 @@ export enum GithubEndpoint {
   CreateInstallationAccessToken = "POST /app/installations/{installation_id}/access_tokens",
   ListInstallationRepositories = "GET /installation/repositories",
   ListPullRequests = "GET /repos/{owner}/{repo}/pulls",
+  GetPullRequest = "GET /repos/{owner}/{repo}/pulls/{pull_number}",
+  ListPullRequestFiles = "GET /repos/{owner}/{repo}/pulls/{pull_number}/files",
   ListCheckRunsForRef = "GET /repos/{owner}/{repo}/commits/{sha}/check-runs",
   GetCommitStatus = "GET /repos/{owner}/{repo}/commits/{sha}/status",
   // Declared for future write tasks (P5-04, P5-05, P5-07); never called in P5-03b.
@@ -38,6 +40,8 @@ export type GithubEndpointRequest =
   | { endpoint: GithubEndpoint.CreateInstallationAccessToken; installationId: number }
   | { endpoint: GithubEndpoint.ListInstallationRepositories; perPage?: number }
   | { endpoint: GithubEndpoint.ListPullRequests; owner: string; repo: string }
+  | { endpoint: GithubEndpoint.GetPullRequest; owner: string; repo: string; pullNumber: number }
+  | { endpoint: GithubEndpoint.ListPullRequestFiles; owner: string; repo: string; pullNumber: number }
   | { endpoint: GithubEndpoint.ListCheckRunsForRef; owner: string; repo: string; sha: string }
   | { endpoint: GithubEndpoint.GetCommitStatus; owner: string; repo: string; sha: string }
   | { endpoint: GithubEndpoint.CreateIssue; owner: string; repo: string }
@@ -91,6 +95,24 @@ export function buildGithubRequestUrl(req: GithubEndpointRequest): {
       const repo = validateGithubOwnerOrRepo(req.repo, "repo");
       const url = new URL(`/repos/${owner}/${repo}/pulls`, GITHUB_API_ORIGIN);
       url.searchParams.set("state", "open");
+      url.searchParams.set("per_page", "100");
+      return { method: "GET", url, endpointName: req.endpoint };
+    }
+    case GithubEndpoint.GetPullRequest: {
+      const owner = validateGithubOwnerOrRepo(req.owner, "owner");
+      const repo = validateGithubOwnerOrRepo(req.repo, "repo");
+      const pullNumber = validatePositiveInt(req.pullNumber, "pullNumber");
+      return {
+        method: "GET",
+        url: new URL(`/repos/${owner}/${repo}/pulls/${pullNumber}`, GITHUB_API_ORIGIN),
+        endpointName: req.endpoint,
+      };
+    }
+    case GithubEndpoint.ListPullRequestFiles: {
+      const owner = validateGithubOwnerOrRepo(req.owner, "owner");
+      const repo = validateGithubOwnerOrRepo(req.repo, "repo");
+      const pullNumber = validatePositiveInt(req.pullNumber, "pullNumber");
+      const url = new URL(`/repos/${owner}/${repo}/pulls/${pullNumber}/files`, GITHUB_API_ORIGIN);
       url.searchParams.set("per_page", "100");
       return { method: "GET", url, endpointName: req.endpoint };
     }
@@ -183,6 +205,23 @@ export const GithubApiPullRequestSchema = z.object({
 export type GithubApiPullRequest = z.infer<typeof GithubApiPullRequestSchema>;
 
 const GithubApiPullRequestListSchema = z.array(GithubApiPullRequestSchema);
+
+// UNVERIFIED: GitHub REST API "List pull requests files"
+// (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files)
+// returns up to 3000 files (30 pages x 100 per_page) and omits `patch` for binary files,
+// renamed files without changes, or diffs exceeding GitHub's per-file limit.
+export const GithubApiPullRequestFileSchema = z.object({
+  filename: z.string().min(1),
+  status: z.string().min(1),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+  changes: z.number().int().nonnegative().optional(),
+  patch: z.string().optional(),
+  previous_filename: z.string().optional(),
+});
+export type GithubApiPullRequestFile = z.infer<typeof GithubApiPullRequestFileSchema>;
+
+const GithubApiPullRequestFileListSchema = z.array(GithubApiPullRequestFileSchema);
 
 export const GithubApiCheckRunSchema = z.object({
   id: GithubIdSchema,
@@ -313,6 +352,54 @@ export class GithubHttpClient {
       });
     }
     return parsed.data;
+  }
+
+  async getPullRequest(
+    token: string,
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<GithubApiPullRequest> {
+    const { data } = await this.requestJson<unknown>({
+      request: { endpoint: GithubEndpoint.GetPullRequest, owner, repo, pullNumber },
+      bearerToken: token,
+      secrets: [token],
+    });
+    const parsed = GithubApiPullRequestSchema.safeParse(data);
+    if (!parsed.success) {
+      throw new GithubHttpError({
+        kind: "invalid_response",
+        endpoint: GithubEndpoint.GetPullRequest,
+        message: "invalid GitHub pull request response",
+        secrets: [token],
+      });
+    }
+    return parsed.data;
+  }
+
+  async listPullRequestFiles(
+    token: string,
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<GithubApiPullRequestFile[]> {
+    return this.requestPaginated({
+      request: { endpoint: GithubEndpoint.ListPullRequestFiles, owner, repo, pullNumber },
+      bearerToken: token,
+      secrets: [token],
+      extractItems: (raw) => {
+        const parsed = GithubApiPullRequestFileListSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new GithubHttpError({
+            kind: "invalid_response",
+            endpoint: GithubEndpoint.ListPullRequestFiles,
+            message: "invalid GitHub pull request files response",
+            secrets: [token],
+          });
+        }
+        return parsed.data;
+      },
+    });
   }
 
   async listOpenPullRequests(token: string, owner: string, repo: string): Promise<GithubApiPullRequest[]> {

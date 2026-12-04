@@ -227,4 +227,56 @@ describe("GithubHttpClient (AC-3)", () => {
       client2.createIssue("tok_test_issue", "example-org", "repo-one", { title: "T", body: "B" }),
     ).rejects.toThrow(GithubHttpError);
   });
+
+  it("getPullRequest and listPullRequestFiles hit allowlisted read endpoints with pagination", async () => {
+    const urls: string[] = [];
+    const fakeFetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      urls.push(u);
+      if (u.endsWith("/pulls/12")) {
+        return new Response(
+          JSON.stringify({
+            id: 9912,
+            number: 12,
+            title: "PR 12",
+            state: "open",
+            head: { ref: "ai/t1-pr", sha: VALID_SHA },
+            base: { ref: "main", sha: "b".repeat(40) },
+            updated_at: "2026-12-04T10:00:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("/pulls/12/files") && !u.includes("page=2")) {
+        return new Response(
+          JSON.stringify([{ filename: "a.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n+x" }]),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              link: `<https://api.github.com/repos/example-org/repo-one/pulls/12/files?per_page=100&page=2>; rel="next"`,
+            },
+          },
+        );
+      }
+      return new Response(
+        JSON.stringify([{ filename: "bin.png", status: "added", additions: 0, deletions: 0 }]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const pr = await client.getPullRequest("tok_pr", "example-org", "repo-one", 12);
+    expect(pr.head.sha).toBe(VALID_SHA);
+
+    const files = await client.listPullRequestFiles("tok_pr", "example-org", "repo-one", 12);
+    expect(files).toHaveLength(2);
+    expect(files[0]!.patch).toContain("+x");
+    expect(files[1]!.patch).toBeUndefined();
+    expect(urls).toEqual([
+      "https://api.github.com/repos/example-org/repo-one/pulls/12",
+      "https://api.github.com/repos/example-org/repo-one/pulls/12/files?per_page=100",
+      "https://api.github.com/repos/example-org/repo-one/pulls/12/files?per_page=100&page=2",
+    ]);
+  });
 });

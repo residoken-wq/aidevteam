@@ -16,6 +16,7 @@ import { DB_POOL } from "../tokens";
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;
 
 interface TaskPullRequestRow {
+  repo_id: string;
   repo_full_name: string;
   number: number;
   title: string;
@@ -72,7 +73,8 @@ export class TaskPullRequestsController {
     }
 
     const prRes = await this.pool.query<TaskPullRequestRow>(
-      `SELECT gr.full_name AS repo_full_name,
+      `SELECT tpr.repo_id::text AS repo_id,
+              gr.full_name AS repo_full_name,
               gpr.number,
               gpr.title,
               gpr.state,
@@ -104,6 +106,7 @@ export class TaskPullRequestsController {
 
     return {
       items: prRes.rows.map((r) => ({
+        repoId: Number(r.repo_id),
         repoFullName: r.repo_full_name,
         number: r.number,
         title: r.title,

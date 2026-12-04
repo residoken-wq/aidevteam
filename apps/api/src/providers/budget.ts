@@ -6,7 +6,7 @@ export interface ReserveBudgetParams {
   orgId: string;
   provider: string;
   model: string;
-  purpose: "manager_plan" | "manager_review" | "coding_patch";
+  purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review";
   reserveUsdMicros: number;
   monthlyBudgetUsd: number;
   auditActionOnExceeded?: string;

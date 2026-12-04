@@ -8,7 +8,12 @@ export class ManagerError extends Error {
   constructor(
     public readonly code: ManagerErrorCode,
     message: string,
-    public readonly details?: { category?: string | null; cause?: unknown },
+    public readonly details?: {
+      category?: string | null;
+      cause?: unknown;
+      usageId?: string | null;
+      model?: string | null;
+    },
   ) {
     super(message);
     this.name = "ManagerError";

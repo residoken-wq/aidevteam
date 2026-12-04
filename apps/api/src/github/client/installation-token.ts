@@ -22,6 +22,11 @@ export const ISSUE_CREATE_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
   metadata: "read",
 };
 
+export const PR_REVIEW_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
+  pull_requests: "read",
+  metadata: "read",
+};
+
 export const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
 interface CachedToken {

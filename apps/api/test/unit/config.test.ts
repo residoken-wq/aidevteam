@@ -315,4 +315,45 @@ describe("loadConfig", () => {
       }
     });
   });
+
+  describe("Claude PR Review config (P5-06)", () => {
+    const fakeKey = ["sk", "-ant-", "test-", "key-", "1234"].join("");
+    const fullPrReviewEnv = {
+      ...validEnv,
+      CLAUDE_PR_REVIEW_ENABLED: "true",
+      CLAUDE_MANAGER_ENABLED: "true",
+      ANTHROPIC_API_KEY: fakeKey,
+      CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "100",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    it("defaults to disabled", () => {
+      const c = loadConfig(validEnv);
+      expect(c.claudePrReview?.enabled).toBe(false);
+    });
+
+    it("throws when CLAUDE_PR_REVIEW_ENABLED=true and CLAUDE_MANAGER_ENABLED or GitHub App vars are missing", () => {
+      expect(() =>
+        loadConfig({ ...fullPrReviewEnv, CLAUDE_MANAGER_ENABLED: "false" }),
+      ).toThrow(/CLAUDE_MANAGER_ENABLED/);
+      expect(() =>
+        loadConfig({ ...fullPrReviewEnv, GITHUB_APP_ID: undefined }),
+      ).toThrow(/GITHUB_APP_ID/);
+      expect(() =>
+        loadConfig({ ...fullPrReviewEnv, GITHUB_APP_INSTALLATION_ID: undefined }),
+      ).toThrow(/GITHUB_APP_INSTALLATION_ID/);
+      expect(() =>
+        loadConfig({ ...fullPrReviewEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined }),
+      ).toThrow(/GITHUB_APP_PRIVATE_KEY_FILE/);
+    });
+
+    it("parses valid config when enabled", () => {
+      const c = loadConfig(fullPrReviewEnv);
+      expect(c.claudePrReview?.enabled).toBe(true);
+      expect(c.claudePrReview?.appId).toBe(6002521);
+      expect(c.claudePrReview?.installationId).toBe(187716338);
+    });
+  });
 });
