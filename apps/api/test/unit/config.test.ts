@@ -415,4 +415,18 @@ describe("loadConfig", () => {
       expect(readGithubChecksPublishPrivateKey(cfg, () => privateKey)).toBe(privateKey);
     });
   });
+
+  describe("FIX_LOOP_MAX_ATTEMPTS config (P5-08)", () => {
+    it("defaults to 2 and accepts 1, 2, 3", () => {
+      expect(loadConfig(validEnv).fixLoopMaxAttempts).toBe(2);
+      expect(loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: "" }).fixLoopMaxAttempts).toBe(2);
+      expect(loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: "1" }).fixLoopMaxAttempts).toBe(1);
+      expect(loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: "2" }).fixLoopMaxAttempts).toBe(2);
+      expect(loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: "3" }).fixLoopMaxAttempts).toBe(3);
+    });
+
+    it.each(["0", "4", "-1", "abc", "2.5", " "])("throws on invalid FIX_LOOP_MAX_ATTEMPTS=%s", (raw) => {
+      expect(() => loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: raw })).toThrow(/FIX_LOOP_MAX_ATTEMPTS/);
+    });
+  });
 });

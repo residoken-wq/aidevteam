@@ -435,6 +435,7 @@ export const agentRuns = pgTable(
     retryCount: integer("retry_count").notNull().default(0),
     deadLetteredAt: ts("dead_lettered_at"),
     deadLetterReason: text("dead_letter_reason", { enum: ["max_retries", "circuit_open"] }),
+    fixReviewId: uuid("fix_review_id"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
@@ -446,6 +447,14 @@ export const agentRuns = pgTable(
       columns: [t.retryOf, t.orgId],
       foreignColumns: [t.id, t.orgId],
     }),
+    foreignKey({
+      name: "agent_runs_fix_review_same_org_fk",
+      columns: [t.fixReviewId, t.orgId],
+      foreignColumns: [prReviews.id, prReviews.orgId],
+    }),
+    uniqueIndex("agent_runs_active_or_succeeded_fix_review_uniq")
+      .on(t.fixReviewId)
+      .where(sql`${t.fixReviewId} IS NOT NULL AND ${t.status} IN ('QUEUED', 'RUNNING', 'SUCCEEDED')`),
     index("agent_runs_claim_idx").on(t.status, t.availableAt, t.queuedAt),
     index("agent_runs_org_task_idx").on(t.orgId, t.taskId, t.queuedAt),
     index("agent_runs_worker_active_idx").on(t.orgId, t.workerId, t.status),
@@ -829,6 +838,7 @@ export const prReviews = pgTable(
     publishedBy: uuid("published_by").references(() => users.id),
   },
   (t) => [
+    unique("pr_reviews_id_org_unique").on(t.id, t.orgId),
     check("pr_reviews_head_sha_check", sql`${t.headSha} IS NULL OR ${t.headSha} ~ '^[0-9a-f]{40}$'`),
     check("pr_reviews_base_sha_check", sql`${t.baseSha} IS NULL OR ${t.baseSha} ~ '^[0-9a-f]{40}$'`),
     check("pr_reviews_status_check", sql`${t.status} IN ('queued', 'running', 'completed', 'failed')`),
@@ -870,11 +880,48 @@ export const prReviews = pgTable(
   ],
 );
 
+export const fixLoopEscalations = pgTable(
+  "fix_loop_escalations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    taskId: uuid("task_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    prNumber: integer("pr_number").notNull(),
+    reviewId: uuid("review_id").notNull(),
+    escalatedAt: ts("escalated_at").notNull().defaultNow(),
+    reason: text("reason", { enum: ["max_attempts", "review_inconclusive"] }).notNull(),
+  },
+  (t) => [
+    check("fix_loop_escalations_reason_check", sql`${t.reason} IN ('max_attempts', 'review_inconclusive')`),
+    foreignKey({
+      name: "fix_loop_escalations_task_same_org_fk",
+      columns: [t.taskId, t.orgId],
+      foreignColumns: [tasks.id, tasks.orgId],
+    }),
+    foreignKey({
+      name: "fix_loop_escalations_review_same_org_fk",
+      columns: [t.reviewId, t.orgId],
+      foreignColumns: [prReviews.id, prReviews.orgId],
+    }),
+    foreignKey({
+      name: "fix_loop_escalations_pr_fk",
+      columns: [t.repoId, t.prNumber],
+      foreignColumns: [githubPullRequests.repoId, githubPullRequests.number],
+    }),
+    unique("fix_loop_escalations_task_pr_review_unique").on(t.taskId, t.repoId, t.prNumber, t.reviewId),
+    index("fix_loop_escalations_org_task_pr_idx").on(t.orgId, t.taskId, t.repoId, t.prNumber, t.escalatedAt),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   epics,
+  fix_loop_escalations: fixLoopEscalations,
   github_check_runs: githubCheckRuns,
   github_commit_statuses: githubCommitStatuses,
   github_issues: githubIssues,

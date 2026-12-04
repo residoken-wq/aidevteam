@@ -5,6 +5,7 @@ import type {
   TaskDependencies,
   TaskPrReviewsResponse,
   TaskPullRequestsResponse,
+  Worker,
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -51,8 +52,20 @@ export default async function TaskDetailPage({
   if (project === null || task === null || deps === null) notFound();
 
   const canWrite = can(me, "task:write") && project.archivedAt === null;
+  const canDispatch = can(me, "dispatch:execute") && project.archivedAt === null;
   const roles = me?.activeOrg?.roles ?? [];
   const canRequestPrReview = roles.includes("org_admin") || roles.includes("maintainer");
+  const workers = canDispatch
+    ? ((await apiGet<{ items: Worker[] }>("/workers?limit=100"))?.items ?? [])
+        .filter(
+          (w) =>
+            w.enabled &&
+            !w.archivedAt &&
+            w.type === "mock" &&
+            (w.projectSlug === null || w.projectSlug === slug),
+        )
+        .map((w) => ({ slug: w.slug, name: w.name }))
+    : [];
 
   return (
     <div>
@@ -66,9 +79,12 @@ export default async function TaskDetailPage({
         initialDeps={deps}
         initialPullRequests={pullRequests?.items ?? []}
         initialPrReviews={prReviews?.items ?? []}
+        initialFixLoops={prReviews?.fixLoops ?? []}
         claudePrReviewEnabled={prReviews?.claudePrReviewEnabled ?? false}
         githubChecksPublishEnabled={prReviews?.githubChecksPublishEnabled ?? false}
         canRequestPrReview={canRequestPrReview}
+        canDispatch={canDispatch}
+        workers={workers}
         canWrite={canWrite}
       />
       <hr style={{ margin: "1rem 0" }} />

@@ -16,6 +16,7 @@ export * from "./task";
 export * from "./task-contract";
 export * from "./task-branch";
 export * from "./pr-review";
+export * from "./fix-loop";
 export * from "./task-prompt";
 export * from "./run";
 export * from "./dashboard";

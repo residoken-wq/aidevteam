@@ -1,3 +1,5 @@
+import type { PrReviewAcceptanceItem, PrReviewFinding, PrReviewVerdict } from "./pr-review";
+import { redact } from "./redact";
 import type { TaskContract } from "./task-contract";
 import { getEffectiveForbiddenPaths } from "./task-contract";
 
@@ -7,19 +9,43 @@ export interface TaskPromptInput {
   description?: string | null;
 }
 
+export interface ReviewFeedbackPromptInput {
+  verdict: PrReviewVerdict;
+  findings: readonly PrReviewFinding[];
+  acceptance: readonly PrReviewAcceptanceItem[];
+}
+
 export function escapeUntrustedTaskData(rawJson: string): string {
   return rawJson
     .replace(/<<<UNTRUSTED_TASK_DATA/g, "\\u003c\\u003c\\u003cUNTRUSTED_TASK_DATA")
     .replace(/UNTRUSTED_TASK_DATA>>>/g, "UNTRUSTED_TASK_DATA\\u003e\\u003e\\u003e");
 }
 
+function sanitizeReviewFeedback(feedback: ReviewFeedbackPromptInput): ReviewFeedbackPromptInput {
+  return {
+    verdict: feedback.verdict,
+    findings: feedback.findings.map((f) => ({
+      severity: f.severity,
+      ...(f.file !== undefined ? { file: redact(f.file) } : {}),
+      ...(f.line !== undefined ? { line: f.line } : {}),
+      text: redact(f.text),
+    })),
+    acceptance: feedback.acceptance.map((a) => ({
+      id: redact(a.id),
+      result: a.result,
+      note: redact(a.note),
+    })),
+  };
+}
+
 export function buildAgentPrompt(
   task: TaskPromptInput,
   contract?: TaskContract | null,
+  reviewFeedback?: ReviewFeedbackPromptInput | null,
 ): string {
   const effectiveForbidden = getEffectiveForbiddenPaths(contract);
 
-  const untrustedPayload = {
+  const untrustedPayload: Record<string, unknown> = {
     number: task.number ?? null,
     title: task.title,
     description: task.description ?? null,
@@ -32,6 +58,10 @@ export function buildAgentPrompt(
     outOfScope: contract?.outOfScope ?? [],
     notes: contract?.notes ?? null,
   };
+
+  if (reviewFeedback) {
+    untrustedPayload.reviewFeedback = sanitizeReviewFeedback(reviewFeedback);
+  }
 
   const rawJson = JSON.stringify(untrustedPayload, null, 2);
   const escapedJson = escapeUntrustedTaskData(rawJson);

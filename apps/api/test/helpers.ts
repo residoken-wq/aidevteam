@@ -44,6 +44,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       privateKeyFile: null,
     },
     trustedReviewAppId: null,
+    fixLoopMaxAttempts: 2,
     ...overrides,
   };
 }

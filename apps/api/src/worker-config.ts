@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import { z } from "zod";
+import { FixLoopMaxAttemptsSchema } from "./config";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
 // Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
@@ -77,6 +78,7 @@ const WorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "true"),
+    FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
     // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
@@ -226,6 +228,7 @@ export interface WorkerConfig {
     installationId: number | null;
     privateKeyFile: string | null;
   };
+  fixLoopMaxAttempts?: number;
 }
 
 export function defaultWorkerLabel(): string {
@@ -275,6 +278,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
     },
+    fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
   };
 }
 

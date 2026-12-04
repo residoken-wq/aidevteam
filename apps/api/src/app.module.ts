@@ -23,6 +23,8 @@ import { TaskActivityController } from "./tasks/task-activity.controller";
 import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
 import { TaskPrReviewsController } from "./tasks/task-pr-reviews.controller";
 import { RunsController } from "./runs/runs.controller";
+import { RunDispatchService } from "./runs/run-dispatch.service";
+import { FixLoopService } from "./runs/fix-loop.service";
 import { RunQueue } from "./runs/run-queue.service";
 import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
@@ -146,6 +148,8 @@ export class AppModule {
         WebhookService,
         GithubIssueService,
         GithubCheckRunService,
+        RunDispatchService,
+        FixLoopService,
         RunQueue,
         RunWorker,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.

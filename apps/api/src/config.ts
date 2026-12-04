@@ -19,6 +19,16 @@ const httpsOrigin = z
     return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.pathname === "/" && !u.search && !u.hash;
   }, "must be an https origin without path, e.g. https://cc.example.com");
 
+export const FixLoopMaxAttemptsSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined || v === "") return 2;
+    if (!/^\d+$/.test(v)) return NaN;
+    return Number(v);
+  })
+  .refine((n) => Number.isInteger(n) && n >= 1 && n <= 3, "FIX_LOOP_MAX_ATTEMPTS must be an integer between 1 and 3");
+
 const EnvSchema = z.object({
   PORT: z.string().optional(),
   MOCK_WORKER_ENABLED: z
@@ -116,6 +126,7 @@ const EnvSchema = z.object({
       if (v === undefined || v.trim() === "") return null;
       return v.trim();
     }),
+  FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
 }).superRefine((data, ctx) => {
   if (data.GITHUB_APP_PRIVATE_KEY !== null) {
     ctx.addIssue({
@@ -290,6 +301,7 @@ export interface AppConfig {
     privateKeyFile: string | null;
   };
   trustedReviewAppId?: number | null;
+  fixLoopMaxAttempts?: number;
 }
 
 /**
@@ -351,6 +363,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
     },
     trustedReviewAppId,
+    fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
   };
 }
 

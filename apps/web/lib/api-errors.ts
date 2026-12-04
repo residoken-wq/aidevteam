@@ -50,7 +50,10 @@ const CONFLICTS: Record<string, string> = {
   contract_not_approved: "Hợp đồng chưa được duyệt hoặc đã thay đổi sau khi duyệt.",
   contract_missing: "Task chưa có hợp đồng hợp lệ để duyệt.",
   review_not_completed: "Review chưa hoàn tất hoặc thiếu commit SHA, không thể đăng lên GitHub.",
-  review_stale: "Review đã cũ so với commit hiện tại của PR, không thể đăng lên GitHub.",
+  review_stale: "Review đã cũ so với commit hiện tại của PR.",
+  fix_loop_exhausted: "Đã hết số lần sửa tự động, cần người xử lý.",
+  review_not_fixable: "Review chưa hoàn tất hoặc không ở trạng thái yêu cầu sửa (CHANGES_REQUIRED).",
+  review_already_fixed: "Review này đã có lượt sửa hoàn thành, vui lòng chờ review mới.",
 };
 
 const UPSTREAM_502: Record<string, string> = {

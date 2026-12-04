@@ -121,7 +121,9 @@ async function main(): Promise<void> {
       claudeManager: config.claudeManager,
     } as AppConfig;
     const claudeManager = new ClaudeManager(pool, managerConfig);
-    const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager);
+    const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager, {
+      maxAttempts: config.fixLoopMaxAttempts ?? 2,
+    });
     prReviewLoop = new PrReviewLoop(prReviewService, { enabled: true });
     prReviewLoop.start();
     logger.log("claude pr review loop started (interval=5000ms)");
