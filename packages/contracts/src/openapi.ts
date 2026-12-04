@@ -98,6 +98,7 @@ import {
 import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
 import { GithubWebhookResponseSchema } from "./github-webhook";
 import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-project";
+import { TaskPullRequestsResponseSchema } from "./task-branch";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1051,6 +1052,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "task:read",
     responses: {
       200: TaskDependenciesSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{projectSlug}/tasks/{number}/pull-requests",
+    summary: "List GitHub pull requests linked to task",
+    permission: "task:read",
+    responses: {
+      200: TaskPullRequestsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

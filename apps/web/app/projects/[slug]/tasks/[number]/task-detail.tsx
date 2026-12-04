@@ -1,6 +1,14 @@
 "use client";
 
-import type { Task, TaskDependencies, TaskStatus } from "@aidevteam/contracts";
+import {
+  safeGithubHtmlUrl,
+  taskBranchName,
+  taskPullRequestTitle,
+  type Task,
+  type TaskDependencies,
+  type TaskPullRequest,
+  type TaskStatus,
+} from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -20,11 +28,13 @@ export function TaskDetailView({
   projectSlug,
   task,
   initialDeps,
+  initialPullRequests = [],
   canWrite,
 }: {
   projectSlug: string;
   task: Task;
   initialDeps: TaskDependencies;
+  initialPullRequests?: TaskPullRequest[];
   canWrite: boolean;
 }) {
   const router = useRouter();
@@ -138,6 +148,61 @@ export function TaskDetailView({
       <div style={{ marginTop: "0.5rem" }}>
         <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/runs`}>Lịch sử chạy</Link>
       </div>
+
+      <hr style={{ margin: "1rem 0" }} />
+
+      <section aria-label="Pull request" data-testid="task-pull-requests-section">
+        <h2>Pull request</h2>
+        {initialPullRequests.length === 0 ? (
+          <div>
+            <p role="status">Chưa có Pull request nào gắn với task này.</p>
+            <div>
+              <strong>Branch gợi ý:</strong>{" "}
+              <code data-testid="suggested-branch-name">{taskBranchName(task.number, task.title)}</code>
+            </div>
+            <div>
+              <strong>Tiêu đề PR gợi ý:</strong>{" "}
+              <code data-testid="suggested-pr-title">{taskPullRequestTitle(projectSlug, task.number, task.title)}</code>
+            </div>
+          </div>
+        ) : (
+          <ul>
+            {initialPullRequests.map((pr) => {
+              const safeUrl = safeGithubHtmlUrl(pr.htmlUrl);
+              const statusLabel = pr.merged ? "merged" : pr.state;
+              return (
+                <li key={`${pr.repoFullName}-${pr.number}`} data-testid={`task-pr-${pr.number}`}>
+                  <div>
+                    <strong>#{pr.number}</strong>{" "}
+                    <span style={{ fontSize: "0.85em", color: "#57606a" }}>{pr.repoFullName}</span>
+                    {" — "}
+                    <span>{pr.title}</span>{" "}
+                    <span style={{ fontSize: "0.85em", color: "#57606a" }}>
+                      ({statusLabel}
+                      {pr.draft ? " · draft" : ""})
+                    </span>
+                    {safeUrl ? (
+                      <>
+                        {" "}
+                        <a href={safeUrl} rel="noopener noreferrer" target="_blank">
+                          Mở trên GitHub
+                        </a>
+                      </>
+                    ) : null}
+                  </div>
+                  <div style={{ fontSize: "0.9em", marginTop: "0.15rem" }}>
+                    <code>{pr.baseRef}</code>{" "}
+                    <code title={pr.baseSha}>{pr.baseSha.slice(0, 7)}</code>
+                    {" ← "}
+                    <code>{pr.headRef}</code>{" "}
+                    <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <hr style={{ margin: "1rem 0" }} />
 

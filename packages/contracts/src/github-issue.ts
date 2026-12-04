@@ -166,7 +166,7 @@ export interface RenderedGithubIssue {
   body: string;
 }
 
-function truncateSafe(text: string, maxLen: number): string {
+export function truncateSafe(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   let end = maxLen;
   if (end > 0) {
@@ -180,6 +180,17 @@ function truncateSafe(text: string, maxLen: number): string {
 }
 
 /**
+ * Shared `[<project-slug>#<number>] <title>` formatter capped at ISSUE_TITLE_MAX_LENGTH (256 chars).
+ */
+export function formatTaskBracketTitle(projectSlug: string, taskNumber: number, title: string): string {
+  const clean = title.replace(/[\r\n\t]+/g, " ").trim();
+  const rawTitle = clean.length > 0 ? `[${projectSlug}#${taskNumber}] ${clean}` : `[${projectSlug}#${taskNumber}]`;
+  return rawTitle.length > ISSUE_TITLE_MAX_LENGTH
+    ? `${truncateSafe(rawTitle, ISSUE_TITLE_MAX_LENGTH - 3)}...`
+    : rawTitle;
+}
+
+/**
  * Pure function rendering a GitHub issue `{ title, body }` from a task and its approved contract.
  * Never embeds emails, secret_ref, user names, or session data.
  */
@@ -189,11 +200,7 @@ export function renderIssueFromContract(
   links: IssueRenderLinks,
 ): RenderedGithubIssue {
   const cleanTaskTitle = sanitizeUntrustedGithubMarkdown(task.title.replace(/[\r\n\t]+/g, " ").trim());
-  const rawTitle = `[${links.projectSlug}#${task.number}] ${cleanTaskTitle}`;
-  const title =
-    rawTitle.length > ISSUE_TITLE_MAX_LENGTH
-      ? `${truncateSafe(rawTitle, ISSUE_TITLE_MAX_LENGTH - 3)}...`
-      : rawTitle;
+  const title = formatTaskBracketTitle(links.projectSlug, task.number, cleanTaskTitle);
 
   const contractPath = `/projects/${encodeURIComponent(links.projectSlug)}/tasks/${task.number}/contract`;
   const controlCenterUrl = links.contractUrl

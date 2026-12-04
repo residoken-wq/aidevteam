@@ -672,6 +672,7 @@ export const githubPullRequests = pgTable(
     draft: boolean("draft").notNull().default(false),
     headRef: text("head_ref").notNull(),
     headSha: text("head_sha").notNull(),
+    headRepoId: bigint("head_repo_id", { mode: "number" }),
     baseRef: text("base_ref").notNull(),
     baseSha: text("base_sha").notNull(),
     authorLogin: text("author_login"),
@@ -686,6 +687,41 @@ export const githubPullRequests = pgTable(
     check("github_pull_requests_state_check", sql`${t.state} IN ('open', 'closed')`),
     check("github_pull_requests_head_sha_check", sql`${t.headSha} ~ '^[0-9a-f]{40}$'`),
     check("github_pull_requests_base_sha_check", sql`${t.baseSha} ~ '^[0-9a-f]{40}$'`),
+  ],
+);
+
+export const taskPullRequests = pgTable(
+  "task_pull_requests",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    taskId: uuid("task_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    prNumber: integer("pr_number").notNull(),
+    matchedBy: text("matched_by", { enum: ["branch", "title"] }).notNull(),
+    linkedAt: ts("linked_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.repoId, t.prNumber, t.orgId] }),
+    foreignKey({
+      name: "task_pull_requests_task_same_org_fk",
+      columns: [t.taskId, t.orgId],
+      foreignColumns: [tasks.id, tasks.orgId],
+    }),
+    foreignKey({
+      name: "task_pull_requests_pr_fk",
+      columns: [t.repoId, t.prNumber],
+      foreignColumns: [githubPullRequests.repoId, githubPullRequests.number],
+    }),
+    foreignKey({
+      name: "task_pull_requests_project_repo_fk",
+      columns: [t.projectId, t.repoId],
+      foreignColumns: [projectRepositories.projectId, projectRepositories.repoId],
+    }),
+    check("task_pull_requests_matched_by_check", sql`${t.matchedBy} IN ('branch', 'title')`),
+    index("task_pull_requests_org_task_idx").on(t.orgId, t.taskId),
   ],
 );
 
@@ -784,6 +820,7 @@ export const allTables = {
   sprints,
   task_comments: taskComments,
   task_dependencies: taskDependencies,
+  task_pull_requests: taskPullRequests,
   tasks,
   user_allowlist: userAllowlist,
   users,

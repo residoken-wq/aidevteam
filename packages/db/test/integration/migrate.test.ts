@@ -35,6 +35,7 @@ const EXPECTED_TABLES = [
   "sprints",
   "task_comments",
   "task_dependencies",
+  "task_pull_requests",
   "tasks",
   "user_allowlist",
   "users",

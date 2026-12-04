@@ -46,6 +46,7 @@ export interface PullRequestUpsertData {
   draft: boolean;
   headRef: string;
   headSha: string;
+  headRepoId: number | null;
   baseRef: string;
   baseSha: string;
   authorLogin: string | null;
@@ -270,6 +271,7 @@ export function processDeliveryPayload(
               draft: pr.draft,
               headRef: pr.head.ref,
               headSha: pr.head.sha,
+              headRepoId: pr.head.repo?.id ?? null,
               baseRef: pr.base.ref,
               baseSha: pr.base.sha,
               authorLogin: pr.user?.login ?? null,

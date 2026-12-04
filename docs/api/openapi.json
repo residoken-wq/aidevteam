@@ -7215,6 +7215,156 @@
         }
       }
     },
+    "/projects/{projectSlug}/tasks/{number}/pull-requests": {
+      "get": {
+        "summary": "List GitHub pull requests linked to task",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repoFullName": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "closed"
+                            ]
+                          },
+                          "merged": {
+                            "type": "boolean"
+                          },
+                          "draft": {
+                            "type": "boolean"
+                          },
+                          "headRef": {
+                            "type": "string"
+                          },
+                          "headSha": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{40}$"
+                          },
+                          "baseRef": {
+                            "type": "string"
+                          },
+                          "baseSha": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{40}$"
+                          },
+                          "matchedBy": {
+                            "type": "string",
+                            "enum": [
+                              "branch",
+                              "title"
+                            ]
+                          },
+                          "htmlUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ghUpdatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "repoFullName",
+                          "number",
+                          "title",
+                          "state",
+                          "merged",
+                          "draft",
+                          "headRef",
+                          "headSha",
+                          "baseRef",
+                          "baseSha",
+                          "matchedBy",
+                          "htmlUrl",
+                          "ghUpdatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "task:read",
+        "parameters": [
+          {
+            "name": "projectSlug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/projects/{projectSlug}/tasks/{number}/runs": {
       "get": {
         "summary": "List runs for a specific task",

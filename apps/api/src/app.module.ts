@@ -20,6 +20,7 @@ import { TasksController } from "./tasks/tasks.controller";
 import { ProjectTaskDependenciesController, TaskDependenciesController } from "./tasks/task-dependencies.controller";
 import { TaskContractController } from "./tasks/task-contract.controller";
 import { TaskActivityController } from "./tasks/task-activity.controller";
+import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
 import { RunsController } from "./runs/runs.controller";
 import { RunQueue } from "./runs/run-queue.service";
 import { RunWorker } from "./runs/run-worker.service";
@@ -54,6 +55,7 @@ export const APP_CONTROLLERS: Type[] = [
   ProjectTaskDependenciesController,
   TaskContractController,
   TaskActivityController,
+  TaskPullRequestsController,
   RunsController,
   PlatformOrgsController,
   DashboardController,
