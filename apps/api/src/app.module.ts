@@ -33,11 +33,21 @@ import { EpicsController, MilestonesController, SprintsController } from "./plan
 import { ProjectGithubController } from "./github/project-github.controller";
 import { WebhookController } from "./github/webhook.controller";
 import { WebhookService } from "./github/webhook.service";
+import { GithubCheckRunService } from "./github/check-run.service";
 import { GithubIssueService } from "./github/issue.service";
 import { RateLimitService } from "./rate-limit";
 import { RbacGuard } from "./rbac/rbac.guard";
 import { RbacService } from "./rbac/rbac.service";
-import { APP_CONFIG, DB_POOL, GITHUB_CLIENT, GITHUB_ISSUE_FETCH, GITHUB_ISSUE_PRIVATE_KEY, MOCK_RUNNER } from "./tokens";
+import {
+  APP_CONFIG,
+  DB_POOL,
+  GITHUB_CHECKS_FETCH,
+  GITHUB_CHECKS_PRIVATE_KEY,
+  GITHUB_CLIENT,
+  GITHUB_ISSUE_FETCH,
+  GITHUB_ISSUE_PRIVATE_KEY,
+  MOCK_RUNNER,
+} from "./tokens";
 
 export const APP_CONTROLLERS: Type[] = [
   HealthController,
@@ -77,6 +87,10 @@ export interface AppOptions {
   githubIssueFetch?: typeof fetch;
   /** Pre-loaded PEM key from createApp; avoids reading disk twice. */
   githubIssuesPrivateKey?: string | null;
+  /** Tests inject a fake fetch for GitHub App check run creation. */
+  githubChecksFetch?: typeof fetch;
+  /** Pre-loaded PEM key from createApp; avoids reading disk twice. */
+  githubChecksPrivateKey?: string | null;
   /** Tests may inject a pool; otherwise one is created from config.databaseUrl (lazy, connects on first query). */
   pool?: Pool;
   /** Test-only: extra controllers (e.g. a route without an access rule, to prove default deny). */
@@ -114,6 +128,14 @@ export class AppModule {
           useValue: options.githubIssuesPrivateKey ?? null,
         },
         {
+          provide: GITHUB_CHECKS_FETCH,
+          useValue: options.githubChecksFetch ?? globalThis.fetch,
+        },
+        {
+          provide: GITHUB_CHECKS_PRIVATE_KEY,
+          useValue: options.githubChecksPrivateKey ?? null,
+        },
+        {
           provide: MOCK_RUNNER,
           useValue: options.mockRunner ?? defaultMockRunner,
         },
@@ -123,6 +145,7 @@ export class AppModule {
         RateLimitService,
         WebhookService,
         GithubIssueService,
+        GithubCheckRunService,
         RunQueue,
         RunWorker,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.

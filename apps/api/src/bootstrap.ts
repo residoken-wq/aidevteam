@@ -4,7 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { NextFunction, Request, Response } from "express";
 import { AppModule, type AppOptions } from "./app.module";
-import { readGithubIssuesPrivateKey } from "./config";
+import { readGithubChecksPublishPrivateKey, readGithubIssuesPrivateKey } from "./config";
 import { RedactingLogger } from "./logger";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
@@ -15,10 +15,12 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
   // Read & validate GitHub App key before NestFactory.create so startup errors reject cleanly instead of Nest aborting.
   const githubIssuesPrivateKey =
     options.githubIssuesPrivateKey ?? readGithubIssuesPrivateKey(options.config);
+  const githubChecksPrivateKey =
+    options.githubChecksPrivateKey ?? readGithubChecksPublishPrivateKey(options.config);
   const logger = new RedactingLogger();
   logger.setLogLevels(["error", "warn", "log"]);
   const app = await NestFactory.create<NestExpressApplication>(
-    AppModule.forRoot({ ...options, githubIssuesPrivateKey }),
+    AppModule.forRoot({ ...options, githubIssuesPrivateKey, githubChecksPrivateKey }),
     { logger },
   );
   app.disable("x-powered-by");

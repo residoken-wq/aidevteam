@@ -8,10 +8,12 @@ import {
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request } from "express";
+import type { AppConfig } from "../config";
+import { groupCheckRunsByRepoSha, type GithubCheckRunRow } from "../github/check-run-read";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { verifyProjectScope } from "../rbac/project-scope";
-import { DB_POOL } from "../tokens";
+import { APP_CONFIG, DB_POOL } from "../tokens";
 
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;
 
@@ -38,7 +40,10 @@ interface TaskPullRequestRow {
  */
 @Controller("projects/:projectSlug/tasks/:number/pull-requests")
 export class TaskPullRequestsController {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @RequirePermission("task:read")
   @Get()
@@ -104,6 +109,39 @@ export class TaskPullRequestsController {
       [org.orgId, project.id, task.id],
     );
 
+    if (prRes.rows.length === 0) {
+      return { items: [] };
+    }
+
+    const repoIds = prRes.rows.map((r) => Number(r.repo_id));
+    const headShas = prRes.rows.map((r) => r.head_sha);
+
+    const checkRes = await this.pool.query<GithubCheckRunRow>(
+      `SELECT gcr.id::text AS id,
+              gcr.repo_id::text AS repo_id,
+              gcr.head_sha,
+              gcr.name,
+              gcr.status,
+              gcr.conclusion,
+              gcr.app_slug,
+              gcr.app_id::text AS app_id,
+              gcr.completed_at
+         FROM project_repositories pr
+         JOIN (
+           SELECT DISTINCT repo_id, head_sha
+             FROM UNNEST($3::bigint[], $4::text[]) AS t(repo_id, head_sha)
+         ) target ON target.repo_id = pr.repo_id
+         JOIN github_check_runs gcr
+           ON gcr.repo_id = pr.repo_id
+          AND gcr.head_sha = target.head_sha
+        WHERE pr.org_id = $1
+          AND pr.project_id = $2
+        ORDER BY gcr.name ASC, gcr.id ASC`,
+      [org.orgId, project.id, repoIds, headShas],
+    );
+
+    const checksByKey = groupCheckRunsByRepoSha(checkRes.rows, this.config.trustedReviewAppId ?? null);
+
     return {
       items: prRes.rows.map((r) => ({
         repoId: Number(r.repo_id),
@@ -120,6 +158,7 @@ export class TaskPullRequestsController {
         matchedBy: r.matched_by,
         htmlUrl: safeGithubHtmlUrl(r.html_url),
         ghUpdatedAt: r.gh_updated_at.toISOString(),
+        checks: checksByKey.get(`${r.repo_id}:${r.head_sha}`) ?? [],
       })),
     };
   }

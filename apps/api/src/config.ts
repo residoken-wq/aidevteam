@@ -77,6 +77,17 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  GITHUB_CHECKS_PUBLISH_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  GITHUB_TRUSTED_REVIEW_APP_ID: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
   GITHUB_APP_INSTALLATION_ID: z
     .string()
     .optional()
@@ -129,6 +140,18 @@ const EnvSchema = z.object({
       });
     }
   }
+  if (data.GITHUB_TRUSTED_REVIEW_APP_ID !== null) {
+    if (
+      !/^[1-9]\d{0,15}$/.test(data.GITHUB_TRUSTED_REVIEW_APP_ID) ||
+      !Number.isSafeInteger(Number(data.GITHUB_TRUSTED_REVIEW_APP_ID))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_TRUSTED_REVIEW_APP_ID"],
+        message: "GITHUB_TRUSTED_REVIEW_APP_ID must be a positive integer",
+      });
+    }
+  }
   if (data.GITHUB_APP_INSTALLATION_ID !== null) {
     if (
       !/^[1-9]\d{0,15}$/.test(data.GITHUB_APP_INSTALLATION_ID) ||
@@ -153,8 +176,12 @@ const EnvSchema = z.object({
       message: "GITHUB_APP_PRIVATE_KEY_FILE must be a file path, not inline PEM content",
     });
   }
-  if (data.GITHUB_ISSUES_ENABLED || data.CLAUDE_PR_REVIEW_ENABLED) {
-    const flagName = data.GITHUB_ISSUES_ENABLED ? "GITHUB_ISSUES_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
+  if (data.GITHUB_ISSUES_ENABLED || data.CLAUDE_PR_REVIEW_ENABLED || data.GITHUB_CHECKS_PUBLISH_ENABLED) {
+    const flagName = data.GITHUB_ISSUES_ENABLED
+      ? "GITHUB_ISSUES_ENABLED"
+      : data.CLAUDE_PR_REVIEW_ENABLED
+        ? "CLAUDE_PR_REVIEW_ENABLED"
+        : "GITHUB_CHECKS_PUBLISH_ENABLED";
     if (data.GITHUB_APP_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -256,6 +283,13 @@ export interface AppConfig {
     installationId: number | null;
     privateKeyFile: string | null;
   };
+  githubChecksPublish?: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
+  trustedReviewAppId?: number | null;
 }
 
 /**
@@ -270,6 +304,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   }
   const e = parsed.data;
   const origin = new URL(e.PUBLIC_BASE_URL).origin;
+  const githubAppId = e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null;
+  const githubInstallationId =
+    e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null;
+  const trustedReviewAppId =
+    e.GITHUB_TRUSTED_REVIEW_APP_ID !== null ? Number(e.GITHUB_TRUSTED_REVIEW_APP_ID) : githubAppId;
   return {
     port: parsePort(e.PORT),
     mockWorkerEnabled: e.MOCK_WORKER_ENABLED ?? false,
@@ -291,42 +330,47 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     githubWebhook: {
       enabled: e.GITHUB_WEBHOOK_ENABLED ?? false,
       secret: e.GITHUB_WEBHOOK_ENABLED ? (e.GITHUB_WEBHOOK_SECRET ?? null) : null,
-      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      appId: githubAppId,
     },
     githubIssues: {
       enabled: e.GITHUB_ISSUES_ENABLED ?? false,
-      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
-      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      appId: githubAppId,
+      installationId: githubInstallationId,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
     },
     claudePrReview: {
       enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,
-      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
-      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      appId: githubAppId,
+      installationId: githubInstallationId,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
     },
+    githubChecksPublish: {
+      enabled: e.GITHUB_CHECKS_PUBLISH_ENABLED ?? false,
+      appId: githubAppId,
+      installationId: githubInstallationId,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+    },
+    trustedReviewAppId,
   };
 }
 
 export type ReadFileUtf8Fn = (filePath: string, encoding: "utf8") => string;
 
-/**
- * Read and validate the GitHub App RSA private key PEM from GITHUB_APP_PRIVATE_KEY_FILE when GITHUB_ISSUES_ENABLED is true.
- * Never reads the file when GITHUB_ISSUES_ENABLED is false, and never echoes the path or key contents in errors.
- */
-export function readGithubIssuesPrivateKey(
-  config: AppConfig,
+function readGithubAppPrivateKey(
+  enabled: boolean,
+  flagName: string,
+  privateKeyFile: string | null,
   readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
 ): string | null {
-  if (!config.githubIssues.enabled) {
+  if (!enabled) {
     return null;
   }
-  if (!config.githubIssues.privateKeyFile) {
-    throw new Error("GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_ISSUES_ENABLED is true");
+  if (!privateKeyFile) {
+    throw new Error(`GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`);
   }
   let pem: string;
   try {
-    pem = readFileFn(config.githubIssues.privateKeyFile, "utf8");
+    pem = readFileFn(privateKeyFile, "utf8");
   } catch {
     throw new Error("failed to read GITHUB_APP_PRIVATE_KEY_FILE");
   }
@@ -336,4 +380,36 @@ export function readGithubIssuesPrivateKey(
     throw new Error("invalid RSA private key in GITHUB_APP_PRIVATE_KEY_FILE");
   }
   return pem;
+}
+
+/**
+ * Read and validate the GitHub App RSA private key PEM from GITHUB_APP_PRIVATE_KEY_FILE when GITHUB_ISSUES_ENABLED is true.
+ * Never reads the file when GITHUB_ISSUES_ENABLED is false, and never echoes the path or key contents in errors.
+ */
+export function readGithubIssuesPrivateKey(
+  config: AppConfig,
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  return readGithubAppPrivateKey(
+    config.githubIssues.enabled,
+    "GITHUB_ISSUES_ENABLED",
+    config.githubIssues.privateKeyFile,
+    readFileFn,
+  );
+}
+
+/**
+ * Read and validate the GitHub App RSA private key PEM when GITHUB_CHECKS_PUBLISH_ENABLED is true.
+ * Never reads the file when GITHUB_CHECKS_PUBLISH_ENABLED is false, and never echoes the path or key contents in errors.
+ */
+export function readGithubChecksPublishPrivateKey(
+  config: AppConfig,
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  return readGithubAppPrivateKey(
+    Boolean(config.githubChecksPublish?.enabled),
+    "GITHUB_CHECKS_PUBLISH_ENABLED",
+    config.githubChecksPublish?.privateKeyFile ?? null,
+    readFileFn,
+  );
 }

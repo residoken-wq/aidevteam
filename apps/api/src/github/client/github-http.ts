@@ -276,6 +276,16 @@ export const GithubApiCreatedIssueSchema = z.object({
 });
 export type GithubApiCreatedIssue = z.infer<typeof GithubApiCreatedIssueSchema>;
 
+export const GithubApiCreatedCheckRunSchema = z.object({
+  id: GithubIdSchema,
+  name: z.string().optional(),
+  head_sha: GithubSha40Schema.optional(),
+  status: z.enum(GITHUB_CHECK_RUN_STATUSES).optional(),
+  conclusion: z.string().min(1).nullable().optional(),
+  html_url: z.string().url().nullable().optional(),
+});
+export type GithubApiCreatedCheckRun = z.infer<typeof GithubApiCreatedCheckRunSchema>;
+
 export interface GithubHttpClientOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
@@ -348,6 +358,47 @@ export class GithubHttpClient {
         kind: "invalid_response",
         endpoint: GithubEndpoint.CreateIssue,
         message: "invalid GitHub create issue response",
+        secrets: [token],
+      });
+    }
+    return parsed.data;
+  }
+
+  async createCheckRun(
+    token: string,
+    owner: string,
+    repo: string,
+    payload: {
+      name: string;
+      head_sha: string;
+      status: "completed";
+      external_id: string;
+      conclusion: "success" | "failure" | "neutral";
+      output: {
+        title: string;
+        summary: string;
+        text?: string;
+      };
+    },
+  ): Promise<GithubApiCreatedCheckRun> {
+    validateGithubSha(payload.head_sha);
+    const { data } = await this.requestJson<unknown>({
+      request: { endpoint: GithubEndpoint.CreateCheckRun, owner, repo },
+      bearerToken: token,
+      body: payload,
+      secrets: [token],
+    });
+    const parsed = GithubApiCreatedCheckRunSchema.safeParse(data);
+    if (
+      !parsed.success ||
+      (parsed.data.html_url !== undefined &&
+        parsed.data.html_url !== null &&
+        safeGithubHtmlUrl(parsed.data.html_url) === null)
+    ) {
+      throw new GithubHttpError({
+        kind: "invalid_response",
+        endpoint: GithubEndpoint.CreateCheckRun,
+        message: "invalid GitHub create check run response",
         secrets: [token],
       });
     }
