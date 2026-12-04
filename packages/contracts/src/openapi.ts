@@ -52,8 +52,10 @@ import {
 import {
   TaskContractResponseSchema,
   TaskContractSchema,
+  TaskGithubIssueSchema,
   TaskPromptResponseSchema,
 } from "./task-contract";
+import { CreateGithubIssueRequestSchema } from "./github-issue";
 import {
   DispatchRunSchema,
   RunListQuerySchema,
@@ -1125,6 +1127,48 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       404: ErrorResponseSchema,
     },
   },
+  {
+    method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/contract/approve",
+    summary: "Approve current task contract (org_admin or maintainer only)",
+    permission: "task:write",
+    responses: {
+      200: TaskContractResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/projects/{projectSlug}/tasks/{number}/contract/approve",
+    summary: "Revoke approval of task contract (org_admin or maintainer only)",
+    permission: "task:write",
+    responses: {
+      200: TaskContractResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/github-issue",
+    summary: "Create a GitHub issue from an approved task contract",
+    permission: "task:write",
+    request: CreateGithubIssueRequestSchema,
+    responses: {
+      200: TaskGithubIssueSchema,
+      201: TaskGithubIssueSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      502: ErrorResponseSchema,
+    },
+  },
 
   // TaskActivityController (/projects/:projectSlug/tasks/:number/activity, /projects/:projectSlug/tasks/:number/comments)
   {
@@ -1424,6 +1468,8 @@ function defaultStatusDescription(status: number | string): string {
       return "Too many requests (rate limit exceeded)";
     case 500:
       return "Internal server error";
+    case 502:
+      return "Bad gateway (upstream GitHub API error)";
     case 503:
       return "Service unavailable";
     default:

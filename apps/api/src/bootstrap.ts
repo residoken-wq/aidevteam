@@ -4,6 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { NextFunction, Request, Response } from "express";
 import { AppModule, type AppOptions } from "./app.module";
+import { readGithubIssuesPrivateKey } from "./config";
 import { RedactingLogger } from "./logger";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
@@ -11,9 +12,15 @@ const MAX_WEBHOOK_DRAIN_BYTES = 16 * 1024 * 1024;
 
 /** Create the HTTP app with baseline hardening. Shared by main.ts and tests. */
 export async function createApp(options: AppOptions): Promise<INestApplication> {
+  // Read & validate GitHub App key before NestFactory.create so startup errors reject cleanly instead of Nest aborting.
+  const githubIssuesPrivateKey =
+    options.githubIssuesPrivateKey ?? readGithubIssuesPrivateKey(options.config);
   const logger = new RedactingLogger();
   logger.setLogLevels(["error", "warn", "log"]);
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(options), { logger });
+  const app = await NestFactory.create<NestExpressApplication>(
+    AppModule.forRoot({ ...options, githubIssuesPrivateKey }),
+    { logger },
+  );
   app.disable("x-powered-by");
   // Only listed proxies (e.g. the NPM server) may supply X-Forwarded-*; default trusts nobody.
   app.set("trust proxy", options.config.trustedProxies.length ? options.config.trustedProxies : false);

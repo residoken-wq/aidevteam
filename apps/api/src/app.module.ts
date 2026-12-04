@@ -31,10 +31,11 @@ import { EpicsController, MilestonesController, SprintsController } from "./plan
 import { ProjectGithubController } from "./github/project-github.controller";
 import { WebhookController } from "./github/webhook.controller";
 import { WebhookService } from "./github/webhook.service";
+import { GithubIssueService } from "./github/issue.service";
 import { RateLimitService } from "./rate-limit";
 import { RbacGuard } from "./rbac/rbac.guard";
 import { RbacService } from "./rbac/rbac.service";
-import { APP_CONFIG, DB_POOL, GITHUB_CLIENT, MOCK_RUNNER } from "./tokens";
+import { APP_CONFIG, DB_POOL, GITHUB_CLIENT, GITHUB_ISSUE_FETCH, GITHUB_ISSUE_PRIVATE_KEY, MOCK_RUNNER } from "./tokens";
 
 export const APP_CONTROLLERS: Type[] = [
   HealthController,
@@ -68,6 +69,10 @@ export interface AppOptions {
   config: AppConfig;
   /** Tests inject a fake GitHub client; production uses the HTTP client. */
   githubClient?: GithubOAuthClient;
+  /** Tests inject a fake fetch for GitHub App issue creation. */
+  githubIssueFetch?: typeof fetch;
+  /** Pre-loaded PEM key from createApp; avoids reading disk twice. */
+  githubIssuesPrivateKey?: string | null;
   /** Tests may inject a pool; otherwise one is created from config.databaseUrl (lazy, connects on first query). */
   pool?: Pool;
   /** Test-only: extra controllers (e.g. a route without an access rule, to prove default deny). */
@@ -97,6 +102,14 @@ export class AppModule {
           useValue: options.githubClient ?? new HttpGithubOAuthClient(options.config.github.clientId, options.config.github.clientSecret),
         },
         {
+          provide: GITHUB_ISSUE_FETCH,
+          useValue: options.githubIssueFetch ?? globalThis.fetch,
+        },
+        {
+          provide: GITHUB_ISSUE_PRIVATE_KEY,
+          useValue: options.githubIssuesPrivateKey ?? null,
+        },
+        {
           provide: MOCK_RUNNER,
           useValue: options.mockRunner ?? defaultMockRunner,
         },
@@ -105,6 +118,7 @@ export class AppModule {
         RbacService,
         RateLimitService,
         WebhookService,
+        GithubIssueService,
         RunQueue,
         RunWorker,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.

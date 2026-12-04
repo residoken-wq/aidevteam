@@ -176,4 +176,55 @@ describe("GithubHttpClient (AC-3)", () => {
     expect(built.method).toBe("POST");
     expect(built.url.toString()).toBe("https://api.github.com/repos/example-org/repo-one/check-runs");
   });
+
+  it("createIssue sends POST /repos/{owner}/{repo}/issues and validates https://github.com/ html_url", async () => {
+    const captured: Array<{ url: string; method?: string; body?: unknown }> = [];
+    const fakeFetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      captured.push({
+        url: String(url),
+        method: init?.method,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return new Response(
+        JSON.stringify({
+          id: 9001,
+          number: 42,
+          title: "[proj#1] Test",
+          state: "open",
+          html_url: "https://github.com/example-org/repo-one/issues/42",
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const issue = await client.createIssue("tok_test_issue", "example-org", "repo-one", {
+      title: "[proj#1] Test",
+      body: "Body text",
+    });
+    expect(issue.number).toBe(42);
+    expect(captured).toEqual([
+      {
+        url: "https://api.github.com/repos/example-org/repo-one/issues",
+        method: "POST",
+        body: { title: "[proj#1] Test", body: "Body text" },
+      },
+    ]);
+
+    const badUrlFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          id: 9002,
+          number: 43,
+          html_url: "https://evil.example.com/example-org/repo-one/issues/43",
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client2 = new GithubHttpClient({ fetchFn: badUrlFetch });
+    await expect(
+      client2.createIssue("tok_test_issue", "example-org", "repo-one", { title: "T", body: "B" }),
+    ).rejects.toThrow(GithubHttpError);
+  });
 });

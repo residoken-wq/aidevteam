@@ -101,6 +101,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /projects/{projectSlug}/tasks/{number}/comments",
       "POST /projects/{projectSlug}/tasks/{number}/dispatch",
       "PUT /projects/{projectSlug}/tasks/{number}/contract",
+      "POST /projects/{projectSlug}/tasks/{number}/github-issue",
       "POST /platform/orgs",
       "PATCH /platform/orgs/{slug}",
       "POST /webhooks/github",
