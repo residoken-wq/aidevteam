@@ -27,11 +27,24 @@ jobs:
     outputs:
       apps: ${{ steps.find.outputs.apps }}
       has_apps: ${{ steps.find.outputs.has_apps }}
+      should_build: ${{ steps.changes.outputs.should_build }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect image-related changes
+        id: changes
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            should_build="$(bash .github/scripts/changes.sh --mode image --diff "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" || echo true)"
+          else
+            should_build=true
+          fi
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
 
       - name: Find apps/*/Dockerfile
         id: find
@@ -53,7 +66,7 @@ jobs:
 
   build:
     needs: discover
-    if: needs.discover.outputs.has_apps == 'true'
+    if: needs.discover.outputs.has_apps == 'true' && (github.event_name != 'pull_request' || needs.discover.outputs.should_build == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
