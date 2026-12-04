@@ -14,6 +14,7 @@ export * from "./org";
 export * from "./agent";
 export * from "./task";
 export * from "./task-contract";
+export * from "./task-branch";
 export * from "./task-prompt";
 export * from "./run";
 export * from "./dashboard";
