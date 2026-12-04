@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  Body,
   ConflictException,
   Controller,
   ForbiddenException,
@@ -15,6 +16,7 @@ import {
   Res,
 } from "@nestjs/common";
 import {
+  DispatchRunSchema,
   mapReviewVerdictToCheckConclusion,
   PrReviewAcceptanceItemSchema,
   PrReviewFindingSchema,
@@ -25,6 +27,7 @@ import {
   type PrReview,
   type PrReviewStatus,
   type PrReviewVerdict,
+  type Run,
   type TaskPrReviewsResponse,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
@@ -41,7 +44,9 @@ import { RateLimitService, type RateLimitRule } from "../rate-limit";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { hasOrgWideAccess, verifyProjectScope } from "../rbac/project-scope";
+import { FixLoopService } from "../runs/fix-loop.service";
 import { APP_CONFIG, DB_POOL } from "../tokens";
+import { parseOr422 } from "../validation";
 
 const NUMBER_RE = /^[1-9][0-9]{0,8}$/;
 const REPO_ID_RE = /^[1-9][0-9]{0,17}$/;
@@ -154,6 +159,7 @@ export class TaskPrReviewsController {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly rateLimit: RateLimitService,
     private readonly githubCheckRunService: GithubCheckRunService,
+    private readonly fixLoopService: FixLoopService,
   ) {}
 
   @RequirePermission("task:read")
@@ -198,11 +204,58 @@ export class TaskPrReviewsController {
       [org.orgId, project.id, task.id],
     );
 
+    const fixLoops = await this.fixLoopService.getPrFixLoopsForTask({
+      orgId: org.orgId,
+      projectId: project.id,
+      taskId: task.id,
+    });
+
     return {
       items: res.rows.map(toDto),
+      fixLoops,
       claudePrReviewEnabled: Boolean(this.config.claudePrReview?.enabled),
       githubChecksPublishEnabled: this.githubCheckRunService.isEnabled(),
     };
+  }
+
+  @RequirePermission("dispatch:execute")
+  @Post("reviews/:reviewId/fix")
+  @HttpCode(201)
+  async requestFix(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("projectSlug") projectSlug: string,
+    @Param("number") numberStr: string,
+    @Param("reviewId") reviewId: string,
+    @Body() body: unknown,
+  ): Promise<Run> {
+    if (
+      !SlugSchema.safeParse(projectSlug).success ||
+      !NUMBER_RE.test(numberStr) ||
+      !UUID_RE.test(reviewId)
+    ) {
+      throw new NotFoundException();
+    }
+    const taskNumber = Number(numberStr);
+    const input = parseOr422(DispatchRunSchema, body);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const requestId = (req.headers["x-request-id"] as string) ?? null;
+
+    const result = await this.fixLoopService.requestFix({
+      orgId: org.orgId,
+      userId: auth.userId,
+      githubUserId: auth.githubUserId,
+      roles: org.roles,
+      projectSlug,
+      taskNumber,
+      reviewId,
+      workerSlug: input.workerSlug,
+      requestId,
+    });
+
+    res.status(result.created ? HttpStatus.CREATED : HttpStatus.OK);
+    return result.run;
   }
 
   @RequirePermission("task:write")

@@ -5,9 +5,12 @@ import {
   safeGithubHtmlUrl,
   taskBranchName,
   taskPullRequestTitle,
+  type FixLoopState,
   type PrReview,
+  type Run,
   type Task,
   type TaskDependencies,
+  type TaskPrFixLoop,
   type TaskPrReviewsResponse,
   type TaskPullRequest,
   type TaskStatus,
@@ -35,16 +38,40 @@ function formatDateTimeVi(iso: string): string {
   }
 }
 
+function fixLoopBadgeLabel(fixLoop: FixLoopState): string | null {
+  switch (fixLoop.status) {
+    case "fixing":
+      return "Đang sửa";
+    case "awaiting_review":
+      return "Chờ review lại";
+    case "passed":
+      return "Đã đạt";
+    case "blocked":
+      return `Cần người xử lý — đã sửa ${fixLoop.attemptsUsed}/${fixLoop.maxAttempts} lần`;
+    case "needs_human":
+      return "Cần người xem (review không kết luận được)";
+    case "ready":
+      return `Sẵn sàng sửa (${fixLoop.attemptsUsed}/${fixLoop.maxAttempts} lần)`;
+    case "idle":
+    default:
+      return null;
+  }
+}
+
 export function TaskDetailView({
   projectSlug,
   task,
   initialDeps,
   initialPullRequests = [],
   initialPrReviews = [],
+  initialFixLoops = [],
   claudePrReviewEnabled = false,
   githubChecksPublishEnabled = false,
   canRequestPrReview = false,
+  canDispatch = false,
+  workers = [],
   initialPublishConfirmReviewId = null,
+  initialFixConfirmPrKey = null,
   canWrite,
 }: {
   projectSlug: string;
@@ -52,18 +79,27 @@ export function TaskDetailView({
   initialDeps: TaskDependencies;
   initialPullRequests?: TaskPullRequest[];
   initialPrReviews?: PrReview[];
+  initialFixLoops?: TaskPrFixLoop[];
   claudePrReviewEnabled?: boolean;
   githubChecksPublishEnabled?: boolean;
   canRequestPrReview?: boolean;
+  canDispatch?: boolean;
+  workers?: Array<{ slug: string; name: string }>;
   initialPublishConfirmReviewId?: string | null;
+  initialFixConfirmPrKey?: string | null;
   canWrite: boolean;
 }) {
   const router = useRouter();
   const [deps, setDeps] = useState<TaskDependencies>(initialDeps);
   const [prReviews, setPrReviews] = useState<PrReview[]>(initialPrReviews);
+  const [fixLoops, setFixLoops] = useState<TaskPrFixLoop[]>(initialFixLoops);
   const [reviewBusyKey, setReviewBusyKey] = useState<string | null>(null);
   const [publishConfirmReviewId, setPublishConfirmReviewId] = useState<string | null>(initialPublishConfirmReviewId);
   const [publishBusyReviewId, setPublishBusyReviewId] = useState<string | null>(null);
+  const [selectedFixWorkerByPr, setSelectedFixWorkerByPr] = useState<Record<string, string>>({});
+  const [fixConfirmPrKey, setFixConfirmPrKey] = useState<string | null>(initialFixConfirmPrKey);
+  const [fixBusyPrKey, setFixBusyPrKey] = useState<string | null>(null);
+  const [fixError, setFixError] = useState<string | null>(null);
   const [reviewReloading, setReviewReloading] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +115,35 @@ export function TaskDetailView({
       if (res.ok) {
         const data = (await res.json()) as TaskPrReviewsResponse;
         setPrReviews(data.items ?? []);
+        if (data.fixLoops) {
+          setFixLoops(data.fixLoops);
+        }
       }
     } catch {
       // ignore
     } finally {
       setReviewReloading(false);
     }
+  }
+
+  async function requestFixRun(prKey: string, reviewId: string, workerSlug: string) {
+    setFixBusyPrKey(prKey);
+    setFixError(null);
+    const r = await sendJson<Run>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/reviews/${encodeURIComponent(reviewId)}/fix`,
+      { workerSlug },
+    );
+    setFixBusyPrKey(null);
+    if (!r.ok) {
+      setFixError(r.error);
+      setFixConfirmPrKey(null);
+      await reloadReviews();
+      return;
+    }
+    setFixConfirmPrKey(null);
+    await reloadReviews();
+    router.refresh();
   }
 
   async function requestPrReview(repoId: number, prNumber: number) {
@@ -234,6 +293,11 @@ export function TaskDetailView({
             {reviewError}
           </p>
         ) : null}
+        {fixError ? (
+          <p role="alert" style={{ color: "#c00" }}>
+            {fixError}
+          </p>
+        ) : null}
         {initialPullRequests.length === 0 ? (
           <div>
             <p role="status">Chưa có Pull request nào gắn với task này.</p>
@@ -258,6 +322,22 @@ export function TaskDetailView({
               );
               const showReviewButton = canRequestPrReview && claudePrReviewEnabled && pr.repoId !== undefined;
               const busyThisPr = pr.repoId !== undefined && reviewBusyKey === `${pr.repoId}-${pr.number}`;
+              const prKey = pr.repoId !== undefined ? `${pr.repoId}-${pr.number}` : `${pr.repoFullName}-${pr.number}`;
+              const fixLoopEntry =
+                pr.repoId !== undefined
+                  ? fixLoops.find((fl) => fl.repoId === pr.repoId && fl.prNumber === pr.number)
+                  : undefined;
+              const fixLoop = fixLoopEntry?.fixLoop;
+              const badgeText = fixLoop ? fixLoopBadgeLabel(fixLoop) : null;
+              const selectedWorkerSlug = selectedFixWorkerByPr[prKey] ?? workers[0]?.slug ?? "";
+              const canShowFixControls = Boolean(
+                fixLoop?.canRequestFix &&
+                  canDispatch &&
+                  latestReview &&
+                  latestReview.status === "completed" &&
+                  latestReview.verdict === "CHANGES_REQUIRED" &&
+                  !latestReview.stale,
+              );
               return (
                 <li key={`${pr.repoFullName}-${pr.number}`} data-testid={`task-pr-${pr.number}`}>
                   <div>
@@ -288,6 +368,30 @@ export function TaskDetailView({
                         >
                           {busyThisPr ? "Đang gửi…" : "Claude review"}
                         </button>
+                      </>
+                    ) : null}
+                    {badgeText ? (
+                      <>
+                        {" "}
+                        <span
+                          data-testid={`pr-${pr.number}-fix-loop-badge`}
+                          style={{
+                            padding: "0.1rem 0.4rem",
+                            borderRadius: "3px",
+                            fontSize: "0.85em",
+                            border: "1px solid #d0d7de",
+                            backgroundColor:
+                              fixLoop?.status === "passed"
+                                ? "#dafbe1"
+                                : fixLoop?.status === "blocked"
+                                  ? "#ffebe9"
+                                  : fixLoop?.status === "needs_human"
+                                    ? "#fff8c5"
+                                    : "#f6f8fa",
+                          }}
+                        >
+                          {badgeText}
+                        </span>
                       </>
                     ) : null}
                   </div>
@@ -504,6 +608,110 @@ export function TaskDetailView({
                           ) : null}
                         </div>
                       )}
+                    </div>
+                  ) : null}
+                  {canShowFixControls && latestReview ? (
+                    <div
+                      data-testid={`pr-${pr.number}-fix-loop-controls`}
+                      style={{ marginTop: "0.35rem", marginBottom: "0.4rem" }}
+                    >
+                      <select
+                        name="workerSlug"
+                        aria-label={`Chọn worker sửa PR #${pr.number}`}
+                        data-testid={`fix-loop-worker-select-${pr.number}`}
+                        value={selectedWorkerSlug}
+                        onChange={(e) =>
+                          setSelectedFixWorkerByPr((prev) => ({ ...prev, [prKey]: e.target.value }))
+                        }
+                      >
+                        {workers.length === 0 ? (
+                          <option value="" disabled>
+                            (không có worker mock)
+                          </option>
+                        ) : (
+                          workers.map((w) => (
+                            <option key={w.slug} value={w.slug}>
+                              {w.name}
+                            </option>
+                          ))
+                        )}
+                      </select>{" "}
+                      <button
+                        type="button"
+                        data-testid={`fix-loop-request-btn-${pr.number}`}
+                        disabled={fixBusyPrKey === prKey || workers.length === 0}
+                        onClick={() => {
+                          setFixError(null);
+                          setFixConfirmPrKey(prKey);
+                        }}
+                      >
+                        {`Gửi agent sửa (lần ${fixLoop!.attemptsUsed + 1}/${fixLoop!.maxAttempts})`}
+                      </button>
+                      {fixConfirmPrKey === prKey ? (
+                        <div
+                          role="region"
+                          aria-label="Xác nhận gửi agent sửa"
+                          data-testid={`fix-loop-confirm-${pr.number}`}
+                          style={{
+                            marginTop: "0.4rem",
+                            padding: "0.5rem",
+                            border: "1px solid #d4a72c",
+                            backgroundColor: "#fff8c5",
+                            borderRadius: "4px",
+                          }}
+                        >
+                          <p style={{ margin: "0 0 0.4rem 0" }}>
+                            Xác nhận gửi agent sửa (lần {fixLoop!.attemptsUsed + 1}/{fixLoop!.maxAttempts}) cho PR #
+                            {pr.number} với worker <code>{selectedWorkerSlug}</code>?
+                          </p>
+                          <button
+                            type="button"
+                            data-testid={`fix-loop-confirm-btn-${pr.number}`}
+                            disabled={fixBusyPrKey === prKey || !selectedWorkerSlug}
+                            onClick={() => requestFixRun(prKey, latestReview.id, selectedWorkerSlug)}
+                          >
+                            {fixBusyPrKey === prKey ? "Đang gửi…" : "Xác nhận gửi sửa"}
+                          </button>{" "}
+                          <button
+                            type="button"
+                            data-testid={`fix-loop-cancel-btn-${pr.number}`}
+                            disabled={fixBusyPrKey === prKey}
+                            onClick={() => setFixConfirmPrKey(null)}
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {fixLoop?.status === "blocked" ? (
+                    <div
+                      data-testid={`pr-${pr.number}-fix-loop-blocked`}
+                      role="status"
+                      style={{
+                        marginTop: "0.35rem",
+                        marginBottom: "0.5rem",
+                        padding: "0.5rem",
+                        border: "1px solid #cf222e",
+                        backgroundColor: "#ffebe9",
+                        borderRadius: "4px",
+                        fontSize: "0.9em",
+                      }}
+                    >
+                      <strong>Đã hết số lần sửa tự động, cần người xử lý</strong>
+                      {latestReview && latestReview.findings.length > 0 ? (
+                        <ul
+                          data-testid={`pr-${pr.number}-blocked-findings`}
+                          style={{ margin: "0.25rem 0 0 0", paddingLeft: "1.2rem" }}
+                        >
+                          {latestReview.findings.map((f, idx) => (
+                            <li key={idx}>
+                              [{f.severity}] {f.file ? `${f.file}${f.line ? `:${f.line}` : ""} — ` : ""}
+                              {f.text}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
                     </div>
                   ) : null}
                 </li>

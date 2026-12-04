@@ -13,6 +13,7 @@ import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../../audit";
 import type { ClaudeManager, ReviewPullRequestFileInput } from "../../manager/claude-manager";
 import { ManagerError } from "../../manager/errors";
+import { countFixLoopAttempts, recordFixLoopEscalation } from "../../runs/fix-loop.service";
 import { GithubClientInputError, GithubHttpError } from "../client/errors";
 import type {
   GithubApiPullRequest,
@@ -68,6 +69,7 @@ export interface ClaimedPrReview {
 
 export interface PrReviewServiceOptions {
   leaseMinutes?: number;
+  maxAttempts?: number;
 }
 
 export function classifyPrReviewGithubError(err: unknown): string {
@@ -143,6 +145,7 @@ export function preparePrFilesForReview(rawFiles: readonly GithubApiPullRequestF
 
 export class PrReviewService {
   private readonly leaseMinutes: number;
+  private readonly maxAttempts: number;
 
   constructor(
     private readonly pool: Pool,
@@ -151,6 +154,7 @@ export class PrReviewService {
     options?: PrReviewServiceOptions,
   ) {
     this.leaseMinutes = options?.leaseMinutes ?? PR_REVIEW_LEASE_MINUTES;
+    this.maxAttempts = options?.maxAttempts ?? 2;
   }
 
   async reapExpiredReviews(reason: "interrupted" | "lease_expired" = "lease_expired"): Promise<number> {
@@ -532,6 +536,42 @@ export class PrReviewService {
           majorCount,
         },
       });
+
+      if (result.verdict !== "PASS") {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('fix_loop:' || $1::text || ':' || $2::text || ':' || $3::text))",
+          [claimed.taskId, String(claimed.repoId), String(claimed.prNumber)],
+        );
+        const attemptsUsed = await countFixLoopAttempts(client, {
+          orgId: claimed.orgId,
+          taskId: claimed.taskId,
+          repoId: claimed.repoId,
+          prNumber: claimed.prNumber,
+        });
+        if (result.verdict === "CHANGES_REQUIRED" && attemptsUsed >= this.maxAttempts) {
+          await recordFixLoopEscalation(client, {
+            orgId: claimed.orgId,
+            taskId: claimed.taskId,
+            repoId: claimed.repoId,
+            prNumber: claimed.prNumber,
+            reviewId: claimed.id,
+            reason: "max_attempts",
+            attemptsUsed,
+            maxAttempts: this.maxAttempts,
+          });
+        } else if (result.verdict === "INCONCLUSIVE" && attemptsUsed >= 1) {
+          await recordFixLoopEscalation(client, {
+            orgId: claimed.orgId,
+            taskId: claimed.taskId,
+            repoId: claimed.repoId,
+            prNumber: claimed.prNumber,
+            reviewId: claimed.id,
+            reason: "review_inconclusive",
+            attemptsUsed,
+            maxAttempts: this.maxAttempts,
+          });
+        }
+      }
     });
   }
 

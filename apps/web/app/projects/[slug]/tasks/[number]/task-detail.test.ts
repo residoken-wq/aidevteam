@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { PrReview, Task, TaskDependencies, TaskPullRequest } from "@aidevteam/contracts";
+import type { PrReview, Task, TaskDependencies, TaskPrFixLoop, TaskPullRequest } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -516,5 +516,228 @@ describe("TaskDetailView Check Publish & Untrusted Badge (AC-7 / P5-07)", () => 
       }),
     );
     expect(trustedHtml).not.toContain("Không tin cậy (App khác)");
+  });
+});
+
+describe("TaskDetailView Fix-Review Loop UI (AC-7 / P5-08)", () => {
+  const changesReview: PrReview = {
+    id: "44444444-4444-4444-8444-444444444444",
+    repoId: 7001,
+    repoFullName: "example-org/example-repo",
+    prNumber: 101,
+    headSha: HEAD_SHA,
+    baseSha: BASE_SHA,
+    status: "completed",
+    verdict: "CHANGES_REQUIRED",
+    inconclusiveReason: null,
+    findings: [
+      {
+        severity: "major",
+        file: "src/fixme.ts",
+        line: 9,
+        text: "<script>xss()</script> Missing tenant scope",
+      },
+    ],
+    acceptance: [{ id: "AC-1", result: "not_met", note: "Missing scope" }],
+    summary: "Needs fix",
+    truncated: false,
+    model: "claude-opus-5-5",
+    requestedAt: "2026-12-04T10:05:00.000Z",
+    startedAt: "2026-12-04T10:05:01.000Z",
+    completedAt: "2026-12-04T10:05:10.000Z",
+    stale: false,
+  };
+
+  const linkedPrs: TaskPullRequest[] = [
+    {
+      repoId: 7001,
+      repoFullName: "example-org/example-repo",
+      number: 101,
+      title: "Add feature",
+      state: "open",
+      merged: false,
+      draft: false,
+      headRef: "ai/t42-add-feature",
+      headSha: HEAD_SHA,
+      baseRef: "main",
+      baseSha: BASE_SHA,
+      matchedBy: "branch",
+      htmlUrl: "https://github.com/example-org/example-repo/pull/101",
+      ghUpdatedAt: "2026-12-04T10:00:00.000Z",
+    },
+  ];
+
+  it("renders status badges for fixing, awaiting_review, passed, blocked, and needs_human", () => {
+    const cases: Array<{ status: TaskPrFixLoop["fixLoop"]["status"]; expected: string }> = [
+      { status: "fixing", expected: "Đang sửa" },
+      { status: "awaiting_review", expected: "Chờ review lại" },
+      { status: "passed", expected: "Đã đạt" },
+      { status: "blocked", expected: "Cần người xử lý — đã sửa 2/2 lần" },
+      { status: "needs_human", expected: "Cần người xem (review không kết luận được)" },
+    ];
+
+    for (const c of cases) {
+      const html = renderToStaticMarkup(
+        createElement(TaskDetailView, {
+          projectSlug: "core-app",
+          task: baseTask,
+          initialDeps: emptyDeps,
+          initialPullRequests: linkedPrs,
+          initialPrReviews: [changesReview],
+          initialFixLoops: [
+            {
+              repoId: 7001,
+              prNumber: 101,
+              latestReviewId: changesReview.id,
+              fixLoop: {
+                status: c.status,
+                attemptsUsed: c.status === "blocked" ? 2 : 1,
+                maxAttempts: 2,
+                canRequestFix: false,
+                reason: c.status === "blocked" ? "max_attempts" : c.status === "needs_human" ? "review_inconclusive" : null,
+              },
+            },
+          ],
+          canWrite: true,
+        }),
+      );
+      expect(html).toContain('data-testid="pr-101-fix-loop-badge"');
+      expect(html).toContain(c.expected);
+    }
+  });
+
+  it("shows Gửi agent sửa (lần n/m) button + worker selector only when canRequestFix && canDispatch, with inline confirmation", () => {
+    const readyFixLoop: TaskPrFixLoop[] = [
+      {
+        repoId: 7001,
+        prNumber: 101,
+        latestReviewId: changesReview.id,
+        fixLoop: {
+          status: "ready",
+          attemptsUsed: 0,
+          maxAttempts: 2,
+          canRequestFix: true,
+          reason: null,
+        },
+      },
+    ];
+
+    const shown = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: [changesReview],
+        initialFixLoops: readyFixLoop,
+        canDispatch: true,
+        workers: [{ slug: "mock-1", name: "Mock Worker 1" }],
+        canWrite: true,
+      }),
+    );
+    expect(shown).toContain("Gửi agent sửa (lần 1/2)");
+    expect(shown).toContain('data-testid="fix-loop-request-btn-101"');
+    expect(shown).toContain('data-testid="fix-loop-worker-select-101"');
+    expect(shown).toContain("Mock Worker 1");
+
+    // Inline confirmation step renders without window.confirm
+    const confirmed = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: [changesReview],
+        initialFixLoops: readyFixLoop,
+        canDispatch: true,
+        workers: [{ slug: "mock-1", name: "Mock Worker 1" }],
+        initialFixConfirmPrKey: "7001-101",
+        canWrite: true,
+      }),
+    );
+    expect(confirmed).toContain('data-testid="fix-loop-confirm-101"');
+    expect(confirmed).toContain('data-testid="fix-loop-confirm-btn-101"');
+    expect(confirmed).toContain('data-testid="fix-loop-cancel-btn-101"');
+    expect(confirmed).toContain("Xác nhận gửi agent sửa (lần 1/2)");
+
+    // No dispatch permission -> hidden
+    const noDispatch = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: [changesReview],
+        initialFixLoops: readyFixLoop,
+        canDispatch: false,
+        workers: [{ slug: "mock-1", name: "Mock Worker 1" }],
+        canWrite: false,
+      }),
+    );
+    expect(noDispatch).not.toContain('data-testid="fix-loop-request-btn-101"');
+
+    // canRequestFix=false -> hidden
+    const notReady = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: [changesReview],
+        initialFixLoops: [
+          {
+            repoId: 7001,
+            prNumber: 101,
+            latestReviewId: changesReview.id,
+            fixLoop: {
+              status: "blocked",
+              attemptsUsed: 2,
+              maxAttempts: 2,
+              canRequestFix: false,
+              reason: "max_attempts",
+            },
+          },
+        ],
+        canDispatch: true,
+        workers: [{ slug: "mock-1", name: "Mock Worker 1" }],
+        canWrite: true,
+      }),
+    );
+    expect(notReady).not.toContain('data-testid="fix-loop-request-btn-101"');
+  });
+
+  it("renders blocked message and plain-text escaped findings when blocked", () => {
+    const html = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: [changesReview],
+        initialFixLoops: [
+          {
+            repoId: 7001,
+            prNumber: 101,
+            latestReviewId: changesReview.id,
+            fixLoop: {
+              status: "blocked",
+              attemptsUsed: 2,
+              maxAttempts: 2,
+              canRequestFix: false,
+              reason: "max_attempts",
+            },
+          },
+        ],
+        canDispatch: true,
+        workers: [{ slug: "mock-1", name: "Mock Worker 1" }],
+        canWrite: true,
+      }),
+    );
+
+    expect(html).toContain('data-testid="pr-101-fix-loop-blocked"');
+    expect(html).toContain("Đã hết số lần sửa tự động, cần người xử lý");
+    expect(html).toContain('data-testid="pr-101-blocked-findings"');
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).toContain("&lt;script&gt;xss()&lt;/script&gt; Missing tenant scope");
   });
 });

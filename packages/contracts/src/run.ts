@@ -59,6 +59,7 @@ export const RunSchema = z
     retryCount: z.number().int().min(0).max(3),
     deadLetteredAt: z.string().nullable(),
     deadLetterReason: z.enum(["max_retries", "circuit_open"]).nullable(),
+    fixReviewId: z.string().uuid().nullable().optional(),
   })
   .strict();
 export type Run = z.infer<typeof RunSchema>;

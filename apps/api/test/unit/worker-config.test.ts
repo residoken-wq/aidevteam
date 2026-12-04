@@ -268,4 +268,12 @@ describe("loadWorkerConfig Claude PR Review (P5-06)", () => {
     expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
     expect(readOk).toHaveBeenCalledTimes(1);
   });
+
+  it("parses FIX_LOOP_MAX_ATTEMPTS (default 2, valid 1..3, throws otherwise)", () => {
+    expect(loadWorkerConfig(base).fixLoopMaxAttempts).toBe(2);
+    expect(loadWorkerConfig({ ...base, FIX_LOOP_MAX_ATTEMPTS: "1" }).fixLoopMaxAttempts).toBe(1);
+    expect(loadWorkerConfig({ ...base, FIX_LOOP_MAX_ATTEMPTS: "3" }).fixLoopMaxAttempts).toBe(3);
+    expect(() => loadWorkerConfig({ ...base, FIX_LOOP_MAX_ATTEMPTS: "0" })).toThrow(/FIX_LOOP_MAX_ATTEMPTS/);
+    expect(() => loadWorkerConfig({ ...base, FIX_LOOP_MAX_ATTEMPTS: "4" })).toThrow(/FIX_LOOP_MAX_ATTEMPTS/);
+  });
 });

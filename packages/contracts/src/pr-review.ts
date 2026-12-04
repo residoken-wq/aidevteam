@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TaskPrFixLoopSchema } from "./fix-loop";
 import { sanitizeUntrustedGithubMarkdown, truncateSafe } from "./github-issue";
 import { GithubSha40Schema } from "./github-sync";
 import { redact } from "./redact";
@@ -82,6 +83,7 @@ export type PrReview = z.infer<typeof PrReviewSchema>;
 export const TaskPrReviewsResponseSchema = z
   .object({
     items: z.array(PrReviewSchema),
+    fixLoops: z.array(TaskPrFixLoopSchema).optional(),
     claudePrReviewEnabled: z.boolean(),
     githubChecksPublishEnabled: z.boolean().optional(),
   })

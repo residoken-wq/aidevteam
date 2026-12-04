@@ -1259,6 +1259,23 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       502: ErrorResponseSchema,
     },
   },
+  {
+    method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/reviews/{reviewId}/fix",
+    summary: "Dispatch a fix run for a CHANGES_REQUIRED PR review",
+    permission: "dispatch:execute",
+    request: DispatchRunSchema,
+    responses: {
+      200: RunSchema,
+      201: RunSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
 
   // RunsController (/projects/:projectSlug/tasks/:number/dispatch, /runs/:id, etc.)
   {
