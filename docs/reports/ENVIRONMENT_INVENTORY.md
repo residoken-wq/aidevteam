@@ -55,7 +55,7 @@
 | PostgreSQL production: phiên bản, vị trí | — | `UNVERIFIED` (SQL dùng tính năng từ PG 13; test trên 16) |
 | Tách role DB (migrate/owner vs ứng dụng) | — | `CHƯA CẤU HÌNH` |
 | PostgreSQL production | Cài trên chính VPS `192.168.250.40` (02/12/2026), DB/user `aidevteam`, nghe `localhost,192.168.250.40`, `pg_hba` cho `192.168.250.40/32` + mạng container `172.30.250.0/24`; cổng 5432 chặn khỏi LAN | Owner cài theo runbook B5; phiên bản server: `CHƯA GHI` |
-| Backup DB | `deploy/backup.sh` qua `/etc/cron.d/aidevteam-backup`, **19:30 UTC hằng ngày (02:30 giờ Việt Nam)**, VPS chạy `Etc/UTC`; lưu `/var/backups/aidevteam` (quyền 600, giữ 14 bản), log `/var/log/aidevteam-backup.log`; mật khẩu qua `/root/.pgpass` | Chạy tay OK 2026-12-04T01:56:01Z; restore thử OK 04/12 (`schema_version=0025`). Lần chạy tự động đầu tiên: **chưa xác minh**. Bản sao ngoài VPS: `CHƯA CẤU HÌNH` (R-33). RPO ≤ 24h; RTO: `CHƯA ĐO` |
+| Backup DB | `deploy/backup.sh` qua `/etc/cron.d/aidevteam-backup`, **19:30 UTC hằng ngày (02:30 giờ Việt Nam)**, VPS chạy `Etc/UTC`; lưu `/var/backups/aidevteam` (quyền 600, giữ 14 bản), log `/var/log/aidevteam-backup.log`; mật khẩu qua `/root/.pgpass` | Chạy tay OK 2026-12-04T01:56:01Z; restore thử OK 04/12 (`schema_version=0025`). Lần chạy tự động đầu tiên: **chưa xác minh**. Bản sao ngoài VPS: `CHƯA CẤU HÌNH` — thiết kế đã duyệt (D-2026-12-04-04: mã hoá `age` → máy 1 → Google Drive), chờ Owner cài theo `docs/operations/BACKUP_OFFSITE.md` (R-33). RPO ≤ 24h; RTO: `CHƯA ĐO` |
 | Token pull ghcr.io | Classic PAT `residoken-wq`, chỉ `read:packages`, có hạn (D-2026-12-02-04) | `CHƯA CẤU HÌNH` |
 | `/etc/aidevteam/app.env`, `/opt/aidevteam/host.env` | Mẫu: `.env.example`, `deploy/host.env.example` | `CHƯA CẤU HÌNH` |
 
