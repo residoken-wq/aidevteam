@@ -16,7 +16,7 @@ Owner duyệt digest (/approve-uat, /approve-production trên PR manifest)
    ──▶ Người vận hành SSH vào VPS, chạy deploy/deploy.sh với đúng digest + link comment duyệt
         └─ pull theo digest → compose up → health check → lỗi thì tự rollback
 
-Người dùng ──HTTPS──▶ NPM server (TLS, domain) ──HTTP, LAN──▶ VPS 192.168.250.30:3301 (container web)
+Người dùng ──HTTPS──▶ NPM server (TLS, domain) ──HTTP, LAN──▶ VPS 192.168.250.40:3301 (container web)
                                                                 └─ mạng nội bộ compose ──▶ api:3001
 ```
 
@@ -33,7 +33,7 @@ Không dùng cơ chế tự động pull image mới (kiểu Watchtower): như v
 | `.github/workflows/ci.yml` job `e2e` | QA-01: Playwright 1.63.0 + Chromium, PostgreSQL ghim digest, chạy `bash tests/e2e/run-local.sh` (mọi `tests/e2e/*.e2e.cjs`). Khi fail chỉ upload log api/web (`/tmp/e2e-*.log`, giữ 7 ngày), không upload trace/screenshot. Giá trị OAuth trong job là giả |
 | `.github/workflows/build-image.yml` | Tìm `apps/*/Dockerfile`; chưa có thì bỏ qua. PR: build không push. `main`: build + push `ghcr.io/<owner>/aidevteam-<app>` bằng `GITHUB_TOKEN` |
 | `deploy/compose.yaml` | Stack chạy trên VPS: `api`, `web` (theo stack đề xuất). Image chỉ nhận dạng digest. Container read-only, drop mọi capability, `no-new-privileges`. `web` publish ra `WEB_PUBLISH_ADDR:WEB_PUBLISH_PORT`; `api` chỉ bind `127.0.0.1` |
-| `deploy/host.env.example` | Cấu hình mạng của VPS (không có secret): `192.168.250.30:3301` |
+| `deploy/host.env.example` | Cấu hình mạng của VPS (không có secret): `192.168.250.40:3301` |
 | `deploy/deploy.sh` | Script người vận hành chạy trên VPS: kiểm tra input, pull theo digest, up, health check, rollback, ghi log |
 | `tests/deploy/test_deploy.sh` | 17 test cho validate input và dry-run (chạy trong `ci`) |
 | `docs/operations/templates/Dockerfile.node-pnpm.example` | Mẫu Dockerfile, chỉ copy vào `apps/<app>/` ở P1-01 |
@@ -50,13 +50,15 @@ Các bước dưới đây thao tác trên GitHub và VPS, Claude/AGY **không**
 2. Sau lần push đầu lên `main`, package `aidevteam-api`/`aidevteam-web` xuất hiện ở tab Packages của tài khoản, **mặc định private**. Giữ private.
 3. Branch protection cho `main` (required check `ci`): làm sau khi nâng GitHub Pro (O-02). Trước đó trạng thái `DEFINED – NOT ENFORCED (plan: free)`.
 
-### 3.2 Tài khoản máy để VPS pull image
+### 3.2 Token để VPS pull image (D-2026-12-02-04)
 
-1. Tạo tài khoản GitHub riêng cho máy chủ (ví dụ `pace-deploy-bot`), bật 2FA.
-2. Ở trang package trên GitHub, cấp cho tài khoản này quyền **Read** với từng package.
-3. Đăng nhập tài khoản máy, tạo token chỉ có scope `read:packages`, có hạn dùng.
+Owner quyết định dùng token của `residoken-wq` thay cho tài khoản máy riêng (ngoại lệ quy tắc cứng 4, có giới hạn):
+
+1. Trên tài khoản `residoken-wq`: *Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)*.
+2. **Chỉ** tick scope `read:packages`. Không tick `repo`, `write:packages`, `workflow` hay scope nào khác. Đặt **Expiration** (đề xuất 90 ngày), ghi ngày hết hạn vào lịch.
+3. Token chỉ dùng trên VPS, đăng nhập qua stdin (mục 3.3). Không dán vào chat, issue, repo, file env của ứng dụng.
    GitHub Container Registry hiện yêu cầu personal access token (classic) để đăng nhập từ ngoài Actions — **chưa xác minh** fine-grained token đã được hỗ trợ cho ghcr.io; kiểm tra tại https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry
-4. **Không** dùng token của `residoken-wq` (quy tắc cứng 4).
+4. Rủi ro: tài khoản Owner chưa bật 2FA (R-11) và token nằm trên VPS (R-32). Khi nghi lộ: thu hồi token ngay trên GitHub. Khi chuyển sang tài khoản doanh nghiệp (sau 15/01/2027) thay bằng tài khoản máy riêng.
 
 ### 3.3 VPS
 
@@ -77,7 +79,7 @@ sudo cp deploy/host.env.example /opt/aidevteam/host.env
 Đăng nhập registry, nhập token qua stdin để token không nằm trong lịch sử shell:
 
 ```bash
-docker login ghcr.io -u pace-deploy-bot --password-stdin
+docker login ghcr.io -u residoken-wq --password-stdin
 ```
 
 Tạo `/etc/aidevteam/app.env` chứa cấu hình và secret của ứng dụng (DB URL, OAuth client secret…), quyền `600`, chủ sở hữu root. File này không bao giờ nằm trong repo.
@@ -86,13 +88,13 @@ Tạo `/etc/aidevteam/app.env` chứa cấu hình và secret của ứng dụng 
 
 | Hạng mục | Giá trị |
 |---|---|
-| VPS (Docker host), IP LAN | `192.168.250.30` |
+| VPS (Docker host), IP LAN | `192.168.250.40` |
 | Cổng publish cho NPM | `3301` → container `web:3000` |
 | API | Không mở ra LAN. Chỉ `127.0.0.1:3001` trên VPS (health check); `web` gọi `http://api:3001` qua mạng compose |
 | TLS, domain | Kết thúc tại NPM server (Owner quản lý) |
 | IP của NPM server | `192.168.250.10` (Owner cung cấp 25/11/2026) |
 
-Cấu hình Proxy Host trên NPM (Owner làm): Scheme `http`, Forward Hostname/IP `192.168.250.30`, Forward Port `3301`; bật SSL (certificate cho domain) và Force SSL.
+Cấu hình Proxy Host trên NPM (Owner làm): Scheme `http`, Forward Hostname/IP `192.168.250.40`, Forward Port `3301`; bật SSL (certificate cho domain) và Force SSL.
 
 **Firewall trên VPS — lưu ý quan trọng:** cổng do Docker publish **không đi qua** chuỗi INPUT của ufw/iptables thông thường, nên rule `ufw deny` không chặn được `3301`. Muốn chỉ cho NPM server (`192.168.250.10`) truy cập, phải đặt rule ở chuỗi `DOCKER-USER`. Tài liệu chính thức: https://docs.docker.com/engine/network/packet-filtering-firewalls/ . Người vận hành tự chạy trên VPS và tự cấu hình lưu rule qua reboot:
 
@@ -104,7 +106,7 @@ Cú pháp trên theo hướng dẫn của Docker tại thời điểm viết; đ
 
 Kiểm tra sau khi đặt rule:
 
-- Từ NPM server (`192.168.250.10`): `curl -I http://192.168.250.30:3301/` → phải có phản hồi HTTP.
+- Từ NPM server (`192.168.250.10`): `curl -I http://192.168.250.40:3301/` → phải có phản hồi HTTP.
 - Từ một máy khác trong LAN: cùng lệnh → phải bị timeout.
 - Từ VPS: `curl -fsS http://127.0.0.1:3001/health/ready` vẫn chạy (loopback không bị ảnh hưởng).
 
@@ -112,11 +114,13 @@ Kiểm tra sau khi đặt rule:
 
 - Đoạn NPM → VPS là HTTP thuần trong LAN. Ứng dụng phải đọc `X-Forwarded-Proto`/`X-Forwarded-For` để biết request gốc là HTTPS (cookie `Secure`, redirect OAuth, audit IP).
 - Chỉ tin header `X-Forwarded-*` khi request đến từ NPM server `192.168.250.10`, không tin mọi nguồn — nếu không, người trong LAN có thể giả IP/giao thức. **Cập nhật P1-06 (26/11/2026):** `TRUSTED_PROXY_IPS` phải là subnet mạng nội bộ compose (`INTERNAL_SUBNET`, mặc định `172.30.250.0/24`), không phải IP NPM — xem `AUTH_SETUP.md` §5. Lưu ý: request đi qua Docker port mapping có thể mang IP nguồn là IP thật của NPM hoặc IP gateway Docker tùy cấu hình (`userland-proxy`) — **phải kiểm tra trên VPS** IP nguồn mà container nhìn thấy trước khi chốt allowlist.
-- Callback URL của GitHub OAuth App dùng domain công khai trên NPM, không dùng `192.168.250.30`.
+- Callback URL của GitHub OAuth App dùng domain công khai trên NPM, không dùng `192.168.250.40`.
 
-### 3.5 Staging chạy cùng VPS (OPS-01, D-2026-11-30-08, D-2026-11-30-10)
+### 3.5 Staging chạy cùng VPS (OPS-01, D-2026-11-30-08, D-2026-11-30-10) — KHÔNG DÙNG (D-2026-12-02-03)
 
-Production và staging là hai stack compose tách rời trên cùng VPS `192.168.250.30`:
+> Owner quyết định 02/12/2026: dự án **không dùng staging** vì chỉ một người sử dụng; release đi thẳng production với biện pháp bù (CI trên đúng SHA, dry-run, backup, health check, UAT sau deploy). Script và tài liệu staging dưới đây giữ lại để dùng khi có thêm người dùng.
+
+Production và staging là hai stack compose tách rời trên cùng VPS `192.168.250.40`:
 
 | Hạng mục | Production | Staging |
 |---|---|---|
@@ -157,7 +161,7 @@ sudo /opt/aidevteam/deploy.sh --dry-run \
   --image web=ghcr.io/<owner>/aidevteam-web@sha256:<digest-web> \
   --approval-ref https://github.com/<owner>/<repo>/pull/<n>#issuecomment-<id> \
   --health-url http://127.0.0.1:3001/health/ready \
-  --health-url http://192.168.250.30:3301/health
+  --health-url http://192.168.250.40:3301/health
 ```
 
 `/health/ready` của api trả **503** khi DB không kết nối được **hoặc** schema chưa ở đúng phiên bản migration mà image mong đợi (P1-10) → chạy migrate **trước** khi deploy image mới (`AUTH_SETUP.md` §3). `/health` của web chỉ kiểm tra container web sống.
@@ -183,9 +187,9 @@ sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/heal
 | Build image thật | `apps/api/Dockerfile`, `apps/web/Dockerfile` thêm ở P1-01. Các bước build đã mô phỏng cục bộ không cần Docker; build Docker thật do CI chạy trên PR P1-01 |
 | Test `deploy.sh` (dry-run, validate) | 17/17 pass cục bộ 25/11/2026 (bash 5.2). **Chưa** chạy với Docker daemon thật |
 | `docker compose config` | Hợp lệ cục bộ (Compose v5.7.1) với dữ liệu giả |
-| Tài khoản máy + token đọc package | CHƯA CẤU HÌNH (Owner) |
+| Token đọc package (classic PAT `residoken-wq`, chỉ `read:packages`, D-2026-12-02-04) | CHƯA CẤU HÌNH (Owner) |
 | `/etc/aidevteam/app.env` trên VPS | CHƯA CẤU HÌNH (Owner) |
-| Bind `web` ra `192.168.250.30:3301` | `docker compose config` cho kết quả đúng với dữ liệu giả; chưa chạy trên VPS |
+| Bind `web` ra `192.168.250.40:3301` | `docker compose config` cho kết quả đúng với dữ liệu giả; chưa chạy trên VPS |
 | Firewall `DOCKER-USER` chỉ cho NPM server `192.168.250.10` | Lệnh đã soạn; CHƯA CHẠY trên VPS |
 | Proxy Host trên NPM | Owner cấu hình; chưa xác minh |
 | Giờ chạy release train (`execution_time_local`) | `null` → không có job deploy tự động |
@@ -197,7 +201,7 @@ sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/heal
 | Rủi ro | Biện pháp |
 |---|---|
 | Deploy image chưa được duyệt | Chỉ nhận digest; bắt buộc link approval; người vận hành đối chiếu digest; không auto-pull |
-| Lộ token pull trên VPS | Tài khoản máy riêng, chỉ `read:packages`, có hạn; đăng nhập qua stdin |
+| Lộ token pull trên VPS | Token Owner (D-2026-12-02-04) chỉ `read:packages`, có hạn; đăng nhập qua stdin; thu hồi khi nghi lộ (R-32) |
 | Workflow bị sửa để lấy secret | Workflow không dùng secret ngoài `GITHUB_TOKEN`; job build chỉ có `packages: write` ở job build; cần branch protection + review (O-02) |
 | Action bên thứ ba bị chiếm quyền | Pin theo commit SHA; cập nhật có review |
 | Máy khác trong LAN truy cập thẳng `:3301`, bỏ qua NPM | Rule `DOCKER-USER` chỉ cho `192.168.250.10`; ứng dụng chỉ tin `X-Forwarded-*` từ IP NPM |

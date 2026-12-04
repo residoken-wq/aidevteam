@@ -5,7 +5,7 @@
 ## 1. Tài sản và ranh giới tin cậy
 
 ```text
-Internet ─HTTPS─▶ NPM 192.168.250.10 ─HTTP LAN─▶ web 192.168.250.30:3301 ─compose net─▶ api ─▶ PostgreSQL
+Internet ─HTTPS─▶ NPM 192.168.250.10 ─HTTP LAN─▶ web 192.168.250.40:3301 ─compose net─▶ api ─▶ PostgreSQL
                                                                                   │
 GitHub (OAuth, ghcr.io) ◀──────────────────────────────────────────────────────────┘
 Người vận hành ─SSH─▶ VPS (deploy.sh, admin CLI)        CI (GitHub Actions) ─▶ ghcr.io

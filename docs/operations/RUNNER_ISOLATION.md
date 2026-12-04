@@ -1,7 +1,7 @@
 # P4-06: Kiến trúc và Quy trình Cách ly Runner (Phương án B — VPS riêng)
 
 > Quyết định duyệt: **D-2026-11-30-11 (Phương án A)**, sửa bởi **D-2026-11-30-16** và **D-2026-12-01-01** (chuyển sang phương án B). Theo D-2026-11-30-16: Docker chạy **rootful kèm `userns-remap`**, không dùng rootless. Lý do: ở chế độ rootless, traffic của container đi qua slirp4netns/RootlessKit, không qua chain `DOCKER-USER` của host, nên firewall egress sẽ không có tác dụng.  
-> **D-2026-12-01-01 (Phương án B):** runner chạy trên **VPS/VM riêng**, tách khỏi VPS production/staging (`192.168.250.30`). Toàn bộ lớp bảo vệ bên dưới giữ nguyên trên VPS runner. Không thuê sandbox ngoài (code PACE không rời hạ tầng của PACE). Thông số, IP, chi phí VPS runner: `CHƯA CẤU HÌNH` (Owner cung cấp).
+> **D-2026-12-01-01 (Phương án B):** runner chạy trên **VPS/VM riêng**, tách khỏi VPS production/staging (`192.168.250.40`). Toàn bộ lớp bảo vệ bên dưới giữ nguyên trên VPS runner. Không thuê sandbox ngoài (code PACE không rời hạ tầng của PACE). Thông số, IP, chi phí VPS runner: `CHƯA CẤU HÌNH` (Owner cung cấp).
 > Trạng thái xác minh trên VPS: `CHƯA CHẠY` (Cấu hình và script được chuẩn bị và kiểm thử tĩnh/dry-run trên máy phát triển; việc chạy và nghiệm thu trên VPS thực tế do Owner/operator thực hiện).
 
 ---
@@ -107,7 +107,7 @@ Hệ thống triển khai 7 lớp phòng thủ độc lập:
 
 ## 3. Các bước cài đặt và cấu hình trên VPS runner (`CHƯA CẤU HÌNH`)
 
-> Mọi bước dưới đây làm trên **VPS runner riêng**, **không** làm trên VPS production/staging `192.168.250.30`.
+> Mọi bước dưới đây làm trên **VPS runner riêng**, **không** làm trên VPS production/staging `192.168.250.40`.
 
 > [!IMPORTANT]
 > Toàn bộ các bước dưới đây do **Owner/operator** thực hiện trực tiếp trên VPS. Các lệnh và flag cần được đối chiếu lại với tài liệu chính thức tại thời điểm cài đặt (`UNVERIFIED`).
@@ -183,7 +183,7 @@ sudo netfilter-persistent save
 
 ### Bước 5: Kết nối VPS runner ↔ Control Center (CHƯA THIẾT KẾ)
 
-- Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.30` hay mạng LAN.
+- Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.40` hay mạng LAN.
 - Cách VPS runner nhận job và trả kết quả (chiều kết nối, xác thực, mã hoá, ai giữ credential) cần thiết kế và Owner duyệt riêng trước khi nối runner vào dispatch. Đề xuất ban đầu: một agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner.
 - VPS runner **không** giữ secret của Control Center (`DATABASE_URL`, session secret, OAuth secret).
 
@@ -201,7 +201,7 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 | 3 | Ghi vào rootfs bị từ chối | `docker run --rm --runtime=runsc --read-only aidevteam-runner touch /test_file` | Lỗi `Read-only file system`, mã thoát khác 0 | `CHƯA CHẠY` |
 | 4 | Không thấy `docker.sock` | `docker run --rm --runtime=runsc aidevteam-runner ls -la /var/run/docker.sock` | Lỗi `No such file or directory`, mã thoát khác 0 | `CHƯA CHẠY` |
 | 5 | Kết nối tới IP ngoài allowlist bị chặn | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 3 http://93.184.216.34` | Timeout (kết nối bị firewall DROP) | `CHƯA CHẠY` |
-| 6 | Kết nối tới IP LAN `192.168.250.x` bị chặn | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 3 http://192.168.250.30:3001/health/live` | Timeout (bị chặn bởi luật cấm RFC1918) | `CHƯA CHẠY` |
+| 6 | Kết nối tới IP LAN `192.168.250.x` bị chặn | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 3 http://192.168.250.40:3001/health/live` | Timeout (bị chặn bởi luật cấm RFC1918) | `CHƯA CHẠY` |
 | 7 | Kết nối tới IP trong allowlist thành công | `docker run --rm --runtime=runsc --network=aidevteam_runner_egress curlimages/curl:8.5.0 --connect-timeout 5 https://<IP_TRONG_ALLOWLIST>:<PORT>` | Kết nối thành công, nhận phản hồi HTTP | `CHƯA CHẠY` |
 | 9 | Runner không gọi được dịch vụ trên chính host (chain INPUT) | Từ container runner: kết nối tới IP gateway của network runner (`docker network inspect <runner network>`) và tới port publish trên host | Timeout ở mọi port | `CHƯA CHẠY` |
 | 10 | userns-remap có hiệu lực | Trên host: `ps -o uid,cmd` tìm tiến trình của runner | UID trên host = `<gốc dải subuid> + 10001`, **không** phải 10001 hay 0 | `CHƯA CHẠY` |

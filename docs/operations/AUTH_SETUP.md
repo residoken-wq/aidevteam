@@ -10,7 +10,7 @@ GitHub → Settings → Developer settings → OAuth Apps → New OAuth App:
 |---|---|
 | Application name | `AI Dev Team Control Center` (staging nên đăng ký app riêng) |
 | Homepage URL | `https://<domain-production>` |
-| Authorization callback URL | `https://<domain-production>/auth/github/callback` — **phải khớp** `PUBLIC_BASE_URL` + `/auth/github/callback`; không dùng `192.168.250.30` |
+| Authorization callback URL | `https://<domain-production>/auth/github/callback` — **phải khớp** `PUBLIC_BASE_URL` + `/auth/github/callback`; không dùng `192.168.250.40` |
 | Enable Device Flow | Không bật |
 
 Tạo client secret và đưa **thẳng** vào file secret trên VPS (mục 2). Không cần cấp quyền nào cho app — ứng dụng không xin `scope`.
@@ -52,7 +52,7 @@ docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm 
 ```
  Gỡ: `… allowlist-cli.js remove <github_user_id>` (thu hồi luôn session đang mở). Mọi thay đổi ghi audit.
 
-> Đường dẫn `node_modules/@aidevteam/db/dist/…` trong image api: **chưa kiểm chứng trên image thật** — kiểm tra khi deploy staging lần đầu.
+> Đường dẫn `node_modules/@aidevteam/db/dist/…` trong image api: đã kiểm chứng 02/12/2026 bằng cách dựng lại bundle cục bộ (`pnpm --filter @aidevteam/api deploy --legacy --prod`), **chưa** chạy trên image thật. Release đầu: migrate **trước** deploy bằng `docker run --network host` với image theo digest — xem `docs/releases/0.1/PRODUCTION_RUNBOOK.md` mục C (lệnh `docker compose … run` ở trên cần thêm `--env-file host.env --env-file release.env`, chỉ dùng được sau lần deploy đầu).
 
 ## 4. Kiểm tra sau khi cấu hình (staging trước)
 1. Mở `https://<domain>/` → chuyển về `/login`.
@@ -62,7 +62,7 @@ docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm 
 5. Đăng nhập lặp lại 6 lần trong 15 phút từ cùng một máy → lần thứ 6 nhận "Quá nhiều lần đăng nhập"; một máy khác vẫn đăng nhập được (chứng tỏ đếm đúng theo IP người dùng, không phải IP của NPM/web).
 
 ## 5. Vì sao `TRUSTED_PROXY_IPS` là subnet nội bộ
-Đường đi: trình duyệt → NPM (`192.168.250.10`) → `web` (`192.168.250.30:3301`) → `api` (mạng compose).
+Đường đi: trình duyệt → NPM (`192.168.250.10`) → `web` (`192.168.250.40:3301`) → `api` (mạng compose).
 Đã kiểm chứng cục bộ ngày 26/11/2026: proxy rewrite của Next.js **chuyển nguyên** `X-Forwarded-For` nhận từ NPM sang api nhưng **không thêm** IP của chính nó. Vì vậy api thấy kết nối đến từ container `web` (thuộc `INTERNAL_SUBNET`), còn IP người dùng là phần tử cuối của `X-Forwarded-For` do NPM thêm vào.
 - Tin subnet nội bộ → `req.ip` = IP người dùng do NPM ghi; giá trị giả mà client tự chèn phía trước bị bỏ qua.
 - **Chưa kiểm chứng:** NPM có đặt `X-Forwarded-For` (dạng `$proxy_add_x_forwarded_for`) hay không — kiểm tra ở bước 5 mục 4. Nếu NPM không đặt, mọi người dùng bị đếm chung một IP (của NPM) → giới hạn 5 lần sẽ áp cho cả hệ thống; khi đó báo lại để điều chỉnh.
