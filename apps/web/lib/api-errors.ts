@@ -46,6 +46,7 @@ const CONFLICTS: Record<string, string> = {
   cannot_change_own_roles: "Không thể tự thay đổi vai trò của chính mình.",
   last_org_admin: "Không thể gỡ vai trò quản trị viên (org_admin) cuối cùng của tổ chức.",
   rate_limit_exceeded: "Quá nhiều bình luận trong thời gian ngắn (tối đa 30 bình luận/phút). Vui lòng thử lại sau.",
+  pr_review_rate_limit_exceeded: "Quá nhiều yêu cầu review PR trong thời gian ngắn (tối đa 10 lần/giờ). Vui lòng thử lại sau.",
   contract_not_approved: "Hợp đồng chưa được duyệt hoặc đã thay đổi sau khi duyệt.",
   contract_missing: "Task chưa có hợp đồng hợp lệ để duyệt.",
 };

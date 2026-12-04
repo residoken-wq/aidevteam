@@ -1,4 +1,11 @@
-import type { Project, Task, TaskActivityResponse, TaskDependencies, TaskPullRequestsResponse } from "@aidevteam/contracts";
+import type {
+  Project,
+  Task,
+  TaskActivityResponse,
+  TaskDependencies,
+  TaskPrReviewsResponse,
+  TaskPullRequestsResponse,
+} from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../../lib/server-api";
@@ -36,11 +43,16 @@ export default async function TaskDetailPage({
   const pullRequests = await apiGet<TaskPullRequestsResponse>(
     `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/pull-requests`,
   );
+  const prReviews = await apiGet<TaskPrReviewsResponse>(
+    `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/reviews`,
+  );
   const activity = await apiGet<TaskActivityResponse>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/activity`);
 
   if (project === null || task === null || deps === null) notFound();
 
   const canWrite = can(me, "task:write") && project.archivedAt === null;
+  const roles = me?.activeOrg?.roles ?? [];
+  const canRequestPrReview = roles.includes("org_admin") || roles.includes("maintainer");
 
   return (
     <div>
@@ -53,6 +65,9 @@ export default async function TaskDetailPage({
         task={task}
         initialDeps={deps}
         initialPullRequests={pullRequests?.items ?? []}
+        initialPrReviews={prReviews?.items ?? []}
+        claudePrReviewEnabled={prReviews?.claudePrReviewEnabled ?? false}
+        canRequestPrReview={canRequestPrReview}
         canWrite={canWrite}
       />
       <hr style={{ margin: "1rem 0" }} />
