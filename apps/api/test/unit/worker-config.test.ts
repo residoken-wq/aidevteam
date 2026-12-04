@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { defaultWorkerLabel, loadWorkerConfig } from "../../src/worker-config";
+import { generateKeyPairSync } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import {
+  defaultWorkerLabel,
+  loadWorkerConfig,
+  readGithubAppPrivateKey,
+} from "../../src/worker-config";
 
 describe("defaultWorkerLabel", () => {
   it("generates a valid worker label matching ^[A-Za-z0-9._:-]{1,100}$", () => {
@@ -94,5 +99,125 @@ describe("loadWorkerConfig timing bounds (QA)", () => {
   it("rejects values above the 1 hour ceiling (setInterval overflow)", () => {
     expect(() => loadWorkerConfig({ ...base, WORKER_LEASE_MS: "99999999999" })).toThrow(/WORKER_LEASE_MS/);
     expect(() => loadWorkerConfig({ ...base, RUNNER_TIMEOUT_MS: "3600001" })).toThrow(/RUNNER_TIMEOUT_MS/);
+  });
+});
+
+describe("loadWorkerConfig GitHub reconcile (AC-6)", () => {
+  const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
+
+  it("defaults reconcile to disabled with 900s interval and never reads key file when disabled", () => {
+    const c = loadWorkerConfig(base);
+    expect(c.githubReconcile).toEqual({
+      enabled: false,
+      intervalSeconds: 900,
+      appId: null,
+      installationId: null,
+      privateKeyFile: null,
+    });
+
+    const readFile = vi.fn();
+    expect(readGithubAppPrivateKey(c, readFile)).toBeNull();
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it("throws when enabled and GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, or GITHUB_APP_PRIVATE_KEY_FILE is missing", () => {
+    const full = {
+      ...base,
+      GITHUB_RECONCILE_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    expect(() => loadWorkerConfig({ ...full, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+    expect(() => loadWorkerConfig({ ...full, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+      /GITHUB_APP_INSTALLATION_ID/,
+    );
+    expect(() => loadWorkerConfig({ ...full, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+      /GITHUB_APP_PRIVATE_KEY_FILE/,
+    );
+  });
+
+  it("validates GITHUB_RECONCILE_INTERVAL_SECONDS bounds (60..86400)", () => {
+    const valid = {
+      ...base,
+      GITHUB_RECONCILE_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+    expect(() => loadWorkerConfig({ ...valid, GITHUB_RECONCILE_INTERVAL_SECONDS: "59" })).toThrow(
+      /GITHUB_RECONCILE_INTERVAL_SECONDS/,
+    );
+    expect(() => loadWorkerConfig({ ...valid, GITHUB_RECONCILE_INTERVAL_SECONDS: "86401" })).toThrow(
+      /GITHUB_RECONCILE_INTERVAL_SECONDS/,
+    );
+    expect(loadWorkerConfig({ ...valid, GITHUB_RECONCILE_INTERVAL_SECONDS: "60" }).githubReconcile?.intervalSeconds).toBe(
+      60,
+    );
+    expect(
+      loadWorkerConfig({ ...valid, GITHUB_RECONCILE_INTERVAL_SECONDS: "86400" }).githubReconcile?.intervalSeconds,
+    ).toBe(86400);
+  });
+
+  it("rejects any env var attempting to pass PEM content directly", () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const envWithFile = {
+      ...base,
+      GITHUB_RECONCILE_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    expect(() =>
+      loadWorkerConfig({
+        ...envWithFile,
+        GITHUB_APP_PRIVATE_KEY: privateKey,
+      }),
+    ).toThrow(/GITHUB_APP_PRIVATE_KEY/);
+
+    expect(() =>
+      loadWorkerConfig({
+        ...envWithFile,
+        GITHUB_APP_PRIVATE_KEY_FILE: privateKey,
+      }),
+    ).toThrow(/GITHUB_APP_PRIVATE_KEY_FILE/);
+  });
+
+  it("reads the private key from file when enabled and never leaks path or key content on failure", () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const secretPath = "/very/secret/mount/path/conixaicenter.pem";
+    const c = loadWorkerConfig({
+      ...base,
+      GITHUB_RECONCILE_ENABLED: "true",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: secretPath,
+    });
+
+    const readOk = vi.fn(() => privateKey);
+    expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
+    expect(readOk).toHaveBeenCalledWith(secretPath, "utf8");
+
+    const readBad = vi.fn(() => {
+      throw new Error(`ENOENT: no such file ${secretPath}`);
+    });
+    try {
+      readGithubAppPrivateKey(c, readBad);
+      expect.unreachable();
+    } catch (err) {
+      const msg = (err as Error).message;
+      expect(msg).toContain("GITHUB_APP_PRIVATE_KEY_FILE");
+      expect(msg).not.toContain(secretPath);
+    }
   });
 });

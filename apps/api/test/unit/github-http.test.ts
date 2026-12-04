@@ -1,0 +1,179 @@
+import { describe, expect, it, vi } from "vitest";
+import { GithubClientInputError, GithubHttpError } from "../../src/github/client/errors";
+import {
+  buildGithubRequestUrl,
+  GithubEndpoint,
+  GithubHttpClient,
+} from "../../src/github/client/github-http";
+
+const VALID_SHA = "a".repeat(40);
+
+describe("GithubHttpClient (AC-3)", () => {
+  it("rejects invalid owner, repo, or sha before calling fetch", async () => {
+    const fakeFetch = vi.fn() as unknown as typeof fetch;
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+
+    await expect(client.listOpenPullRequests("tok_test_1", "../x", "repo")).rejects.toThrow(
+      GithubClientInputError,
+    );
+    await expect(client.listOpenPullRequests("tok_test_1", "owner", "a/b")).rejects.toThrow(
+      GithubClientInputError,
+    );
+    await expect(client.listOpenPullRequests("tok_test_1", "..", "repo")).rejects.toThrow(
+      GithubClientInputError,
+    );
+    await expect(client.listCheckRuns("tok_test_1", "owner", "repo", "a".repeat(39))).rejects.toThrow(
+      GithubClientInputError,
+    );
+    await expect(client.getCombinedStatus("tok_test_1", "owner", "repo", "Z".repeat(40))).rejects.toThrow(
+      GithubClientInputError,
+    );
+
+    expect(fakeFetch).not.toHaveBeenCalled();
+  });
+
+  it("sets required GitHub REST headers and targets only https://api.github.com", async () => {
+    const captured: Array<{ url: string; headers: Headers }> = [];
+    const fakeFetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      captured.push({ url: String(url), headers: new Headers(init?.headers) });
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    await client.listOpenPullRequests("tok_secret_value", "example-org", "repo-one");
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.url).toBe(
+      "https://api.github.com/repos/example-org/repo-one/pulls?state=open&per_page=100",
+    );
+    expect(captured[0]!.headers.get("Accept")).toBe("application/vnd.github+json");
+    expect(captured[0]!.headers.get("X-GitHub-Api-Version")).toBe("2022-11-28");
+    expect(captured[0]!.headers.get("User-Agent")).toBe("aidevteam-control-center");
+    expect(captured[0]!.headers.get("Authorization")).toBe("Bearer tok_secret_value");
+  });
+
+  it("QA: never follows redirects (token must not be forwarded)", async () => {
+    const inits: RequestInit[] = [];
+    const fakeFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      inits.push(init ?? {});
+      return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    await client.listOpenPullRequests("tok_test_1", "owner", "repo");
+    expect(inits.length).toBeGreaterThan(0);
+    for (const init of inits) expect(init.redirect).toBe("error");
+  });
+
+  it("stops pagination at 10 pages even if Link rel=next continues", async () => {
+    let page = 0;
+    const fakeFetch = vi.fn(async () => {
+      page++;
+      const nextPage = page + 1;
+      return new Response(
+        JSON.stringify([
+          {
+            id: 5000 + page,
+            number: page,
+            title: `PR ${page}`,
+            state: "open",
+            draft: false,
+            head: { ref: `feat/${page}`, sha: VALID_SHA },
+            base: { ref: "main", sha: "b".repeat(40) },
+            user: { login: "test-user-01" },
+            html_url: `https://github.com/example-org/repo-one/pull/${page}`,
+            updated_at: "2026-12-01T10:00:00Z",
+          },
+        ]),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: `<https://api.github.com/repos/example-org/repo-one/pulls?state=open&per_page=100&page=${nextPage}>; rel="next"`,
+          },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const prs = await client.listOpenPullRequests("tok_test", "example-org", "repo-one");
+    expect(fakeFetch).toHaveBeenCalledTimes(10);
+    expect(prs).toHaveLength(10);
+  });
+
+  it("classifies 403 with x-ratelimit-remaining: 0 as rate_limited with resetAt", async () => {
+    const resetEpoch = 1_796_144_400;
+    const fakeFetch = vi.fn(async () => {
+      return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+        status: 403,
+        headers: {
+          "content-type": "application/json",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(resetEpoch),
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    try {
+      await client.listOpenPullRequests("tok_test", "example-org", "repo-one");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(GithubHttpError);
+      const httpErr = err as GithubHttpError;
+      expect(httpErr.kind).toBe("rate_limited");
+      expect(httpErr.status).toBe(403);
+      expect(httpErr.resetAt?.getTime()).toBe(resetEpoch * 1000);
+    }
+  });
+
+  it("classifies timeout / abort as network", async () => {
+    const fakeFetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch, timeoutMs: 25 });
+    try {
+      await client.listOpenPullRequests("tok_test", "example-org", "repo-one");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(GithubHttpError);
+      expect((err as GithubHttpError).kind).toBe("network");
+    }
+  });
+
+  it("rejects responses larger than 5 MiB with invalid_response", async () => {
+    const oversized = "x".repeat(5 * 1024 * 1024 + 10);
+    const fakeFetch = vi.fn(async () => {
+      return new Response(oversized, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    try {
+      await client.listOpenPullRequests("tok_test", "example-org", "repo-one");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(GithubHttpError);
+      expect((err as GithubHttpError).kind).toBe("invalid_response");
+    }
+  });
+
+  it("builds allowlisted write endpoint URLs without executing requests", () => {
+    const built = buildGithubRequestUrl({
+      endpoint: GithubEndpoint.CreateCheckRun,
+      owner: "example-org",
+      repo: "repo-one",
+    });
+    expect(built.method).toBe("POST");
+    expect(built.url.toString()).toBe("https://api.github.com/repos/example-org/repo-one/check-runs");
+  });
+});
