@@ -301,6 +301,9 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Test backup/restore (cần PostgreSQL + `pnpm build:packages`) | `PGHOST=… PGPORT=… PGUSER=… bash tests/backup/test_backup_restore.sh` |
 | E2E trình duyệt (Playwright; cần PostgreSQL + gói `playwright`; `E2E_ONLY="projects workers"` để chạy riêng; CI chạy ở job `e2e`, QA-01) | `PGHOST=… PGPORT=… PGUSER=… NODE_PATH="$(npm root -g)" bash tests/e2e/run-local.sh` |
 | Test script deploy | `bash tests/deploy/test_deploy.sh` |
+| Smoke check sau deploy (chạy tay trên VPS, chỉ GET) | `bash deploy/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 [--public-url https://...]` |
+| Test script smoke | `bash tests/deploy/test_smoke.sh` |
+| Test bộ lọc path CI | `bash tests/ci/test_changes_filter.sh` |
 | Test mã hoá backup ngoài VPS (R-33; `age` giả, có `age` thật thì thêm round trip) | `bash tests/backup/test_offsite_encrypt.sh` |
 | Test script kéo backup về máy Windows (PowerShell 5.1) | `powershell -NoProfile -ExecutionPolicy Bypass -File tests/backup/test_pull_offsite.ps1` |
 | Báo cáo tiến độ (Phase/task xong, từ `docs/backlog/issues-import.json`) | `pnpm progress` (= `node scripts/progress.mjs`) · test: `pnpm test:scripts` |

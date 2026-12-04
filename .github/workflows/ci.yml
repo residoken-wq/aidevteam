@@ -7,6 +7,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +17,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect app/test changes
+        id: filter
+        run: |
+          set -euo pipefail
+          app=true
+          case "${{ github.event_name }}" in
+            pull_request)
+              app="$(bash .github/scripts/changes.sh --mode ci --diff "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" || echo true)"
+              ;;
+            push)
+              app="$(bash .github/scripts/changes.sh --mode ci --diff "${{ github.event.before }}" "${{ github.sha }}" || echo true)"
+              ;;
+            *)
+              app=true
+              ;;
+          esac
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -67,8 +98,13 @@ jobs:
       - name: Deploy script tests
         run: |
           bash tests/deploy/test_deploy.sh
+          bash tests/deploy/test_smoke.sh
           bash tests/deploy/test_runner.sh
           bash tests/backup/test_offsite_encrypt.sh
+
+      - name: CI script tests
+        run: |
+          bash tests/ci/test_changes_filter.sh
 
       - name: Detect Node workspace
         id: detect
@@ -156,6 +192,15 @@ jobs:
   # Browser E2E (QA-01, D-2026-11-26-08): builds api + web, runs every tests/e2e/*.e2e.cjs against a throwaway
   # *_test database with fake data. OAuth values inside run-local.sh are fake; no secrets are used.
   e2e:
+    needs: changes
+    # !cancelled(): run even if `changes` failed — a broken filter must not silently skip E2E (fail-safe).
+    if: >-
+      !cancelled() && github.event_name != 'push' && (
+        needs.changes.result != 'success' ||
+        needs.changes.outputs.app == 'true' ||
+        github.event_name == 'workflow_dispatch' ||
+        contains(github.event.pull_request.labels.*.name, 'run-e2e')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:

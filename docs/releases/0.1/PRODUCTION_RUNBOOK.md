@@ -161,6 +161,13 @@ Lệnh dùng `--network host` để container tới được DB theo `DATABASE_U
   - Từ NPM server: `curl -I http://192.168.250.40:3301/` → có phản hồi HTTP.
   - Từ một máy LAN **khác**: cùng lệnh → **timeout** (firewall B6 hoạt động).
   - Trình duyệt: `https://aicenter.conix.cloud` → trang đăng nhập.
+- [ ] **E1b. Smoke test sau deploy (chạy tay, D-2026-12-04-01).** Copy `deploy/smoke.sh` sang `/opt/aidevteam/smoke.sh` (quyền `755`) nếu chưa có, rồi chạy tay (chỉ GET, không đăng nhập/cookie/secret):
+  ```bash
+  sudo cp /tmp/aidevteam-src/deploy/smoke.sh /opt/aidevteam/smoke.sh && sudo chmod 755 /opt/aidevteam/smoke.sh
+  /opt/aidevteam/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 --public-url https://aicenter.conix.cloud
+  ```
+  (Nếu VPS không tự nối tới domain công khai qua NPM, chạy trên VPS không có `--public-url`, rồi kiểm tra lại với `--public-url` từ máy có đường tới NPM.)
+  **Kết quả mong đợi:** mọi bước in `PASS …`, exit `0`. Nếu có `FAIL …` (exit `1`), dừng lại kiểm tra trước khi sang E2/E3.
 - [ ] **E2. Cho Owner đăng nhập** (allowlist là đăng nhập; role là quyền; hai việc tách riêng). Đặt `IMG` = image api ở trên:
   ```bash
   IMG=ghcr.io/residoken-wq/aidevteam-api@sha256:98645c3a01b30136914d97947da428b2a623083712b89419a21bbc3e961c822d
