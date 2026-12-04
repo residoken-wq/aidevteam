@@ -21,6 +21,7 @@ const EXPECTED_TABLES = [
   "oauth_login_states",
   "orgs",
   "platform_admins",
+  "pr_reviews",
   "project_assignments",
   "project_repositories",
   "projects",
