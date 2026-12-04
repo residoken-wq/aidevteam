@@ -1077,8 +1077,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#93; quy ước branch ai/t<n>-<slug> và title PR [slug#n]; tự gắn PR ↔ task khi đồng bộ (không gắn PR từ fork, mâu thuẫn branch/title thì bỏ), migration 0027; GET task pull-requests + mục PR trên trang task; worker-runtime prepare/finishTaskWorkspace chưa nối dispatch; App giữ Contents read-only",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-05,P5-03",
