@@ -42,6 +42,39 @@ describe("GitHub sync payload Zod schemas (P5-03)", () => {
     expect(parsed.success).toBe(true);
   });
 
+  it("accepts pull_request head.repo with id, null, or omitted", () => {
+    const base = {
+      action: "opened",
+      repository: { id: 1001, full_name: "example-org/example-repo" },
+      pull_request: {
+        id: 5001,
+        number: 12,
+        title: "Add feature",
+        state: "open",
+        base: { ref: "main", sha: SHA_B },
+        updated_at: "2026-12-01T10:00:00Z",
+      },
+    };
+    expect(
+      GithubPullRequestEventPayloadSchema.safeParse({
+        ...base,
+        pull_request: { ...base.pull_request, head: { ref: "ai/t1", sha: SHA_A, repo: { id: 1001 } } },
+      }).success,
+    ).toBe(true);
+    expect(
+      GithubPullRequestEventPayloadSchema.safeParse({
+        ...base,
+        pull_request: { ...base.pull_request, head: { ref: "ai/t1", sha: SHA_A, repo: null } },
+      }).success,
+    ).toBe(true);
+    expect(
+      GithubPullRequestEventPayloadSchema.safeParse({
+        ...base,
+        pull_request: { ...base.pull_request, head: { ref: "ai/t1", sha: SHA_A } },
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects pull_request payload with invalid 40-char hex sha or wrong state", () => {
     const badSha = GithubPullRequestEventPayloadSchema.safeParse({
       action: "opened",

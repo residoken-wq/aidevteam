@@ -7,6 +7,9 @@ import type {
   RepositoryUpsertData,
   SyncOperation,
 } from "./processor";
+import { relinkPullRequest } from "./relink";
+
+export { relinkPullRequest };
 
 /** Order sync operations deterministically to avoid AB-BA deadlocks across concurrent workers. */
 export function orderSyncOperations(ops: SyncOperation[]): SyncOperation[] {
@@ -76,14 +79,17 @@ export async function markInstallationRepositoriesRemoved(
   );
 }
 
-/** Upsert pull request only when incoming gh_updated_at is at least as new as stored state. */
-export async function upsertPullRequest(client: PoolClient, pr: PullRequestUpsertData): Promise<void> {
-  await client.query(
+/**
+ * Upsert pull request only when incoming gh_updated_at is at least as new as stored state.
+ * Returns true when a row was inserted or updated, false when a stale event was ignored.
+ */
+export async function upsertPullRequest(client: PoolClient, pr: PullRequestUpsertData): Promise<boolean> {
+  const res = await client.query(
     `INSERT INTO github_pull_requests (
        repo_id, number, gh_id, title, state, merged, draft,
-       head_ref, head_sha, base_ref, base_sha, author_login, html_url, gh_updated_at, synced_at
+       head_ref, head_sha, head_repo_id, base_ref, base_sha, author_login, html_url, gh_updated_at, synced_at
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now())
      ON CONFLICT (repo_id, number) DO UPDATE SET
        gh_id = EXCLUDED.gh_id,
        title = EXCLUDED.title,
@@ -92,13 +98,15 @@ export async function upsertPullRequest(client: PoolClient, pr: PullRequestUpser
        draft = EXCLUDED.draft,
        head_ref = EXCLUDED.head_ref,
        head_sha = EXCLUDED.head_sha,
+       head_repo_id = EXCLUDED.head_repo_id,
        base_ref = EXCLUDED.base_ref,
        base_sha = EXCLUDED.base_sha,
        author_login = COALESCE(EXCLUDED.author_login, github_pull_requests.author_login),
        html_url = COALESCE(EXCLUDED.html_url, github_pull_requests.html_url),
        gh_updated_at = EXCLUDED.gh_updated_at,
        synced_at = EXCLUDED.synced_at
-     WHERE EXCLUDED.gh_updated_at >= github_pull_requests.gh_updated_at`,
+     WHERE EXCLUDED.gh_updated_at >= github_pull_requests.gh_updated_at
+     RETURNING repo_id`,
     [
       pr.repoId,
       pr.number,
@@ -109,6 +117,7 @@ export async function upsertPullRequest(client: PoolClient, pr: PullRequestUpser
       pr.draft,
       pr.headRef,
       pr.headSha,
+      pr.headRepoId,
       pr.baseRef,
       pr.baseSha,
       pr.authorLogin,
@@ -116,6 +125,7 @@ export async function upsertPullRequest(client: PoolClient, pr: PullRequestUpser
       pr.ghUpdatedAt,
     ],
   );
+  return (res.rowCount ?? 0) > 0;
 }
 
 /** Upsert issue only when incoming gh_updated_at is at least as new as stored state. */
@@ -213,8 +223,13 @@ export async function applySyncOperation(client: PoolClient, op: SyncOperation):
       return upsertRepository(client, op.repo);
     case "mark_installation_repositories_removed":
       return markInstallationRepositoriesRemoved(client, op.installationId, op.removedAt);
-    case "upsert_pull_request":
-      return upsertPullRequest(client, op.pr);
+    case "upsert_pull_request": {
+      const written = await upsertPullRequest(client, op.pr);
+      if (written) {
+        await relinkPullRequest(client, op.pr.repoId, op.pr.number);
+      }
+      return;
+    }
     case "upsert_issue":
       return upsertIssue(client, op.issue);
     case "upsert_check_run":

@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { formatTaskBracketTitle } from "./github-issue";
+import { GITHUB_ISSUE_PR_STATES, GithubSha40Schema } from "./github-sync";
 
 export const TASK_BRANCH_SLUG_MAX_LENGTH = 40;
 export const TASK_NUMBER_MAX = 999_999_999;
@@ -69,7 +71,34 @@ export function parseTaskRefFromPrTitle(title: string): { projectSlug: string; t
   return { projectSlug: m[1]!, taskNumber: Number(m[2]) };
 }
 
-export type TaskPrMatchedBy = "branch" | "title";
+export const TASK_PR_MATCHED_BY = ["branch", "title"] as const;
+export type TaskPrMatchedBy = (typeof TASK_PR_MATCHED_BY)[number];
+
+export const TaskPullRequestSchema = z
+  .object({
+    repoFullName: z.string(),
+    number: z.number().int().positive(),
+    title: z.string(),
+    state: z.enum(GITHUB_ISSUE_PR_STATES),
+    merged: z.boolean(),
+    draft: z.boolean(),
+    headRef: z.string(),
+    headSha: GithubSha40Schema,
+    baseRef: z.string(),
+    baseSha: GithubSha40Schema,
+    matchedBy: z.enum(TASK_PR_MATCHED_BY),
+    htmlUrl: z.string().nullable(),
+    ghUpdatedAt: z.string(),
+  })
+  .strict();
+export type TaskPullRequest = z.infer<typeof TaskPullRequestSchema>;
+
+export const TaskPullRequestsResponseSchema = z
+  .object({
+    items: z.array(TaskPullRequestSchema),
+  })
+  .strict();
+export type TaskPullRequestsResponse = z.infer<typeof TaskPullRequestsResponseSchema>;
 
 /**
  * Resolves a task number and match source from PR metadata for a specific project slug.

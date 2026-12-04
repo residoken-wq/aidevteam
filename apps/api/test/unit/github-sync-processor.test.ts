@@ -70,6 +70,7 @@ describe("GitHub sync pure processor (AC-2)", () => {
         draft: true,
         headRef: "ai/P5-03",
         headSha: SHA_1,
+        headRepoId: null,
         baseRef: "main",
         baseSha: SHA_2,
         authorLogin: "test-user-01",

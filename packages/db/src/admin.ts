@@ -1,4 +1,4 @@
-import { isRoleKey, ROLE_KEYS } from "@aidevteam/contracts";
+import { isRoleKey, resolveTaskRefFromPullRequest, ROLE_KEYS } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "pg";
 
 /**
@@ -209,8 +209,60 @@ export async function linkProjectRepo(
       repoFullName,
       repoId: String(repoId),
     });
+    await relinkSyncedPullRequests(c, { orgId, projectId, projectSlug, repoId });
     return true;
   });
+}
+
+async function relinkSyncedPullRequests(
+  c: PoolClient,
+  opts: { orgId: string; projectId: string; projectSlug: string; repoId: number },
+): Promise<void> {
+  const prs = await c.query<{ number: number; title: string; head_ref: string }>(
+    `SELECT number, title, head_ref
+       FROM github_pull_requests
+      WHERE repo_id = $1 AND head_repo_id = $1`,
+    [opts.repoId],
+  );
+  if (prs.rows.length === 0) return;
+
+  const resolved: Array<{ prNumber: number; taskNumber: number; matchedBy: "branch" | "title" }> = [];
+  const taskNumbers = new Set<number>();
+  for (const pr of prs.rows) {
+    const match = resolveTaskRefFromPullRequest({
+      headRef: pr.head_ref,
+      title: pr.title,
+      projectSlug: opts.projectSlug,
+    });
+    if (match) {
+      resolved.push({ prNumber: pr.number, taskNumber: match.taskNumber, matchedBy: match.matchedBy });
+      taskNumbers.add(match.taskNumber);
+    }
+  }
+  if (resolved.length === 0) return;
+
+  const taskRows = await c.query<{ id: string; number: number }>(
+    `SELECT id, number
+       FROM tasks
+      WHERE org_id = $1 AND project_id = $2 AND number = ANY($3::int[])`,
+    [opts.orgId, opts.projectId, Array.from(taskNumbers)],
+  );
+  const taskIdByNumber = new Map(taskRows.rows.map((t) => [t.number, t.id]));
+
+  for (const item of resolved) {
+    const taskId = taskIdByNumber.get(item.taskNumber);
+    if (!taskId) continue;
+    await c.query(
+      `INSERT INTO task_pull_requests (org_id, project_id, task_id, repo_id, pr_number, matched_by, linked_at)
+       VALUES ($1, $2, $3, $4, $5, $6, now())
+       ON CONFLICT (repo_id, pr_number, org_id) DO UPDATE SET
+         project_id = EXCLUDED.project_id,
+         task_id = EXCLUDED.task_id,
+         matched_by = EXCLUDED.matched_by,
+         linked_at = now()`,
+      [opts.orgId, opts.projectId, taskId, opts.repoId, item.prNumber, item.matchedBy],
+    );
+  }
 }
 
 /**

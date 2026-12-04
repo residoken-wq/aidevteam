@@ -163,6 +163,14 @@ export const GithubApiPullRequestSchema = z.object({
   head: z.object({
     ref: z.string().min(1),
     sha: GithubSha40Schema,
+    // GitHub REST pulls API: `head.repo` is null if fork was deleted; UNVERIFIED if ever omitted, so accept nullish.
+    repo: z
+      .object({
+        id: GithubIdSchema.nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
   }),
   base: z.object({
     ref: z.string().min(1),

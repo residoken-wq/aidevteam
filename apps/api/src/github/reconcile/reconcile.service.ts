@@ -13,7 +13,7 @@ import {
   InstallationTokenProvider,
   RECONCILE_GITHUB_PERMISSIONS,
 } from "../client/installation-token";
-import { upsertCheckRun, upsertCommitStatus, upsertPullRequest } from "../sync/upserts";
+import { relinkPullRequest, upsertCheckRun, upsertCommitStatus, upsertPullRequest } from "../sync/upserts";
 
 export const GITHUB_RECONCILE_LOCK_KEY = "github_reconcile";
 const MAX_TITLE_LENGTH = 500;
@@ -210,7 +210,7 @@ export class GithubReconcileService {
     await client.query("BEGIN");
     try {
       for (const pr of prs) {
-        await upsertPullRequest(client, {
+        const written = await upsertPullRequest(client, {
           repoId,
           number: pr.number,
           ghId: pr.id,
@@ -220,12 +220,16 @@ export class GithubReconcileService {
           draft: pr.draft ?? false,
           headRef: pr.head.ref,
           headSha: pr.head.sha,
+          headRepoId: pr.head.repo?.id ?? null,
           baseRef: pr.base.ref,
           baseSha: pr.base.sha,
           authorLogin: pr.user?.login ?? null,
           htmlUrl: pr.html_url ?? null,
           ghUpdatedAt: new Date(pr.updated_at),
         });
+        if (written) {
+          await relinkPullRequest(client, repoId, pr.number);
+        }
       }
 
       for (const cr of checksBySha) {

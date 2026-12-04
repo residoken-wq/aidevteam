@@ -147,6 +147,16 @@ export const GithubPullRequestEventPayloadSchema = z
           .object({
             ref: z.string().min(1),
             sha: GithubSha40Schema,
+            // GitHub pull_request webhook docs: `head.repo` is null when the head fork repository was deleted;
+            // whether `head.repo` or `head.repo.id` can be omitted on partial payloads is UNVERIFIED, so accept nullish.
+            // Ref: https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request
+            repo: z
+              .object({
+                id: GithubIdSchema.nullable().optional(),
+              })
+              .passthrough()
+              .nullable()
+              .optional(),
           })
           .passthrough(),
         base: z
