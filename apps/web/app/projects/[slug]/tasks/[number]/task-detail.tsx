@@ -4,8 +4,10 @@ import {
   safeGithubHtmlUrl,
   taskBranchName,
   taskPullRequestTitle,
+  type PrReview,
   type Task,
   type TaskDependencies,
+  type TaskPrReviewsResponse,
   type TaskPullRequest,
   type TaskStatus,
 } from "@aidevteam/contracts";
@@ -29,21 +31,63 @@ export function TaskDetailView({
   task,
   initialDeps,
   initialPullRequests = [],
+  initialPrReviews = [],
+  claudePrReviewEnabled = false,
+  canRequestPrReview = false,
   canWrite,
 }: {
   projectSlug: string;
   task: Task;
   initialDeps: TaskDependencies;
   initialPullRequests?: TaskPullRequest[];
+  initialPrReviews?: PrReview[];
+  claudePrReviewEnabled?: boolean;
+  canRequestPrReview?: boolean;
   canWrite: boolean;
 }) {
   const router = useRouter();
   const [deps, setDeps] = useState<TaskDependencies>(initialDeps);
+  const [prReviews, setPrReviews] = useState<PrReview[]>(initialPrReviews);
+  const [reviewBusyKey, setReviewBusyKey] = useState<string | null>(null);
+  const [reviewReloading, setReviewReloading] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const isBlocked = (deps.blockedBy?.length ?? 0) > 0;
+
+  async function reloadReviews() {
+    setReviewReloading(true);
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/reviews`);
+      if (res.ok) {
+        const data = (await res.json()) as TaskPrReviewsResponse;
+        setPrReviews(data.items ?? []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setReviewReloading(false);
+    }
+  }
+
+  async function requestPrReview(repoId: number, prNumber: number) {
+    const key = `${repoId}-${prNumber}`;
+    setReviewBusyKey(key);
+    setReviewError(null);
+    const r = await sendJson<PrReview>(
+      "POST",
+      `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/pull-requests/${repoId}/${prNumber}/reviews`,
+    );
+    setReviewBusyKey(null);
+    if (!r.ok) {
+      setReviewError(r.error);
+      return;
+    }
+    await reloadReviews();
+    router.refresh();
+  }
 
   async function reloadDeps() {
     try {
@@ -153,6 +197,11 @@ export function TaskDetailView({
 
       <section aria-label="Pull request" data-testid="task-pull-requests-section">
         <h2>Pull request</h2>
+        {reviewError ? (
+          <p role="alert" style={{ color: "#c00" }}>
+            {reviewError}
+          </p>
+        ) : null}
         {initialPullRequests.length === 0 ? (
           <div>
             <p role="status">Chưa có Pull request nào gắn với task này.</p>
@@ -170,6 +219,13 @@ export function TaskDetailView({
             {initialPullRequests.map((pr) => {
               const safeUrl = safeGithubHtmlUrl(pr.htmlUrl);
               const statusLabel = pr.merged ? "merged" : pr.state;
+              const latestReview = prReviews.find(
+                (r) =>
+                  (pr.repoId !== undefined ? r.repoId === pr.repoId : r.repoFullName === pr.repoFullName) &&
+                  r.prNumber === pr.number,
+              );
+              const showReviewButton = canRequestPrReview && claudePrReviewEnabled && pr.repoId !== undefined;
+              const busyThisPr = pr.repoId !== undefined && reviewBusyKey === `${pr.repoId}-${pr.number}`;
               return (
                 <li key={`${pr.repoFullName}-${pr.number}`} data-testid={`task-pr-${pr.number}`}>
                   <div>
@@ -189,6 +245,19 @@ export function TaskDetailView({
                         </a>
                       </>
                     ) : null}
+                    {showReviewButton ? (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          data-testid={`claude-review-btn-${pr.number}`}
+                          disabled={busyThisPr}
+                          onClick={() => requestPrReview(pr.repoId!, pr.number)}
+                        >
+                          {busyThisPr ? "Đang gửi…" : "Claude review"}
+                        </button>
+                      </>
+                    ) : null}
                   </div>
                   <div style={{ fontSize: "0.9em", marginTop: "0.15rem" }}>
                     <code>{pr.baseRef}</code>{" "}
@@ -197,6 +266,99 @@ export function TaskDetailView({
                     <code>{pr.headRef}</code>{" "}
                     <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code>
                   </div>
+                  {latestReview ? (
+                    <div
+                      data-testid={`pr-${pr.number}-review-box`}
+                      style={{
+                        marginTop: "0.4rem",
+                        marginBottom: "0.5rem",
+                        padding: "0.5rem",
+                        border: "1px solid #d0d7de",
+                        borderRadius: "4px",
+                        fontSize: "0.9em",
+                      }}
+                    >
+                      {latestReview.status === "queued" || latestReview.status === "running" ? (
+                        <div>
+                          <span data-testid={`pr-${pr.number}-review-pending`}>Đang review…</span>{" "}
+                          <button
+                            type="button"
+                            data-testid={`pr-${pr.number}-review-reload-btn`}
+                            disabled={reviewReloading}
+                            onClick={reloadReviews}
+                          >
+                            {reviewReloading ? "Đang tải…" : "Tải lại"}
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <div>
+                            <strong data-testid={`pr-${pr.number}-review-verdict`}>
+                              {latestReview.status === "failed" ? "FAILED" : latestReview.verdict}
+                            </strong>{" "}
+                            {latestReview.headSha ? (
+                              <code title={latestReview.headSha}>{latestReview.headSha.slice(0, 7)}</code>
+                            ) : null}{" "}
+                            {latestReview.stale ? (
+                              <span
+                                data-testid={`pr-${pr.number}-review-stale`}
+                                style={{
+                                  padding: "0.1rem 0.35rem",
+                                  backgroundColor: "#fff8c5",
+                                  border: "1px solid #d4a72c",
+                                  borderRadius: "3px",
+                                  fontSize: "0.85em",
+                                }}
+                              >
+                                Đã cũ
+                              </span>
+                            ) : null}{" "}
+                            <button
+                              type="button"
+                              data-testid={`pr-${pr.number}-review-reload-btn`}
+                              disabled={reviewReloading}
+                              onClick={reloadReviews}
+                            >
+                              {reviewReloading ? "Đang tải…" : "Tải lại"}
+                            </button>
+                          </div>
+                          <div data-testid={`pr-${pr.number}-review-disclaimer`} style={{ color: "#57606a", fontSize: "0.85em" }}>
+                            Kết quả tham khảo của AI, không phải phê duyệt
+                          </div>
+                          {latestReview.inconclusiveReason ? (
+                            <div data-testid={`pr-${pr.number}-review-reason`}>
+                              <strong>Lý do:</strong> {latestReview.inconclusiveReason}
+                            </div>
+                          ) : null}
+                          {latestReview.summary ? (
+                            <p data-testid={`pr-${pr.number}-review-summary`} style={{ margin: "0.25rem 0", whiteSpace: "pre-wrap" }}>
+                              {latestReview.summary}
+                            </p>
+                          ) : null}
+                          {latestReview.findings.length > 0 ? (
+                            <ul data-testid={`pr-${pr.number}-review-findings`}>
+                              {latestReview.findings.map((f, idx) => (
+                                <li key={idx}>
+                                  [{f.severity}]{" "}
+                                  {f.file ? `${f.file}${f.line ? `:${f.line}` : ""} — ` : ""}
+                                  {f.text}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {latestReview.acceptance.length > 0 ? (
+                            <ul data-testid={`pr-${pr.number}-review-acceptance`}>
+                              {latestReview.acceptance.map((a, idx) => (
+                                <li key={idx}>
+                                  [{a.id}] {a.result} — {a.note}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

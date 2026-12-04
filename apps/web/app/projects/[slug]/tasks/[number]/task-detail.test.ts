@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Task, TaskDependencies, TaskPullRequest } from "@aidevteam/contracts";
+import type { PrReview, Task, TaskDependencies, TaskPullRequest } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -125,5 +125,167 @@ describe("TaskDetailView Pull request section (AC-6 / P5-05)", () => {
     expect(prSectionMatch).not.toBeNull();
     expect(prSectionMatch![0]).not.toMatch(/<button\b/i);
     expect(prSectionMatch![0]).not.toMatch(/<form\b/i);
+  });
+});
+
+describe("TaskDetailView PR Reviews (AC-7 / P5-06)", () => {
+  const linkedPrs: TaskPullRequest[] = [
+    {
+      repoId: 7001,
+      repoFullName: "example-org/example-repo",
+      number: 101,
+      title: "Add feature",
+      state: "open",
+      merged: false,
+      draft: false,
+      headRef: "ai/t42-add-feature",
+      headSha: HEAD_SHA,
+      baseRef: "main",
+      baseSha: BASE_SHA,
+      matchedBy: "branch",
+      htmlUrl: "https://github.com/example-org/example-repo/pull/101",
+      ghUpdatedAt: "2026-12-04T10:00:00.000Z",
+    },
+  ];
+
+  it("shows Claude review button only for org_admin/maintainer when flag is enabled", () => {
+    const shown = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        claudePrReviewEnabled: true,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(shown).toContain("Claude review");
+    expect(shown).toContain('data-testid="claude-review-btn-101"');
+
+    const hiddenRole = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        claudePrReviewEnabled: true,
+        canRequestPrReview: false,
+        canWrite: true,
+      }),
+    );
+    expect(hiddenRole).not.toContain('data-testid="claude-review-btn-101"');
+
+    const hiddenFlag = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        claudePrReviewEnabled: false,
+        canRequestPrReview: true,
+        canWrite: true,
+      }),
+    );
+    expect(hiddenFlag).not.toContain('data-testid="claude-review-btn-101"');
+  });
+
+  it("renders disclaimer, stale label, inconclusive reason, and HTML-escaped findings as plain text", () => {
+    const reviews: PrReview[] = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        repoId: 7001,
+        repoFullName: "example-org/example-repo",
+        prNumber: 101,
+        headSha: "deadbee" + "0".repeat(33),
+        baseSha: BASE_SHA,
+        status: "completed",
+        verdict: "INCONCLUSIVE",
+        inconclusiveReason: "truncated",
+        findings: [
+          {
+            severity: "minor",
+            file: "src/app.ts",
+            line: 12,
+            text: '<script>alert(1)</script><img src=x onerror="alert(2)">',
+          },
+        ],
+        acceptance: [{ id: "AC-1", result: "unclear", note: "<b>need test</b>" }],
+        summary: "Review <i>summary</i>",
+        truncated: true,
+        model: "claude-opus-5-5",
+        requestedAt: "2026-12-04T10:05:00.000Z",
+        startedAt: "2026-12-04T10:05:01.000Z",
+        completedAt: "2026-12-04T10:05:10.000Z",
+        stale: true,
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: reviews,
+        claudePrReviewEnabled: true,
+        canRequestPrReview: true,
+        canWrite: false,
+      }),
+    );
+
+    expect(html).toContain("INCONCLUSIVE");
+    expect(html).toContain("Kết quả tham khảo của AI, không phải phê duyệt");
+    expect(html).toContain("deadbee");
+    expect(html).toContain("Đã cũ");
+    expect(html).toContain("truncated");
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<img\b/i);
+    expect(html).not.toMatch(/<b>need test<\/b>/i);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=&quot;alert(2)&quot;&gt;");
+  });
+
+  it("renders pending state for queued/running without continuous setInterval polling", () => {
+    const detailSrc = fs.readFileSync(path.resolve(__dirname, "task-detail.tsx"), "utf-8");
+    expect(detailSrc).not.toContain("setInterval");
+
+    const queuedReviews: PrReview[] = [
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        repoId: 7001,
+        repoFullName: "example-org/example-repo",
+        prNumber: 101,
+        headSha: null,
+        baseSha: null,
+        status: "running",
+        verdict: null,
+        inconclusiveReason: null,
+        findings: [],
+        acceptance: [],
+        summary: null,
+        truncated: false,
+        model: null,
+        requestedAt: "2026-12-04T10:05:00.000Z",
+        startedAt: "2026-12-04T10:05:01.000Z",
+        completedAt: null,
+        stale: false,
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: linkedPrs,
+        initialPrReviews: queuedReviews,
+        claudePrReviewEnabled: true,
+        canRequestPrReview: false,
+        canWrite: false,
+      }),
+    );
+
+    expect(html).toContain("Đang review…");
+    expect(html).toContain('data-testid="pr-101-review-reload-btn"');
   });
 });

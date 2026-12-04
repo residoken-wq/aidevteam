@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Typed Drizzle view of the schema created by migrations/*.up.sql.
@@ -588,7 +588,7 @@ export const providerUsage = pgTable(
     finishedAt: ts("finished_at"),
   },
   (t) => [
-    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch')`),
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
   ],
 );
@@ -792,6 +792,68 @@ export const githubCommitStatuses = pgTable(
   ],
 );
 
+export const prReviews = pgTable(
+  "pr_reviews",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    taskId: uuid("task_id").notNull(),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    prNumber: integer("pr_number").notNull(),
+    headSha: text("head_sha"),
+    baseSha: text("base_sha"),
+    status: text("status", { enum: ["queued", "running", "completed", "failed"] })
+      .notNull()
+      .default("queued"),
+    verdict: text("verdict", { enum: ["PASS", "CHANGES_REQUIRED", "INCONCLUSIVE"] }),
+    inconclusiveReason: text("inconclusive_reason"),
+    findings: jsonb("findings").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    acceptance: jsonb("acceptance").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    summary: text("summary"),
+    truncated: boolean("truncated").notNull().default(false),
+    model: text("model"),
+    providerUsageId: uuid("provider_usage_id"),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    startedAt: ts("started_at"),
+    completedAt: ts("completed_at"),
+    leaseExpiresAt: ts("lease_expires_at"),
+  },
+  (t) => [
+    check("pr_reviews_head_sha_check", sql`${t.headSha} IS NULL OR ${t.headSha} ~ '^[0-9a-f]{40}$'`),
+    check("pr_reviews_base_sha_check", sql`${t.baseSha} IS NULL OR ${t.baseSha} ~ '^[0-9a-f]{40}$'`),
+    check("pr_reviews_status_check", sql`${t.status} IN ('queued', 'running', 'completed', 'failed')`),
+    check("pr_reviews_verdict_check", sql`${t.verdict} IS NULL OR ${t.verdict} IN ('PASS', 'CHANGES_REQUIRED', 'INCONCLUSIVE')`),
+    check("pr_reviews_completed_iff_verdict", sql`(${t.status} = 'completed') = (${t.verdict} IS NOT NULL)`),
+    check("pr_reviews_failed_has_reason", sql`${t.status} <> 'failed' OR ${t.inconclusiveReason} IS NOT NULL`),
+    foreignKey({
+      name: "pr_reviews_task_same_org_fk",
+      columns: [t.taskId, t.orgId],
+      foreignColumns: [tasks.id, tasks.orgId],
+    }),
+    foreignKey({
+      name: "pr_reviews_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "pr_reviews_pr_fk",
+      columns: [t.repoId, t.prNumber],
+      foreignColumns: [githubPullRequests.repoId, githubPullRequests.number],
+    }),
+    uniqueIndex("pr_reviews_active_pr_uniq")
+      .on(t.repoId, t.prNumber)
+      .where(sql`${t.status} IN ('queued', 'running')`),
+    index("pr_reviews_org_task_requested_idx").on(t.orgId, t.taskId, t.requestedAt, t.id),
+    index("pr_reviews_status_requested_idx").on(t.status, t.requestedAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -807,6 +869,7 @@ export const allTables = {
   oauth_login_states: oauthLoginStates,
   orgs,
   platform_admins: platformAdmins,
+  pr_reviews: prReviews,
   project_assignments: projectAssignments,
   project_repositories: projectRepositories,
   projects,

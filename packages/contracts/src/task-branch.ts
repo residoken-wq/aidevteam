@@ -76,6 +76,7 @@ export type TaskPrMatchedBy = (typeof TASK_PR_MATCHED_BY)[number];
 
 export const TaskPullRequestSchema = z
   .object({
+    repoId: z.number().int().positive().optional(),
     repoFullName: z.string(),
     number: z.number().int().positive(),
     title: z.string(),

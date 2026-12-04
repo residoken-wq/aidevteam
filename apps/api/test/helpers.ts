@@ -31,6 +31,12 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       installationId: null,
       privateKeyFile: null,
     },
+    claudePrReview: {
+      enabled: false,
+      appId: null,
+      installationId: null,
+      privateKeyFile: null,
+    },
     ...overrides,
   };
 }

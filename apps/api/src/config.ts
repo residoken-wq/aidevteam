@@ -73,6 +73,10 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  CLAUDE_PR_REVIEW_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
   GITHUB_APP_INSTALLATION_ID: z
     .string()
     .optional()
@@ -149,28 +153,36 @@ const EnvSchema = z.object({
       message: "GITHUB_APP_PRIVATE_KEY_FILE must be a file path, not inline PEM content",
     });
   }
-  if (data.GITHUB_ISSUES_ENABLED) {
+  if (data.GITHUB_ISSUES_ENABLED || data.CLAUDE_PR_REVIEW_ENABLED) {
+    const flagName = data.GITHUB_ISSUES_ENABLED ? "GITHUB_ISSUES_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
     if (data.GITHUB_APP_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["GITHUB_APP_ID"],
-        message: "GITHUB_APP_ID is required when GITHUB_ISSUES_ENABLED is true",
+        message: `GITHUB_APP_ID is required when ${flagName} is true`,
       });
     }
     if (data.GITHUB_APP_INSTALLATION_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["GITHUB_APP_INSTALLATION_ID"],
-        message: "GITHUB_APP_INSTALLATION_ID is required when GITHUB_ISSUES_ENABLED is true",
+        message: `GITHUB_APP_INSTALLATION_ID is required when ${flagName} is true`,
       });
     }
     if (data.GITHUB_APP_PRIVATE_KEY_FILE === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
-        message: "GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_ISSUES_ENABLED is true",
+        message: `GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`,
       });
     }
+  }
+  if (data.CLAUDE_PR_REVIEW_ENABLED && !data.CLAUDE_MANAGER_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["CLAUDE_MANAGER_ENABLED"],
+      message: "CLAUDE_MANAGER_ENABLED=true is required when CLAUDE_PR_REVIEW_ENABLED is true",
+    });
   }
   if (data.GITHUB_WEBHOOK_ENABLED) {
     if (!data.GITHUB_WEBHOOK_SECRET || data.GITHUB_WEBHOOK_SECRET.trim().length < 32) {
@@ -238,6 +250,12 @@ export interface AppConfig {
     installationId: number | null;
     privateKeyFile: string | null;
   };
+  claudePrReview?: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
 }
 
 /**
@@ -277,6 +295,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     githubIssues: {
       enabled: e.GITHUB_ISSUES_ENABLED ?? false,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+    },
+    claudePrReview: {
+      enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,
       appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
       installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,

@@ -64,6 +64,19 @@ const WorkerEnvSchema = z
     // Explicitly reject any attempt to supply PEM content directly via environment variables.
     GITHUB_APP_PRIVATE_KEY: optionalTrimmedString,
     GITHUB_APP_PRIVATE_KEY_PEM: optionalTrimmedString,
+    CLAUDE_MANAGER_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    CLAUDE_MANAGER_MONTHLY_BUDGET_USD: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
+    CLAUDE_PR_REVIEW_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
     // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
@@ -131,28 +144,57 @@ const WorkerEnvSchema = z
       });
     }
 
-    if (e.GITHUB_RECONCILE_ENABLED) {
+    if (e.GITHUB_RECONCILE_ENABLED || e.CLAUDE_PR_REVIEW_ENABLED) {
+      const flagName = e.GITHUB_RECONCILE_ENABLED ? "GITHUB_RECONCILE_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
       if (e.GITHUB_APP_ID === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["GITHUB_APP_ID"],
-          message: "GITHUB_APP_ID is required when GITHUB_RECONCILE_ENABLED is true",
+          message: `GITHUB_APP_ID is required when ${flagName} is true`,
         });
       }
       if (e.GITHUB_APP_INSTALLATION_ID === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["GITHUB_APP_INSTALLATION_ID"],
-          message: "GITHUB_APP_INSTALLATION_ID is required when GITHUB_RECONCILE_ENABLED is true",
+          message: `GITHUB_APP_INSTALLATION_ID is required when ${flagName} is true`,
         });
       }
       if (e.GITHUB_APP_PRIVATE_KEY_FILE === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
-          message: "GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_RECONCILE_ENABLED is true",
+          message: `GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`,
         });
       }
+    }
+    if (e.CLAUDE_MANAGER_ENABLED) {
+      if (!e.ANTHROPIC_API_KEY || e.ANTHROPIC_API_KEY.trim() === "") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["ANTHROPIC_API_KEY"],
+          message: "ANTHROPIC_API_KEY is required when CLAUDE_MANAGER_ENABLED is true",
+        });
+      }
+      if (
+        e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD === undefined ||
+        isNaN(e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD) ||
+        e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD <= 0 ||
+        e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD > 10000
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CLAUDE_MANAGER_MONTHLY_BUDGET_USD"],
+          message: "CLAUDE_MANAGER_MONTHLY_BUDGET_USD must be a positive number up to 10000 when CLAUDE_MANAGER_ENABLED is true",
+        });
+      }
+    }
+    if (e.CLAUDE_PR_REVIEW_ENABLED && !e.CLAUDE_MANAGER_ENABLED) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CLAUDE_MANAGER_ENABLED"],
+        message: "CLAUDE_MANAGER_ENABLED=true is required when CLAUDE_PR_REVIEW_ENABLED is true",
+      });
     }
   });
 
@@ -173,6 +215,17 @@ export interface WorkerConfig {
   runnerTimeoutMs: number;
   githubSyncEnabled?: boolean;
   githubReconcile?: GithubReconcileConfig;
+  claudeManager?: {
+    enabled: boolean;
+    apiKey: string | null;
+    monthlyBudgetUsd: number | null;
+  };
+  claudePrReview?: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
 }
 
 export function defaultWorkerLabel(): string {
@@ -211,6 +264,17 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
     },
+    claudeManager: {
+      enabled: e.CLAUDE_MANAGER_ENABLED ?? false,
+      apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
+      monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
+    },
+    claudePrReview: {
+      enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
+    },
   };
 }
 
@@ -224,16 +288,18 @@ export function readGithubAppPrivateKey(
   config: WorkerConfig,
   readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
 ): string | null {
-  const rec = config.githubReconcile;
-  if (!rec || !rec.enabled) {
+  const needsKey = Boolean(config.githubReconcile?.enabled || config.claudePrReview?.enabled);
+  if (!needsKey) {
     return null;
   }
-  if (!rec.privateKeyFile) {
-    throw new Error("GITHUB_APP_PRIVATE_KEY_FILE is required when GITHUB_RECONCILE_ENABLED is true");
+  const keyFile = config.githubReconcile?.privateKeyFile ?? config.claudePrReview?.privateKeyFile ?? null;
+  if (!keyFile) {
+    const flagName = config.githubReconcile?.enabled ? "GITHUB_RECONCILE_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
+    throw new Error(`GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`);
   }
   let pem: string;
   try {
-    pem = readFileFn(rec.privateKeyFile, "utf8");
+    pem = readFileFn(keyFile, "utf8");
   } catch {
     throw new Error("failed to read GITHUB_APP_PRIVATE_KEY_FILE");
   }

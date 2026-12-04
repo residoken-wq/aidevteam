@@ -4,10 +4,14 @@ import { createPool, type Pool } from "@aidevteam/db";
 import { GithubAppJwtSigner } from "./github/client/app-jwt";
 import { GithubHttpClient } from "./github/client/github-http";
 import { InstallationTokenProvider } from "./github/client/installation-token";
+import { PrReviewLoop } from "./github/pr-review/pr-review-loop";
+import { createPrReviewGithubClient, PrReviewService } from "./github/pr-review/pr-review.service";
 import { GithubReconcileLoop } from "./github/reconcile/reconcile-loop";
 import { createGithubReconcileClient, GithubReconcileService } from "./github/reconcile/reconcile.service";
 import { GithubSyncLoop } from "./github/sync/sync-loop";
 import { GithubSyncService } from "./github/sync/sync.service";
+import { ClaudeManager } from "./manager/claude-manager";
+import type { AppConfig } from "./config";
 import { WorkerProcess } from "./runs/worker-process";
 import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
 
@@ -25,6 +29,7 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const) {
 let worker: WorkerProcess | null = null;
 let githubSyncLoop: GithubSyncLoop | null = null;
 let githubReconcileLoop: GithubReconcileLoop | null = null;
+let prReviewLoop: PrReviewLoop | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
@@ -34,6 +39,7 @@ async function shutdown(signal: string): Promise<void> {
       worker ? worker.stop() : Promise.resolve(),
       githubSyncLoop ? githubSyncLoop.stop() : Promise.resolve(),
       githubReconcileLoop ? githubReconcileLoop.stop() : Promise.resolve(),
+      prReviewLoop ? prReviewLoop.stop() : Promise.resolve(),
     ]);
   } finally {
     if (pool) {
@@ -95,6 +101,30 @@ async function main(): Promise<void> {
     });
     githubReconcileLoop.start();
     logger.log(`github reconcile loop started (interval=${config.githubReconcile.intervalSeconds}s)`);
+  }
+  if (
+    config.claudePrReview?.enabled &&
+    config.claudeManager?.enabled &&
+    githubPrivateKeyPem !== null &&
+    config.claudePrReview.appId !== null &&
+    config.claudePrReview.installationId !== null
+  ) {
+    const signer = new GithubAppJwtSigner(config.claudePrReview.appId, githubPrivateKeyPem);
+    const httpClient = new GithubHttpClient();
+    const tokenProvider = new InstallationTokenProvider({
+      installationId: config.claudePrReview.installationId,
+      signer,
+      httpClient,
+    });
+    const prReviewGithub = createPrReviewGithubClient(httpClient, tokenProvider);
+    const managerConfig = {
+      claudeManager: config.claudeManager,
+    } as AppConfig;
+    const claudeManager = new ClaudeManager(pool, managerConfig);
+    const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager);
+    prReviewLoop = new PrReviewLoop(prReviewService, { enabled: true });
+    prReviewLoop.start();
+    logger.log("claude pr review loop started (interval=5000ms)");
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }

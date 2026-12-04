@@ -21,6 +21,7 @@ import { ProjectTaskDependenciesController, TaskDependenciesController } from ".
 import { TaskContractController } from "./tasks/task-contract.controller";
 import { TaskActivityController } from "./tasks/task-activity.controller";
 import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
+import { TaskPrReviewsController } from "./tasks/task-pr-reviews.controller";
 import { RunsController } from "./runs/runs.controller";
 import { RunQueue } from "./runs/run-queue.service";
 import { RunWorker } from "./runs/run-worker.service";
@@ -56,6 +57,7 @@ export const APP_CONTROLLERS: Type[] = [
   TaskContractController,
   TaskActivityController,
   TaskPullRequestsController,
+  TaskPrReviewsController,
   RunsController,
   PlatformOrgsController,
   DashboardController,

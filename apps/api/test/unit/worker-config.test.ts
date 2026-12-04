@@ -221,3 +221,51 @@ describe("loadWorkerConfig GitHub reconcile (AC-6)", () => {
     }
   });
 });
+
+describe("loadWorkerConfig Claude PR Review (P5-06)", () => {
+  const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
+  const fakeKey = ["sk", "-ant-", "test-", "key-", "5678"].join("");
+  const fullEnv = {
+    ...base,
+    CLAUDE_PR_REVIEW_ENABLED: "true",
+    CLAUDE_MANAGER_ENABLED: "true",
+    ANTHROPIC_API_KEY: fakeKey,
+    CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "50",
+    GITHUB_APP_ID: "6002521",
+    GITHUB_APP_INSTALLATION_ID: "187716338",
+    GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+  };
+
+  it("defaults to disabled and does not read private key file", () => {
+    const c = loadWorkerConfig(base);
+    expect(c.claudePrReview?.enabled).toBe(false);
+    const readFile = vi.fn();
+    expect(readGithubAppPrivateKey(c, readFile)).toBeNull();
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it("throws when CLAUDE_PR_REVIEW_ENABLED=true and required vars are missing", () => {
+    expect(() => loadWorkerConfig({ ...fullEnv, CLAUDE_MANAGER_ENABLED: "false" })).toThrow(/CLAUDE_MANAGER_ENABLED/);
+    expect(() => loadWorkerConfig({ ...fullEnv, ANTHROPIC_API_KEY: "" })).toThrow(/ANTHROPIC_API_KEY/);
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+      /GITHUB_APP_INSTALLATION_ID/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+      /GITHUB_APP_PRIVATE_KEY_FILE/,
+    );
+  });
+
+  it("reads private key file when CLAUDE_PR_REVIEW_ENABLED=true", () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const c = loadWorkerConfig(fullEnv);
+    expect(c.claudePrReview?.enabled).toBe(true);
+    const readOk = vi.fn(() => privateKey);
+    expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
+    expect(readOk).toHaveBeenCalledTimes(1);
+  });
+});

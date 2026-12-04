@@ -99,6 +99,7 @@ import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
 import { GithubWebhookResponseSchema } from "./github-webhook";
 import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-project";
 import { TaskPullRequestsResponseSchema } from "./task-branch";
+import { PrReviewSchema, TaskPrReviewsResponseSchema } from "./pr-review";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1211,6 +1212,35 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
       422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
+
+  // TaskPullRequestsController (/projects/:projectSlug/tasks/:number/pull-requests)
+  // TaskPrReviewsController (/projects/:projectSlug/tasks/:number/pull-requests/:repoId/:prNumber/reviews, /projects/:projectSlug/tasks/:number/reviews)
+  {
+    method: "GET",
+    path: "/projects/{projectSlug}/tasks/{number}/reviews",
+    summary: "List latest 20 PR reviews for a task",
+    permission: "task:read",
+    responses: {
+      200: TaskPrReviewsResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/pull-requests/{repoId}/{prNumber}/reviews",
+    summary: "Queue a Claude PR review for a pull request linked to the task (org_admin or maintainer only)",
+    permission: "task:write",
+    responses: {
+      200: PrReviewSchema,
+      202: PrReviewSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
       429: ErrorResponseSchema,
     },
   },
