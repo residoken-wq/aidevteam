@@ -30,6 +30,51 @@ export const FixLoopMaxAttemptsSchema = z
   })
   .refine((n) => Number.isInteger(n) && n >= 1 && n <= 3, "FIX_LOOP_MAX_ATTEMPTS must be an integer between 1 and 3");
 
+export function parseApproverGithubIds(
+  raw: string | null | undefined,
+): { ok: true; ids: number[] } | { ok: false; message: string } {
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return { ok: true, ids: [] };
+  }
+  const parts = raw.split(",").map((s) => s.trim());
+  const ids: number[] = [];
+  for (const part of parts) {
+    if (!/^[1-9]\d{0,15}$/.test(part) || !Number.isSafeInteger(Number(part))) {
+      return {
+        ok: false,
+        message: "RELEASE_APPROVER_GITHUB_IDS must be a comma-separated list of positive GitHub user IDs",
+      };
+    }
+    ids.push(Number(part));
+  }
+  return { ok: true, ids: Array.from(new Set(ids)) };
+}
+
+export function validateReleaseApprovalVerifyEnv(
+  data: {
+    RELEASE_APPROVAL_VERIFY_ENABLED?: boolean;
+    RELEASE_APPROVER_GITHUB_IDS?: string | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const parsed = parseApproverGithubIds(data.RELEASE_APPROVER_GITHUB_IDS);
+  if (!parsed.ok) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["RELEASE_APPROVER_GITHUB_IDS"],
+      message: parsed.message,
+    });
+    return;
+  }
+  if (data.RELEASE_APPROVAL_VERIFY_ENABLED && parsed.ids.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["RELEASE_APPROVER_GITHUB_IDS"],
+      message: "RELEASE_APPROVER_GITHUB_IDS is required when RELEASE_APPROVAL_VERIFY_ENABLED is true",
+    });
+  }
+}
+
 const EnvSchema = z.object({
   PORT: z.string().optional(),
   MOCK_WORKER_ENABLED: z
@@ -99,6 +144,17 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  RELEASE_APPROVAL_VERIFY_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  RELEASE_APPROVER_GITHUB_IDS: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
+    }),
   GITHUB_TRUSTED_REVIEW_APP_ID: z
     .string()
     .optional()
@@ -208,12 +264,19 @@ const EnvSchema = z.object({
       message: "GITHUB_APP_PRIVATE_KEY_FILE must be a file path, not inline PEM content",
     });
   }
-  if (data.GITHUB_ISSUES_ENABLED || data.CLAUDE_PR_REVIEW_ENABLED || data.GITHUB_CHECKS_PUBLISH_ENABLED) {
+  if (
+    data.GITHUB_ISSUES_ENABLED ||
+    data.CLAUDE_PR_REVIEW_ENABLED ||
+    data.GITHUB_CHECKS_PUBLISH_ENABLED ||
+    data.RELEASE_APPROVAL_VERIFY_ENABLED
+  ) {
     const flagName = data.GITHUB_ISSUES_ENABLED
       ? "GITHUB_ISSUES_ENABLED"
       : data.CLAUDE_PR_REVIEW_ENABLED
         ? "CLAUDE_PR_REVIEW_ENABLED"
-        : "GITHUB_CHECKS_PUBLISH_ENABLED";
+        : data.GITHUB_CHECKS_PUBLISH_ENABLED
+          ? "GITHUB_CHECKS_PUBLISH_ENABLED"
+          : "RELEASE_APPROVAL_VERIFY_ENABLED";
     if (data.GITHUB_APP_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -243,6 +306,7 @@ const EnvSchema = z.object({
       message: "CLAUDE_MANAGER_ENABLED=true is required when CLAUDE_PR_REVIEW_ENABLED is true",
     });
   }
+  validateReleaseApprovalVerifyEnv(data, ctx);
   if (data.GITHUB_WEBHOOK_ENABLED) {
     if (!data.GITHUB_WEBHOOK_SECRET || data.GITHUB_WEBHOOK_SECRET.trim().length < 32) {
       ctx.addIssue({
@@ -323,6 +387,13 @@ export interface AppConfig {
     installationId: number | null;
     privateKeyFile: string | null;
   };
+  releaseApprovalVerify?: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+    approverGithubIds: number[];
+  };
   trustedReviewAppId?: number | null;
   fixLoopMaxAttempts?: number;
 }
@@ -385,6 +456,16 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       appId: githubAppId,
       installationId: githubInstallationId,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+    },
+    releaseApprovalVerify: {
+      enabled: e.RELEASE_APPROVAL_VERIFY_ENABLED ?? false,
+      appId: githubAppId,
+      installationId: githubInstallationId,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+      approverGithubIds: (() => {
+        const res = parseApproverGithubIds(e.RELEASE_APPROVER_GITHUB_IDS);
+        return res.ok ? res.ids : [];
+      })(),
     },
     trustedReviewAppId,
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,

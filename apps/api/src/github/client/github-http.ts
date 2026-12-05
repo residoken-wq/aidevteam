@@ -29,6 +29,7 @@ export enum GithubEndpoint {
   ListPullRequestFiles = "GET /repos/{owner}/{repo}/pulls/{pull_number}/files",
   ListCheckRunsForRef = "GET /repos/{owner}/{repo}/commits/{sha}/check-runs",
   GetCommitStatus = "GET /repos/{owner}/{repo}/commits/{sha}/status",
+  GetIssueComment = "GET /repos/{owner}/{repo}/issues/comments/{comment_id}",
   // Declared for future write tasks (P5-04, P5-05, P5-07); never called in P5-03b.
   CreateIssue = "POST /repos/{owner}/{repo}/issues",
   CreatePullRequest = "POST /repos/{owner}/{repo}/pulls",
@@ -44,6 +45,7 @@ export type GithubEndpointRequest =
   | { endpoint: GithubEndpoint.ListPullRequestFiles; owner: string; repo: string; pullNumber: number }
   | { endpoint: GithubEndpoint.ListCheckRunsForRef; owner: string; repo: string; sha: string }
   | { endpoint: GithubEndpoint.GetCommitStatus; owner: string; repo: string; sha: string }
+  | { endpoint: GithubEndpoint.GetIssueComment; owner: string; repo: string; commentId: number }
   | { endpoint: GithubEndpoint.CreateIssue; owner: string; repo: string }
   | { endpoint: GithubEndpoint.CreatePullRequest; owner: string; repo: string }
   | { endpoint: GithubEndpoint.CreateCheckRun; owner: string; repo: string }
@@ -131,6 +133,16 @@ export function buildGithubRequestUrl(req: GithubEndpointRequest): {
       return {
         method: "GET",
         url: new URL(`/repos/${owner}/${repo}/commits/${sha}/status`, GITHUB_API_ORIGIN),
+        endpointName: req.endpoint,
+      };
+    }
+    case GithubEndpoint.GetIssueComment: {
+      const owner = validateGithubOwnerOrRepo(req.owner, "owner");
+      const repo = validateGithubOwnerOrRepo(req.repo, "repo");
+      const commentId = validatePositiveInt(req.commentId, "commentId");
+      return {
+        method: "GET",
+        url: new URL(`/repos/${owner}/${repo}/issues/comments/${commentId}`, GITHUB_API_ORIGIN),
         endpointName: req.endpoint,
       };
     }
@@ -259,6 +271,24 @@ export const GithubApiCombinedStatusSchema = z.object({
   statuses: z.array(GithubApiCommitStatusItemSchema),
 });
 export type GithubApiCombinedStatus = z.infer<typeof GithubApiCombinedStatusSchema>;
+
+export const GithubApiIssueCommentSchema = z.object({
+  id: GithubIdSchema,
+  html_url: z.string().url(),
+  body: z.string().nullable().optional(),
+  user: z
+    .object({
+      id: GithubIdSchema,
+      type: z.string().min(1),
+      login: z.string().min(1).optional(),
+    })
+    .passthrough()
+    .nullable()
+    .optional(),
+  created_at: GithubTimestampSchema,
+  updated_at: GithubTimestampSchema,
+});
+export type GithubApiIssueComment = z.infer<typeof GithubApiIssueCommentSchema>;
 
 const InstallationAccessTokenResponseSchema = z.object({
   token: z.string().min(1),
@@ -515,6 +545,29 @@ export class GithubHttpClient {
         kind: "invalid_response",
         endpoint: GithubEndpoint.GetCommitStatus,
         message: "invalid GitHub commit status response",
+        secrets: [token],
+      });
+    }
+    return parsed.data;
+  }
+
+  async getIssueComment(
+    token: string,
+    owner: string,
+    repo: string,
+    commentId: number,
+  ): Promise<GithubApiIssueComment> {
+    const { data } = await this.requestJson<unknown>({
+      request: { endpoint: GithubEndpoint.GetIssueComment, owner, repo, commentId },
+      bearerToken: token,
+      secrets: [token],
+    });
+    const parsed = GithubApiIssueCommentSchema.safeParse(data);
+    if (!parsed.success || safeGithubHtmlUrl(parsed.data.html_url) === null) {
+      throw new GithubHttpError({
+        kind: "invalid_response",
+        endpoint: GithubEndpoint.GetIssueComment,
+        message: "invalid GitHub issue comment response",
         secrets: [token],
       });
     }

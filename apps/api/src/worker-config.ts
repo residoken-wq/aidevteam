@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import { z } from "zod";
-import { FixLoopMaxAttemptsSchema } from "./config";
+import {
+  FixLoopMaxAttemptsSchema,
+  parseApproverGithubIds,
+  validateReleaseApprovalVerifyEnv,
+} from "./config";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
 // Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
@@ -78,6 +82,11 @@ const WorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "true"),
+    RELEASE_APPROVAL_VERIFY_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    RELEASE_APPROVER_GITHUB_IDS: optionalTrimmedString,
     FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
@@ -146,8 +155,12 @@ const WorkerEnvSchema = z
       });
     }
 
-    if (e.GITHUB_RECONCILE_ENABLED || e.CLAUDE_PR_REVIEW_ENABLED) {
-      const flagName = e.GITHUB_RECONCILE_ENABLED ? "GITHUB_RECONCILE_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
+    if (e.GITHUB_RECONCILE_ENABLED || e.CLAUDE_PR_REVIEW_ENABLED || e.RELEASE_APPROVAL_VERIFY_ENABLED) {
+      const flagName = e.GITHUB_RECONCILE_ENABLED
+        ? "GITHUB_RECONCILE_ENABLED"
+        : e.CLAUDE_PR_REVIEW_ENABLED
+          ? "CLAUDE_PR_REVIEW_ENABLED"
+          : "RELEASE_APPROVAL_VERIFY_ENABLED";
       if (e.GITHUB_APP_ID === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -198,6 +211,7 @@ const WorkerEnvSchema = z
         message: "CLAUDE_MANAGER_ENABLED=true is required when CLAUDE_PR_REVIEW_ENABLED is true",
       });
     }
+    validateReleaseApprovalVerifyEnv(e, ctx);
   });
 
 export interface GithubReconcileConfig {
@@ -227,6 +241,13 @@ export interface WorkerConfig {
     appId: number | null;
     installationId: number | null;
     privateKeyFile: string | null;
+  };
+  releaseApprovalVerify?: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+    approverGithubIds: number[];
   };
   fixLoopMaxAttempts?: number;
 }
@@ -278,6 +299,16 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
       privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
     },
+    releaseApprovalVerify: {
+      enabled: e.RELEASE_APPROVAL_VERIFY_ENABLED ?? false,
+      appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+      installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+      privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
+      approverGithubIds: (() => {
+        const res = parseApproverGithubIds(e.RELEASE_APPROVER_GITHUB_IDS);
+        return res.ok ? res.ids : [];
+      })(),
+    },
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
   };
 }
@@ -292,13 +323,25 @@ export function readGithubAppPrivateKey(
   config: WorkerConfig,
   readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
 ): string | null {
-  const needsKey = Boolean(config.githubReconcile?.enabled || config.claudePrReview?.enabled);
+  const needsKey = Boolean(
+    config.githubReconcile?.enabled ||
+    config.claudePrReview?.enabled ||
+    config.releaseApprovalVerify?.enabled,
+  );
   if (!needsKey) {
     return null;
   }
-  const keyFile = config.githubReconcile?.privateKeyFile ?? config.claudePrReview?.privateKeyFile ?? null;
+  const keyFile =
+    config.githubReconcile?.privateKeyFile ??
+    config.claudePrReview?.privateKeyFile ??
+    config.releaseApprovalVerify?.privateKeyFile ??
+    null;
   if (!keyFile) {
-    const flagName = config.githubReconcile?.enabled ? "GITHUB_RECONCILE_ENABLED" : "CLAUDE_PR_REVIEW_ENABLED";
+    const flagName = config.githubReconcile?.enabled
+      ? "GITHUB_RECONCILE_ENABLED"
+      : config.claudePrReview?.enabled
+        ? "CLAUDE_PR_REVIEW_ENABLED"
+        : "RELEASE_APPROVAL_VERIFY_ENABLED";
     throw new Error(`GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`);
   }
   let pem: string;

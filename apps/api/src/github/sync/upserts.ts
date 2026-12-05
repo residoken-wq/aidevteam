@@ -1,5 +1,6 @@
 import type { PoolClient } from "@aidevteam/db";
 import type {
+  ApprovalVerificationEnqueueData,
   CheckRunUpsertData,
   CommitStatusUpsertData,
   IssueUpsertData,
@@ -217,6 +218,28 @@ export async function upsertCommitStatus(client: PoolClient, cs: CommitStatusUps
   );
 }
 
+/** Enqueue a PR /approve-* comment verification idempotently without storing comment body. */
+export async function enqueueApprovalVerification(
+  client: PoolClient,
+  v: ApprovalVerificationEnqueueData,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO release_approval_verifications (org_id, repo_id, comment_id, state)
+     VALUES (
+       (
+         SELECT CASE WHEN count(*) = 1 THEN min(org_id::text)::uuid ELSE NULL END
+           FROM project_repositories
+          WHERE repo_id = $1
+       ),
+       $1,
+       $2,
+       'pending'
+     )
+     ON CONFLICT (comment_id) DO NOTHING`,
+    [v.repoId, v.commentId],
+  );
+}
+
 export async function applySyncOperation(client: PoolClient, op: SyncOperation): Promise<void> {
   switch (op.kind) {
     case "upsert_repository":
@@ -236,5 +259,7 @@ export async function applySyncOperation(client: PoolClient, op: SyncOperation):
       return upsertCheckRun(client, op.checkRun);
     case "upsert_commit_status":
       return upsertCommitStatus(client, op.commitStatus);
+    case "enqueue_approval_verification":
+      return enqueueApprovalVerification(client, op.verification);
   }
 }
