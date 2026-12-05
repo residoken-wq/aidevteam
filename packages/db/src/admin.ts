@@ -1,15 +1,21 @@
 import {
+  type ApprovalCommandEnvironment,
+  type ApprovalReceiptRow,
   canonicalizeReleaseManifest,
   computeReleaseManifestDigest,
+  evaluateApprovalEligibility,
+  type EvaluateApprovalEligibilityResult,
   isRoleKey,
   parseReleaseManifest,
   RELEASE_MANIFEST_MAX_BYTES,
+  type ReleasePolicyFailureReason,
   resolveTaskRefFromPullRequest,
   ROLE_KEYS,
   sha256Hex,
 } from "@aidevteam/contracts";
 import { readFileSync, statSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
+import { loadReleasePolicy } from "./policy-loader";
 
 /**
  * Operator-only administration (Release 0.1 has no role editor UI — P2-04).
@@ -18,6 +24,14 @@ import type { Pool, PoolClient } from "pg";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const REPO_FULL_NAME_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const SHA_40_RE = /^[0-9a-f]{40}$/;
+
+export class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CliUsageError";
+  }
+}
 
 async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
@@ -40,7 +54,7 @@ async function audit(
   orgId: string | null,
   targetType: string,
   targetId: string,
-  metadata: Record<string, string>,
+  metadata: Record<string, unknown>,
   actorGithubUserId?: number,
 ): Promise<void> {
   await c.query(
@@ -588,4 +602,193 @@ export async function listReleaseManifests(
     targetSha: x.target_sha,
     createdAt: x.created_at,
   }));
+}
+
+export interface CheckReleaseEligibilityInput {
+  orgSlug: string;
+  projectSlug: string;
+  environment: string;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+  policyFilePath?: string | null;
+  now?: Date;
+}
+
+export type CheckReleaseEligibilityOutcome =
+  | {
+      readonly status: "policy_error";
+      readonly reason: ReleasePolicyFailureReason;
+    }
+  | {
+      readonly status: "checked";
+      readonly result: EvaluateApprovalEligibilityResult;
+    };
+
+export interface ValidatedEligibilityArgs {
+  orgSlug: string;
+  projectSlug: string;
+  environment: ApprovalCommandEnvironment;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+}
+
+/**
+ * Validate CLI arguments for `release eligibility` before loading policy or connecting to DB.
+ */
+export function validateReleaseEligibilityArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  environment: string;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+}): ValidatedEligibilityArgs {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (input.environment !== "uat" && input.environment !== "production") {
+    throw new CliUsageError("environment must be uat or production");
+  }
+  if (!DIGEST_RE.test(input.manifestDigest)) {
+    throw new CliUsageError("invalid digest format; expected sha256:<64 lowercase hex chars>");
+  }
+  if (!SHA_40_RE.test(input.targetSha)) {
+    throw new CliUsageError("invalid target_sha; expected 40 lowercase hex chars");
+  }
+  if (
+    !input.pipelineRunId ||
+    input.pipelineRunId.length > 64 ||
+    /[\r\n\0]/.test(input.pipelineRunId)
+  ) {
+    throw new CliUsageError("pipeline_run_id must be 1-64 characters without control characters");
+  }
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    environment: input.environment,
+    manifestDigest: input.manifestDigest,
+    targetSha: input.targetSha,
+    pipelineRunId: input.pipelineRunId,
+  };
+}
+
+/**
+ * Evaluate release approval eligibility (read-only on receipts, writes release.eligibility_checked audit).
+ * Reads policy from `policyFilePath` (or `APPROVAL_POLICY_FILE` env var) via P6-01 loader.
+ */
+export async function checkReleaseEligibility(
+  pool: Pool,
+  input: CheckReleaseEligibilityInput,
+): Promise<CheckReleaseEligibilityOutcome> {
+  const args = validateReleaseEligibilityArgs(input);
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "policy_error", reason: policyRes.reason };
+  }
+
+  return tx(pool, async (c) => {
+    const org = await c.query<{ id: string }>(
+      "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+      [args.orgSlug],
+    );
+    if (!org.rows[0]) throw new CliUsageError("org not found");
+    const orgId = org.rows[0].id;
+
+    const proj = await c.query<{ id: string }>(
+      "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+      [orgId, args.projectSlug],
+    );
+    if (!proj.rows[0]) throw new CliUsageError("project not found in org");
+    const projectId = proj.rows[0].id;
+
+    const manifestRes = await c.query<{ id: string; canonical_json: string }>(
+      `SELECT id, canonical_json
+         FROM release_manifests
+        WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
+      [orgId, projectId, args.manifestDigest],
+    );
+    const manifestRow = manifestRes.rows[0];
+    if (!manifestRow) {
+      throw new CliUsageError("release manifest not found");
+    }
+
+    if (!verifyCanonicalManifest(manifestRow.canonical_json, args.manifestDigest)) {
+      throw new Error("stored release manifest failed canonical digest verification");
+    }
+
+    const parsedManifest = parseReleaseManifest(JSON.parse(manifestRow.canonical_json));
+    if (!parsedManifest.ok) {
+      throw new Error("stored release manifest failed schema validation");
+    }
+
+    const receiptsRes = await c.query<{
+      id: string;
+      project_id: string;
+      manifest_id: string;
+      environment: string;
+      decision: string;
+      target_sha: string;
+      release_manifest_digest: string;
+      pipeline_run_id: string;
+      approver_github_user_id: string;
+      decided_at: Date;
+    }>(
+      `SELECT id, project_id, manifest_id, environment, decision, target_sha,
+              release_manifest_digest, pipeline_run_id, approver_github_user_id::text, decided_at
+         FROM release_approvals
+        WHERE org_id = $1
+          AND project_id = $2
+          AND (release_manifest_digest = $3 OR manifest_id = $4)
+        ORDER BY decided_at DESC, id DESC`,
+      [orgId, projectId, args.manifestDigest, manifestRow.id],
+    );
+
+    const receipts: ApprovalReceiptRow[] = receiptsRes.rows.map((r) => ({
+      id: r.id,
+      project_id: r.project_id,
+      manifest_id: r.manifest_id,
+      environment: r.environment,
+      decision: r.decision,
+      target_sha: r.target_sha,
+      release_manifest_digest: r.release_manifest_digest,
+      pipeline_run_id: r.pipeline_run_id,
+      approver_github_user_id: Number(r.approver_github_user_id),
+      decided_at: r.decided_at,
+    }));
+
+    const result = evaluateApprovalEligibility({
+      policy: policyRes.policy,
+      manifest: parsedManifest.manifest,
+      environment: args.environment,
+      deployRequest: {
+        targetSha: args.targetSha,
+        manifestDigest: args.manifestDigest,
+        pipelineRunId: args.pipelineRunId,
+        projectId,
+      },
+      receipts,
+      now: input.now ?? new Date(),
+    });
+
+    await audit(c, "release.eligibility_checked", orgId, "release_manifest", manifestRow.id, {
+      environment: args.environment,
+      digest: args.manifestDigest,
+      target_sha: args.targetSha,
+      pipeline_run_id: args.pipelineRunId,
+      eligible: result.eligible,
+      reasons: result.eligible ? [] : result.reasons,
+    });
+
+    return { status: "checked", result };
+  });
 }

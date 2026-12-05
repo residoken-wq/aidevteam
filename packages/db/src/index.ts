@@ -5,6 +5,14 @@ export { seed, SEED, assertSeedAllowed } from "./seed";
 export { addToAllowlist, removeFromAllowlist, parseGithubUserId } from "./allowlist";
 export type { Pool, PoolClient } from "pg";
 export {
+  DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,
+  loadReleasePolicy,
+  MAX_POLICY_FILE_BYTES,
+  MAX_YAML_ALIAS_COUNT,
+  type LoadReleasePolicyOptions,
+  type ReadPolicyFileFn,
+} from "./policy-loader";
+export {
   createOrg,
   grantRole,
   revokeRole,
@@ -20,7 +28,13 @@ export {
   createReleaseManifestFromFile,
   showReleaseManifest,
   listReleaseManifests,
+  checkReleaseEligibility,
+  validateReleaseEligibilityArgs,
+  CliUsageError,
   type CreateReleaseManifestResult,
   type ShowReleaseManifestResult,
   type ReleaseManifestSummary,
+  type CheckReleaseEligibilityInput,
+  type CheckReleaseEligibilityOutcome,
+  type ValidatedEligibilityArgs,
 } from "./admin";

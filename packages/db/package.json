@@ -22,7 +22,8 @@
   "dependencies": {
     "@aidevteam/contracts": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "24.19.3",
