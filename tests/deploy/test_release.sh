@@ -134,6 +134,7 @@ cat > "$TMP/bin/backup.sh" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
 [ -n "${FAKE_CALL_LOG:-}" ] && printf 'backup.sh\n' >> "$FAKE_CALL_LOG"
+[ -n "${FAKE_PGPASS_LOG:-}" ] && printf 'PGPASSFILE=%s\n' "${PGPASSFILE:-}" >> "$FAKE_PGPASS_LOG"
 [ -n "${FAKE_RAN_MARKER:-}" ] && touch "$FAKE_RAN_MARKER"
 if [ "${FAKE_BACKUP_RC:-0}" -ne 0 ]; then
   echo "ERROR: simulated backup failure" >&2
@@ -396,6 +397,24 @@ if [ "$rc" -eq 2 ] && grep -qF "belongs to compose project" <<<"$out" && [ ! -e 
   ok "Test 14: rejects .compose-project mismatch before running commands"
 else
   bad "Test 14: .compose-project mismatch check failed (rc=$rc)" "$out"
+fi
+
+# 15. PGPASSFILE (path only) is passed to backup.sh; absent key -> not set; relative path -> die
+T15_ENV="$TMP/rel15.env"; write_valid_env "$T15_ENV"; printf 'PGPASSFILE=/etc/aidevteam/test.pgpass\n' >> "$T15_ENV"
+T15_PG="$TMP/t15.pg"; : > "$T15_PG"; rm -f "$TMP/t15.cnt"
+out="$(FAKE_PGPASS_LOG="$T15_PG" FAKE_MIGRATE_COUNT_FILE="$TMP/t15.cnt" run_release "$TMP/t15.log" "$TMP/t15.mark" --release-env "$T15_ENV" --approval-ref "$APPROVAL")"; rc=$?
+T15B_ENV="$TMP/rel15b.env"; write_valid_env "$T15B_ENV"
+T15B_PG="$TMP/t15b.pg"; : > "$T15B_PG"; rm -f "$TMP/t15b.cnt"
+outb="$(FAKE_PGPASS_LOG="$T15B_PG" FAKE_MIGRATE_COUNT_FILE="$TMP/t15b.cnt" run_release "$TMP/t15b.log" "$TMP/t15b.mark" --release-env "$T15B_ENV" --approval-ref "$APPROVAL")"; rcb=$?
+T15C_ENV="$TMP/rel15c.env"; write_valid_env "$T15C_ENV"; printf 'PGPASSFILE=relative/.pgpass\n' >> "$T15C_ENV"
+rm -f "$TMP/t15c.mark"
+outc="$(run_release "$TMP/t15c.log" "$TMP/t15c.mark" --release-env "$T15C_ENV" --approval-ref "$APPROVAL")"; rcc=$?
+if [ "$rc" -eq 0 ] && grep -qx 'PGPASSFILE=/etc/aidevteam/test.pgpass' "$T15_PG" \
+  && [ "$rcb" -eq 0 ] && grep -qx 'PGPASSFILE=' "$T15B_PG" \
+  && [ "$rcc" -eq 2 ] && grep -qF "invalid PGPASSFILE" <<<"$outc" && [ ! -e "$TMP/t15c.mark" ]; then
+  ok "Test 15: PGPASSFILE path is passed to backup.sh only when configured; invalid path refused"
+else
+  bad "Test 15: PGPASSFILE handling failed (rc=$rc rcb=$rcb rcc=$rcc)" "$out"$'\n'"$outb"$'\n'"$outc"$'\n'"PG:$(cat "$T15_PG") PGB:$(cat "$T15B_PG")"
 fi
 
 echo "---"

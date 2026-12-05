@@ -303,6 +303,8 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Test backup/restore (cần PostgreSQL + `pnpm build:packages`) | `PGHOST=… PGPORT=… PGUSER=… bash tests/backup/test_backup_restore.sh` |
 | E2E trình duyệt (Playwright; cần PostgreSQL + gói `playwright`; `E2E_ONLY="projects workers"` để chạy riêng; CI chạy ở job `e2e`, QA-01) | `PGHOST=… PGPORT=… PGUSER=… NODE_PATH="$(npm root -g)" bash tests/e2e/run-local.sh` |
 | Test script deploy | `bash tests/deploy/test_deploy.sh` |
+| Tạo hồ sơ release (`manifest.json` + `RELEASE_MANIFEST.md` DRAFT, chỉ GET; OPS-03) | `pnpm release:dossier --repo residoken-wq/aidevteam --version X.Y.Z --sha <40hex> --prev-sha <40hex> --out <dir> [--json]` |
+| Tạo bản nháp báo cáo sau release + approval record (chỉ GET; OPS-03) | `pnpm release:report --repo residoken-wq/aidevteam --manifest-pr <N> --manifest <path> --deploy-log <file> --smoke-log <file> --approver-ids <ids> --out <dir> [--json]` |
 | Deploy một lệnh trên VPS (operator chạy tay) | `deploy/release.sh --release-env <file> --approval-ref <url> [--dry-run] [--skip-public-smoke]` |
 | Test script release | `bash tests/deploy/test_release.sh` |
 | Smoke check sau deploy (chạy tay trên VPS, chỉ GET) | `bash deploy/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 [--public-url https://...]` |

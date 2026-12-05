@@ -27,6 +27,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 - `HEALTH_URLS`: danh sách URL health check cách nhau bởi khoảng trắng, ví dụ `"http://127.0.0.1:3001/health/ready http://192.168.250.40:3301/health"`.
 - `SMOKE_API_URL`, `SMOKE_WEB_URL`, `PUBLIC_URL` (tuỳ chọn; `PUBLIC_URL` phải là `https://`).
 - `BACKUP_DIR`, `PGHOST`, `PGUSER`, `PGDATABASE` (không chứa mật khẩu; mật khẩu DB chỉ đi qua `.pgpass`/`PGPASSFILE` như `backup.sh`).
+- `PGPASSFILE` (tuỳ chọn): đường dẫn tuyệt đối tới file mật khẩu PostgreSQL (mode 600). `release.sh` chạy bằng `sudo` nên HOME là `/root` và `~/.pgpass` của operator không được tìm thấy; đặt key này để `backup.sh` dùng đúng file. Script **không mở** file, chỉ truyền đường dẫn cho `backup.sh`.
 - `APP_ENV_FILE`: đường dẫn tới file env ứng dụng (ví dụ `/etc/aidevteam/app.env`). Script **không đọc nội dung** file này, chỉ truyền qua `--env-file` cho `docker run`.
 
 ### Thứ tự các bước

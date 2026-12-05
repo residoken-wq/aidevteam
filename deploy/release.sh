@@ -63,6 +63,7 @@ BACKUP_DIR=""
 PGHOST=""
 PGUSER=""
 PGDATABASE=""
+PGPASSFILE_PATH=""
 APP_ENV_FILE=""
 declare -a HEALTH_URL_LIST=()
 
@@ -218,6 +219,12 @@ parse_release_env() {
         [[ "$val" =~ $PGIDENT_RE ]] || die "invalid PGDATABASE: $val"
         PGDATABASE="$val"
         ;;
+      PGPASSFILE)
+        # Path only: release.sh never opens it; backup.sh/pg_dump read it. Needed because sudo resets HOME,
+        # so the operator's ~/.pgpass is not found when release.sh runs as root.
+        [[ "$val" =~ $ABS_PATH_RE && "$val" != *..* ]] || die "invalid PGPASSFILE: $val"
+        PGPASSFILE_PATH="$val"
+        ;;
       APP_ENV_FILE)
         [[ "$val" =~ $ABS_PATH_RE && "$val" != *..* ]] || die "invalid APP_ENV_FILE: $val"
         APP_ENV_FILE="$val"
@@ -340,7 +347,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "DRY-RUN: skip backup.sh"
 else
   backup_rc=0
-  backup_out="$(PGHOST="$PGHOST" PGUSER="$PGUSER" PGDATABASE="$PGDATABASE" BACKUP_DIR="$BACKUP_DIR" run_script "$BACKUP_CMD" 2>&1)" || backup_rc=$?
+  backup_out="$(
+    if [ -n "$PGPASSFILE_PATH" ]; then export PGPASSFILE="$PGPASSFILE_PATH"; fi
+    PGHOST="$PGHOST" PGUSER="$PGUSER" PGDATABASE="$PGDATABASE" BACKUP_DIR="$BACKUP_DIR" run_script "$BACKUP_CMD" 2>&1
+  )" || backup_rc=$?
   printf '%s\n' "$backup_out"
   [ "$backup_rc" -eq 0 ] || die "backup.sh failed (exit=$backup_rc)"
 
