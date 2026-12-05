@@ -1264,8 +1264,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#113; xác minh comment /approve-uat|production sha256:<digest> trên PR → biên nhận bất biến release_approvals (migration 0032: project_id, manifest_id FK ghép, source_comment_id UNIQUE; hàng đợi release_approval_verifications không lưu body); webhook issue_comment chỉ xếp hàng, worker đọc lại comment qua GitHub API (GET), người duyệt theo ID số + type User + chưa sửa + đúng repo; audit recorded/rejected/failed; tắt mặc định RELEASE_APPROVAL_VERIFY_ENABLED; chưa có endpoint, Approval Center vẫn chỉ đọc (O-07)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-02,P1-08",
