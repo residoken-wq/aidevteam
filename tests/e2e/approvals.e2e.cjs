@@ -150,7 +150,7 @@ async function contextFor(browser, token) {
       await page.getByRole("cell", { name: "uat" }).waitFor();
       await page.getByRole("cell", { name: "approved" }).waitFor();
       await page.getByText("TEST-pipeline-run-001").waitFor();
-      await page.getByText("900000099").waitFor();
+      await page.getByRole("cell", { name: "900000099", exact: true }).waitFor();
 
       // Only Copy command button may exist, and zero forms
       const buttons = await page.locator("main button").allInnerTexts();

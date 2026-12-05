@@ -173,7 +173,7 @@ async function contextFor(browser, token) {
       await page.getByTestId(`inbox-release-${digest}`).waitFor();
       await page.getByTestId("inbox-pr-900009801-91").waitFor();
       await page.getByText("<script>window.__inboxXss=1</script> Inbox PR 91").waitFor();
-      await page.getByText("Task Contract Pending E2E").waitFor();
+      await page.getByRole("cell", { name: "Task Contract Pending E2E", exact: true }).waitFor();
       await page.getByText("max_attempts").waitFor();
 
       const xssTriggered = await page.evaluate(() => Boolean(globalThis.window.__inboxXss));
@@ -190,7 +190,7 @@ async function contextFor(browser, token) {
       await vpage.goto(`${BASE}/inbox`);
       await vpage.getByRole("heading", { name: /Việc chờ Owner/ }).waitFor();
       await vpage.getByTestId(`inbox-release-${digest}`).waitFor();
-      await vpage.getByText("Task Contract Pending E2E").waitFor();
+      await vpage.getByRole("cell", { name: "Task Contract Pending E2E", exact: true }).waitFor();
 
       const formCount = await vpage.locator("main form").count();
       assert.equal(formCount, 0, "inbox page for viewer must not contain any form");
