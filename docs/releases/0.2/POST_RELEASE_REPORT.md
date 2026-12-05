@@ -24,7 +24,7 @@
 | UAT (sau deploy, manifest §6) | [#issuecomment-7433253427](https://github.com/residoken-wq/aidevteam/pull/105#issuecomment-7433253427) | `228839459` (OWNER) | 2026-12-05T06:18:27Z | Digest khớp; chưa sửa sau khi đăng |
 
 - Biện pháp bù cho các gate không áp dụng (manifest §6): Owner chấp nhận bằng chính comment `/approve-production`, theo D-2026-12-02-03.
-- `APPROVAL_RECORD.md`: Claude soạn giá trị từ GitHub API và `deploy.log`. **Người vận hành xác nhận** thì mới có hiệu lực.
+- `APPROVAL_RECORD.md`: Claude soạn giá trị từ GitHub API và `deploy.log`. Người vận hành/Owner (`228839459`) **đã xác nhận** trong phiên ngày 05/12, trạng thái `RECORDED`.
 
 ## 3. Diễn biến (UTC; giờ Việt Nam = UTC+7)
 
@@ -59,18 +59,18 @@ Mục 1, 5, 6 được ghi PASS dựa trên xác nhận của Owner ("đã comme
 
 | Mục | Giá trị | Trạng thái |
 |---|---|---|
-| Migration áp | 0026–0030 (chỉ thêm) | `api-ready` PASS chứng minh schema ≥ mức image yêu cầu. Output `status` sau migrate chưa được gửi: `UNVERIFIED` (chi tiết) |
-| Backup trước migrate | `aidevteam-20261205T055835Z.dump`, 124 983 byte | Có file `.sha256`. Giá trị checksum chưa được gửi: `CHƯA GHI` |
+| Migration áp | 0026–0030 (chỉ thêm) | `api-ready` PASS chứng minh schema ≥ mức image yêu cầu. Owner chấp nhận bằng chứng này là đủ (05/12), không gửi output `status` |
+| Backup trước migrate | `aidevteam-20261205T055835Z.dump`, 124 983 byte | Có file `.sha256` trên VPS. Owner quyết định không cần ghi giá trị checksum vào báo cáo (05/12) |
 | Rollback | Không cần | Bản 0.2 chạy ổn. Nếu cần: `deploy.sh --rollback` quay về 0.1, giữ schema 0030 (manifest §5) |
 
 ## 6. Bài học và việc đã sửa
 1. **Biến shell trong runbook.** Lệnh dùng `$API`/`$WEB` lỗi khi biến chưa được gán trong phiên shell hiện tại. Đã sửa `PRODUCTION_RUNBOOK.md`: thêm bước `echo` kiểm tra, ghi rõ phải dùng cùng một phiên shell, và thêm lệnh dán sẵn link approval cho D1.
 2. **Smoke công khai trên VPS luôn timeout.** Đã ghi rõ trong runbook: chạy `--public-url` từ máy ngoài VPS.
 3. **HSTS thiếu từ 0.1.** Phát hiện nhờ smoke (P5-09). Đã bật trên NPM. Đề xuất thêm mục kiểm tra header vào checklist release.
-4. **Production chưa có dữ liệu dự án.** UAT các tính năng theo task chưa thử được trên production. Có thể tạo project `Test …` cố định cho UAT các release sau. Đây là quyết định của Owner.
+4. **Production chưa có dữ liệu dự án** lúc UAT, nên mục 2–4 ghi N/A. Sau đó Owner đã tạo project test trên production để dùng cho UAT các release sau.
 
 ## Owner cần kiểm tra
-- [ ] Xác nhận các giá trị trong `APPROVAL_RECORD.md`, thì bản ghi mới có hiệu lực.
-- [ ] Gửi giá trị checksum (`cat …055835Z.dump.sha256`) và output `cli.js status` sau migrate, để chuyển §5 từ `UNVERIFIED`/`CHƯA GHI` sang đã kiểm chứng. Có thể bỏ qua nếu Owner chấp nhận `api-ready` PASS là đủ.
-- [ ] Có tạo project `Test …` cố định trên production cho UAT sau này không?
+- [x] Xác nhận `APPROVAL_RECORD.md` (đã xác nhận 05/12).
+- [x] Checksum và output `status`: Owner chấp nhận `api-ready` PASS là đủ.
+- [x] Project test cố định trên production: Owner đã tạo.
 - [ ] Code do AI viết, cần người review trước khi merge.

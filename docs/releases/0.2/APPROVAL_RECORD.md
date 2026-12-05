@@ -1,6 +1,6 @@
 # Release 0.2: Approval record
 
-> **Trạng thái: `DRAFT — CHỜ NGƯỜI VẬN HÀNH XÁC NHẬN`**
+> **Trạng thái: `RECORDED`** · Người vận hành/Owner (`228839459`) xác nhận nội dung trong phiên lúc 2026-12-05T06:25:10Z ("xác nhận tại đây", trả lời yêu cầu xác nhận APPROVAL_RECORD.md).
 > Claude soạn giá trị từ đối chiếu GitHub API và `deploy.log` do Owner gửi. Claude **không** tự duyệt và không giả lập approval (CLAUDE.md §2-2, §2-6).
 > Bản ghi chỉ có hiệu lực khi người vận hành (con người) xác nhận nội dung, giống `docs/releases/0.1/APPROVAL_RECORD.md`.
 > Nguồn duy nhất là comment trên PR manifest #105. Teams/chat không phải nguồn approval (§2-7).
@@ -31,8 +31,8 @@
 | `target_sha` | `0602ce1afe40ea2c9e6f71f8b48c15df566a94a2` | `0602ce1afe40ea2c9e6f71f8b48c15df566a94a2` |
 | `pipeline_run_id` | `47461651176` | `47461651176` |
 | `source_comment_url` | https://github.com/residoken-wq/aidevteam/pull/105#issuecomment-7433253427 | https://github.com/residoken-wq/aidevteam/pull/105#issuecomment-7432904156 |
-| `recorded_at` | _(điền khi người vận hành xác nhận)_ | _(điền khi người vận hành xác nhận)_ |
-| Người vận hành ghi (GitHub user ID số) | _(chờ)_ | _(chờ)_ |
+| `recorded_at` | `2026-12-05T06:25:10Z` | `2026-12-05T06:25:10Z` |
+| Người vận hành ghi (GitHub user ID số) | `228839459` | `228839459` |
 
 Thứ tự: production 05:49:16Z → deploy 06:00:17Z → UAT 06:18:27Z. UAT ký sau deploy theo biện pháp bù ở manifest §6.
 
