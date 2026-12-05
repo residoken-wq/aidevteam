@@ -1129,7 +1129,7 @@
         "phase:5"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#99; vòng review → sửa do người bấm (không tự động — D-2026-12-04-01), trần FIX_LOOP_MAX_ATTEMPTS=2 (run FAILED tính trần), hết lượt → fix loop blocked + escalation + audit; RunDispatchService dùng chung; migration 0030; không thêm status BLOCKED cho task (chờ Owner quyết)",
+      "notes": "residoken-wq/aidevteam#99; vòng review → sửa do người bấm (không tự động — D-2026-12-04-01), trần FIX_LOOP_MAX_ATTEMPTS=2 (run FAILED tính trần), hết lượt → fix loop blocked + escalation + audit; RunDispatchService dùng chung; migration 0030; không thêm status BLOCKED cho task, giữ bấm tay (D-2026-12-05-01)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-06,P4-08",
@@ -1163,7 +1163,7 @@
         "phase:5"
       ],
       "status": "TODO",
-      "notes": "",
+      "notes": "Không CodeQL (D-2026-12-05-02); main-guard + ruleset-evidence; đang làm",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09",
