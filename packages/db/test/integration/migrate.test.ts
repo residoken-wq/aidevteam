@@ -30,6 +30,7 @@ const EXPECTED_TABLES = [
   "provider_usage",
   "rate_limit_hits",
   "release_approvals",
+  "release_manifests",
   "role_bindings",
   "roles",
   "schema_migrations",
