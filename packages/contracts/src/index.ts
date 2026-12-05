@@ -24,6 +24,7 @@ export * from "./approval";
 export * from "./release-policy";
 export * from "./release-policy.fixture";
 export * from "./release-manifest";
+export * from "./release-approval";
 export * from "./member";
 export * from "./planning";
 export * from "./manager";

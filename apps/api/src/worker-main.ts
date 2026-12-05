@@ -11,6 +11,12 @@ import { createGithubReconcileClient, GithubReconcileService } from "./github/re
 import { GithubSyncLoop } from "./github/sync/sync-loop";
 import { GithubSyncService } from "./github/sync/sync.service";
 import { ClaudeManager } from "./manager/claude-manager";
+import { ApprovalVerifyLoop } from "./release-approvals/approval-verify-loop";
+import {
+  ApprovalVerifyService,
+  createApprovalVerifyGithubClient,
+} from "./release-approvals/approval-verify.service";
+import { LogApprovalNotificationPort } from "./release-approvals/notification.port";
 import type { AppConfig } from "./config";
 import { WorkerProcess } from "./runs/worker-process";
 import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
@@ -30,6 +36,7 @@ let worker: WorkerProcess | null = null;
 let githubSyncLoop: GithubSyncLoop | null = null;
 let githubReconcileLoop: GithubReconcileLoop | null = null;
 let prReviewLoop: PrReviewLoop | null = null;
+let approvalVerifyLoop: ApprovalVerifyLoop | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
@@ -40,6 +47,7 @@ async function shutdown(signal: string): Promise<void> {
       githubSyncLoop ? githubSyncLoop.stop() : Promise.resolve(),
       githubReconcileLoop ? githubReconcileLoop.stop() : Promise.resolve(),
       prReviewLoop ? prReviewLoop.stop() : Promise.resolve(),
+      approvalVerifyLoop ? approvalVerifyLoop.stop() : Promise.resolve(),
     ]);
   } finally {
     if (pool) {
@@ -127,6 +135,31 @@ async function main(): Promise<void> {
     prReviewLoop = new PrReviewLoop(prReviewService, { enabled: true });
     prReviewLoop.start();
     logger.log("claude pr review loop started (interval=5000ms)");
+  }
+  if (
+    config.releaseApprovalVerify?.enabled &&
+    githubPrivateKeyPem !== null &&
+    config.releaseApprovalVerify.appId !== null &&
+    config.releaseApprovalVerify.installationId !== null
+  ) {
+    const signer = new GithubAppJwtSigner(config.releaseApprovalVerify.appId, githubPrivateKeyPem);
+    const httpClient = new GithubHttpClient();
+    const tokenProvider = new InstallationTokenProvider({
+      installationId: config.releaseApprovalVerify.installationId,
+      signer,
+      httpClient,
+    });
+    const approvalGithub = createApprovalVerifyGithubClient(httpClient, tokenProvider);
+    const notificationPort = new LogApprovalNotificationPort();
+    const approvalVerifyService = new ApprovalVerifyService(
+      pool,
+      approvalGithub,
+      notificationPort,
+      config.releaseApprovalVerify.approverGithubIds,
+    );
+    approvalVerifyLoop = new ApprovalVerifyLoop(approvalVerifyService, { enabled: true });
+    approvalVerifyLoop.start();
+    logger.log("release approval verify loop started (interval=5000ms)");
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }

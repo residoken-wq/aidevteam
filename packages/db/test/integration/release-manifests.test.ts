@@ -247,7 +247,7 @@ describe("release manifests admin CLI and immutability (P6-02)", { timeout: 30_0
 
     let truncateErr: unknown;
     try {
-      await pool.query("TRUNCATE release_manifests");
+      await pool.query("TRUNCATE release_manifests CASCADE");
     } catch (err) {
       truncateErr = err;
     }

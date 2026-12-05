@@ -8,6 +8,9 @@ let pool: Pool;
 let orgA: string;
 let orgB: string;
 let userId: string;
+let approvalProjectA: string;
+let approvalManifestA: string;
+let nextCommentId = 9000001;
 
 beforeAll(async () => {
   pool = testPool();
@@ -18,6 +21,20 @@ beforeAll(async () => {
   orgA = orgs.rows[0]!.id;
   orgB = orgs.rows[1]!.id;
   userId = (await pool.query<{ id: string }>("SELECT id FROM users ORDER BY github_user_id LIMIT 1")).rows[0]!.id;
+  approvalProjectA = (
+    await pool.query<{ id: string }>(
+      "SELECT id FROM projects WHERE org_id = $1 ORDER BY slug LIMIT 1",
+      [orgA],
+    )
+  ).rows[0]!.id;
+  approvalManifestA = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO release_manifests (
+         org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+       ) VALUES ($1, $2, $3, $4, '0.1.0', 'release_train', '{}', 900000001) RETURNING id`,
+      [orgA, approvalProjectA, DIGEST, SHA40],
+    )
+  ).rows[0]!.id;
 });
 afterAll(() => pool.end());
 
@@ -29,12 +46,13 @@ async function insertAudit(): Promise<number> {
   return Number(r.rows[0]!.id);
 }
 
-function insertApproval(env: string, sha = SHA40, digest = DIGEST) {
+function insertApproval(env: string, sha = SHA40, digest = DIGEST, commentId = ++nextCommentId) {
   return pool.query(
     `INSERT INTO release_approvals
-       (org_id, environment, decision, target_sha, release_manifest_digest, pipeline_run_id, approver_github_user_id, source_comment_url, decided_at)
-     VALUES ($1, $2, 'approved', $3, $4, 'run-1', 900000001, $5, now()) RETURNING id`,
-    [orgA, env, sha, digest, COMMENT_URL],
+       (org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+        pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at)
+     VALUES ($1, $2, $3, $4, 'approved', $5, $6, 'run-1', 900000001, $7, 9000000901, $8, now()) RETURNING id`,
+    [orgA, approvalProjectA, approvalManifestA, env, sha, digest, commentId, COMMENT_URL],
   );
 }
 

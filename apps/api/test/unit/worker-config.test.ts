@@ -277,3 +277,57 @@ describe("loadWorkerConfig Claude PR Review (P5-06)", () => {
     expect(() => loadWorkerConfig({ ...base, FIX_LOOP_MAX_ATTEMPTS: "4" })).toThrow(/FIX_LOOP_MAX_ATTEMPTS/);
   });
 });
+
+describe("loadWorkerConfig Release Approval Verify (P6-05)", () => {
+  const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
+  const fullEnv = {
+    ...base,
+    RELEASE_APPROVAL_VERIFY_ENABLED: "true",
+    RELEASE_APPROVER_GITHUB_IDS: "900000001",
+    GITHUB_APP_ID: "6002521",
+    GITHUB_APP_INSTALLATION_ID: "187716338",
+    GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+  };
+
+  it("defaults to disabled and does not read private key file", () => {
+    const c = loadWorkerConfig(base);
+    expect(c.releaseApprovalVerify?.enabled).toBe(false);
+    expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([]);
+    const readFile = vi.fn();
+    expect(readGithubAppPrivateKey(c, readFile)).toBeNull();
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it("throws when enabled and RELEASE_APPROVER_GITHUB_IDS or GitHub App vars are missing or malformed", () => {
+    expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVER_GITHUB_IDS: undefined })).toThrow(
+      /RELEASE_APPROVER_GITHUB_IDS/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVER_GITHUB_IDS: "   " })).toThrow(
+      /RELEASE_APPROVER_GITHUB_IDS/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVER_GITHUB_IDS: "not-a-number" })).toThrow(
+      /RELEASE_APPROVER_GITHUB_IDS/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+      /GITHUB_APP_INSTALLATION_ID/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+      /GITHUB_APP_PRIVATE_KEY_FILE/,
+    );
+  });
+
+  it("reads private key file when RELEASE_APPROVAL_VERIFY_ENABLED=true", () => {
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const c = loadWorkerConfig(fullEnv);
+    expect(c.releaseApprovalVerify?.enabled).toBe(true);
+    expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([900000001]);
+    const readOk = vi.fn(() => privateKey);
+    expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
+    expect(readOk).toHaveBeenCalledTimes(1);
+  });
+});

@@ -63,17 +63,45 @@ async function contextFor(browser, token) {
       assert.ok(dbUrl, "DATABASE_URL is required");
 
       const insertSql = `
-        INSERT INTO release_approvals (
-          org_id, environment, decision, target_sha, release_manifest_digest,
-          pipeline_run_id, approver_github_user_id, source_comment_url, decided_at
+        WITH org_proj AS (
+          SELECT o.id AS org_id, p.id AS project_id
+            FROM orgs o
+            JOIN projects p ON p.org_id = o.id
+           WHERE o.slug = 'org-test-a'
+           ORDER BY p.slug
+           LIMIT 1
+        ),
+        ins_manifest AS (
+          INSERT INTO release_manifests (
+            org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+          )
+          SELECT org_id, project_id,
+                 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                 '0123456789abcdef0123456789abcdef01234567',
+                 '0.1.0', 'release_train', '{}', 900000099
+            FROM org_proj
+          ON CONFLICT (project_id, digest) DO NOTHING
+          RETURNING id, org_id, project_id
+        ),
+        manifest AS (
+          SELECT id, org_id, project_id FROM ins_manifest
+          UNION ALL
+          SELECT m.id, m.org_id, m.project_id
+            FROM release_manifests m
+            JOIN org_proj op ON op.project_id = m.project_id
+           WHERE m.digest = 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+             AND NOT EXISTS (SELECT 1 FROM ins_manifest)
         )
-        SELECT id, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234567',
+        INSERT INTO release_approvals (
+          org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+          pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
+        )
+        SELECT org_id, project_id, id, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234567',
                'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-               'TEST-pipeline-run-001', 900000099,
+               'TEST-pipeline-run-001', 900000099, 999999, 9000000901,
                'https://github.com/example-owner/example-repo/pull/1#issuecomment-999999',
                now()
-        FROM orgs WHERE slug = 'org-test-a'
-        LIMIT 1;
+        FROM manifest;
       `;
 
       execFileSync("psql", ["-w", "-X", "-q", "-d", dbUrl, "-c", insertSql]);

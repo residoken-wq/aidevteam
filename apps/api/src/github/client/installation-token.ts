@@ -32,6 +32,14 @@ export const CHECK_RUN_CREATE_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions>
   metadata: "read",
 };
 
+// UNVERIFIED: GitHub REST API "Get an issue comment"
+// (https://docs.github.com/en/rest/issues/comments#get-an-issue-comment)
+// minimal read permission: issues: read + metadata: read (verify against GitHub Docs for PR issue comments).
+export const APPROVAL_VERIFY_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
+  issues: "read",
+  metadata: "read",
+};
+
 export const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
 interface CachedToken {

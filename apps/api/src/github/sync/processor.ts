@@ -3,6 +3,7 @@ import {
   GithubCheckRunEventPayloadSchema,
   GithubInstallationEventPayloadSchema,
   GithubInstallationRepositoriesEventPayloadSchema,
+  GithubIssueCommentEventPayloadSchema,
   GithubIssuesEventPayloadSchema,
   GithubPullRequestEventPayloadSchema,
   GithubRepositoryEventPayloadSchema,
@@ -87,13 +88,19 @@ export interface CommitStatusUpsertData {
   ghUpdatedAt: Date;
 }
 
+export interface ApprovalVerificationEnqueueData {
+  repoId: number;
+  commentId: number;
+}
+
 export type SyncOperation =
   | { kind: "upsert_repository"; repo: RepositoryUpsertData }
   | { kind: "mark_installation_repositories_removed"; installationId: number; removedAt: Date }
   | { kind: "upsert_pull_request"; pr: PullRequestUpsertData }
   | { kind: "upsert_issue"; issue: IssueUpsertData }
   | { kind: "upsert_check_run"; checkRun: CheckRunUpsertData }
-  | { kind: "upsert_commit_status"; commitStatus: CommitStatusUpsertData };
+  | { kind: "upsert_commit_status"; commitStatus: CommitStatusUpsertData }
+  | { kind: "enqueue_approval_verification"; verification: ApprovalVerificationEnqueueData };
 
 export type ProcessPayloadResult =
   | { outcome: "skip"; reason: string }
@@ -312,6 +319,40 @@ export function processDeliveryPayload(
               authorLogin: issue.user?.login ?? null,
               htmlUrl: issue.html_url ?? null,
               ghUpdatedAt: new Date(issue.updated_at),
+            },
+          },
+        ],
+      };
+    }
+
+    case "issue_comment": {
+      const parsed = GithubIssueCommentEventPayloadSchema.safeParse(delivery.payload);
+      if (!parsed.success) {
+        return { outcome: "invalid", error: formatZodError("issue_comment", parsed.error) };
+      }
+      const data = parsed.data;
+      if (data.action !== "created") {
+        return { outcome: "skip", reason: `skipped_issue_comment_action:${data.action}` };
+      }
+      if (data.issue.pull_request === undefined || data.issue.pull_request === null) {
+        return { outcome: "skip", reason: "issue_comment_not_pull_request" };
+      }
+      if (typeof data.comment.body !== "string" || !data.comment.body.startsWith("/approve-")) {
+        return { outcome: "skip", reason: "issue_comment_not_approval_command" };
+      }
+      return {
+        outcome: "apply",
+        operations: [
+          buildMinimalRepoOp(
+            data.repository,
+            data.installation?.id ?? delivery.installationId ?? null,
+            { markRemoved: false, clearRemoved: false, removedAt: null },
+          ),
+          {
+            kind: "enqueue_approval_verification",
+            verification: {
+              repoId: data.repository.id,
+              commentId: data.comment.id,
             },
           },
         ],
