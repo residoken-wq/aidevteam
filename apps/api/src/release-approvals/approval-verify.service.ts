@@ -297,6 +297,20 @@ export class ApprovalVerifyService {
       }
     }
 
+    // The comment must be a PR comment in exactly the linked repository we fetched it from.
+    const expectedPrefix = `https://github.com/${owner}/${repo}/pull/`;
+    if (PR_COMMENT_URL_RE.test(comment.html_url) && !comment.html_url.startsWith(expectedPrefix)) {
+      await this.markRejected(claimed, {
+        orgId: linkedProject?.org_id ?? claimed.orgId,
+        approverId: comment.user?.id ?? null,
+        commentUrl: comment.html_url,
+        environment: parsedCmd?.environment ?? null,
+        digest: parsedCmd?.digest ?? null,
+        reason: "comment_repo_mismatch",
+      });
+      return;
+    }
+
     if (!PR_COMMENT_URL_RE.test(comment.html_url)) {
       await this.markRejected(claimed, {
         orgId: linkedProject?.org_id ?? claimed.orgId,

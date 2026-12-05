@@ -541,6 +541,47 @@ describe("Release Approval Verification Service Integration (P6-05 Phần D)", {
     expect(notifications[0]!.outcome).toBe("rejected");
   });
 
+  it("4b: rejects a comment whose html_url points to another repository as comment_repo_mismatch", async () => {
+    const commentId = 7433253414;
+    const foreignUrl = `https://github.com/test-other-owner/test-other-repo/pull/105#issuecomment-${commentId}`;
+
+    await postIssueCommentWebhook({
+      repoId: LINKED_REPO_ID,
+      repoFullName: LINKED_REPO_FULL_NAME,
+      commentId,
+      body: `/approve-production ${manifestDigest}`,
+    });
+    await new GithubSyncService(pool).processBatch(10);
+
+    const notifications: ApprovalNotificationEvent[] = [];
+    const verifyService = buildVerifyService({
+      fetchFn: fakeGithubFetch(() =>
+        new Response(
+          JSON.stringify({
+            id: commentId,
+            html_url: foreignUrl,
+            body: `/approve-production ${manifestDigest}`,
+            user: { id: OWNER_GITHUB_ID, type: "User" },
+            created_at: "2026-12-05T06:20:00Z",
+            updated_at: "2026-12-05T06:20:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+      notifications,
+    });
+    await verifyService.processBatch(10);
+
+    const qRow = await pool.query<{ state: string; reason: string }>(
+      "SELECT state, reason FROM release_approval_verifications WHERE comment_id = $1",
+      [commentId],
+    );
+    expect(qRow.rows[0]).toEqual({ state: "rejected", reason: "comment_repo_mismatch" });
+    const receipts = await pool.query("SELECT 1 FROM release_approvals WHERE source_comment_id = $1", [commentId]);
+    expect(receipts.rowCount).toBe(0);
+    expect(notifications[0]!.outcome).toBe("rejected");
+  });
+
   it("5: rejects unknown manifest digest as manifest_not_found", async () => {
     const commentId = 7433253405;
     const missingDigest = `sha256:${"f".repeat(64)}`;
