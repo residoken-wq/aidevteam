@@ -1,0 +1,544 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  type ReleaseManifestV1,
+} from "@aidevteam/contracts";
+import type { Pool } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import {
+  attachReleaseTrainManifest,
+  createOrg,
+  createReleaseManifest,
+  listReleaseTrains,
+  openReleaseTrain,
+} from "../../src/admin";
+import { addToAllowlist } from "../../src/allowlist";
+import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
+import { resetSchema, testPool } from "./helpers";
+
+const ALLOWLISTED_USER_ID = 900000051;
+const NON_ALLOWLISTED_USER_ID = 900000059;
+const SHA_1 = "0123456789abcdef0123456789abcdef01234567";
+const SHA_2 = "fedcba9876543210fedcba9876543210fedcba98";
+const IMG_DIGEST = `sha256:${"a".repeat(64)}`;
+
+const tmpDirs: string[] = [];
+
+function writeTempPolicy(
+  filename: string,
+  mutator?: (draft: Record<string, unknown>) => void,
+): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "p6-03-"));
+  tmpDirs.push(dir);
+  const filePath = path.join(dir, filename);
+  const draft = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  (draft.owner_decision as Record<string, unknown>).github_owner_user_id = ALLOWLISTED_USER_ID;
+  (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
+  (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
+    ALLOWLISTED_USER_ID,
+  ];
+  mutator?.(draft);
+  writeFileSync(filePath, stringify(draft), "utf8");
+  return filePath;
+}
+
+function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManifestV1 {
+  return {
+    manifest_version: 1,
+    project_slug: "proj-train-a",
+    release_version: "0.6.0",
+    kind: "release_train",
+    target_sha: SHA_1,
+    images: [{ name: "api", ref: `ghcr.io/example-org/api@${IMG_DIGEST}` }],
+    pipeline_runs: [{ workflow: "ci", run_id: "1001" }],
+    pull_requests: [301],
+    migrations: [],
+    rollback_plan: "Roll back image digest.",
+    policy_version: "1.0.2",
+    ...overrides,
+  };
+}
+
+function runTrainCli(
+  args: string[],
+  envOverrides: Record<string, string | undefined> = {},
+): { status: number | null; stdout: string; stderr: string } {
+  const cliPath = path.resolve(__dirname, "../../dist/admin-cli.js");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    DATABASE_URL: process.env.TEST_DATABASE_URL,
+  };
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v === undefined) {
+      delete env[k];
+    } else {
+      env[k] = v;
+    }
+  }
+  const res = spawnSync(process.execPath, [cliPath, "release", "train", ...args], {
+    env,
+    encoding: "utf8",
+  });
+  return {
+    status: res.status,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  };
+}
+
+function pgCode(err: unknown): string | undefined {
+  return (err as { code?: string } | null)?.code;
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("release_trains migration up -> down -> up (P6-03)", { timeout: 30_000 }, () => {
+  let pool: Pool;
+  beforeAll(async () => {
+    pool = testPool();
+    await resetSchema(pool);
+  });
+  afterAll(() => pool.end());
+
+  it("supports up -> down -> up for 0033_release_trains", async () => {
+    const all = loadMigrations();
+    const target = all.find((m) => m.name === "release_trains");
+    expect(target).toBeDefined();
+
+    const versions = all.map((m) => m.version);
+    const targetIdx = versions.indexOf(target!.version);
+    expect(targetIdx).toBeGreaterThan(0);
+
+    await migrateUp(pool);
+    const stepsDown = versions.length - targetIdx;
+
+    const tblUp = await pool.query<{ exists: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'release_trains') AS exists",
+    );
+    expect(tblUp.rows[0]!.exists).toBe(true);
+
+    const rolledBack = await migrateDown(pool, stepsDown);
+    expect(rolledBack[rolledBack.length - 1]).toBe(target!.version);
+
+    const tblDown = await pool.query<{ exists: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'release_trains') AS exists",
+    );
+    expect(tblDown.rows[0]!.exists).toBe(false);
+
+    const reApplied = await migrateUp(pool);
+    expect(reApplied).toEqual(versions.slice(targetIdx));
+
+    const tblReUp = await pool.query<{ exists: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'release_trains') AS exists",
+    );
+    expect(tblReUp.rows[0]!.exists).toBe(true);
+  });
+});
+
+describe("release trains CLI & DB constraints (P6-03)", { timeout: 30_000 }, () => {
+  let pool: Pool;
+  let orgAId: string;
+  let orgBId: string;
+  let projAId: string;
+  let projA2Id: string;
+  let projBId: string;
+  let trainManifestA: { id: string; digest: string };
+  let hotfixManifestA: { id: string; digest: string };
+  let trainManifestA2: { id: string; digest: string };
+  let trainManifestB: { id: string; digest: string };
+
+  beforeAll(async () => {
+    pool = testPool();
+    await resetSchema(pool);
+    await migrateUp(pool);
+
+    orgAId = await createOrg(pool, "org-train-a", "Org Train A");
+    orgBId = await createOrg(pool, "org-train-b", "Org Train B");
+
+    projAId = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-train-a', 'Project Train A') RETURNING id",
+        [orgAId],
+      )
+    ).rows[0]!.id;
+    projA2Id = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-train-a2', 'Project Train A2') RETURNING id",
+        [orgAId],
+      )
+    ).rows[0]!.id;
+    projBId = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-train-b', 'Project Train B') RETURNING id",
+        [orgBId],
+      )
+    ).rows[0]!.id;
+
+    await addToAllowlist(pool, ALLOWLISTED_USER_ID, "fake-release-operator");
+
+    trainManifestA = await createReleaseManifest(
+      pool,
+      "org-train-a",
+      "proj-train-a",
+      makeManifest({ project_slug: "proj-train-a", kind: "release_train" }),
+      ALLOWLISTED_USER_ID,
+    );
+    hotfixManifestA = await createReleaseManifest(
+      pool,
+      "org-train-a",
+      "proj-train-a",
+      makeManifest({
+        project_slug: "proj-train-a",
+        release_version: "0.6.1",
+        kind: "emergency_hotfix",
+        incident_id: "INC-603",
+        target_sha: SHA_2,
+      }),
+      ALLOWLISTED_USER_ID,
+    );
+    trainManifestA2 = await createReleaseManifest(
+      pool,
+      "org-train-a",
+      "proj-train-a2",
+      makeManifest({ project_slug: "proj-train-a2", release_version: "0.7.0" }),
+      ALLOWLISTED_USER_ID,
+    );
+    trainManifestB = await createReleaseManifest(
+      pool,
+      "org-train-b",
+      "proj-train-b",
+      makeManifest({ project_slug: "proj-train-b", release_version: "0.8.0" }),
+      ALLOWLISTED_USER_ID,
+    );
+    expect(projA2Id).toBeTruthy();
+    expect(projBId).toBeTruthy();
+  });
+
+  afterAll(() => pool.end());
+
+  it("1. refuses open when execution_time_local is null, inserts no train row, and records refusal audit", async () => {
+    const nullPolicyPath = writeTempPolicy("policy-null-time.yaml", (draft) => {
+      (draft.release_train as Record<string, unknown>).execution_time_local = null;
+    });
+
+    const res = runTrainCli(
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID)],
+      { APPROVAL_POLICY_FILE: nullPolicyPath },
+    );
+
+    expect(res.status).toBe(1);
+    expect(res.stdout.trim()).toBe("refused reason=train_execution_time_unset");
+
+    const rows = await pool.query("SELECT 1 FROM release_trains WHERE project_id = $1", [projAId]);
+    expect(rows.rowCount).toBe(0);
+
+    const audits = await pool.query<{
+      action: string;
+      org_id: string;
+      target_type: string;
+      target_id: string;
+      actor_github_user_id: string;
+      metadata: Record<string, unknown>;
+    }>(
+      `SELECT action, org_id, target_type, target_id, actor_github_user_id::text, metadata
+         FROM audit_events
+        WHERE action = 'release.train_open_refused' AND org_id = $1
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId],
+    );
+    expect(audits.rowCount).toBe(1);
+    expect(audits.rows[0]).toMatchObject({
+      action: "release.train_open_refused",
+      org_id: orgAId,
+      target_type: "project",
+      target_id: projAId,
+      actor_github_user_id: String(ALLOWLISTED_USER_ID),
+      metadata: {
+        source: "cli",
+        project_slug: "proj-train-a",
+        reason: "train_execution_time_unset",
+      },
+    });
+  });
+
+  it("2. refuses open when release_train.enabled is false or policy file is missing", async () => {
+    const disabledPolicyPath = writeTempPolicy("policy-disabled.yaml", (draft) => {
+      (draft.release_train as Record<string, unknown>).enabled = false;
+    });
+
+    const disabledRes = runTrainCli(
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID)],
+      { APPROVAL_POLICY_FILE: disabledPolicyPath },
+    );
+    expect(disabledRes.status).toBe(1);
+    expect(disabledRes.stdout.trim()).toBe("refused reason=train_disabled");
+
+    const missingRes = runTrainCli(
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID)],
+      { APPROVAL_POLICY_FILE: "/nonexistent/p6-03/approval-policy.yaml" },
+    );
+    expect(missingRes.status).toBe(1);
+    expect(missingRes.stdout.trim()).toBe("refused reason=policy_missing");
+
+    const rows = await pool.query("SELECT 1 FROM release_trains WHERE project_id = $1", [projAId]);
+    expect(rows.rowCount).toBe(0);
+  });
+
+  it("3. opens once, audits, and returns exists without inserting a second row on repeat same day", async () => {
+    const validPolicyPath = writeTempPolicy("policy-valid.yaml");
+
+    const first = runTrainCli(
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID)],
+      { APPROVAL_POLICY_FILE: validPolicyPath },
+    );
+    expect(first.status).toBe(0);
+    const firstLine = first.stdout.trim();
+    expect(firstLine).toMatch(/^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} state=open$/);
+
+    const trainId = /^opened train=([0-9a-f-]+) /.exec(firstLine)![1]!;
+    const trainDate = /date=(\d{4}-\d{2}-\d{2}) /.exec(firstLine)![1]!;
+
+    const second = runTrainCli(
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID)],
+      { APPROVAL_POLICY_FILE: validPolicyPath },
+    );
+    expect(second.status).toBe(0);
+    expect(second.stdout.trim()).toBe(`exists train=${trainId} state=open date=${trainDate}`);
+
+    const rows = await pool.query("SELECT id FROM release_trains WHERE project_id = $1", [projAId]);
+    expect(rows.rowCount).toBe(1);
+
+    const openedAudits = await pool.query(
+      "SELECT count(*)::int AS n FROM audit_events WHERE action = 'release.train_opened' AND target_id = $1",
+      [trainId],
+    );
+    expect(openedAudits.rows[0]!.n).toBe(1);
+  });
+
+  it("4. blocks direct SQL second insert for the same (project_id, train_date) with unique_violation", async () => {
+    const existing = await pool.query<{ train_date: string }>(
+      "SELECT train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
+      [projAId],
+    );
+    const trainDate = existing.rows[0]!.train_date;
+
+    let dupErr: unknown;
+    try {
+      await pool.query(
+        `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+         VALUES ($1, $2, $3::date, 'open', $4)`,
+        [orgAId, projAId, trainDate, ALLOWLISTED_USER_ID],
+      );
+    } catch (err) {
+      dupErr = err;
+    }
+    expect(dupErr).toBeDefined();
+    expect(pgCode(dupErr)).toBe("23505");
+    expect(String(dupErr)).toMatch(/release_trains_project_date_unique/);
+  });
+
+  it("5. rejects attach for emergency_hotfix manifest and manifests from another project/org", async () => {
+    const existing = await pool.query<{ train_date: string }>(
+      "SELECT train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
+      [projAId],
+    );
+    const trainDate = existing.rows[0]!.train_date;
+
+    // emergency_hotfix rejected via helper & CLI
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-train-a",
+        trainDate,
+        manifestDigest: hotfixManifestA.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+      }),
+    ).rejects.toThrow(/release_train/);
+
+    // emergency_hotfix also rejected directly at DB trigger level
+    let hotfixSqlErr: unknown;
+    try {
+      await pool.query(
+        `UPDATE release_trains
+            SET state = 'manifest_attached', manifest_id = $1
+          WHERE project_id = $2 AND train_date = $3::date`,
+        [hotfixManifestA.id, projAId, trainDate],
+      );
+    } catch (err) {
+      hotfixSqlErr = err;
+    }
+    expect(hotfixSqlErr).toBeDefined();
+    expect(pgCode(hotfixSqlErr)).toBe("23514");
+
+    // Another project in same org rejected via CLI/helper
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-train-a",
+        trainDate,
+        manifestDigest: trainManifestA2.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+      }),
+    ).rejects.toThrow(/manifest not found in project/);
+
+    // Another org's manifest rejected via CLI/helper and DB composite FK
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-train-a",
+        trainDate,
+        manifestDigest: trainManifestB.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+      }),
+    ).rejects.toThrow(/manifest not found in project/);
+
+    let crossProjSqlErr: unknown;
+    try {
+      await pool.query(
+        `UPDATE release_trains
+            SET state = 'manifest_attached', manifest_id = $1
+          WHERE project_id = $2 AND train_date = $3::date`,
+        [trainManifestB.id, projAId, trainDate],
+      );
+    } catch (err) {
+      crossProjSqlErr = err;
+    }
+    expect(crossProjSqlErr).toBeDefined();
+    expect(pgCode(crossProjSqlErr)).toBe("23503");
+    expect(String(crossProjSqlErr)).toMatch(/release_trains_manifest_same_project_fk/);
+  });
+
+  it("6. attaches valid release_train manifest via CLI, audits, and blocks backward transition and DELETE in SQL", async () => {
+    const existing = await pool.query<{ id: string; train_date: string }>(
+      "SELECT id, train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
+      [projAId],
+    );
+    const { id: trainId, train_date: trainDate } = existing.rows[0]!;
+
+    const attachRes = runTrainCli([
+      "attach",
+      "org-train-a",
+      "proj-train-a",
+      trainDate,
+      trainManifestA.digest,
+      String(ALLOWLISTED_USER_ID),
+    ]);
+    expect(attachRes.status).toBe(0);
+    expect(attachRes.stdout.trim()).toBe(
+      `attached train=${trainId} date=${trainDate} state=manifest_attached manifest=${trainManifestA.digest}`,
+    );
+
+    const attachAudit = await pool.query<{
+      org_id: string;
+      target_type: string;
+      target_id: string;
+      actor_github_user_id: string;
+      metadata: Record<string, unknown>;
+    }>(
+      `SELECT org_id, target_type, target_id, actor_github_user_id::text, metadata
+         FROM audit_events
+        WHERE action = 'release.train_manifest_attached' AND target_id = $1`,
+      [trainId],
+    );
+    expect(attachAudit.rowCount).toBe(1);
+    expect(attachAudit.rows[0]).toMatchObject({
+      org_id: orgAId,
+      target_type: "release_train",
+      target_id: trainId,
+      actor_github_user_id: String(ALLOWLISTED_USER_ID),
+      metadata: {
+        source: "cli",
+        project_slug: "proj-train-a",
+        train_date: trainDate,
+        manifest_id: trainManifestA.id,
+        manifest_digest: trainManifestA.digest,
+      },
+    });
+
+    // Re-attaching to non-open train fails
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-train-a",
+        trainDate,
+        manifestDigest: trainManifestA.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+      }),
+    ).rejects.toThrow(/not open/);
+
+    // Backward transition manifest_attached -> open blocked by trigger
+    let backwardErr: unknown;
+    try {
+      await pool.query(
+        "UPDATE release_trains SET state = 'open', manifest_id = NULL WHERE id = $1",
+        [trainId],
+      );
+    } catch (err) {
+      backwardErr = err;
+    }
+    expect(backwardErr).toBeDefined();
+    expect(pgCode(backwardErr)).toBe("23514");
+    expect(String(backwardErr)).toMatch(/transition manifest_attached -> open is not allowed/);
+
+    // DELETE blocked by forbid_mutation trigger
+    let deleteErr: unknown;
+    try {
+      await pool.query("DELETE FROM release_trains WHERE id = $1", [trainId]);
+    } catch (err) {
+      deleteErr = err;
+    }
+    expect(deleteErr).toBeDefined();
+    expect(pgCode(deleteErr)).toBe("42501");
+    expect(String(deleteErr)).toMatch(/append-only/);
+  });
+
+  it("7. rejects non-allowlisted user and lists trains newest-first", async () => {
+    const validPolicyPath = writeTempPolicy("policy-valid.yaml");
+
+    await expect(
+      openReleaseTrain(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-train-a2",
+        githubUserId: NON_ALLOWLISTED_USER_ID,
+        policyFilePath: validPolicyPath,
+        now: new Date("2026-12-04T06:00:00.000Z"),
+      }),
+    ).rejects.toThrow(/allowlist/);
+
+    // Open two days for proj-train-a2 and verify newest-first ordering
+    const older = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-train-a2",
+      githubUserId: ALLOWLISTED_USER_ID,
+      policyFilePath: validPolicyPath,
+      now: new Date("2026-12-04T06:00:00.000Z"),
+    });
+    const newer = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-train-a2",
+      githubUserId: ALLOWLISTED_USER_ID,
+      policyFilePath: validPolicyPath,
+      now: new Date("2026-12-05T06:00:00.000Z"),
+    });
+    expect(older.status).toBe("opened");
+    expect(newer.status).toBe("opened");
+
+    const listed = await listReleaseTrains(pool, "org-train-a", "proj-train-a2");
+    expect(listed.map((x) => x.trainDate)).toEqual(["2026-12-05", "2026-12-04"]);
+
+    const listRes = runTrainCli(["list", "org-train-a", "proj-train-a2"]);
+    expect(listRes.status).toBe(0);
+    const lines = listRes.stdout.trim().split(/\r?\n/);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("date=2026-12-05 state=open manifest=none");
+    expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none");
+  });
+});
