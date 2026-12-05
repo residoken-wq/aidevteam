@@ -1,0 +1,562 @@
+#!/usr/bin/env node
+/**
+ * Generate draft `POST_RELEASE_REPORT.md` and `APPROVAL_RECORD.md` from read-only GitHub PR comments
+ * and untrusted operator-supplied deploy/smoke logs.
+ *
+ * Usage:
+ *   pnpm release:report --repo <owner/repo> --manifest-pr <N> --manifest <path RELEASE_MANIFEST.md> \
+ *     --deploy-log <file> --smoke-log <file> --approver-ids <id1,id2> --out <dir> [--json]
+ *
+ * Security invariants:
+ * - Read-only GitHub API via `gh api --method GET` using execFileSync with argv array (no shell).
+ * - Git object read via `git show <head>:<path>` using execFileSync with argv array (no shell).
+ * - Never executes logs; rejects logs > 1 MiB; extracts only lines matching known regexes and escapes `|`, `<`, `` ` ``.
+ * - Requires explicit `--approver-ids` numeric allowlist (no default).
+ * - Verifies `user.type === "User"`, allowlisted `user.id`, `created_at === updated_at`, and digest vs PR head commit.
+ */
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  SHA40_RE,
+  defaultGhApiGet,
+  escapeUntrustedMarkdown,
+  ghPaginate,
+  validateOutDir,
+  validatePositiveInt,
+  validateRepoArg,
+} from "./lib/gh.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
+
+export const MAX_LOG_BYTES = 1024 * 1024; // 1 MiB
+export const APPROVE_COMMAND_RE = /^\/approve-(uat|production) (sha256:[0-9a-f]{64})$/;
+const DEPLOY_LOG_LINE_RE = /\baction=(?:deploy|rollback|auto_rollback)\s+result=[A-Za-z0-9_.-]+/;
+const SMOKE_LOG_LINE_RE = /^(PASS|FAIL)\s+([A-Za-z0-9_.-]+)(?:\s+(.*))?$/;
+
+export function parseApproverIds(raw) {
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    throw new Error("--approver-ids is required (comma-separated numeric GitHub user IDs)");
+  }
+  const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) {
+    throw new Error("--approver-ids must contain at least one numeric GitHub user ID");
+  }
+  const ids = new Set();
+  for (const part of parts) {
+    ids.add(validatePositiveInt(part, "--approver-ids"));
+  }
+  return ids;
+}
+
+export function validateManifestRepoPath(manifestArg, repoRoot = DEFAULT_REPO_ROOT, cwd = process.cwd()) {
+  if (typeof manifestArg !== "string" || manifestArg.trim().length === 0) {
+    throw new Error("--manifest <path> is required");
+  }
+  if (manifestArg.startsWith("-") || manifestArg.includes(":") || /[\r\n\0]/.test(manifestArg)) {
+    throw new Error(`Invalid --manifest path: ${manifestArg}`);
+  }
+  const resolvedRoot = path.resolve(repoRoot);
+  // Treat path relative to repoRoot first if it exists or looks repo-relative, otherwise resolve from cwd
+  const candidate = path.isAbsolute(manifestArg)
+    ? path.resolve(manifestArg)
+    : path.resolve(resolvedRoot, manifestArg);
+  const rel = path.relative(resolvedRoot, candidate);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+    // Try resolving from cwd in case caller passed cwd-relative inside repo
+    const fromCwd = path.resolve(cwd, manifestArg);
+    const relFromCwd = path.relative(resolvedRoot, fromCwd);
+    if (relFromCwd === "" || relFromCwd.startsWith("..") || path.isAbsolute(relFromCwd)) {
+      throw new Error(`--manifest must be inside repository: ${manifestArg}`);
+    }
+    return relFromCwd.replace(/\\/g, "/");
+  }
+  return rel.replace(/\\/g, "/");
+}
+
+export function readBoundedLogFile(filePath, flagName) {
+  if (typeof filePath !== "string" || filePath.trim().length === 0) {
+    throw new Error(`${flagName} <file> is required`);
+  }
+  const resolved = path.resolve(filePath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`${flagName} file does not exist: ${filePath}`);
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile()) {
+    throw new Error(`${flagName} must be a regular file: ${filePath}`);
+  }
+  if (stat.size > MAX_LOG_BYTES) {
+    throw new Error(`${flagName} exceeds 1 MiB limit (${stat.size} bytes)`);
+  }
+  const buf = fs.readFileSync(resolved);
+  if (buf.byteLength > MAX_LOG_BYTES) {
+    throw new Error(`${flagName} exceeds 1 MiB limit (${buf.byteLength} bytes)`);
+  }
+  return buf.toString("utf8");
+}
+
+export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = process.cwd() } = {}) {
+  let repo = null;
+  let manifestPr = null;
+  let manifestArg = null;
+  let deployLogPath = null;
+  let smokeLogPath = null;
+  let approverIdsRaw = null;
+  let outArg = null;
+  let json = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--json") {
+      json = true;
+    } else if (arg === "--repo") {
+      if (i + 1 >= argv.length || repo !== null) throw new Error("Missing or duplicate --repo argument");
+      repo = validateRepoArg(argv[++i]);
+    } else if (arg === "--manifest-pr") {
+      if (i + 1 >= argv.length || manifestPr !== null) throw new Error("Missing or duplicate --manifest-pr argument");
+      manifestPr = validatePositiveInt(argv[++i], "--manifest-pr");
+    } else if (arg === "--manifest") {
+      if (i + 1 >= argv.length || manifestArg !== null) throw new Error("Missing or duplicate --manifest argument");
+      manifestArg = argv[++i];
+    } else if (arg === "--deploy-log") {
+      if (i + 1 >= argv.length || deployLogPath !== null) throw new Error("Missing or duplicate --deploy-log argument");
+      deployLogPath = argv[++i];
+    } else if (arg === "--smoke-log") {
+      if (i + 1 >= argv.length || smokeLogPath !== null) throw new Error("Missing or duplicate --smoke-log argument");
+      smokeLogPath = argv[++i];
+    } else if (arg === "--approver-ids") {
+      if (i + 1 >= argv.length || approverIdsRaw !== null) throw new Error("Missing or duplicate --approver-ids argument");
+      approverIdsRaw = argv[++i];
+    } else if (arg === "--out") {
+      if (i + 1 >= argv.length || outArg !== null) throw new Error("Missing or duplicate --out argument");
+      outArg = argv[++i];
+    } else {
+      throw new Error(`Unknown or unexpected argument: ${arg}`);
+    }
+  }
+
+  if (!repo) throw new Error("--repo <owner/repo> is required");
+  if (manifestPr === null) throw new Error("--manifest-pr <N> is required");
+  const manifestRelPath = validateManifestRepoPath(manifestArg, repoRoot, cwd);
+  if (!deployLogPath) throw new Error("--deploy-log <file> is required");
+  if (!smokeLogPath) throw new Error("--smoke-log <file> is required");
+  const approverIds = parseApproverIds(approverIdsRaw);
+  const outDir = validateOutDir(outArg, repoRoot, cwd);
+
+  return {
+    repo,
+    manifestPr,
+    manifestRelPath,
+    deployLogPath,
+    smokeLogPath,
+    approverIds,
+    outDir,
+    json,
+  };
+}
+
+export function defaultReadManifestAtCommit(headSha, manifestRelPath, repoRoot = DEFAULT_REPO_ROOT) {
+  if (!SHA40_RE.test(headSha)) {
+    throw new Error(`Invalid PR head SHA: ${String(headSha)}`);
+  }
+  return execFileSync("git", ["show", `${headSha}:${manifestRelPath}`], {
+    shell: false,
+    encoding: null,
+    cwd: repoRoot,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+}
+
+export function extractDeployEvents(deployLogText) {
+  const events = [];
+  for (const rawLine of deployLogText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(DEPLOY_LOG_LINE_RE);
+    if (!match) continue;
+    events.push({
+      safeLine: escapeUntrustedMarkdown(trimmed),
+    });
+  }
+  return events;
+}
+
+export function extractSmokeResults(smokeLogText) {
+  const results = [];
+  for (const rawLine of smokeLogText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(SMOKE_LOG_LINE_RE);
+    if (!match) continue;
+    results.push({
+      verdict: match[1],
+      check: escapeUntrustedMarkdown(match[2]),
+      detail: match[3] ? escapeUntrustedMarkdown(match[3]) : "",
+      safeLine: escapeUntrustedMarkdown(trimmed),
+    });
+  }
+  return results;
+}
+
+export function evaluateApprovalComments(comments, approverIds, expectedDigest) {
+  const valid = [];
+  const rejected = [];
+
+  for (const c of comments) {
+    const body = typeof c?.body === "string" ? c.body.trim() : "";
+    const match = body.match(APPROVE_COMMAND_RE);
+    if (!match) continue;
+
+    const environment = match[1];
+    const commentDigest = match[2];
+    const reasons = [];
+
+    if (c?.user?.type !== "User") {
+      reasons.push(`user.type=${String(c?.user?.type ?? "unknown")} (expected User)`);
+    }
+    const userId = c?.user?.id;
+    if (!Number.isSafeInteger(userId) || !approverIds.has(userId)) {
+      reasons.push(`user.id=${String(userId ?? "unknown")} not in --approver-ids`);
+    }
+    if (typeof c?.created_at !== "string" || c.created_at.length === 0 || c.created_at !== c?.updated_at) {
+      reasons.push("comment edited (created_at != updated_at)");
+    }
+    if (commentDigest !== expectedDigest) {
+      reasons.push(`digest mismatch (comment=${commentDigest}, expected=${expectedDigest})`);
+    }
+
+    const record = {
+      commentId: c?.id ?? null,
+      commentUrl: typeof c?.html_url === "string" ? escapeUntrustedMarkdown(c.html_url) : "UNVERIFIED",
+      userId: Number.isSafeInteger(userId) ? String(userId) : "UNVERIFIED",
+      userType: escapeUntrustedMarkdown(c?.user?.type ?? "unknown"),
+      environment,
+      digest: commentDigest,
+      createdAt: typeof c?.created_at === "string" ? escapeUntrustedMarkdown(c.created_at) : "UNVERIFIED",
+    };
+
+    if (reasons.length === 0) {
+      valid.push({ ...record, status: "RECORDED" });
+    } else {
+      rejected.push({ ...record, status: "REJECTED", reasons });
+    }
+  }
+
+  return { valid, rejected };
+}
+
+function parseManifestMetadata(manifestText) {
+  const versionMatch = manifestText.match(/\|\s*Phiên bản\s*\|\s*`([^`]+)`/);
+  const shaMatch = manifestText.match(/\|\s*`target_sha`\s*\|\s*`([0-9a-f]{40})`/);
+  const apiMatch = manifestText.match(/\|\s*Image api\s*\|\s*`([^`]+)`/);
+  const webMatch = manifestText.match(/\|\s*Image web\s*\|\s*`([^`]+)`/);
+  const pipelineMatch = manifestText.match(/\|\s*`pipeline_run_id`\s*\|\s*([^|\n]+)\|/);
+
+  return {
+    version: versionMatch ? escapeUntrustedMarkdown(versionMatch[1]) : "UNVERIFIED",
+    targetSha: shaMatch ? shaMatch[1] : "UNVERIFIED",
+    apiImage: apiMatch ? escapeUntrustedMarkdown(apiMatch[1]) : "UNVERIFIED",
+    webImage: webMatch ? escapeUntrustedMarkdown(webMatch[1]) : "UNVERIFIED",
+    pipelineRuns: pipelineMatch ? escapeUntrustedMarkdown(pipelineMatch[1].trim()) : "UNVERIFIED",
+  };
+}
+
+function renderApprovalRecordMarkdown({
+  repo,
+  manifestPr,
+  prHeadSha,
+  manifestRelPath,
+  expectedDigest,
+  meta,
+  approvals,
+}) {
+  const projectSlug = repo.split("/")[1] || "UNVERIFIED";
+  const latestByEnv = new Map();
+  for (const item of approvals.valid) {
+    latestByEnv.set(item.environment, item);
+  }
+  const uat = latestByEnv.get("uat") ?? null;
+  const prod = latestByEnv.get("production") ?? null;
+
+  const checkRows = [
+    `| Comment do tài khoản trong \`--approver-ids\` viết (ID số) | ${
+      approvals.valid.length > 0
+        ? `\`RECORDED\` (${approvals.valid.map((v) => `${v.environment}: ${v.userId}`).join("; ")})`
+        : "UNVERIFIED (chưa có comment hợp lệ)"
+    } |`,
+    `| \`user.type == "User"\` và chưa bị sửa (\`created_at == updated_at\`) | ${
+      approvals.valid.length > 0 ? "Đạt trên mọi comment RECORDED" : "UNVERIFIED"
+    }${approvals.rejected.length > 0 ? `; có ${approvals.rejected.length} comment bị loại` : ""} |`,
+    `| Digest trong comment = digest manifest tại head \`${prHeadSha.slice(0, 7)}\` | \`${expectedDigest}\` (\`git show ${prHeadSha.slice(0, 7)}:${manifestRelPath}\`) |`,
+    `| \`target_sha\` + image trên VPS khớp manifest | UNVERIFIED (cần Owner xác nhận từ VPS) |`,
+    `| \`pipeline_run_id\` là run xanh của đúng \`target_sha\` | UNVERIFIED (không đối chiếu lại CI run trong script report) |`,
+    `| Deploy trong TTL | UNVERIFIED |`,
+  ];
+
+  const fieldCell = (rec, fn) => (rec ? fn(rec) : "UNVERIFIED");
+
+  const rejectedSection =
+    approvals.rejected.length > 0
+      ? `## 3. Comment \`/approve-*\` bị từ chối (không tính là approval)\n\n| Comment | User ID số | \`user.type\` | Môi trường | Lý do |\n|---|---|---|---|---|\n${approvals.rejected
+          .map(
+            (r) =>
+              `| ${r.commentUrl} | \`${r.userId}\` | \`${r.userType}\` | \`${r.environment}\` | ${escapeUntrustedMarkdown(r.reasons.join("; "))} |`,
+          )
+          .join("\n")}\n`
+      : "## 3. Comment `/approve-*` bị từ chối\n\nKhông có comment `/approve-*` nào bị từ chối.\n";
+
+  return `# Release ${meta.version}: Approval record
+
+> **Trạng thái: \`DRAFT — CHỜ OWNER XÁC NHẬN\`** · Soạn tự động từ GitHub API và log do Owner cung cấp.
+> Bản ghi chỉ có hiệu lực khi Owner (con người) kiểm tra và xác nhận nội dung.
+> Nguồn duy nhất là comment trên PR manifest #${manifestPr}. Teams/chat không phải nguồn approval (CLAUDE.md §2-7).
+> Người duyệt chỉ ghi bằng GitHub user ID số, không ghi tên.
+
+## 1. Đối chiếu trước khi ghi
+
+| Kiểm tra | Kết quả |
+|---|---|
+${checkRows.join("\n")}
+
+## 2. Bản ghi
+
+| Trường | UAT | Production |
+|---|---|---|
+| Trạng thái bản ghi | ${uat ? `\`${uat.status}\`` : "UNVERIFIED"} | ${prod ? `\`${prod.status}\`` : "UNVERIFIED"} |
+| \`approval_id\` | ${uat ? `\`pr-${manifestPr}-uat-${uat.commentId ?? "0"}\`` : "UNVERIFIED"} | ${prod ? `\`pr-${manifestPr}-prod-${prod.commentId ?? "0"}\`` : "UNVERIFIED"} |
+| \`approver_id\` (GitHub user ID số) | ${fieldCell(uat, (r) => `\`${r.userId}\``)} | ${fieldCell(prod, (r) => `\`${r.userId}\``)} |
+| \`decision\` | ${uat ? "`APPROVE`" : "UNVERIFIED"} | ${prod ? "`APPROVE`" : "UNVERIFIED"} |
+| \`timestamp\` | ${fieldCell(uat, (r) => `\`${r.createdAt}\``)} | ${fieldCell(prod, (r) => `\`${r.createdAt}\``)} |
+| \`project_id\` | \`${escapeUntrustedMarkdown(projectSlug)}\` | \`${escapeUntrustedMarkdown(projectSlug)}\` |
+| \`environment\` | \`uat\` | \`production\` |
+| \`release_manifest_digest\` | \`${expectedDigest}\` | \`${expectedDigest}\` |
+| \`target_sha\` | \`${meta.targetSha}\` | \`${meta.targetSha}\` |
+| \`pipeline_run_id\` | UNVERIFIED | UNVERIFIED |
+| \`source_comment_url\` | ${fieldCell(uat, (r) => r.commentUrl)} | ${fieldCell(prod, (r) => r.commentUrl)} |
+| \`recorded_at\` | UNVERIFIED | UNVERIFIED |
+| Người vận hành ghi (GitHub user ID số) | UNVERIFIED | UNVERIFIED |
+
+${rejectedSection}`;
+}
+
+function renderPostReleaseReportMarkdown({
+  repo,
+  manifestPr,
+  prHeadSha,
+  expectedDigest,
+  meta,
+  approvals,
+  deployEvents,
+  smokeResults,
+}) {
+  const approvalRows =
+    approvals.valid.length > 0
+      ? approvals.valid
+          .map(
+            (a) =>
+              `| \`${a.environment}\` | ${a.commentUrl} | \`${a.userId}\` | \`${a.createdAt}\` | \`${a.status}\` (digest khớp \`${prHeadSha.slice(0, 7)}\`, chưa sửa) |`,
+          )
+          .join("\n")
+      : "| — | UNVERIFIED | UNVERIFIED | UNVERIFIED | Chưa có comment hợp lệ |";
+
+  const deployRows =
+    deployEvents.length > 0
+      ? deployEvents.map((e) => `| UNVERIFIED | ${e.safeLine} | \`--deploy-log\` |`).join("\n")
+      : "| — | UNVERIFIED (không có dòng `action=deploy result=...` trong log) | `deploy-log` |";
+
+  const smokeRows =
+    smokeResults.length > 0
+      ? smokeResults
+          .map(
+            (s) =>
+              `| Smoke \`${s.check}\` | ${s.verdict} | ${s.detail || "—"} |`,
+          )
+          .join("\n")
+      : "| Smoke | UNVERIFIED | Không có dòng `PASS`/`FAIL` khớp mẫu trong `--smoke-log` |";
+
+  const rejectedNote =
+    approvals.rejected.length > 0
+      ? `\n- Có ${approvals.rejected.length} comment \`/approve-*\` không hợp lệ (chi tiết tại \`APPROVAL_RECORD.md\` §3).\n`
+      : "";
+
+  return `# Release ${meta.version}: Post-release report
+
+> **Trạng thái: \`DRAFT — CHỜ OWNER XÁC NHẬN\`** · Soạn tự động từ GitHub API và log do Owner cung cấp (dữ liệu log đã được lọc theo mẫu và escape).
+> File này không chứa secret nào. \`RELEASE_MANIFEST.md\` giữ nguyên để digest đã duyệt không đổi.
+
+## 1. Định danh
+
+| Trường | Giá trị |
+|---|---|
+| Repo | \`${repo}\` |
+| Phiên bản | \`${meta.version}\` |
+| \`target_sha\` | \`${meta.targetSha}\` |
+| Image api | \`${meta.apiImage}\` |
+| Image web | \`${meta.webImage}\` |
+| \`pipeline_run_id\` | ${meta.pipelineRuns} |
+| \`release_manifest_digest\` | \`${expectedDigest}\` (PR #${manifestPr}, head \`${prHeadSha}\`) |
+| Môi trường | UNVERIFIED |
+| Bản trước (để rollback) | UNVERIFIED |
+
+## 2. Approval (nguồn: comment trên PR #${manifestPr}, đối chiếu bằng GitHub API)
+
+| Loại | Comment | Người (GitHub ID số) | Thời điểm | Đối chiếu |
+|---|---|---|---|---|
+${approvalRows}
+${rejectedNote}
+## 3. Diễn biến (trích từ \`--deploy-log\` theo mẫu đã biết)
+
+| Thời điểm | Sự kiện | Nguồn |
+|---|---|---|
+${deployRows}
+
+## 4. Smoke và UAT
+
+| Mục | Kết quả | Ghi chú |
+|---|---|---|
+${smokeRows}
+| UAT | UNVERIFIED | Chờ Owner xác nhận trong phiên |
+
+## 5. Migration và backup
+
+| Mục | Giá trị | Trạng thái |
+|---|---|---|
+| Migration áp | UNVERIFIED | Chưa xác minh trực tiếp trên VPS |
+| Backup trước migrate | UNVERIFIED | Chưa xác minh trực tiếp trên VPS |
+
+## 6. Owner cần kiểm tra
+
+- [ ] Xác nhận \`APPROVAL_RECORD.md\` và các giá trị \`UNVERIFIED\`.
+- [ ] Xác nhận kết quả smoke/UAT và tình trạng backup trên VPS.
+`;
+}
+
+export async function runPostReleaseReport({
+  argv = process.argv.slice(2),
+  repoRoot = DEFAULT_REPO_ROOT,
+  cwd = process.cwd(),
+  ghApiGet = defaultGhApiGet,
+  readManifestAtCommit = defaultReadManifestAtCommit,
+  stdout = process.stdout,
+  stderr = process.stderr,
+} = {}) {
+  let args;
+  try {
+    args = parseReportCliArgs(argv, { repoRoot, cwd });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Invalid arguments";
+    stderr.write(`Argument error: ${msg}\n`);
+    return 2;
+  }
+
+  let deployLogText;
+  let smokeLogText;
+  try {
+    deployLogText = readBoundedLogFile(args.deployLogPath, "--deploy-log");
+    smokeLogText = readBoundedLogFile(args.smokeLogPath, "--smoke-log");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Log file error";
+    stderr.write(`Input file error: ${msg}\n`);
+    return 2;
+  }
+
+  let pr;
+  let comments;
+  try {
+    pr = await ghApiGet(`repos/${args.repo}/pulls/${args.manifestPr}`);
+    comments = await ghPaginate(ghApiGet, `repos/${args.repo}/issues/${args.manifestPr}/comments`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "gh api error";
+    stderr.write(`GitHub API error: ${msg}\n`);
+    return 1;
+  }
+
+  const prHeadSha = pr?.head?.sha;
+  if (typeof prHeadSha !== "string" || !SHA40_RE.test(prHeadSha)) {
+    stderr.write(`Invalid or missing PR head SHA from GitHub API for PR #${args.manifestPr}\n`);
+    return 1;
+  }
+
+  let manifestBuf;
+  try {
+    manifestBuf = readManifestAtCommit(prHeadSha, args.manifestRelPath, repoRoot);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "git show error";
+    stderr.write(`Git error reading ${args.manifestRelPath} at ${prHeadSha}: ${msg}\n`);
+    return 1;
+  }
+
+  const expectedDigest = `sha256:${crypto.createHash("sha256").update(manifestBuf).digest("hex")}`;
+  const manifestText = Buffer.isBuffer(manifestBuf) ? manifestBuf.toString("utf8") : String(manifestBuf);
+  const meta = parseManifestMetadata(manifestText);
+  const approvals = evaluateApprovalComments(comments, args.approverIds, expectedDigest);
+  const deployEvents = extractDeployEvents(deployLogText);
+  const smokeResults = extractSmokeResults(smokeLogText);
+
+  const approvalRecordMd = renderApprovalRecordMarkdown({
+    repo: args.repo,
+    manifestPr: args.manifestPr,
+    prHeadSha,
+    manifestRelPath: args.manifestRelPath,
+    expectedDigest,
+    meta,
+    approvals,
+  });
+
+  const postReleaseReportMd = renderPostReleaseReportMarkdown({
+    repo: args.repo,
+    manifestPr: args.manifestPr,
+    prHeadSha,
+    expectedDigest,
+    meta,
+    approvals,
+    deployEvents,
+    smokeResults,
+  });
+
+  fs.mkdirSync(args.outDir, { recursive: true });
+  const approvalPath = path.join(args.outDir, "APPROVAL_RECORD.md");
+  const reportPath = path.join(args.outDir, "POST_RELEASE_REPORT.md");
+  fs.writeFileSync(approvalPath, approvalRecordMd, "utf8");
+  fs.writeFileSync(reportPath, postReleaseReportMd, "utf8");
+
+  if (args.json) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          ok: true,
+          repo: args.repo,
+          manifest_pr: args.manifestPr,
+          pr_head_sha: prHeadSha,
+          expected_digest: expectedDigest,
+          approvals,
+          deploy_events: deployEvents,
+          smoke_results: smokeResults,
+          files: {
+            approval_record_md: approvalPath,
+            post_release_report_md: reportPath,
+          },
+        },
+        null,
+        2,
+      )}\n`,
+    );
+  } else {
+    stdout.write(`Wrote ${approvalPath}\n`);
+    stdout.write(`Wrote ${reportPath}\n`);
+    stdout.write(
+      `recorded=${approvals.valid.length} rejected=${approvals.rejected.length} deploy_events=${deployEvents.length} smoke_results=${smokeResults.length}\n`,
+    );
+  }
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const code = await runPostReleaseReport();
+  process.exitCode = code;
+}
