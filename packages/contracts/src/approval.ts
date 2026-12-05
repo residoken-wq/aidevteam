@@ -187,9 +187,12 @@ export type PendingReleasesResponse = z.infer<typeof PendingReleasesResponseSche
 
 /**
  * Pure status derivation from manifest kind and verified approval receipts.
+ * Order follows Release Policy 1.0.2 §4 (no staging): /approve-production BEFORE deploy,
+ * then /approve-uat AFTER deploy once UAT on production passes (E-2).
  * Any rejected receipt -> rejected.
- * emergency_hotfix skips UAT and requires production approval directly.
- * release_train requires UAT approval then production approval.
+ * emergency_hotfix requires production approval only.
+ * release_train: no production approval -> waiting_production; production approved but no UAT -> waiting_uat;
+ * both -> approved. A UAT receipt without a production receipt does not count (UAT happens after deploy).
  */
 export function derivePendingReleaseStatus(
   kind: "release_train" | "emergency_hotfix",
@@ -204,16 +207,13 @@ export function derivePendingReleaseStatus(
   if (kind === "emergency_hotfix") {
     return hasProdApproved ? "approved" : "waiting_production";
   }
+  if (!hasProdApproved) {
+    return "waiting_production";
+  }
   const hasUatApproved = approvals.some(
     (a) => a.environment === "uat" && a.decision === "approved",
   );
-  if (hasUatApproved && hasProdApproved) {
-    return "approved";
-  }
-  if (hasUatApproved) {
-    return "waiting_production";
-  }
-  return "waiting_uat";
+  return hasUatApproved ? "approved" : "waiting_uat";
 }
 
 /**

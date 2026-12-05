@@ -110,11 +110,17 @@ describe("ApprovalListQuerySchema", () => {
 });
 
 describe("derivePendingReleaseStatus (OPS-05)", () => {
-  it("1. returns waiting_uat when release_train has no receipts", () => {
-    expect(derivePendingReleaseStatus("release_train", [])).toBe("waiting_uat");
+  it("1. returns waiting_production when release_train has no receipts (production approval comes first, policy 1.0.2 §4)", () => {
+    expect(derivePendingReleaseStatus("release_train", [])).toBe("waiting_production");
   });
 
-  it("2. returns waiting_production when release_train has only uat approved", () => {
+  it("2. returns waiting_uat when release_train has only production approved (UAT after deploy)", () => {
+    expect(
+      derivePendingReleaseStatus("release_train", [{ environment: "production", decision: "approved" }]),
+    ).toBe("waiting_uat");
+  });
+
+  it("2b. a UAT receipt without production approval does not advance the release", () => {
     expect(
       derivePendingReleaseStatus("release_train", [{ environment: "uat", decision: "approved" }]),
     ).toBe("waiting_production");

@@ -366,14 +366,14 @@ describe("OPS-05 GET /owner-inbox", () => {
     const parsedA = OwnerInboxResponseSchema.parse(resA.body);
     expect(parsedA.releases.items[0]!.approveLink).toEqual({
       url: null,
-      command: `/approve-uat ${DIGEST_PENDING_A}`,
+      command: `/approve-production ${DIGEST_PENDING_A}`,
     });
 
     const pendingRes = await apiNoRepo().get("/approvals/pending-releases").set("Cookie", as("viewerA")).expect(200);
     const pendingItem = pendingRes.body.items.find((i: { digest: string }) => i.digest === DIGEST_PENDING_A);
     expect(pendingItem.approveLink).toEqual({
       url: null,
-      command: `/approve-uat ${DIGEST_PENDING_A}`,
+      command: `/approve-production ${DIGEST_PENDING_A}`,
     });
   });
 
