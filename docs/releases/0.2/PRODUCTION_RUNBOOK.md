@@ -8,10 +8,11 @@
 > - có 5 migration mới (0026–0030);
 > - đã có bản trước, nên `--rollback` dùng được.
 
-Đặt biến cho phiên shell trên VPS:
+Đặt biến **trong đúng phiên shell sẽ chạy mọi bước bên dưới**. Mở shell mới hay chuyển sang `sudo -i` thì biến mất; khi đó lệnh `docker pull` báo "requires 1 argument" (đã gặp ngày 05/12).
 ```bash
 API=ghcr.io/residoken-wq/aidevteam-api@sha256:95bb6fcd49f777bb29782b7f9a7149060c373f98529167f19b3448c206fa4bf8
 WEB=ghcr.io/residoken-wq/aidevteam-web@sha256:df131928a033bae31ff24cbdc5af297442e990134f50c2375e03b54904771060
+echo "$API"; echo "$WEB"   # phải in đủ 2 image; rỗng thì gán lại
 ```
 
 ## A. Chuẩn bị (làm trước 14:00, chưa cần approval)
@@ -24,7 +25,7 @@ WEB=ghcr.io/residoken-wq/aidevteam-web@sha256:df131928a033bae31ff24cbdc5af297442
   Commit in ra phải là `0602ce1`, hoặc mới hơn nhưng chỉ thêm tài liệu release.
 - [ ] **A2. Pull image trước.** Việc này không đổi trạng thái đang chạy.
   ```bash
-  sudo docker pull $API && sudo docker pull $WEB
+  sudo docker pull "$API" && sudo docker pull "$WEB"
   ```
 - [ ] **A3. Kiểm tra `app.env` không bật cờ mới.** Lệnh chỉ in **tên** biến, không in giá trị:
   ```bash
@@ -74,7 +75,7 @@ WEB=ghcr.io/residoken-wq/aidevteam-web@sha256:df131928a033bae31ff24cbdc5af297442
   /opt/aidevteam/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 --public-url https://aicenter.conix.cloud
   ```
   **Mong đợi:** mọi dòng `PASS`, exit 0.
-  Nếu VPS không tự gọi được domain công khai, bỏ `--public-url` khi chạy trên VPS, rồi kiểm tra domain từ máy khác.
+  **Trên VPS, phần `--public-url` luôn timeout (`curl_exit=28`)**, vì VPS không tự gọi được domain của chính nó qua NPM (đã gặp ngày 05/12). Chạy trên VPS **không** có `--public-url`, rồi kiểm tra domain từ một máy ngoài VPS. Các header bắt buộc là HSTS, `X-Content-Type-Options` và CSP. HSTS bật trên NPM từ 05/12.
 - [ ] **E2. UAT rút gọn** trên `https://aicenter.conix.cloud`, chỉ dùng dữ liệu giả `Test …`:
   1. Đăng nhập bằng GitHub, vào dashboard. Dữ liệu cũ còn nguyên.
   2. Mở một project → Kanban → một task. Trang task hiện mục "Pull request" (rỗng) và trạng thái review/sửa, không lỗi.
