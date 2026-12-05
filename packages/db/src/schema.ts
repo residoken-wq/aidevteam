@@ -916,6 +916,39 @@ export const fixLoopEscalations = pgTable(
   ],
 );
 
+export const releaseManifests = pgTable(
+  "release_manifests",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    digest: text("digest").notNull(),
+    targetSha: text("target_sha").notNull(),
+    releaseVersion: text("release_version").notNull(),
+    kind: text("kind", { enum: ["release_train", "emergency_hotfix"] }).notNull(),
+    canonicalJson: text("canonical_json").notNull(),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("release_manifests_digest_check", sql`${t.digest} ~ '^sha256:[0-9a-f]{64}$'`),
+    check("release_manifests_target_sha_check", sql`${t.targetSha} ~ '^[0-9a-f]{40}$'`),
+    check("release_manifests_release_version_check", sql`${t.releaseVersion} ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'`),
+    check("release_manifests_kind_check", sql`${t.kind} IN ('release_train', 'emergency_hotfix')`),
+    check("release_manifests_canonical_json_len_check", sql`octet_length(${t.canonicalJson}) BETWEEN 1 AND 262144`),
+    check("release_manifests_created_by_github_user_id_check", sql`${t.createdByGithubUserId} > 0`),
+    foreignKey({
+      name: "release_manifests_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    unique("release_manifests_project_digest_unique").on(t.projectId, t.digest),
+    index("release_manifests_org_project_created_idx").on(t.orgId, t.projectId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -940,6 +973,7 @@ export const allTables = {
   provider_usage: providerUsage,
   rate_limit_hits: rateLimitHits,
   release_approvals: releaseApprovals,
+  release_manifests: releaseManifests,
   role_bindings: roleBindings,
   roles,
   sessions,

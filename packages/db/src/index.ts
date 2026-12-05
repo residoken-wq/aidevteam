@@ -16,4 +16,11 @@ export {
   unlinkProjectRepo,
   listProjectRepos,
   type ProjectRepoBinding,
+  createReleaseManifest,
+  createReleaseManifestFromFile,
+  showReleaseManifest,
+  listReleaseManifests,
+  type CreateReleaseManifestResult,
+  type ShowReleaseManifestResult,
+  type ReleaseManifestSummary,
 } from "./admin";

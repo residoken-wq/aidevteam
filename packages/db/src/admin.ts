@@ -1,4 +1,14 @@
-import { isRoleKey, resolveTaskRefFromPullRequest, ROLE_KEYS } from "@aidevteam/contracts";
+import {
+  canonicalizeReleaseManifest,
+  computeReleaseManifestDigest,
+  isRoleKey,
+  parseReleaseManifest,
+  RELEASE_MANIFEST_MAX_BYTES,
+  resolveTaskRefFromPullRequest,
+  ROLE_KEYS,
+  sha256Hex,
+} from "@aidevteam/contracts";
+import { readFileSync, statSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
 
 /**
@@ -24,14 +34,19 @@ async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> 
   }
 }
 
-async function audit(c: PoolClient, action: string, orgId: string | null, targetType: string, targetId: string, metadata: Record<string, string>): Promise<void> {
-  await c.query("INSERT INTO audit_events (org_id, action, target_type, target_id, metadata) VALUES ($1, $2, $3, $4, $5)", [
-    orgId,
-    action,
-    targetType,
-    targetId,
-    JSON.stringify({ source: "cli", ...metadata }),
-  ]);
+async function audit(
+  c: PoolClient,
+  action: string,
+  orgId: string | null,
+  targetType: string,
+  targetId: string,
+  metadata: Record<string, string>,
+  actorGithubUserId?: number,
+): Promise<void> {
+  await c.query(
+    "INSERT INTO audit_events (org_id, actor_github_user_id, action, target_type, target_id, metadata) VALUES ($1, $2, $3, $4, $5, $6)",
+    [orgId, actorGithubUserId ?? null, action, targetType, targetId, JSON.stringify({ source: "cli", ...metadata })],
+  );
 }
 
 export async function createOrg(pool: Pool, slug: string, name: string): Promise<string> {
@@ -145,15 +160,13 @@ export interface ProjectRepoBinding {
   createdAt: Date;
 }
 
-async function resolveOrgProjectAndRepo(
-  c: PoolClient,
+async function resolveOrgAndProject(
+  c: PoolClient | Pool,
   orgSlug: string,
   projectSlug: string,
-  repoFullName: string,
-): Promise<{ orgId: string; projectId: string; repoId: number }> {
+): Promise<{ orgId: string; projectId: string }> {
   if (!SLUG_RE.test(orgSlug)) throw new Error("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
   if (!SLUG_RE.test(projectSlug)) throw new Error("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
-  if (!REPO_FULL_NAME_RE.test(repoFullName)) throw new Error("repository must be in owner/name format");
 
   const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [orgSlug]);
   if (!org.rows[0]) throw new Error("org not found");
@@ -165,6 +178,18 @@ async function resolveOrgProjectAndRepo(
   );
   if (!proj.rows[0]) throw new Error("project not found in org");
   const projectId = proj.rows[0].id;
+
+  return { orgId, projectId };
+}
+
+async function resolveOrgProjectAndRepo(
+  c: PoolClient,
+  orgSlug: string,
+  projectSlug: string,
+  repoFullName: string,
+): Promise<{ orgId: string; projectId: string; repoId: number }> {
+  if (!REPO_FULL_NAME_RE.test(repoFullName)) throw new Error("repository must be in owner/name format");
+  const { orgId, projectId } = await resolveOrgAndProject(c, orgSlug, projectSlug);
 
   const repo = await c.query<{ id: string }>(
     "SELECT id::text AS id FROM github_repositories WHERE full_name = $1",
@@ -329,4 +354,238 @@ export async function listProjectRepos(pool: Pool, orgSlug: string): Promise<Pro
       createdAt: x.created_at,
     }));
   });
+}
+
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+export interface CreateReleaseManifestResult {
+  id: string;
+  digest: string;
+  targetSha: string;
+  status: "created" | "exists";
+}
+
+export interface ShowReleaseManifestResult {
+  id: string;
+  digest: string;
+  targetSha: string;
+  releaseVersion: string;
+  kind: "release_train" | "emergency_hotfix";
+  canonicalJson: string;
+  verified: boolean;
+  createdByGithubUserId: number;
+  createdAt: Date;
+}
+
+export interface ReleaseManifestSummary {
+  digest: string;
+  releaseVersion: string;
+  kind: "release_train" | "emergency_hotfix";
+  targetSha: string;
+  createdAt: Date;
+}
+
+function verifyCanonicalManifest(canonicalJson: string, expectedDigest: string): boolean {
+  if (`sha256:${sha256Hex(canonicalJson)}` !== expectedDigest) return false;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(canonicalJson);
+  } catch {
+    return false;
+  }
+  const parsed = parseReleaseManifest(raw);
+  if (!parsed.ok) return false;
+  return (
+    canonicalizeReleaseManifest(parsed.manifest) === canonicalJson &&
+    computeReleaseManifestDigest(parsed.manifest) === expectedDigest
+  );
+}
+
+/**
+ * Persist an immutable ReleaseManifestV1 record for a project (P6-02).
+ * Idempotent on `(project_id, digest)`; writes an audit event only when newly created.
+ */
+export async function createReleaseManifest(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  rawManifest: unknown,
+  githubUserId: number,
+): Promise<CreateReleaseManifestResult> {
+  if (!Number.isSafeInteger(githubUserId) || githubUserId <= 0) {
+    throw new Error("github user id must be a positive integer");
+  }
+
+  const parsed = parseReleaseManifest(rawManifest);
+  if (!parsed.ok) {
+    throw new Error(`invalid release manifest: ${parsed.issues.join(", ")}`);
+  }
+  if (parsed.manifest.project_slug !== projectSlug) {
+    throw new Error("manifest project_slug does not match project_slug argument");
+  }
+
+  const canonicalJson = canonicalizeReleaseManifest(parsed.manifest);
+  if (Buffer.byteLength(canonicalJson, "utf8") > RELEASE_MANIFEST_MAX_BYTES) {
+    throw new Error("canonical manifest exceeds 256 KiB limit");
+  }
+  const digest = computeReleaseManifestDigest(parsed.manifest);
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, orgSlug, projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const ins = await c.query<{ id: string }>(
+      `INSERT INTO release_manifests (
+         org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (project_id, digest) DO NOTHING
+       RETURNING id`,
+      [
+        orgId,
+        projectId,
+        digest,
+        parsed.manifest.target_sha,
+        parsed.manifest.release_version,
+        parsed.manifest.kind,
+        canonicalJson,
+        githubUserId,
+      ],
+    );
+
+    if (ins.rowCount === 1) {
+      const id = ins.rows[0]!.id;
+      await audit(
+        c,
+        "admin.release_manifest_created",
+        orgId,
+        "release_manifest",
+        id,
+        {
+          digest,
+          target_sha: parsed.manifest.target_sha,
+          release_version: parsed.manifest.release_version,
+          kind: parsed.manifest.kind,
+        },
+        githubUserId,
+      );
+      return { id, digest, targetSha: parsed.manifest.target_sha, status: "created" };
+    }
+
+    const existing = await c.query<{ id: string; target_sha: string }>(
+      "SELECT id, target_sha FROM release_manifests WHERE project_id = $1 AND digest = $2",
+      [projectId, digest],
+    );
+    if (!existing.rows[0]) {
+      throw new Error("release manifest conflict could not be resolved");
+    }
+    return { id: existing.rows[0].id, digest, targetSha: existing.rows[0].target_sha, status: "exists" };
+  });
+}
+
+/**
+ * Read a JSON manifest file (max 256 KiB) and register it for a project (P6-02).
+ */
+export async function createReleaseManifestFromFile(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  filePath: string,
+  githubUserId: number,
+): Promise<CreateReleaseManifestResult> {
+  if (!filePath) throw new Error("manifest file path is required");
+  const st = statSync(filePath);
+  if (!st.isFile()) throw new Error("manifest path must be a regular file");
+  if (st.size > RELEASE_MANIFEST_MAX_BYTES) {
+    throw new Error("manifest file exceeds 256 KiB limit");
+  }
+  const rawText = readFileSync(filePath, "utf8");
+  if (Buffer.byteLength(rawText, "utf8") > RELEASE_MANIFEST_MAX_BYTES) {
+    throw new Error("manifest file exceeds 256 KiB limit");
+  }
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawText);
+  } catch {
+    throw new Error("manifest file is not valid JSON");
+  }
+  return createReleaseManifest(pool, orgSlug, projectSlug, rawJson, githubUserId);
+}
+
+/**
+ * Show an immutable release manifest by digest and verify its stored canonical JSON (P6-02).
+ */
+export async function showReleaseManifest(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  digest: string,
+): Promise<ShowReleaseManifestResult> {
+  if (!DIGEST_RE.test(digest)) {
+    throw new Error("invalid digest format; expected sha256:<64 lowercase hex chars>");
+  }
+  const { orgId, projectId } = await resolveOrgAndProject(pool, orgSlug, projectSlug);
+  const r = await pool.query<{
+    id: string;
+    digest: string;
+    target_sha: string;
+    release_version: string;
+    kind: "release_train" | "emergency_hotfix";
+    canonical_json: string;
+    created_by_github_user_id: string;
+    created_at: Date;
+  }>(
+    `SELECT id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id::text, created_at
+       FROM release_manifests
+      WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
+    [orgId, projectId, digest],
+  );
+  const row = r.rows[0];
+  if (!row) throw new Error("release manifest not found");
+
+  return {
+    id: row.id,
+    digest: row.digest,
+    targetSha: row.target_sha,
+    releaseVersion: row.release_version,
+    kind: row.kind,
+    canonicalJson: row.canonical_json,
+    verified: verifyCanonicalManifest(row.canonical_json, row.digest),
+    createdByGithubUserId: Number(row.created_by_github_user_id),
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * List release manifests for a project, newest first (P6-02).
+ */
+export async function listReleaseManifests(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+): Promise<ReleaseManifestSummary[]> {
+  const { orgId, projectId } = await resolveOrgAndProject(pool, orgSlug, projectSlug);
+  const r = await pool.query<{
+    digest: string;
+    release_version: string;
+    kind: "release_train" | "emergency_hotfix";
+    target_sha: string;
+    created_at: Date;
+  }>(
+    `SELECT digest, release_version, kind, target_sha, created_at
+       FROM release_manifests
+      WHERE org_id = $1 AND project_id = $2
+      ORDER BY created_at DESC, id DESC`,
+    [orgId, projectId],
+  );
+  return r.rows.map((x) => ({
+    digest: x.digest,
+    releaseVersion: x.release_version,
+    kind: x.kind,
+    targetSha: x.target_sha,
+    createdAt: x.created_at,
+  }));
 }
