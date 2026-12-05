@@ -135,6 +135,19 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     expect(`sha256:${createHash("sha256").update(actualCanonical, "utf8").digest("hex")}`).toBe(expectedDigest);
   });
 
+  it("rejects duplicate pipeline_runs entries (would otherwise change the digest for the same release)", () => {
+    const res = parseReleaseManifest(
+      makeValidManifest({
+        pipeline_runs: [
+          { workflow: "ci", run_id: "1002" },
+          { workflow: "ci", run_id: "1002" },
+        ],
+      }),
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.issues).toContain("pipeline_runs");
+  });
+
   it("4. rejects tag-based image ref, unknown keys, and unsupported policy_version", () => {
     const tagRef = parseReleaseManifest(
       makeValidManifest({
