@@ -28,7 +28,7 @@
 | D-OWN-15 | Xác nhận chính thức policy v1.0.2 | Trước 04/12/2026 | OWNER COMMITTED (chưa xác nhận) |
 | D-OWN-16 | Kênh duyệt giai đoạn 1 | Comment `/approve-*` trên PR | THỐNG NHẤT (v1.0.2, chờ xác nhận) |
 | D-OWN-17 | UAT và production cùng người duyệt | Cho phép ở giai đoạn 1 | THỐNG NHẤT (v1.0.2) |
-| D-OWN-18 | 2FA tài khoản Owner | Chưa bật, rủi ro chấp nhận tạm thời (R-11) | THỐNG NHẤT (v1.0.2) |
+| D-OWN-18 | 2FA tài khoản Owner | **Đã bật 05/12/2026** theo Owner (D-2026-12-05-06); chưa kiểm qua API | OWNER CONFIRMED — UNVERIFIED |
 | D-OWN-19 | Antigravity | `internal_data_approval: APPROVED`, `provider_terms: UNVERIFIED` (O-06) | XEM O-06 |
 | D-OWN-20 | Tài khoản Claude | 2–3 tài khoản cho người, API key cho automation (O-10) | THỐNG NHẤT |
 | D-OWN-21 | Tech stack | ADR-001/002/003/004/005 — xem mục B và D-2026-11-26-07 | OWNER APPROVED (26/11) |
@@ -108,6 +108,7 @@
 | D-2026-12-05-03 | 05/12/2026 | **Chốt Phase 5 (11/11), chuyển sang Phase 6** (release train, hotfix, human approval). Báo cáo: `docs/reports/PHASE_5_REPORT.md`. Task đầu: P6-01 (nạp policy v1.0.1 theo phiên bản, evaluator fail closed). Dependency mới `yaml@2.9.1` (ISC) để đọc file policy | Owner (`residoken-wq`) | Trả lời trong phiên ("làm tiếp phase 6") | OWNER APPROVED |
 | D-2026-12-05-04 | 05/12/2026 | **Release 0.2 lên production lúc 14:00 05/12/2026**, `target_sha` = `main` tại `0602ce1` (sau #104). Hồ sơ: `docs/releases/0.2/` (PR #105). Mọi cờ GitHub/Claude giữ tắt. Duyệt bằng `/approve-production <digest>` trên PR manifest, TTL 120 phút (D-2026-12-02-07); deploy do Owner/người vận hành làm | Owner (`residoken-wq`) | Trả lời trong phiên ("14h hôm nay release version mới") | RELEASED — `/approve-production` 05:49:16Z, deploy `result=OK` 06:00:17Z, `/approve-uat` 06:18:27Z (PR #105); báo cáo `docs/releases/0.2/POST_RELEASE_REPORT.md` |
 | D-2026-12-05-05 | 05/12/2026 | **Release train chạy lúc 14:00 hằng ngày** (`Asia/Ho_Chi_Minh`). Điền `release_train.execution_time_local: '14:00'` trong `policies/approval-policy.yaml`, giữ `policy_version` 1.0.1 vì bản 1.0.1 ghi rõ trường này để `null` "cho đến khi cấu hình giờ tại deployment" (tham số cấu hình, không đổi quy tắc). Gỡ blocker `train_execution_time_unset` cho P6-03/P6-04/P6-10. Giờ này là mốc gom lô và hồ sơ; **không** có deploy production tự động, deploy vẫn do người vận hành làm sau khi Owner duyệt (CLAUDE.md §2-1). `ttl_minutes`, `notification_channels`, người duyệt thay thế vẫn như cũ | Owner (`residoken-wq`) | Trả lời trong phiên ("train chạy 14:00, làm tiếp các tasks P6") | OWNER DECIDED — hiệu lực khi Owner merge PR |
+| D-2026-12-05-06 | 05/12/2026 | **Owner đã bật 2FA cho tài khoản GitHub `residoken-wq`.** R-11 hạ mức (TB). Claude không kiểm được qua API (token `gh` thiếu scope `user`), ghi `UNVERIFIED`. Notification cho lệnh `/approve-*` vẫn là điều kiện trước khi bật approval service (O-08) | Owner (`residoken-wq`) | Trả lời trong phiên ("đã bật 2FA cho github") | OWNER CONFIRMED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 

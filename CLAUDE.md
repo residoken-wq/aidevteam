@@ -97,7 +97,7 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Xác nhận chính thức v1.0.2 | Trước 04/12/2026 | OWNER COMMITTED (chưa xác nhận) |
 | Kênh duyệt giai đoạn 1 | Comment `/approve-*` trên PR | THỐNG NHẤT (v1.0.2, chờ xác nhận) |
 | UAT và production cùng người duyệt | Cho phép ở giai đoạn 1 | THỐNG NHẤT (v1.0.2) |
-| 2FA tài khoản Owner | Chưa bật, rủi ro được chấp nhận tạm thời | THỐNG NHẤT (v1.0.2) |
+| 2FA tài khoản Owner | Đã bật 05/12/2026 (D-2026-12-05-06; Claude chưa kiểm qua API) | OWNER CONFIRMED |
 | Antigravity | PACE duyệt nội bộ; điều khoản provider chưa xác minh | XEM O-06 |
 | Tài khoản Claude | 2–3 tài khoản cho người, API key cho automation | THỐNG NHẤT |
 | Tech stack | Theo ADR ở Phase 0 | OPEN |
