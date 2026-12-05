@@ -21,6 +21,7 @@ export * from "./task-prompt";
 export * from "./run";
 export * from "./dashboard";
 export * from "./approval";
+export * from "./owner-inbox";
 export * from "./release-policy";
 export * from "./release-policy.fixture";
 export * from "./release-manifest";

@@ -104,8 +104,24 @@ beforeAll(async () => {
       `INSERT INTO release_manifests (
          org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
        ) VALUES ($1, $2, 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-         '0123456789abcdef0123456789abcdef01234567', '0.1.0', 'release_train', '{}', 900000099) RETURNING id`,
-      [orgAId, projAId],
+         '0123456789abcdef0123456789abcdef01234567', '0.1.0', 'release_train', $3, 900000099) RETURNING id`,
+      [
+        orgAId,
+        projAId,
+        JSON.stringify({
+          manifest_version: 1,
+          project_slug: "proj-a",
+          release_version: "0.1.0",
+          kind: "release_train",
+          target_sha: "0123456789abcdef0123456789abcdef01234567",
+          images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"a".repeat(64)}` }],
+          pipeline_runs: [{ workflow: "ci", run_id: "12345678" }],
+          pull_requests: [10, 11],
+          migrations: ["0032_release_approval_receipts"],
+          rollback_plan: "Roll back to previous image.",
+          policy_version: "1.0.1",
+        }),
+      ],
     )
   ).rows[0]!.id;
 
@@ -113,9 +129,25 @@ beforeAll(async () => {
     await pool.query<{ id: string }>(
       `INSERT INTO release_manifests (
          org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
-       ) VALUES ($1, $2, 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-         '0123456789abcdef0123456789abcdef01234570', '0.1.0', 'release_train', '{}', 900000099) RETURNING id`,
-      [orgBId, projBId],
+       ) VALUES ($1, $2, 'sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+         '0123456789abcdef0123456789abcdef01234570', '0.1.0', 'release_train', $3, 900000099) RETURNING id`,
+      [
+        orgBId,
+        projBId,
+        JSON.stringify({
+          manifest_version: 1,
+          project_slug: "proj-approvals-b",
+          release_version: "0.1.0",
+          kind: "release_train",
+          target_sha: "0123456789abcdef0123456789abcdef01234570",
+          images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"b".repeat(64)}` }],
+          pipeline_runs: [{ workflow: "ci", run_id: "87654321" }],
+          pull_requests: [20],
+          migrations: [],
+          rollback_plan: "Roll back B.",
+          policy_version: "1.0.1",
+        }),
+      ],
     )
   ).rows[0]!.id;
 
@@ -248,9 +280,10 @@ describe("AC-1 Read-only controller & route inspection", () => {
   });
 
   it.each(["post", "patch", "delete", "put"] as const)(
-    "returns 404 for %s /approvals and %s /approvals/:id",
+    "returns 404 for %s /approvals, %s /approvals/pending-releases, and %s /approvals/:id",
     async (method) => {
       await api()[method]("/approvals").set("Cookie", as("maintA")).expect(404);
+      await api()[method]("/approvals/pending-releases").set("Cookie", as("maintA")).expect(404);
       await api()[method](`/approvals/${approvalA1Id}`).set("Cookie", as("maintA")).expect(404);
     },
   );
@@ -332,5 +365,79 @@ describe("AC-4 Org scoping, RBAC and query parameters", () => {
     await api().get("/approvals?limit=101").set("Cookie", as("viewerA")).expect(422);
     await api().get("/approvals?offset=-1").set("Cookie", as("viewerA")).expect(422);
     await api().get("/approvals?environment=invalid").set("Cookie", as("viewerA")).expect(422);
+  });
+});
+
+describe("OPS-05 GET /approvals/pending-releases", () => {
+  it("enforces 401/403/200 and strictly scopes manifests by org", async () => {
+    await api().get("/approvals/pending-releases").expect(401);
+    await api().get("/approvals/pending-releases").set("Cookie", as("noRole")).expect(403);
+
+    const resA = await api().get("/approvals/pending-releases").set("Cookie", as("viewerA")).expect(200);
+    expect(resA.body.items).toHaveLength(1);
+    expect(resA.body.items[0]).toMatchObject({
+      digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      releaseVersion: "0.1.0",
+      kind: "release_train",
+      invalid: false,
+      status: "rejected",
+      approveLink: null,
+      pipelineRuns: [
+        {
+          workflow: "ci",
+          runId: "12345678",
+          url: `https://github.com/${CONFIGURED_REPO}/actions/runs/12345678`,
+        },
+      ],
+    });
+    expect(resA.body.items[0].approvals).toHaveLength(3);
+
+    const resB = await api().get("/approvals/pending-releases").set("Cookie", as("userBOnly")).expect(200);
+    expect(resB.body.items).toHaveLength(1);
+    expect(resB.body.items[0]).toMatchObject({
+      digest: "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      projectSlug: "proj-approvals-b",
+      status: "waiting_production",
+      invalid: false,
+    });
+    expect(resB.body.items[0].approveLink).toEqual({
+      url: `https://github.com/${CONFIGURED_REPO}/pulls?q=${encodeURIComponent("sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")}`,
+      command: "/approve-production sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    });
+  });
+
+  it("returns invalid: true without 500 when canonical_json is malformed", async () => {
+    const projBId = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE slug = 'proj-approvals-b'")
+    ).rows[0]!.id;
+
+    // Temporarily bypass append-only trigger to corrupt canonical_json like P6-02 test
+    await pool.query("ALTER TABLE release_manifests DISABLE TRIGGER release_manifests_no_update_delete");
+    let corruptedId = "";
+    try {
+      const ins = await pool.query<{ id: string }>(
+        `INSERT INTO release_manifests (
+           org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+         ) VALUES ($1, $2, 'sha256:2223456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+           '0123456789abcdef0123456789abcdef01234571', '0.1.1', 'release_train', '{bad-json', 900000099)
+         RETURNING id`,
+        [orgBId, projBId],
+      );
+      corruptedId = ins.rows[0]!.id;
+
+      const resB = await api().get("/approvals/pending-releases").set("Cookie", as("userBOnly")).expect(200);
+      const corrupted = resB.body.items.find((i: { id: string }) => i.id === corruptedId);
+      expect(corrupted).toBeDefined();
+      expect(corrupted.invalid).toBe(true);
+      expect(corrupted.images).toEqual([]);
+      expect(corrupted.pipelineRuns).toEqual([]);
+      expect(corrupted.rollbackPlan).toBeNull();
+      expect(corrupted.approveLink).toBeNull();
+    } finally {
+      if (corruptedId) {
+        await pool.query("DELETE FROM release_manifests WHERE id = $1", [corruptedId]);
+      }
+      await pool.query("ALTER TABLE release_manifests ENABLE TRIGGER release_manifests_no_update_delete");
+    }
   });
 });

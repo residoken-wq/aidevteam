@@ -1,18 +1,31 @@
+import type { OwnerInboxResponse } from "@aidevteam/contracts";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { roleLabel } from "../lib/roles";
-import { currentUser } from "../lib/server-api";
+import { apiGet, can, currentUser } from "../lib/server-api";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const me = await currentUser();
   if (!me) redirect("/login");
+  const inbox = can(me, "approval:read")
+    ? await apiGet<OwnerInboxResponse>("/owner-inbox").catch(() => null)
+    : null;
   return (
     <div>
       <h1>AI Dev Team Control Center</h1>
       <p>
         Đã đăng nhập: <strong>{me.githubLogin ?? `GitHub #${me.githubUserId}`}</strong>
       </p>
+
+      {inbox !== null ? (
+        <p>
+          <Link href="/inbox" data-testid="owner-inbox-link">
+            Việc chờ Owner ({inbox.totalCount})
+          </Link>
+        </p>
+      ) : null}
 
       {me.orgs.length === 0 ? (
         <p role="status">Tài khoản chưa được cấp quyền trong tổ chức nào. Liên hệ quản trị viên để được gán role.</p>

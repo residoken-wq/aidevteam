@@ -1,10 +1,9 @@
 /**
- * P6-06 — browser E2E for release approvals (read-only):
- * (a) org seed chưa có approval → trang hiện banner + "Chưa có bản ghi duyệt", không có button/form;
- * (b) chèn 1 bản ghi giả bằng psql qua child_process.execFileSync('psql', [...argv mảng...]) với DATABASE_URL từ env —
- *     pipeline_run_id bắt đầu TEST-, approver_github_user_id 900000099, sha/digest giả, source_comment_url dạng github hợp lệ —
- *     rồi tải lại: thấy đủ các cột, environment hiện đúng, không có button/form, và vì APPROVAL_REPO không cấu hình
- *     trong E2E nên KHÔNG có thẻ a tới github.com;
+ * P6-06 + OPS-05 — browser E2E for release approvals & pending releases (read-only):
+ * (a) org seed chưa có approval/manifest → trang hiện banner + "Chưa có release manifest" + "Chưa có bản ghi duyệt", không có button/form;
+ * (b) chèn 1 manifest hợp lệ + 1 biên nhận uat giả bằng psql qua child_process.execFileSync('psql', [...argv mảng...]) —
+ *     tải lại: thấy thẻ release có digest, SHA 7 ký tự, lệnh `/approve-production sha256:…`, nút "Sao chép lệnh",
+ *     không có <form>, không có button nào khác ngoài "Sao chép lệnh", và không có link github.com khi APPROVAL_REPO chưa cấu hình;
  * (c) viewer xem được.
  * Fake data only. See tests/e2e/README.md.
  */
@@ -46,21 +45,37 @@ async function contextFor(browser, token) {
     const maint = await contextFor(browser, process.env.MAINT_TOKEN);
     const page = await maint.newPage();
 
-    await step("maintainer opens approvals: empty org shows banner and 'Chưa có bản ghi duyệt', no button/form", async () => {
+    await step("maintainer opens approvals: empty org shows banner, empty releases, empty receipts, no button/form", async () => {
       await page.goto(`${BASE}/approvals`);
       await page.getByRole("heading", { name: /Duyệt release/ }).waitFor();
       await page.getByText("Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.").waitFor();
+      await page.getByText("Chưa có release manifest").waitFor();
       await page.getByText("Chưa có bản ghi duyệt").waitFor();
 
       const buttonCount = await page.locator("main button").count();
-      assert.equal(buttonCount, 0, "approvals page must not contain any button elements");
+      assert.equal(buttonCount, 0, "empty approvals page must not contain any button elements");
       const formCount = await page.locator("main form").count();
       assert.equal(formCount, 0, "approvals page must not contain any form elements");
     });
 
-    await step("insert fake approval record via psql and reload", async () => {
+    await step("insert fake valid manifest + UAT approval record via psql and reload", async () => {
       const dbUrl = process.env.DATABASE_URL;
       assert.ok(dbUrl, "DATABASE_URL is required");
+
+      const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      const canonicalJson = JSON.stringify({
+        manifest_version: 1,
+        project_slug: "proj-e2e",
+        release_version: "0.1.0",
+        kind: "release_train",
+        target_sha: "0123456789abcdef0123456789abcdef01234567",
+        images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"a".repeat(64)}` }],
+        pipeline_runs: [{ workflow: "ci", run_id: "900000001" }],
+        pull_requests: [1],
+        migrations: ["0032_release_approval_receipts"],
+        rollback_plan: "Roll back to previous image.",
+        policy_version: "1.0.1",
+      });
 
       const insertSql = `
         WITH org_proj AS (
@@ -76,9 +91,9 @@ async function contextFor(browser, token) {
             org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
           )
           SELECT org_id, project_id,
-                 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                 '${digest}',
                  '0123456789abcdef0123456789abcdef01234567',
-                 '0.1.0', 'release_train', '{}', 900000099
+                 '0.1.0', 'release_train', '${canonicalJson.replace(/'/g, "''")}', 900000099
             FROM org_proj
           ON CONFLICT (project_id, digest) DO NOTHING
           RETURNING id, org_id, project_id
@@ -89,7 +104,7 @@ async function contextFor(browser, token) {
           SELECT m.id, m.org_id, m.project_id
             FROM release_manifests m
             JOIN org_proj op ON op.project_id = m.project_id
-           WHERE m.digest = 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+           WHERE m.digest = '${digest}'
              AND NOT EXISTS (SELECT 1 FROM ins_manifest)
         )
         INSERT INTO release_approvals (
@@ -97,7 +112,7 @@ async function contextFor(browser, token) {
           pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
         )
         SELECT org_id, project_id, id, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234567',
-               'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+               '${digest}',
                'TEST-pipeline-run-001', 900000099, 999999, 9000000901,
                'https://github.com/example-owner/example-repo/pull/1#issuecomment-999999',
                now()
@@ -109,7 +124,13 @@ async function contextFor(browser, token) {
       await page.reload();
       await page.getByRole("heading", { name: /Duyệt release/ }).waitFor();
 
-      // Check all column headers
+      // OPS-05 release card checks
+      const card = page.getByTestId(`release-card-${digest}`);
+      await card.waitFor();
+      await card.getByText(`/approve-production ${digest}`).waitFor();
+      await card.getByRole("button", { name: "Sao chép lệnh" }).waitFor();
+
+      // Check all column headers of receipt table
       const headers = [
         "Môi trường",
         "Quyết định",
@@ -129,11 +150,11 @@ async function contextFor(browser, token) {
       await page.getByRole("cell", { name: "uat" }).waitFor();
       await page.getByRole("cell", { name: "approved" }).waitFor();
       await page.getByText("TEST-pipeline-run-001").waitFor();
-      await page.getByText("900000099").waitFor();
+      await page.getByRole("cell", { name: "900000099", exact: true }).waitFor();
 
-      // Check no button / form
-      const buttonCount = await page.locator("main button").count();
-      assert.equal(buttonCount, 0, "approvals page must not contain any button elements");
+      // Only Copy command button may exist, and zero forms
+      const buttons = await page.locator("main button").allInnerTexts();
+      assert.deepEqual(buttons.map((b) => b.trim()), ["Sao chép lệnh"]);
       const formCount = await page.locator("main form").count();
       assert.equal(formCount, 0, "approvals page must not contain any form elements");
 
@@ -151,12 +172,13 @@ async function contextFor(browser, token) {
       await vpage.getByRole("heading", { name: /Duyệt release/ }).waitFor();
       await vpage.getByText("Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.").waitFor();
 
+      await vpage.getByTestId("release-card-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").waitFor();
       await vpage.getByRole("cell", { name: "uat" }).waitFor();
       await vpage.getByRole("cell", { name: "approved" }).waitFor();
       await vpage.getByText("TEST-pipeline-run-001").waitFor();
 
-      const buttonCount = await vpage.locator("main button").count();
-      assert.equal(buttonCount, 0, "approvals page for viewer must not contain buttons");
+      const buttons = await vpage.locator("main button").allInnerTexts();
+      assert.deepEqual(buttons.map((b) => b.trim()), ["Sao chép lệnh"]);
       const formCount = await vpage.locator("main form").count();
       assert.equal(formCount, 0, "approvals page for viewer must not contain forms");
 
