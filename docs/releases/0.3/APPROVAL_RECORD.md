@@ -1,6 +1,7 @@
 # Release 0.3: Approval record
 
-> **Trạng thái: `DRAFT — CHỜ NGƯỜI VẬN HÀNH XÁC NHẬN`** · Claude soạn từ đối chiếu GitHub API và khối tóm tắt `release.sh` do Owner gửi. Claude **không** tự duyệt và không giả lập approval (CLAUDE.md §2-2, §2-6).
+> **Trạng thái: `RECORDED`** · Người vận hành/Owner (`228839459`) xác nhận nội dung trong phiên lúc 2026-12-05T10:47:47Z ("xác nhận approval record").
+> Claude soạn từ đối chiếu GitHub API và khối tóm tắt `release.sh` do Owner gửi. Claude **không** tự duyệt và không giả lập approval (CLAUDE.md §2-2, §2-6).
 > Bản ghi chỉ có hiệu lực khi người vận hành (con người) xác nhận nội dung trong phiên.
 > Nguồn duy nhất là comment trên PR manifest #121. Teams/chat không phải nguồn approval (§2-7).
 > Các trường lấy theo `approval_record.required_fields` của `policies/approval-policy.yaml` **v1.0.2**.
@@ -33,7 +34,7 @@
 | `target_sha` | `0c31870baade43123a206dbe6c6dce6d0e72d9d3` | `0c31870baade43123a206dbe6c6dce6d0e72d9d3` |
 | `pipeline_run_id` | `47507033606` | `47507033606` |
 | `source_comment_url` | https://github.com/residoken-wq/aidevteam/pull/121#issuecomment-7436678022 | https://github.com/residoken-wq/aidevteam/pull/121#issuecomment-7436546335 |
-| `recorded_at` | `CHƯA GHI` (lúc người vận hành xác nhận) | `CHƯA GHI` |
-| Người vận hành ghi (GitHub user ID số) | `CHƯA GHI` | `CHƯA GHI` |
+| `recorded_at` | `2026-12-05T10:47:47Z` | `2026-12-05T10:47:47Z` |
+| Người vận hành ghi (GitHub user ID số) | `228839459` | `228839459` |
 
 Ghi chú: bản ghi chưa được chèn vào bảng `release_approvals`. Approval service (P6-05) đang tắt, và chèn vào DB production là thao tác trên hệ thống thật, cần Owner duyệt riêng.

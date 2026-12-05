@@ -25,7 +25,7 @@
 | UAT (sau deploy) | [#issuecomment-7436678022](https://github.com/residoken-wq/aidevteam/pull/121#issuecomment-7436678022) | `228839459` | 2026-12-05T10:45:16Z | Digest khớp, chưa sửa sau khi đăng |
 
 - Cách bù cho `claude_review_status_passed` và đánh giá high-risk (manifest §6): Owner chấp nhận bằng chính comment `/approve-production`.
-- `APPROVAL_RECORD.md`: Claude soạn, **chờ người vận hành xác nhận**.
+- `APPROVAL_RECORD.md`: Claude soạn; người vận hành/Owner (`228839459`) **đã xác nhận** lúc 2026-12-05T10:47:47Z, trạng thái `RECORDED`.
 
 ## 3. Ngoại lệ: lô thứ hai trong cùng ngày
 
@@ -79,5 +79,5 @@ Trong lúc health check có một dòng `curl: (7) Failed to connect to 192.168.
 
 ## Owner cần kiểm tra
 - [ ] Bổ sung lý do deploy 0.3 trong ngày 05/12 (mục 3, D-2026-12-05-08).
-- [ ] Xác nhận `APPROVAL_RECORD.md`.
+- [x] Xác nhận `APPROVAL_RECORD.md` (đã xác nhận 05/12).
 - [ ] Code do AI viết, cần người review trước khi merge.
