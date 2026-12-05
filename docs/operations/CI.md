@@ -51,6 +51,8 @@ Phát hiện sau khi có `push` lên `main` (chỉ kiểm soát phát hiện, kh
 | `R5` | Check run `e2e`, `build (api)`, `build (web)` (nếu có) có run mới nhất với `conclusion` khác `success`/`skipped` (ví dụ `failure`, `cancelled`, `timed_out`, `action_required`, hoặc `null`) |
 | `R6` | Check `claude-review` **không** thay thế được `R4` hoặc `R3`: PR có `claude-review` `success` nhưng `ci` fail hoặc bot merge vẫn là vi phạm |
 
+`R4` và `R5` chỉ tính check run do **GitHub Actions** tạo (`app.slug == "github-actions"`). Các app khác có quyền `checks:write`, kể cả App `conixaicenter` của dự án, có thể đăng một check trùng tên `ci` với kết quả `success`. Nếu tính cả những check đó, chúng sẽ che mất `ci` thật đang đỏ. Vì vậy check run `ci` của app khác bị bỏ qua. Nếu PR không có `ci` nào do Actions tạo, guard báo vi phạm `R4`.
+
 ### Endpoint GitHub REST API sử dụng (chỉ `GET`)
 
 - `GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls` (`merged_at`, `merge_commit_sha`, `base.ref`, `number`) — https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit

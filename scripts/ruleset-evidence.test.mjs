@@ -13,6 +13,9 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 
+// Fake numeric source id: the evaluator only checks that a source is pinned, not which one.
+const FAKE_ACTIONS_INTEGRATION_ID = 900000101;
+
 function makeEnforcedRuleset(overrides = {}) {
   return {
     id: 101,
@@ -26,7 +29,7 @@ function makeEnforcedRuleset(overrides = {}) {
       {
         type: "required_status_checks",
         parameters: {
-          required_status_checks: REQUIRED_STATUS_CHECKS.map((context) => ({ context })),
+          required_status_checks: REQUIRED_STATUS_CHECKS.map((context) => ({ context, integration_id: FAKE_ACTIONS_INTEGRATION_ID })),
         },
       },
       { type: "non_fast_forward" },
@@ -96,7 +99,7 @@ describe("evaluateRulesetEvidence", () => {
         {
           type: "required_status_checks",
           parameters: {
-            required_status_checks: ["ci", "build (api)", "build (web)"].map((context) => ({ context })),
+            required_status_checks: ["ci", "build (api)", "build (web)"].map((context) => ({ context, integration_id: FAKE_ACTIONS_INTEGRATION_ID })),
           },
         },
         { type: "non_fast_forward" },
@@ -132,7 +135,7 @@ describe("evaluateRulesetEvidence", () => {
         {
           type: "required_status_checks",
           parameters: {
-            required_status_checks: [...REQUIRED_STATUS_CHECKS, "claude-review"].map((context) => ({ context })),
+            required_status_checks: [...REQUIRED_STATUS_CHECKS, "claude-review"].map((context) => ({ context, integration_id: FAKE_ACTIONS_INTEGRATION_ID })),
           },
         },
         { type: "non_fast_forward" },
@@ -149,6 +152,33 @@ describe("evaluateRulesetEvidence", () => {
     assert.equal(res.checks.find((c) => c.id === "E6").status, "PASS");
     assert.equal(res.warnings.length, 1);
     assert.match(res.warnings[0], /claude-review/);
+  });
+});
+
+describe("unpinned required checks", () => {
+  it("warns when required checks have no pinned source, without changing the verdict", () => {
+    const rs = makeEnforcedRuleset({
+      rules: [
+        { type: "pull_request", parameters: { required_approving_review_count: 0 } },
+        {
+          type: "required_status_checks",
+          parameters: { required_status_checks: REQUIRED_STATUS_CHECKS.map((context) => ({ context })) },
+        },
+        { type: "non_fast_forward" },
+        { type: "deletion" },
+      ],
+    });
+    const res = evaluateRulesetEvidence({ branch: "main", branchRules: rs.rules, rulesets: [rs], branchProtection: null });
+    assert.equal(res.status, "ENFORCED");
+    const w = res.warnings.find((x) => /without a pinned source/.test(x));
+    assert.ok(w, "expected unpinned-source warning");
+    for (const name of REQUIRED_STATUS_CHECKS) assert.ok(w.includes(name));
+  });
+
+  it("does not warn when every required check is pinned", () => {
+    const rs = makeEnforcedRuleset();
+    const res = evaluateRulesetEvidence({ branch: "main", branchRules: rs.rules, rulesets: [rs], branchProtection: null });
+    assert.ok(!res.warnings.some((x) => /without a pinned source/.test(x)));
   });
 });
 

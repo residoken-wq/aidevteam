@@ -20,6 +20,9 @@ const POSITIVE_INT_RE = /^[1-9]\d*$/;
 export const REQUIRED_CHECK_NAME = "ci";
 export const GUARDED_OPTIONAL_CHECK_NAMES = ["e2e", "build (api)", "build (web)"];
 export const NON_SUBSTITUTABLE_AI_CHECK = "claude-review";
+// Only check runs created by GitHub Actions count. Any other app with checks:write (e.g. our own
+// GitHub App) could otherwise post a same-named "ci" success and mask a failed Actions run.
+export const TRUSTED_CHECK_APP_SLUG = "github-actions";
 
 export function parseAllowedMergerIds(raw) {
   if (typeof raw !== "string" || raw.trim().length === 0) {
@@ -148,9 +151,10 @@ function evaluateCommitChecks(pr, checkRuns, commitSha) {
   }
 
   // R6: claude-review is purely informational and must never substitute for `ci` (R4) or human merge (R3).
-  const ciRun = pickLatestCheckRun(checkRuns, REQUIRED_CHECK_NAME);
+  const trustedRuns = checkRuns.filter((run) => run?.app?.slug === TRUSTED_CHECK_APP_SLUG);
+  const ciRun = pickLatestCheckRun(trustedRuns, REQUIRED_CHECK_NAME);
   if (!ciRun) {
-    violations.push({ sha: commitSha, rule: "R4", reason: "missing required check run ci" });
+    violations.push({ sha: commitSha, rule: "R4", reason: "missing required check run ci from GitHub Actions" });
   } else if ((ciRun.status && ciRun.status !== "completed") || ciRun.conclusion !== "success") {
     violations.push({
       sha: commitSha,
@@ -160,7 +164,7 @@ function evaluateCommitChecks(pr, checkRuns, commitSha) {
   }
 
   for (const name of GUARDED_OPTIONAL_CHECK_NAMES) {
-    const run = pickLatestCheckRun(checkRuns, name);
+    const run = pickLatestCheckRun(trustedRuns, name);
     if (!run) continue;
     const ok = (!run.status || run.status === "completed") &&
       (run.conclusion === "success" || run.conclusion === "skipped");

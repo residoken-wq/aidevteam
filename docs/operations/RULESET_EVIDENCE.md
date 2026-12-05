@@ -11,10 +11,10 @@ Yêu cầu: máy có `gh` CLI đã đăng nhập với quyền đọc cấu hìn
 node scripts/ruleset-evidence.mjs --repo residoken-wq/aidevteam --branch main
 
 # Hoặc qua pnpm script
-pnpm ruleset:evidence -- --repo residoken-wq/aidevteam --branch main
+pnpm ruleset:evidence --repo residoken-wq/aidevteam --branch main
 
 # Xuất JSON
-pnpm ruleset:evidence -- --repo residoken-wq/aidevteam --branch main --json
+pnpm ruleset:evidence --repo residoken-wq/aidevteam --branch main --json
 ```
 
 Ràng buộc an toàn:
@@ -45,6 +45,12 @@ Mỗi mục trả về `PASS`, `FAIL` hoặc `UNKNOWN`:
 | `E4` | Chặn force push và chặn xóa branch | Có `non_fast_forward` + `deletion` (hoặc `allow_force_pushes.enabled=false` + `allow_deletions.enabled=false`) |
 | `E5` | Không có bypass actor | `bypass_actors` rỗng (không có `Integration`, `DeployKey`, …) và `enforce_admins.enabled=true` (nếu dùng branch protection). Thiếu trường `bypass_actors` hoặc lỗi quyền 403 → **`UNKNOWN`** (không bao giờ ghi `PASS`) |
 | `E6` | `claude-review` không thay được gate của người | Không có bypass actor kiểu `Integration` (đặc biệt App ID `6002521`). Nếu `claude-review` có trong required checks, vẫn `PASS` nhưng in cảnh báo rằng check này chỉ là quality check (CLAUDE.md §2-6) |
+
+**Cảnh báo "required check không ghim nguồn":**
+- Script in cảnh báo này khi một required check trong ruleset không có `integration_id`, hoặc trong branch protection không có `app_id`.
+- Check không ghim nguồn thì mọi app có quyền `checks:write` (kể cả App `conixaicenter`) đều làm nó đạt được bằng cách đăng check trùng tên.
+- Cách xử lý: khi tạo ruleset, chọn nguồn **GitHub Actions** cho từng required check.
+- Cảnh báo này không đổi kết quả tổng. `main-guard` vẫn chỉ tính check do Actions tạo, nên vẫn phát hiện được trường hợp này sau khi merge.
 
 Kết quả tổng và exit code:
 - **`ENFORCED`** (exit `0`): `E1`–`E6` đều `PASS`.

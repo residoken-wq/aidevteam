@@ -29,10 +29,10 @@ function makeValidPr(overrides = {}) {
 
 function makeValidChecks() {
   return [
-    { id: 1, name: "ci", status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
-    { id: 2, name: "e2e", status: "completed", conclusion: "skipped", started_at: "2026-12-05T00:00:00Z" },
-    { id: 3, name: "build (api)", status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
-    { id: 4, name: "build (web)", status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
+    { id: 1, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
+    { id: 2, name: "e2e", app: { slug: "github-actions" }, status: "completed", conclusion: "skipped", started_at: "2026-12-05T00:00:00Z" },
+    { id: 3, name: "build (api)", app: { slug: "github-actions" }, status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
+    { id: 4, name: "build (web)", app: { slug: "github-actions" }, status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
   ];
 }
 
@@ -134,7 +134,7 @@ describe("evaluateMainPush", () => {
           sha: SHA_MERGE,
           pr: makeValidPr(),
           checkRuns: [
-            { id: 1, name: "ci", status: "completed", conclusion: "failure" },
+            { id: 1, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "failure" },
             { id: 2, name: "claude-review", status: "completed", conclusion: "success" },
           ],
         },
@@ -171,8 +171,8 @@ describe("evaluateMainPush", () => {
           sha: SHA_MERGE,
           pr: makeValidPr(),
           checkRuns: [
-            { id: 10, name: "ci", status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
-            { id: 11, name: "ci", status: "completed", conclusion: "failure", started_at: "2026-12-05T00:10:00Z" },
+            { id: 10, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "success", started_at: "2026-12-05T00:00:00Z" },
+            { id: 11, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "failure", started_at: "2026-12-05T00:10:00Z" },
           ],
         },
       ],
@@ -191,8 +191,8 @@ describe("evaluateMainPush", () => {
           sha: SHA_MERGE,
           pr: makeValidPr(),
           checkRuns: [
-            { id: 1, name: "ci", status: "completed", conclusion: "success" },
-            { id: 2, name: "e2e", status: "completed", conclusion: "cancelled" },
+            { id: 1, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "success" },
+            { id: 2, name: "e2e", app: { slug: "github-actions" }, status: "completed", conclusion: "cancelled" },
           ],
         },
       ],
@@ -209,13 +209,52 @@ describe("evaluateMainPush", () => {
           sha: SHA_MERGE,
           pr: makeValidPr(),
           checkRuns: [
-            { id: 1, name: "ci", status: "completed", conclusion: "success" },
-            { id: 2, name: "e2e", status: "completed", conclusion: "skipped" },
+            { id: 1, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "success" },
+            { id: 2, name: "e2e", app: { slug: "github-actions" }, status: "completed", conclusion: "skipped" },
           ],
         },
       ],
     });
     assert.equal(skippedRes.ok, true);
+  });
+
+  it("flags R4 when a non-Actions app posts a newer ci success over a failed Actions ci", () => {
+    const res = evaluateMainPush({
+      forced: false,
+      after: SHA_MERGE,
+      allowedMergerIds: [OWNER_ID],
+      commits: [
+        {
+          sha: SHA_MERGE,
+          pr: makeValidPr(),
+          checkRuns: [
+            { id: 10, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "failure", started_at: "2026-12-05T00:00:00Z" },
+            { id: 11, name: "ci", app: { slug: "conixaicenter" }, status: "completed", conclusion: "success", started_at: "2026-12-05T00:10:00Z" },
+          ],
+        },
+      ],
+    });
+    assert.equal(res.ok, false);
+    assert.ok(res.violations.some((v) => v.rule === "R4"));
+  });
+
+  it("flags R4 when ci exists only from a non-Actions app or without app info", () => {
+    for (const app of [{ slug: "conixaicenter" }, undefined]) {
+      const res = evaluateMainPush({
+        forced: false,
+        after: SHA_MERGE,
+        allowedMergerIds: [OWNER_ID],
+        commits: [
+          {
+            sha: SHA_MERGE,
+            pr: makeValidPr(),
+            checkRuns: [{ id: 1, name: "ci", app, status: "completed", conclusion: "success" }],
+          },
+        ],
+      });
+      assert.equal(res.ok, false);
+      assert.ok(res.violations.some((v) => v.rule === "R4"));
+    }
   });
 });
 

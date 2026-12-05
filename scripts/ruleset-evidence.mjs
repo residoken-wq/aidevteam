@@ -106,6 +106,39 @@ function rulesetTargetsBranch(rs, branch) {
   return true;
 }
 
+/**
+ * Required checks with no source pinned (ruleset `integration_id` / branch protection `app_id`)
+ * are satisfied by a same-named check from ANY app with checks:write, including our own GitHub App.
+ */
+function collectUnpinnedRequiredChecks(activeRules, branchProtection) {
+  const unpinned = new Set();
+  for (const rule of activeRules) {
+    if (rule?.type !== "required_status_checks") continue;
+    const checks = rule.parameters?.required_status_checks;
+    if (!Array.isArray(checks)) continue;
+    for (const item of checks) {
+      if (typeof item?.context === "string" && item.context.length > 0 && item.integration_id == null) {
+        unpinned.add(item.context);
+      }
+    }
+  }
+  const bpChecks = branchProtection?.required_status_checks;
+  if (bpChecks && typeof bpChecks === "object") {
+    if (Array.isArray(bpChecks.checks) && bpChecks.checks.length > 0) {
+      for (const item of bpChecks.checks) {
+        if (typeof item?.context === "string" && item.context.length > 0 && item.app_id == null) {
+          unpinned.add(item.context);
+        }
+      }
+    } else if (Array.isArray(bpChecks.contexts)) {
+      for (const ctx of bpChecks.contexts) {
+        if (typeof ctx === "string" && ctx.length > 0) unpinned.add(ctx);
+      }
+    }
+  }
+  return [...unpinned];
+}
+
 function collectRequiredChecks(activeRules, branchProtection) {
   const contexts = new Set();
   for (const rule of activeRules) {
@@ -317,6 +350,12 @@ export function evaluateRulesetEvidence(data) {
         : { id: "E5", title: "No bypass actors", status: "PASS", detail: "No bypass actors configured" };
 
   const warnings = [];
+  const unpinnedChecks = collectUnpinnedRequiredChecks(allActiveRules, branchProtection);
+  if (unpinnedChecks.length > 0) {
+    warnings.push(
+      `Required checks without a pinned source (any app with checks:write can satisfy them): ${unpinnedChecks.join(", ")}. Pin them to GitHub Actions in the ruleset.`,
+    );
+  }
   if (hasClaudeReviewRequired) {
     warnings.push(
       "claude-review is listed in required checks: it is only an AI quality check and cannot replace Owner review/merge (CLAUDE.md §2-6).",
