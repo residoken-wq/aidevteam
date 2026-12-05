@@ -38,6 +38,7 @@ import { WebhookService } from "./github/webhook.service";
 import { GithubCheckRunService } from "./github/check-run.service";
 import { GithubIssueService } from "./github/issue.service";
 import { RateLimitService } from "./rate-limit";
+import { PolicyModule } from "./policy/policy.module";
 import { RbacGuard } from "./rbac/rbac.guard";
 import { RbacService } from "./rbac/rbac.service";
 import {
@@ -113,6 +114,7 @@ export class AppModule {
     const ownsPool = !options.pool;
     return {
       module: AppModule,
+      imports: [PolicyModule.forRoot({ config: options.config })],
       controllers: [...APP_CONTROLLERS, ...(options.extraControllers ?? [])],
       providers: [
         { provide: APP_CONFIG, useValue: options.config },

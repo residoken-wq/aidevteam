@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
@@ -57,6 +58,13 @@ const EnvSchema = z.object({
       if (!v) return null;
       const trimmed = v.trim();
       return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(trimmed) ? trimmed : null;
+    }),
+  APPROVAL_POLICY_FILE: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      return v.trim();
     }),
   CLAUDE_MANAGER_ENABLED: z
     .string()
@@ -176,6 +184,19 @@ const EnvSchema = z.object({
     }
   }
   if (
+    data.APPROVAL_POLICY_FILE !== null &&
+    (data.APPROVAL_POLICY_FILE.includes("\n") ||
+      data.APPROVAL_POLICY_FILE.includes("\r") ||
+      data.APPROVAL_POLICY_FILE.includes("\0") ||
+      !path.isAbsolute(data.APPROVAL_POLICY_FILE))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["APPROVAL_POLICY_FILE"],
+      message: "APPROVAL_POLICY_FILE must be an absolute file path",
+    });
+  }
+  if (
     data.GITHUB_APP_PRIVATE_KEY_FILE !== null &&
     (data.GITHUB_APP_PRIVATE_KEY_FILE.includes("-----BEGIN") ||
       data.GITHUB_APP_PRIVATE_KEY_FILE.includes("\n") ||
@@ -272,6 +293,8 @@ export interface AppConfig {
   trustedProxies: string[];
   /** Optional GitHub repo (owner/repo) for deep-linking PR comment approvals (P6-06). */
   approvalRepo: string | null;
+  /** Optional absolute path override for policies/approval-policy.yaml (P6-01). */
+  approvalPolicyFile?: string | null;
   claudeManager: {
     enabled: boolean;
     apiKey: string | null;
@@ -334,6 +357,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     sessionTtlMinutes: e.SESSION_TTL_MINUTES,
     trustedProxies: e.TRUSTED_PROXY_IPS,
     approvalRepo: e.APPROVAL_REPO ?? null,
+    approvalPolicyFile: e.APPROVAL_POLICY_FILE ?? null,
     claudeManager: {
       enabled: e.CLAUDE_MANAGER_ENABLED ?? false,
       apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
