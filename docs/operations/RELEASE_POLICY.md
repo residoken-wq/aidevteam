@@ -10,7 +10,7 @@
 
 - **Tài khoản GitHub Owner reviewer:** `residoken-wq` (chưa kiểm chứng GitHub permissions/membership).
 - **Ngày release dự kiến đầu tiên:** **05/12/2026** (thứ Bảy), múi giờ `Asia/Ho_Chi_Minh`. Đây là ngày khởi đầu dự kiến, không phải giờ chạy release train.
-- **Giờ release train hằng ngày:** `null` — **chưa cấu hình**, không lên lịch chạy tự động.
+- **Giờ release train hằng ngày:** `14:00` (`Asia/Ho_Chi_Minh`). Owner quyết định ngày 05/12/2026 (D-2026-12-05-05), điền vào tham số `release_train.execution_time_local` mà bản 1.0.1 để trống chờ cấu hình; không đổi quy tắc nào khác. Giờ này là mốc gom lô và chuẩn bị hồ sơ; deploy production vẫn do người vận hành làm sau khi Owner duyệt.
 - **Enforcement:** chưa kích hoạt; yêu cầu cấu hình protected environment, reviewers, CI và nghiệm thu trước production.
 
 ## 1. Quyết định chính thức của Owner

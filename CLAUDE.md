@@ -88,7 +88,7 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Code review | Người review mọi code trước khi merge vào `main` | OWNER APPROVED |
 | Release train | Hằng ngày, tối đa 1 lô/project | OWNER APPROVED |
 | SEV1/SEV2 | Hotfix riêng, Owner duyệt riêng từng lần | OWNER APPROVED |
-| Giờ chạy release train | `null` | CHƯA CẤU HÌNH |
+| Giờ chạy release train | `14:00` (D-2026-12-05-05) | OWNER DECIDED 05/12/2026 |
 | `ttl_minutes` | `null` → chặn deploy | CHƯA CẤU HÌNH |
 | `notification_channels` | `[]` | CHƯA CẤU HÌNH |
 | Người duyệt thay khi Owner vắng | `null` → fail closed | CHƯA CẤU HÌNH |

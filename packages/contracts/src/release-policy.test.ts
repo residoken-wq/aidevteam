@@ -182,7 +182,9 @@ describe("evaluateReleaseGates", () => {
   };
 
   it("8. evaluates release_train gates and blocks when execution_time_local is null", () => {
-    const nullTimePolicy = parseValidPolicy();
+    const nullTimePolicy = parseValidPolicy((d) => {
+      (d.release_train as Record<string, unknown>).execution_time_local = null;
+    });
     const blocked = evaluateReleaseGates(nullTimePolicy, "release_train", allTrainGatesTrue);
     expect(blocked.eligible).toBe(false);
     expect(blocked.blockers).toContain("train_execution_time_unset");
