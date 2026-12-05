@@ -429,4 +429,26 @@ describe("loadConfig", () => {
       expect(() => loadConfig({ ...validEnv, FIX_LOOP_MAX_ATTEMPTS: raw })).toThrow(/FIX_LOOP_MAX_ATTEMPTS/);
     });
   });
+
+  describe("APPROVAL_POLICY_FILE config (P6-01)", () => {
+    it("defaults to null when unset or blank", () => {
+      expect(loadConfig(validEnv).approvalPolicyFile).toBeNull();
+      expect(loadConfig({ ...validEnv, APPROVAL_POLICY_FILE: "   " }).approvalPolicyFile).toBeNull();
+    });
+
+    it("accepts an absolute path", () => {
+      expect(
+        loadConfig({ ...validEnv, APPROVAL_POLICY_FILE: "/app/policies/approval-policy.yaml" }).approvalPolicyFile,
+      ).toBe("/app/policies/approval-policy.yaml");
+    });
+
+    it("rejects relative paths and inline multiline content", () => {
+      expect(() =>
+        loadConfig({ ...validEnv, APPROVAL_POLICY_FILE: "policies/approval-policy.yaml" }),
+      ).toThrow(/APPROVAL_POLICY_FILE/);
+      expect(() =>
+        loadConfig({ ...validEnv, APPROVAL_POLICY_FILE: "/app/policy.yaml\nother: true" }),
+      ).toThrow(/APPROVAL_POLICY_FILE/);
+    });
+  });
 });
