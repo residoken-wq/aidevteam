@@ -7,10 +7,10 @@
 | Nguồn | Đường dẫn trong repo | File gốc (máy điều phối) | SHA-256 | Trạng thái |
 |---|---|---|---|---|
 | Master Implementation Plan v1.0.0 | `docs/MASTER_IMPLEMENTATION_PLAN.md` | `AI_Dev_Team_Control_Center_Master_Implementation_Plan.md` | `73cecf0596a0e1dfc8023b6cd823b6b4a6374002b58439b7a3ca4bc7b6aa11ab` | Có (27/11) |
-| Release Policy v1.0.1 (đang hiệu lực) | `docs/operations/RELEASE_POLICY.md` | `RELEASE_POLICY_v1.0.1.md` | `2d70618aed3d1b7ee4180250dd6a01e58516cd096bd252ae70d164c4f1bf4759` | Có (27/11) |
-| Approval policy v1.0.1 | `policies/approval-policy.yaml` | `approval-policy-v1.0.1.yaml` | `ea29b214c72b66419afccdbf4dd990eca85a77e9e3f1c6e0a9c43a7f4081e1df` | Có (27/11) |
-| Release Policy v1.0.2 (đề xuất) | `docs/operations/proposals/RELEASE_POLICY_v1.0.2.md` | — không tìm thấy | — | `SOURCE_MISSING` (bản gốc). 05/12/2026: Claude soạn **bản nháp thay thế** cùng đường dẫn theo yêu cầu Owner, không phải văn bản gốc; chờ Owner duyệt |
-| Approval policy v1.0.2 (đề xuất) | `policies/proposals/approval-policy-v1.0.2.yaml` | — không tìm thấy | — | `SOURCE_MISSING` (bản gốc). 05/12/2026: Claude soạn **bản nháp thay thế** cùng đường dẫn theo yêu cầu Owner, không phải văn bản gốc; chờ Owner duyệt |
+| Release Policy v1.0.1 (thay bằng 1.0.2 từ 05/12/2026) | `docs/operations/archive/RELEASE_POLICY_v1.0.1.md` (chuyển từ `docs/operations/RELEASE_POLICY.md`) | `RELEASE_POLICY_v1.0.1.md` | `2d70618aed3d1b7ee4180250dd6a01e58516cd096bd252ae70d164c4f1bf4759` | Có (27/11); checksum không đổi khi chuyển (kiểm 05/12) |
+| Approval policy v1.0.1 (thay bằng 1.0.2 từ 05/12/2026) | `policies/archive/approval-policy-v1.0.1.yaml` (chuyển từ `policies/approval-policy.yaml`) | `approval-policy-v1.0.1.yaml` | `ea29b214c72b66419afccdbf4dd990eca85a77e9e3f1c6e0a9c43a7f4081e1df` | Có (27/11); checksum không đổi khi chuyển (kiểm 05/12) |
+| Release Policy v1.0.2 (có hiệu lực 05/12/2026) | `docs/operations/RELEASE_POLICY.md` | — bản gốc không tìm thấy | — | Bản gốc `SOURCE_MISSING`. Bản đang dùng do Claude soạn từ quyết định Owner đã ghi (PR #118), Owner duyệt (D-2026-12-05-07) |
+| Approval policy v1.0.2 (có hiệu lực 05/12/2026) | `policies/approval-policy.yaml` | — bản gốc không tìm thấy | — | Bản gốc `SOURCE_MISSING`. Bản đang dùng do Claude soạn (PR #118), Owner duyệt (D-2026-12-05-07) |
 | AI Dev Team Automation Proposal | `docs/source/AI_Dev_Team_Automation_Proposal.md` | cùng tên | `1813f00fd29f203c628b4df6958afcfc6c37861f499b36cc425c0858272dd708` | Có (27/11) |
 | AI Product Support → DevOps Extension | `docs/source/AI_Product_Support_to_DevOps_Extension.md` | cùng tên | `83919029e174498c3b43f6d2c202aa8f8a955733626cbf5e18e5e30de06c73f9` | Có (27/11) |
 | AGY MCP Router v0.1 (zip + giải nén) | `docs/source/AGY_MCP_Router_MVP_v0_1.zip`, `docs/source/AGY_MCP_Router_MVP_v0.1/agy-mcp-router/` | `AGY_MCP_Router_MVP_v0.1.zip` | xem §2 | Có (27/11), **khớp** |

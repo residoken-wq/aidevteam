@@ -23,12 +23,12 @@ Ngôn ngữ: tài liệu và báo cáo viết **tiếng Việt**; code, tên bi�
 Khi các nguồn mâu thuẫn, nguồn đứng trước được ưu tiên:
 
 1. **`docs/governance/DECISION_LOG.md`**: quyết định của Owner (khởi tạo từ mục 4).
-2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.1**, đang có hiệu lực.
+2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.2**, có hiệu lực từ 05/12/2026 (D-2026-12-05-07). Bản 1.0.1 lưu ở `docs/operations/archive/`, `policies/archive/`.
 3. **Mục 3 của file này**: các điều chỉnh bắt buộc so với Master Plan.
 4. **`docs/MASTER_IMPLEMENTATION_PLAN.md`** (v1.0.0): kế hoạch, task catalog, acceptance criteria.
 5. `docs/source/`: các proposal và source router v0.1.
 
-**v1.0.2** (`docs/operations/proposals/`, `policies/proposals/`) là **đề xuất, chưa có hiệu lực**. Thiết kế phải hỗ trợ được v1.0.2, nhưng evaluator chỉ áp dụng phiên bản đang có hiệu lực.
+**v1.0.2** do Claude soạn từ các quyết định Owner đã ghi (bản gốc `SOURCE_MISSING`) và được Owner duyệt (PR #118 + PR kích hoạt). Evaluator chỉ áp dụng phiên bản đang có hiệu lực và fail closed với phiên bản khác. Đề xuất policy mới đặt ở `docs/operations/proposals/`, `policies/proposals/`.
 
 Nếu một nguồn được nhắc đến mà không có trong repo, ghi `SOURCE_MISSING`, không nói là đã đọc.
 
@@ -94,7 +94,7 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Người duyệt thay khi Owner vắng | `null` → fail closed | CHƯA CẤU HÌNH |
 | Hosting production, domain, TLS, DB, backup | Đã có. Chi tiết kỹ thuật ghi vào `ENVIRONMENT_INVENTORY.md`, không ghi secret | OWNER CONFIRMED |
 | Phạm vi Release 0.1 | Mục 5.2 | OWNER APPROVED |
-| Xác nhận chính thức v1.0.2 | Trước 04/12/2026 | OWNER COMMITTED (chưa xác nhận) |
+| Xác nhận chính thức v1.0.2 | Có hiệu lực 05/12/2026 (D-2026-12-05-07) | OWNER APPROVED |
 | Kênh duyệt giai đoạn 1 | Comment `/approve-*` trên PR | THỐNG NHẤT (v1.0.2, chờ xác nhận) |
 | UAT và production cùng người duyệt | Cho phép ở giai đoạn 1 | THỐNG NHẤT (v1.0.2) |
 | 2FA tài khoản Owner | Đã bật 05/12/2026 (D-2026-12-05-06; Claude chưa kiểm qua API) | OWNER CONFIRMED |

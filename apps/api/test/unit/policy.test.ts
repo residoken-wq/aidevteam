@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { INestApplication, LoggerService } from "@nestjs/common";
 import { createPool } from "@aidevteam/db";
-import { RELEASE_POLICY_V1_0_1_FIXTURE } from "@aidevteam/contracts";
+import { RELEASE_POLICY_V1_0_2_FIXTURE } from "@aidevteam/contracts";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/bootstrap";
@@ -11,6 +11,10 @@ import { PolicyService } from "../../src/policy/policy.service";
 import { testConfig } from "../helpers";
 
 const REPO_POLICY_PATH = path.resolve(__dirname, "../../../../policies/approval-policy.yaml");
+const ARCHIVE_V1_0_1_POLICY_PATH = path.resolve(
+  __dirname,
+  "../../../../policies/archive/approval-policy-v1.0.1.yaml",
+);
 
 function makeSpyLogger(): { logger: LoggerService; logs: string[]; warns: string[]; errors: string[] } {
   const logs: string[] = [];
@@ -29,12 +33,20 @@ function makeSpyLogger(): { logger: LoggerService; logs: string[]; warns: string
 }
 
 describe("loadReleasePolicy", () => {
-  it("loads the real repo policies/approval-policy.yaml and deep-equals the contracts fixture", () => {
+  it("loads the real repo policies/approval-policy.yaml (1.0.2) and deep-equals the contracts fixture", () => {
     const res = loadReleasePolicy({ filePath: REPO_POLICY_PATH });
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.version).toBe("1.0.1");
-      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_1_FIXTURE);
+      expect(res.version).toBe("1.0.2");
+      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_2_FIXTURE);
+    }
+  });
+
+  it("rejects the archived v1.0.1 policy file with policy_version_unsupported", () => {
+    const res = loadReleasePolicy({ filePath: ARCHIVE_V1_0_1_POLICY_PATH });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reason).toBe("policy_version_unsupported");
     }
   });
 
@@ -137,12 +149,12 @@ describe("PolicyService", () => {
     const active = service.getActivePolicy();
     expect(active.ok).toBe(true);
     if (active.ok) {
-      expect(active.version).toBe("1.0.1");
+      expect(active.version).toBe("1.0.2");
       expect(Object.isFrozen(active)).toBe(true);
       expect(Object.isFrozen(active.policy)).toBe(true);
       expect(Object.isFrozen(active.policy.release_train.required_gates)).toBe(true);
     }
-    expect(spy.logs).toEqual(["policy_loaded version=1.0.1"]);
+    expect(spy.logs).toEqual(["policy_loaded version=1.0.2"]);
     expect(spy.warns).toEqual([]);
     expect(spy.logs[0]).not.toContain(REPO_POLICY_PATH);
   });
@@ -155,7 +167,7 @@ describe("PolicyService", () => {
       () =>
         loadReleasePolicy({
           filePath: secretFilePath,
-          readFile: () => "policy_id: secret-content-should-never-appear-in-logs\npolicy_version: 1.0.1",
+          readFile: () => "policy_id: secret-content-should-never-appear-in-logs\npolicy_version: 1.0.2",
         }),
       spy.logger,
     );
@@ -200,6 +212,19 @@ describe("PolicyService", () => {
 
     const active = app.get(PolicyService).getActivePolicy();
     expect(active.ok).toBe(true);
-    if (active.ok) expect(active.version).toBe("1.0.1");
+    if (active.ok) expect(active.version).toBe("1.0.2");
+  });
+
+  it("fails closed when APPROVAL_POLICY_FILE points to archived v1.0.1 policy", async () => {
+    const app = await createApp({
+      config: testConfig({ approvalPolicyFile: ARCHIVE_V1_0_1_POLICY_PATH }),
+      pool: createPool("postgres://unused@127.0.0.1:1/unused_test"),
+    });
+    apps.push(app);
+    await app.init();
+
+    const active = app.get(PolicyService).getActivePolicy();
+    expect(active.ok).toBe(false);
+    if (!active.ok) expect(active.reason).toBe("policy_version_unsupported");
   });
 });

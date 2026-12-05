@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-export const SUPPORTED_POLICY_VERSIONS = ["1.0.1"] as const;
-export type SupportedPolicyVersion = (typeof SUPPORTED_POLICY_VERSIONS)[number];
+export const EFFECTIVE_POLICY_VERSION = "1.0.2" as const;
+export type EffectivePolicyVersion = typeof EFFECTIVE_POLICY_VERSION;
+
+export const KNOWN_POLICY_VERSIONS = ["1.0.1", "1.0.2"] as const;
+export type KnownPolicyVersion = (typeof KNOWN_POLICY_VERSIONS)[number];
 
 export const RELEASE_POLICY_FAILURE_REASONS = [
   "policy_missing",
@@ -14,6 +17,7 @@ export type ReleasePolicyFailureReason = (typeof RELEASE_POLICY_FAILURE_REASONS)
 const IsoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const LocalTimeHhMmSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const NonEmptyStringSchema = z.string().min(1);
+const PositiveIntSchema = z.number().int().positive();
 
 const OwnerDecisionSchema = z
   .object({
@@ -22,6 +26,8 @@ const OwnerDecisionSchema = z
     release_train_frequency: NonEmptyStringSchema,
     sev1_sev2_requires_separate_owner_approval: z.literal(true),
     github_owner_username: NonEmptyStringSchema,
+    github_owner_user_id: PositiveIntSchema,
+    owner_account_2fa: NonEmptyStringSchema,
   })
   .strict();
 
@@ -31,6 +37,22 @@ const DefaultsSchema = z
     production_deploy_by_agents: z.literal(false),
     bypass_branch_protection: z.literal(false),
     approval_is_bound_to_exact_artifact: z.literal(true),
+  })
+  .strict();
+
+const EnvironmentsSchema = z
+  .object({
+    staging: z
+      .object({
+        used: z.boolean(),
+      })
+      .strict(),
+    production: z
+      .object({
+        used: z.boolean(),
+      })
+      .strict(),
+    uat_location: NonEmptyStringSchema,
   })
   .strict();
 
@@ -45,6 +67,7 @@ const ReleaseTrainSchema = z
     allow_unapproved_items: z.literal(false),
     carry_over_unapproved_items: z.boolean(),
     required_gates: z.array(NonEmptyStringSchema).min(1),
+    post_deploy_gates: z.array(NonEmptyStringSchema).min(1),
     first_planned_release_date: IsoDateSchema,
   })
   .strict();
@@ -69,14 +92,52 @@ const HighRiskChangesSchema = z
   })
   .strict();
 
+const ApprovalChannelSchema = z
+  .object({
+    phase: PositiveIntSchema,
+    kind: z.literal("pr_comment"),
+    pull_request: NonEmptyStringSchema,
+    commands: z
+      .object({
+        uat: NonEmptyStringSchema,
+        production: NonEmptyStringSchema,
+      })
+      .strict(),
+    command_must_be_exact: z.literal(true),
+    edited_comment_is_invalid: z.literal(true),
+    approver_identity: z.literal("github_numeric_user_id"),
+    allowed_approver_user_ids: z
+      .array(PositiveIntSchema)
+      .min(1)
+      .max(10)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "allowed_approver_user_ids must not contain duplicates",
+      }),
+    bot_or_app_comments_are_invalid: z.literal(true),
+    same_approver_for_uat_and_production_allowed: z.boolean(),
+    gui_records_decisions: z.literal(false),
+    chat_or_notification_is_approval: z.literal(false),
+    verification: z
+      .object({
+        backend_automated: NonEmptyStringSchema,
+        operator_manual_check_allowed: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
+
 const ApprovalRecordSchema = z
   .object({
     required_fields: z.array(NonEmptyStringSchema).min(1),
+    environments: z.array(NonEmptyStringSchema).min(1),
     valid_decisions: z.array(NonEmptyStringSchema).min(1),
     reject_on_manifest_change: z.literal(true),
     reject_on_target_sha_change: z.literal(true),
+    reject_on_pipeline_run_change: z.literal(true),
     reject_on_expiry: z.literal(true),
-    ttl_minutes: z.number().int().positive().nullable(),
+    ttl_minutes: PositiveIntSchema.nullable(),
+    production_approval_before_deploy: z.literal(true),
+    uat_approval_after_deploy: z.boolean(),
   })
   .strict();
 
@@ -97,6 +158,13 @@ const AuditSchema = z
     append_only: z.literal(true),
     record_decisions_and_pipeline_evidence: z.boolean(),
     notification_channels: z.array(NonEmptyStringSchema),
+    notification_required_before_automated_verification: z.literal(true),
+  })
+  .strict();
+
+const OwnerAbsenceSchema = z
+  .object({
+    alternate_approver: PositiveIntSchema.nullable(),
   })
   .strict();
 
@@ -108,31 +176,35 @@ const ImplementationSchema = z
   })
   .strict();
 
-export const ReleasePolicyV1_0_1Schema = z
+export const ReleasePolicyV1_0_2Schema = z
   .object({
     policy_id: z.literal("ai-dev-team-release-governance"),
-    policy_version: z.literal("1.0.1"),
+    policy_version: z.literal(EFFECTIVE_POLICY_VERSION),
+    supersedes: NonEmptyStringSchema,
     effective_date: IsoDateSchema,
     timezone: NonEmptyStringSchema,
     owner_decision: OwnerDecisionSchema,
     defaults: DefaultsSchema,
+    environments: EnvironmentsSchema,
     release_train: ReleaseTrainSchema,
     emergency_hotfix: EmergencyHotfixSchema,
     high_risk_changes: HighRiskChangesSchema,
+    approval_channel: ApprovalChannelSchema,
     approval_record: ApprovalRecordSchema,
     github_controls: GithubControlsSchema,
     audit: AuditSchema,
+    owner_absence: OwnerAbsenceSchema,
     implementation: ImplementationSchema,
   })
   .strict();
 
-export type ReleasePolicyV1_0_1 = z.infer<typeof ReleasePolicyV1_0_1Schema>;
+export type ReleasePolicyV1_0_2 = z.infer<typeof ReleasePolicyV1_0_2Schema>;
 
 export type ParseReleasePolicyResult =
   | {
       readonly ok: true;
-      readonly policy: ReleasePolicyV1_0_1;
-      readonly version: SupportedPolicyVersion;
+      readonly policy: ReleasePolicyV1_0_2;
+      readonly version: EffectivePolicyVersion;
     }
   | {
       readonly ok: false;
@@ -144,12 +216,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-// Safety rules of v1.0.1 are pinned with z.literal(...): an edited file that keeps
-// policy_version 1.0.1 but weakens any of them is rejected as policy_invalid.
+// Safety rules of v1.0.2 are pinned with z.literal(...): an edited file that keeps
+// policy_version 1.0.2 but weakens any of them is rejected as policy_invalid.
 
 /**
  * Pure versioned release policy parser (fail-closed).
- * Rejects missing, unrecognized, or weakened policies without echoing file contents.
+ * Only accepts the single effective policy version (`EFFECTIVE_POLICY_VERSION = "1.0.2"`).
  */
 export function parseReleasePolicy(raw: unknown): ParseReleasePolicyResult {
   if (!isPlainRecord(raw)) {
@@ -171,7 +243,7 @@ export function parseReleasePolicy(raw: unknown): ParseReleasePolicyResult {
     };
   }
 
-  if (!(SUPPORTED_POLICY_VERSIONS as readonly string[]).includes(rawVersion)) {
+  if (rawVersion !== EFFECTIVE_POLICY_VERSION) {
     return {
       ok: false,
       reason: "policy_version_unsupported",
@@ -179,7 +251,7 @@ export function parseReleasePolicy(raw: unknown): ParseReleasePolicyResult {
     };
   }
 
-  const parsed = ReleasePolicyV1_0_1Schema.safeParse(raw);
+  const parsed = ReleasePolicyV1_0_2Schema.safeParse(raw);
   if (!parsed.success) {
     const paths = parsed.error.issues
       .slice(0, 5)
@@ -213,26 +285,25 @@ export interface EvaluatedGate {
 
 export interface ReleaseGateEvaluation {
   kind: ReleaseKind;
-  policyVersion: SupportedPolicyVersion;
+  policyVersion: EffectivePolicyVersion;
   eligible: boolean;
   gates: EvaluatedGate[];
   ignoredEvidence: string[];
   blockers: string[];
 }
 
-/**
- * Pure gate evaluator driven solely by `required_gates` from the active policy.
- * Never hard-codes gates; fails closed when `release_train.execution_time_local === null`.
- */
-export function evaluateReleaseGates(
-  policy: ReleasePolicyV1_0_1,
-  kind: ReleaseKind,
+export interface PostDeployGateEvaluation {
+  policyVersion: EffectivePolicyVersion;
+  passed: boolean;
+  gates: EvaluatedGate[];
+  ignoredEvidence: string[];
+  blockers: string[];
+}
+
+function evaluateGateList(
+  requiredGates: readonly string[],
   evidence: ReleaseEvidence,
-): ReleaseGateEvaluation {
-  const requiredGates =
-    kind === "release_train"
-      ? policy.release_train.required_gates
-      : policy.emergency_hotfix.required_gates;
+): { gates: EvaluatedGate[]; ignoredEvidence: string[]; allPassed: boolean } {
   const requiredSet = new Set(requiredGates);
 
   const gates: EvaluatedGate[] = requiredGates.map((gate) => {
@@ -251,6 +322,24 @@ export function evaluateReleaseGates(
   });
 
   const ignoredEvidence = Object.keys(evidence).filter((key) => !requiredSet.has(key));
+  const allPassed = gates.length > 0 && gates.every((entry) => entry.status === "PASS");
+  return { gates, ignoredEvidence, allPassed };
+}
+
+/**
+ * Pure gate evaluator driven solely by `required_gates` from the active policy.
+ * Never hard-codes gates; fails closed when `release_train.execution_time_local === null`.
+ */
+export function evaluateReleaseGates(
+  policy: ReleasePolicyV1_0_2,
+  kind: ReleaseKind,
+  evidence: ReleaseEvidence,
+): ReleaseGateEvaluation {
+  const requiredGates =
+    kind === "release_train"
+      ? policy.release_train.required_gates
+      : policy.emergency_hotfix.required_gates;
+  const { gates, ignoredEvidence, allPassed } = evaluateGateList(requiredGates, evidence);
 
   const blockers: string[] = [];
   const kindEnabled =
@@ -262,13 +351,35 @@ export function evaluateReleaseGates(
     blockers.push("train_execution_time_unset");
   }
 
-  const allGatesPassed = gates.length > 0 && gates.every((entry) => entry.status === "PASS");
-  const eligible = allGatesPassed && blockers.length === 0;
-
   return {
     kind,
     policyVersion: policy.policy_version,
-    eligible,
+    eligible: allPassed && blockers.length === 0,
+    gates,
+    ignoredEvidence,
+    blockers,
+  };
+}
+
+/**
+ * Pure evaluator for `release_train.post_deploy_gates` from the active policy.
+ */
+export function evaluatePostDeployGates(
+  policy: ReleasePolicyV1_0_2,
+  evidence: ReleaseEvidence,
+): PostDeployGateEvaluation {
+  const { gates, ignoredEvidence, allPassed } = evaluateGateList(
+    policy.release_train.post_deploy_gates,
+    evidence,
+  );
+  const blockers: string[] = [];
+  if (!policy.release_train.enabled) {
+    blockers.push("release_kind_disabled");
+  }
+
+  return {
+    policyVersion: policy.policy_version,
+    passed: allPassed && blockers.length === 0,
     gates,
     ignoredEvidence,
     blockers,
@@ -286,7 +397,7 @@ export interface HighRiskClassification {
  * Unknown triggers fail closed by always requiring separate owner approval.
  */
 export function classifyHighRiskTriggers(
-  policy: ReleasePolicyV1_0_1,
+  policy: ReleasePolicyV1_0_2,
   triggers: readonly string[],
 ): HighRiskClassification {
   const knownTriggers = new Set(policy.high_risk_changes.triggers);

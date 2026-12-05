@@ -19,7 +19,7 @@ Schema `.strict()` trong `packages/contracts/src/release-manifest.ts` (mọi key
 | `pull_requests` | Mảng số nguyên dương, không trùng, tối đa 500 |
 | `migrations` | Mảng tên `^\d{4}_[a-z0-9_]+$`, không trùng, tối đa 200 |
 | `rollback_plan` | Chuỗi 1–4000 ký tự |
-| `policy_version` | Thuộc `SUPPORTED_POLICY_VERSIONS` (`packages/contracts/src/release-policy.ts`) |
+| `policy_version` | Thuộc `KNOWN_POLICY_VERSIONS` (`1.0.1`, `1.0.2`; manifest cũ vẫn đọc được — so với policy đang hiệu lực bằng `manifestMatchesEffectivePolicy`) (`packages/contracts/src/release-policy.ts`) |
 
 Không có trường thời gian trong manifest; `created_at` lưu ở bảng `release_manifests` và không đi vào digest.
 
