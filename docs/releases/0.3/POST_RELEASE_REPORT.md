@@ -32,7 +32,7 @@
 Policy 1.0.2 quy định `batch_strategy: one_manifest_per_project_per_day`. Ngày 05/12 đã có lô Release 0.2 lúc 13:00 (+07). Manifest 0.3 xếp lịch train 06/12 14:00 và ghi trước ở G-05: "❌ nếu deploy ngày 05/12".
 
 Owner comment `/approve-production` rồi deploy lúc 17:36 (+07) cùng ngày. Claude ghi việc này là **ngoại lệ do Owner quyết định** (D-2026-12-05-08).
-- Lý do: `CHƯA GHI`, chờ Owner bổ sung.
+- Lý do (Owner, trong phiên 05/12): "test release.sh lần đầu".
 - Chưa có cơ chế chặn tự động. P6-03 (đang làm) thêm ràng buộc DB `UNIQUE (project_id, train_date)` cho bản ghi train. Deploy tay qua `release.sh` vẫn không bị chặn.
 
 ## 4. Diễn biến (UTC; giờ Việt Nam = UTC+7)
@@ -78,6 +78,6 @@ Trong lúc health check có một dòng `curl: (7) Failed to connect to 192.168.
 3. **Script hồ sơ ghi cứng policy 1.0.1.** Phát hiện khi soạn manifest này; đã sửa ở PR #122.
 
 ## Owner cần kiểm tra
-- [ ] Bổ sung lý do deploy 0.3 trong ngày 05/12 (mục 3, D-2026-12-05-08).
+- [x] Bổ sung lý do deploy 0.3 trong ngày 05/12 (mục 3, D-2026-12-05-08).
 - [x] Xác nhận `APPROVAL_RECORD.md` (đã xác nhận 05/12).
 - [ ] Code do AI viết, cần người review trước khi merge.
