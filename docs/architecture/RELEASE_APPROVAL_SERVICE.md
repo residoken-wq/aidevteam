@@ -50,3 +50,26 @@ Từ `canonical_json` của `release_manifests`:
 - Khi cờ bật: `RELEASE_APPROVER_GITHUB_IDS` bắt buộc phải có ít nhất 1 GitHub user ID số hợp lệ (rỗng hoặc sai định dạng sẽ lỗi khi khởi động).
 - `ApprovalNotificationPort.notify(...)` được gọi cho mọi lệnh đã xử lý (`recorded` lẫn `rejected`). Bản mặc định `LogApprovalNotificationPort` ghi một dòng log đã redact (không body, không token).
 - Trong policy hiện hành (`policies/approval-policy.yaml`), `audit.notification_channels` là `[]`. Kênh notification thật là việc của các task sau (`P6-10` / `P7-06`), và là điều kiện bắt buộc trước khi bật `RELEASE_APPROVAL_VERIFY_ENABLED=true` trên production (O-08 / R-11).
+
+## Hiệu lực approval (P6-09)
+
+Biên nhận trong `release_approvals` là bất biến (trigger `forbid_mutation` chặn `UPDATE`/`DELETE`/`TRUNCATE`). Việc mất hiệu lực không sửa hay xoá hàng DB mà được tính lúc kiểm tra qua hàm thuần `evaluateApprovalEligibility` (`packages/contracts/src/release-eligibility.ts`), theo nguyên tắc fail closed:
+
+1. **Cấu hình policy & manifest:**
+   - `policy.approval_record.ttl_minutes === null` (không hard-code 120) → `ttl_not_configured`.
+   - `environment === "production"` yêu cầu `policy.release_train.require_owner_approval_before_production === true` → `policy_invalid`.
+   - `manifestMatchesEffectivePolicy(manifest, policy)` phải đúng (`1.0.2`) → `policy_version_mismatch`.
+2. **Lọc biên nhận theo scope:** chỉ lấy biên nhận của đúng `project_id`, `environment` và `decision === "approved"`. Không có biên nhận nào → `no_approval`.
+3. **Từ chối sau khi duyệt:** nếu có biên nhận `rejected` cho cùng `project_id`, `environment` và `release_manifest_digest` với `decided_at >= decided_at` của biên nhận `approved` mới nhất cho digest đó → `rejected_after_approval`.
+4. **Ràng buộc artifact, run, TTL và danh sách người duyệt:** chọn biên nhận `approved` mới nhất (`decided_at DESC, id DESC`) thoả đồng thời:
+   - `target_sha === deployRequest.targetSha` (so sánh chuỗi chính xác, không cắt ngắn) → `target_sha_changed`;
+   - `release_manifest_digest === deployRequest.manifestDigest` → `manifest_changed`;
+   - `pipeline_run_id === deployRequest.pipelineRunId` (luôn kiểm tra theo CLAUDE.md §9) → `pipeline_run_changed`;
+   - `now < decided_at + ttl_minutes` (`now === expiresAt` coi là hết hạn) → `approval_expired`;
+   - `approver_github_user_id` nằm trong `policy.approval_channel.allowed_approver_user_ids` → `approver_not_in_policy`.
+   Nếu không biên nhận nào thoả toàn bộ điều kiện, trả về hợp các lý do (đã sắp xếp ổn định) của riêng biên nhận gần nhất.
+5. **CLI kiểm tra (`packages/db`):**
+   - Lệnh: `admin release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>`.
+   - Đọc policy từ `APPROVAL_POLICY_FILE` bằng `loadReleasePolicy` dùng chung (`packages/db/src/policy-loader.ts`); đọc biên nhận bằng truy vấn tham số hoá theo `org_id`, `project_id` và `digest`/`manifest_id`.
+   - In đúng một dòng `eligible=true receipt=<uuid> approver=<id> expires_at=<iso>` (exit `0`) hoặc `eligible=false reasons=a,b` (exit `1`, hoặc exit `3` khi policy lỗi); exit `2` khi tham số sai.
+   - Ghi sự kiện audit `release.eligibility_checked` (không ghi dữ liệu người dùng ngoài ID số).
