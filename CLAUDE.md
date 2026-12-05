@@ -310,8 +310,6 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Test script kéo backup về máy Windows (PowerShell 5.1) | `powershell -NoProfile -ExecutionPolicy Bypass -File tests/backup/test_pull_offsite.ps1` |
 | Báo cáo tiến độ (Phase/task xong, từ `docs/backlog/issues-import.json`) | `pnpm progress` (= `node scripts/progress.mjs`) · test: `pnpm test:scripts` |
 | Kiểm chứng bằng chứng ruleset / branch protection (P5-10, chỉ GET) | `pnpm ruleset:evidence --repo residoken-wq/aidevteam --branch main [--json]` |
-| Tạo hồ sơ release (`manifest.json` + `RELEASE_MANIFEST.md` DRAFT, chỉ GET; OPS-03) | `pnpm release:dossier --repo residoken-wq/aidevteam --version X.Y.Z --sha <40hex> --prev-sha <40hex> --out <dir> [--json]` |
-| Tạo bản nháp báo cáo sau release + approval record (chỉ GET; OPS-03) | `pnpm release:report --repo residoken-wq/aidevteam --manifest-pr <N> --manifest <path> --deploy-log <file> --smoke-log <file> --approver-ids <ids> --out <dir> [--json]` |
 | Test guard `main` và ruleset evidence (không gọi mạng) | `node --test .github/scripts/main-guard.test.mjs scripts/ruleset-evidence.test.mjs` |
 | Kiểm tra lỗ hổng dependency (SCA, như CI) | `pnpm audit --audit-level high` |
 | Quét secret (như CI; gitleaks 8.30.1, bỏ qua fixture giả trong `.gitleaksignore`) | `gitleaks git --no-banner --redact --log-opts="HEAD" .` |

@@ -20,6 +20,7 @@ Cả hai script đều **chỉ đọc** GitHub qua `execFileSync('gh', ['api', '
   2. Kiểm tra `ci` và các job `build (api)`, `build (web)` của `build-image` đều `completed / success`. Nếu thiếu hoặc khác `success` → thoát mã `1` (`BLOCKED: ...`) và không ghi file.
   3. Lấy log từng job `build (api)` và `build (web)` (theo `job_id` của check run):
      `GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs` — [GitHub Docs: Download job logs for a workflow job](https://docs.github.com/en/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-job).
+     Log thô có mã màu ANSI nên `gh api` chỉ in khi có `--allow-escape-sequences` (có trong gh 2.102.0, kiểm bằng `gh api --help`). Script bỏ mã ANSI trước khi tìm digest. Chạy thật ngày 05/12/2026 với target 0.2 (`0602ce1`): image api/web và run `ci`/`build-image` khớp `docs/releases/0.2/RELEASE_MANIFEST.md`.
   4. Trích và xác thực ref theo đúng regex `^ghcr\.io/[a-z0-9-]+/aidevteam-(api|web)@sha256:[0-9a-f]{64}$`. Nếu chỉ có tag hoặc thiếu digest → `BLOCKED`.
 - Các endpoint REST API chỉ đọc khác được sử dụng:
   - So sánh commit lấy danh sách PR merge: `GET /repos/{owner}/{repo}/compare/{basehead}` — [GitHub Docs: Compare two commits](https://docs.github.com/en/rest/commits/commits#compare-two-commits).

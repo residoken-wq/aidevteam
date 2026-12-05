@@ -80,7 +80,11 @@ export function defaultGhApiGet(endpoint, { raw = false } = {}) {
   if (typeof endpoint !== "string" || endpoint.length === 0 || endpoint.startsWith("-")) {
     throw new Error(`Invalid GitHub API endpoint: ${String(endpoint)}`);
   }
-  const stdout = execFileSync("gh", ["api", "--method", "GET", endpoint], {
+  // Raw job logs contain ANSI colour codes; gh refuses to print them without this flag
+  // (gh >= 2.x, verified with `gh api --help` on gh 2.102.0). Callers strip ANSI before parsing.
+  const argv = ["api", "--method", "GET", endpoint];
+  if (raw) argv.push("--allow-escape-sequences");
+  const stdout = execFileSync("gh", argv, {
     shell: false,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,

@@ -320,7 +320,10 @@ describe("release-dossier (OPS-03)", () => {
   it("enforces GET-only gh wrapper with no shell and no .env reading", () => {
     const ghSrc = fs.readFileSync(path.join(ROOT, "scripts/lib/gh.mjs"), "utf8");
     const dossierSrc = fs.readFileSync(path.join(ROOT, "scripts/release-dossier.mjs"), "utf8");
-    assert.match(ghSrc, /execFileSync\("gh",\s*\["api",\s*"--method",\s*"GET",\s*endpoint\],\s*\{[^}]*shell:\s*false/);
+    assert.match(ghSrc, /const argv = \["api",\s*"--method",\s*"GET",\s*endpoint\];/);
+    assert.match(ghSrc, /if \(raw\) argv\.push\("--allow-escape-sequences"\);/);
+    assert.match(ghSrc, /execFileSync\("gh",\s*argv,\s*\{[^}]*shell:\s*false/);
+    assert.equal((ghSrc.match(/argv\.push\(/g) ?? []).length, 1);
     assert.equal(/\bdotenv\b|["']\.env/.test(ghSrc + dossierSrc), false);
     assert.equal(/\b(POST|PATCH|PUT|DELETE)\b/.test(ghSrc + dossierSrc), false);
   });
