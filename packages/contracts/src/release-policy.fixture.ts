@@ -23,7 +23,7 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
   release_train: {
     enabled: true,
     frequency: "daily",
-    execution_time_local: "14:00",
+    execution_time_local: null,
     applicable_severities: ["SEV3", "SEV4"],
     batch_strategy: "one_manifest_per_project_per_day",
     require_owner_approval_before_production: true,
