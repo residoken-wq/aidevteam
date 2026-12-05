@@ -1,24 +1,35 @@
-# Approved governance configuration, NOT enforced on GitHub/n8n.
-# 2026-12-05 is first planned release DATE, not daily execution TIME.
+# Release governance policy 1.0.2 — có hiệu lực từ 05/12/2026 (D-2026-12-05-07).
+# Soạn bởi Claude từ các quyết định Owner đã ghi (bản gốc v1.0.2 SOURCE_MISSING); Owner duyệt bản nháp ở PR #118
+# và duyệt bản có hiệu lực ở PR kích hoạt. Bản 1.0.1 lưu ở policies/archive/approval-policy-v1.0.1.yaml.
+# Đây là cấu hình tham chiếu; không phải bằng chứng GitHub/CI đang enforce.
 policy_id: ai-dev-team-release-governance
-policy_version: 1.0.1
-effective_date: '2026-11-25'
+policy_version: 1.0.2
+supersedes: 1.0.1
+effective_date: '2026-12-05'
 timezone: Asia/Ho_Chi_Minh
 owner_decision:
   confirmed: true
-  confirmed_on: '2026-11-25'
+  confirmed_on: '2026-12-05'
   release_train_frequency: daily
   sev1_sev2_requires_separate_owner_approval: true
   github_owner_username: residoken-wq
+  github_owner_user_id: 228839459
+  owner_account_2fa: enabled_owner_confirmed  # D-2026-12-05-06; Claude chưa kiểm qua API
 defaults:
   fail_closed: true
   production_deploy_by_agents: false
   bypass_branch_protection: false
   approval_is_bound_to_exact_artifact: true
+environments:
+  staging:
+    used: false  # D-2026-12-02-03: toàn dự án không dùng staging
+  production:
+    used: true
+  uat_location: production_after_deploy  # E-2: UAT ngay sau deploy, trên production, dữ liệu giả
 release_train:
   enabled: true
   frequency: daily
-  execution_time_local: null
+  execution_time_local: '14:00'  # D-2026-12-05-05
   applicable_severities:
   - SEV3
   - SEV4
@@ -29,11 +40,15 @@ release_train:
   required_gates:
   - pull_request_checks_passed
   - claude_review_status_passed
-  - staging_verified
-  - uat_signed_off
+  - ci_passed_on_target_sha        # thay staging_verified (E-1a)
+  - deploy_dry_run_passed          # thay staging_verified (E-1b)
+  - pre_deploy_backup_taken        # thay staging_verified (E-1c)
   - release_manifest_generated
   - rollback_plan_ready
   - owner_approval_valid
+  post_deploy_gates:
+  - production_healthcheck_passed  # E-1d: deploy.sh tự rollback khi health lỗi
+  - uat_signed_off                 # E-2: sau deploy; fail -> rollback theo manifest
   first_planned_release_date: '2026-12-05'
 emergency_hotfix:
   enabled: true
@@ -49,6 +64,7 @@ emergency_hotfix:
   - severity_justified
   - targeted_fix_reviewed
   - minimum_safety_tests_passed
+  - pre_deploy_backup_taken
   - rollback_plan_ready
   - owner_approval_valid
   post_release:
@@ -64,6 +80,27 @@ high_risk_changes:
   - sensitive_or_production_data
   - critical_infrastructure
   - security_or_privacy_impact
+  - payment_or_billing         # O-11
+  - multi_tenant_isolation     # O-11
+approval_channel:
+  phase: 1
+  kind: pr_comment             # O-01 phương án B; D-OWN-16
+  pull_request: release_manifest_pr
+  commands:
+    uat: /approve-uat <release_manifest_digest>
+    production: /approve-production <release_manifest_digest>
+  command_must_be_exact: true          # chỉ một dòng, đúng cú pháp, không sửa sau khi gửi
+  edited_comment_is_invalid: true
+  approver_identity: github_numeric_user_id
+  allowed_approver_user_ids:
+  - 228839459
+  bot_or_app_comments_are_invalid: true
+  same_approver_for_uat_and_production_allowed: true  # D-OWN-17, giai đoạn 1
+  gui_records_decisions: false         # O-07: Approval Center chỉ hiển thị
+  chat_or_notification_is_approval: false
+  verification:
+    backend_automated: optional        # P6-05; chỉ bật khi có notification thật (O-08)
+    operator_manual_check_allowed: true  # khi backend tắt: đối chiếu SHA + digest, ghi APPROVAL_RECORD trước deploy
 approval_record:
   required_fields:
   - approval_id
@@ -75,19 +112,25 @@ approval_record:
   - release_manifest_digest
   - target_sha
   - pipeline_run_id
+  environments:
+  - uat
+  - production
   valid_decisions:
   - APPROVE
   - REJECT
   - REQUEST_CHANGES
   reject_on_manifest_change: true
   reject_on_target_sha_change: true
+  reject_on_pipeline_run_change: true
   reject_on_expiry: true
-  ttl_minutes: null
+  ttl_minutes: 120  # D-2026-12-02-07, tính từ thời điểm comment
+  production_approval_before_deploy: true
+  uat_approval_after_deploy: true
 github_controls:
   required_status_checks:
   - claude-review
   require_code_ci_checks: true
-  require_protected_production_environment: true
+  require_protected_production_environment: false  # O-01: không có trên gói hiện tại; thay bằng approval_channel
   required_production_reviewer: project_owner
   do_not_treat_bot_review_as_human_approval: true
   no_self_approval_by_ai: true
@@ -95,9 +138,12 @@ github_controls:
 audit:
   append_only: true
   record_decisions_and_pipeline_evidence: true
-  notification_channels: []
+  notification_channels: []  # CHƯA CẤU HÌNH (D-OWN-11)
+  notification_required_before_automated_verification: true  # O-08
+owner_absence:
+  alternate_approver: null  # CHƯA CẤU HÌNH (D-OWN-12) -> fail closed, release dừng
 implementation:
   policy_document_approved: true
   automation_enforced: false
-  notes: Owner username and first planned release date recorded; daily execution time
-    unset. Not enforced until GitHub/n8n configuration and acceptance tests.
+  notes: Policy 1.0.2 composed by Claude from recorded Owner decisions and approved by the Owner (PR #118 and activation PR).
+    Not enforced until policy acceptance tests (P6-12) pass.
