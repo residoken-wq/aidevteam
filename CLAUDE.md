@@ -303,6 +303,8 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Test backup/restore (cần PostgreSQL + `pnpm build:packages`) | `PGHOST=… PGPORT=… PGUSER=… bash tests/backup/test_backup_restore.sh` |
 | E2E trình duyệt (Playwright; cần PostgreSQL + gói `playwright`; `E2E_ONLY="projects workers"` để chạy riêng; CI chạy ở job `e2e`, QA-01) | `PGHOST=… PGPORT=… PGUSER=… NODE_PATH="$(npm root -g)" bash tests/e2e/run-local.sh` |
 | Test script deploy | `bash tests/deploy/test_deploy.sh` |
+| Deploy một lệnh trên VPS (operator chạy tay) | `deploy/release.sh --release-env <file> --approval-ref <url> [--dry-run] [--skip-public-smoke]` |
+| Test script release | `bash tests/deploy/test_release.sh` |
 | Smoke check sau deploy (chạy tay trên VPS, chỉ GET) | `bash deploy/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 [--public-url https://...]` |
 | Test script smoke | `bash tests/deploy/test_smoke.sh` |
 | Test bộ lọc path CI | `bash tests/ci/test_changes_filter.sh` |
