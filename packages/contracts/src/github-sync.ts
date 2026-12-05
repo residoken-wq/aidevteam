@@ -6,6 +6,7 @@ export const GITHUB_SYNC_HANDLED_EVENTS = [
   "installation",
   "pull_request",
   "issues",
+  "issue_comment",
   "check_run",
   "status",
 ] as const;
@@ -15,7 +16,6 @@ export type GithubSyncHandledEvent = (typeof GITHUB_SYNC_HANDLED_EVENTS)[number]
 export const GITHUB_SYNC_SKIPPED_EVENTS = [
   "ping",
   "push",
-  "issue_comment",
   "pull_request_review",
   "check_suite",
   "workflow_run",
@@ -193,6 +193,26 @@ export const GithubIssuesEventPayloadSchema = z
   })
   .passthrough();
 
+export const GithubIssueCommentEventPayloadSchema = z
+  .object({
+    action: z.string().min(1),
+    repository: GithubRepositoryPayloadSchema,
+    installation: GithubInstallationRefSchema.optional(),
+    issue: z
+      .object({
+        number: z.number().int().positive(),
+        pull_request: z.unknown().optional(),
+      })
+      .passthrough(),
+    comment: z
+      .object({
+        id: GithubIdSchema,
+        body: z.string().nullable().optional(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+
 export const GithubCheckRunEventPayloadSchema = z
   .object({
     action: z.string().min(1),
@@ -239,5 +259,6 @@ export type GithubInstallationRepositoriesEventPayload = z.infer<
 export type GithubInstallationEventPayload = z.infer<typeof GithubInstallationEventPayloadSchema>;
 export type GithubPullRequestEventPayload = z.infer<typeof GithubPullRequestEventPayloadSchema>;
 export type GithubIssuesEventPayload = z.infer<typeof GithubIssuesEventPayloadSchema>;
+export type GithubIssueCommentEventPayload = z.infer<typeof GithubIssueCommentEventPayloadSchema>;
 export type GithubCheckRunEventPayload = z.infer<typeof GithubCheckRunEventPayloadSchema>;
 export type GithubStatusEventPayload = z.infer<typeof GithubStatusEventPayloadSchema>;

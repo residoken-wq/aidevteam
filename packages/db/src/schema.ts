@@ -96,21 +96,43 @@ export const auditEvents = pgTable("audit_events", {
   occurredAt: ts("occurred_at").notNull().defaultNow(),
 });
 
-export const releaseApprovals = pgTable("release_approvals", {
-  id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
-  orgId: uuid("org_id")
-    .notNull()
-    .references(() => orgs.id),
-  environment: text("environment", { enum: ["uat", "production"] }).notNull(),
-  decision: text("decision", { enum: ["approved", "rejected"] }).notNull(),
-  targetSha: text("target_sha").notNull(),
-  releaseManifestDigest: text("release_manifest_digest").notNull(),
-  pipelineRunId: text("pipeline_run_id").notNull(),
-  approverGithubUserId: bigint("approver_github_user_id", { mode: "number" }).notNull(),
-  sourceCommentUrl: text("source_comment_url").notNull(),
-  decidedAt: ts("decided_at").notNull(),
-  recordedAt: ts("recorded_at").notNull().defaultNow(),
-});
+export const releaseApprovals = pgTable(
+  "release_approvals",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    manifestId: uuid("manifest_id").notNull(),
+    environment: text("environment", { enum: ["uat", "production"] }).notNull(),
+    decision: text("decision", { enum: ["approved", "rejected"] }).notNull(),
+    targetSha: text("target_sha").notNull(),
+    releaseManifestDigest: text("release_manifest_digest").notNull(),
+    pipelineRunId: text("pipeline_run_id").notNull(),
+    approverGithubUserId: bigint("approver_github_user_id", { mode: "number" }).notNull(),
+    sourceCommentId: bigint("source_comment_id", { mode: "number" }).notNull(),
+    sourceRepoId: bigint("source_repo_id", { mode: "number" }).notNull(),
+    sourceCommentUrl: text("source_comment_url").notNull(),
+    decidedAt: ts("decided_at").notNull(),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("release_approvals_source_comment_id_unique").on(t.sourceCommentId),
+    foreignKey({
+      name: "release_approvals_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "release_approvals_manifest_same_project_fk",
+      columns: [t.manifestId, t.projectId, t.orgId],
+      foreignColumns: [releaseManifests.id, releaseManifests.projectId, releaseManifests.orgId],
+    }),
+    index("release_approvals_org_env_idx").on(t.orgId, t.environment, t.decidedAt),
+    index("release_approvals_org_project_decided_idx").on(t.orgId, t.projectId, t.decidedAt),
+  ],
+);
 
 export const oauthLoginStates = pgTable("oauth_login_states", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -945,7 +967,42 @@ export const releaseManifests = pgTable(
       foreignColumns: [projects.id, projects.orgId],
     }),
     unique("release_manifests_project_digest_unique").on(t.projectId, t.digest),
+    unique("release_manifests_id_project_org_unique").on(t.id, t.projectId, t.orgId),
     index("release_manifests_org_project_created_idx").on(t.orgId, t.projectId, t.createdAt, t.id),
+  ],
+);
+
+export const releaseApprovalVerifications = pgTable(
+  "release_approval_verifications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").references(() => orgs.id),
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    commentId: bigint("comment_id", { mode: "number" }).notNull().unique(),
+    state: text("state", {
+      enum: ["pending", "running", "recorded", "rejected", "failed"],
+    })
+      .notNull()
+      .default("pending"),
+    reason: text("reason"),
+    attempts: integer("attempts").notNull().default(0),
+    leaseUntil: ts("lease_until"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("release_approval_verifications_repo_id_check", sql`${t.repoId} > 0`),
+    check("release_approval_verifications_comment_id_check", sql`${t.commentId} > 0`),
+    check(
+      "release_approval_verifications_state_check",
+      sql`${t.state} IN ('pending', 'running', 'recorded', 'rejected', 'failed')`,
+    ),
+    check(
+      "release_approval_verifications_reason_len_check",
+      sql`${t.reason} IS NULL OR char_length(${t.reason}) <= 64`,
+    ),
+    check("release_approval_verifications_attempts_check", sql`${t.attempts} >= 0`),
+    index("release_approval_verifications_state_created_idx").on(t.state, t.createdAt, t.id),
   ],
 );
 
@@ -972,6 +1029,7 @@ export const allTables = {
   provider_accounts: providerAccounts,
   provider_usage: providerUsage,
   rate_limit_hits: rateLimitHits,
+  release_approval_verifications: releaseApprovalVerifications,
   release_approvals: releaseApprovals,
   release_manifests: releaseManifests,
   role_bindings: roleBindings,
