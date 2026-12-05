@@ -1162,8 +1162,8 @@
         "post-0.1",
         "phase:5"
       ],
-      "status": "TODO",
-      "notes": "Không CodeQL (D-2026-12-05-02); main-guard + ruleset-evidence; đang làm",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#103; không CodeQL (D-2026-12-05-02); workflow main-guard (phát hiện force push/push thẳng/bot merge/ci không xanh, chỉ tính check của GitHub Actions) + pnpm ruleset:evidence (chỉ GET, E1–E6); chạy thật 05/12: NOT_ENFORCED vì main chưa có ruleset (G-04 chờ Owner)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09",
