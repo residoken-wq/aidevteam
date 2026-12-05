@@ -308,6 +308,8 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Test mã hoá backup ngoài VPS (R-33; `age` giả, có `age` thật thì thêm round trip) | `bash tests/backup/test_offsite_encrypt.sh` |
 | Test script kéo backup về máy Windows (PowerShell 5.1) | `powershell -NoProfile -ExecutionPolicy Bypass -File tests/backup/test_pull_offsite.ps1` |
 | Báo cáo tiến độ (Phase/task xong, từ `docs/backlog/issues-import.json`) | `pnpm progress` (= `node scripts/progress.mjs`) · test: `pnpm test:scripts` |
+| Kiểm chứng bằng chứng ruleset / branch protection (P5-10, chỉ GET) | `pnpm ruleset:evidence --repo residoken-wq/aidevteam --branch main [--json]` |
+| Test guard `main` và ruleset evidence (không gọi mạng) | `node --test .github/scripts/main-guard.test.mjs scripts/ruleset-evidence.test.mjs` |
 | Kiểm tra lỗ hổng dependency (SCA, như CI) | `pnpm audit --audit-level high` |
 | Quét secret (như CI; gitleaks 8.30.1, bỏ qua fixture giả trong `.gitleaksignore`) | `gitleaks git --no-banner --redact --log-opts="HEAD" .` |
 | Build image (cần Docker) | `docker build -f apps/api/Dockerfile .` / `docker build -f apps/web/Dockerfile .` — **chưa chạy cục bộ**, CI chạy trên PR |
