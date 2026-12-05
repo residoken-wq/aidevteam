@@ -297,6 +297,7 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Thêm/gỡ người được đăng nhập (ghi audit; gỡ = thu hồi session) | `DATABASE_URL=… pnpm --filter @aidevteam/db allowlist add <github_user_id> [ghi chú]` / `… allowlist remove <github_user_id>` |
 | Tạo org / gán, gỡ, liệt kê role (ghi audit; role: `org_admin`, `maintainer`, `viewer`) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin org create <slug> <tên>` / `… admin role grant <github_user_id> <org_slug> <role>` / `… admin role revoke …` / `… admin role list <org_slug>` |
 | Cấp/gỡ/liệt kê platform admin (P2-03; ghi audit; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin platform grant <github_user_id> [ghi chú]` / `… admin platform revoke <github_user_id>` / `… admin platform list` |
+| Tạo/xem/liệt kê release manifest bất biến (P6-02; ghi audit; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release manifest create <org_slug> <project_slug> <file.json> <github_user_id>` / `… show <org_slug> <project_slug> <digest>` / `… list <org_slug> <project_slug>` |
 | Backup DB (operator; mật khẩu chỉ qua `.pgpass`) | `PGHOST=… PGUSER=… PGDATABASE=… BACKUP_DIR=… deploy/backup.sh` |
 | Restore vào DB rỗng | `PGHOST=… PGUSER=… deploy/restore.sh --file <…dump> --target-db <db_rỗng> --yes` |
 | Test backup/restore (cần PostgreSQL + `pnpm build:packages`) | `PGHOST=… PGPORT=… PGUSER=… bash tests/backup/test_backup_restore.sh` |
