@@ -1,18 +1,21 @@
 /**
- * Exact object mirror of `policies/approval-policy.yaml` (v1.0.1).
- * Verified against the real YAML file by `apps/api/test/unit/policy-loader.test.ts`.
+ * Exact object mirror of `policies/approval-policy.yaml` (v1.0.2).
+ * Verified against the real YAML file by `apps/api/test/unit/policy.test.ts`.
  */
-export const RELEASE_POLICY_V1_0_1_FIXTURE = {
+export const RELEASE_POLICY_V1_0_2_FIXTURE = {
   policy_id: "ai-dev-team-release-governance",
-  policy_version: "1.0.1",
-  effective_date: "2026-11-25",
+  policy_version: "1.0.2",
+  supersedes: "1.0.1",
+  effective_date: "2026-12-05",
   timezone: "Asia/Ho_Chi_Minh",
   owner_decision: {
     confirmed: true,
-    confirmed_on: "2026-11-25",
+    confirmed_on: "2026-12-05",
     release_train_frequency: "daily",
     sev1_sev2_requires_separate_owner_approval: true,
     github_owner_username: "residoken-wq",
+    github_owner_user_id: 228839459,
+    owner_account_2fa: "enabled_owner_confirmed",
   },
   defaults: {
     fail_closed: true,
@@ -20,10 +23,19 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
     bypass_branch_protection: false,
     approval_is_bound_to_exact_artifact: true,
   },
+  environments: {
+    staging: {
+      used: false,
+    },
+    production: {
+      used: true,
+    },
+    uat_location: "production_after_deploy",
+  },
   release_train: {
     enabled: true,
     frequency: "daily",
-    execution_time_local: null,
+    execution_time_local: "14:00",
     applicable_severities: ["SEV3", "SEV4"],
     batch_strategy: "one_manifest_per_project_per_day",
     require_owner_approval_before_production: true,
@@ -32,12 +44,14 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
     required_gates: [
       "pull_request_checks_passed",
       "claude_review_status_passed",
-      "staging_verified",
-      "uat_signed_off",
+      "ci_passed_on_target_sha",
+      "deploy_dry_run_passed",
+      "pre_deploy_backup_taken",
       "release_manifest_generated",
       "rollback_plan_ready",
       "owner_approval_valid",
     ],
+    post_deploy_gates: ["production_healthcheck_passed", "uat_signed_off"],
     first_planned_release_date: "2026-12-05",
   },
   emergency_hotfix: {
@@ -52,6 +66,7 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
       "severity_justified",
       "targeted_fix_reviewed",
       "minimum_safety_tests_passed",
+      "pre_deploy_backup_taken",
       "rollback_plan_ready",
       "owner_approval_valid",
     ],
@@ -70,7 +85,30 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
       "sensitive_or_production_data",
       "critical_infrastructure",
       "security_or_privacy_impact",
+      "payment_or_billing",
+      "multi_tenant_isolation",
     ],
+  },
+  approval_channel: {
+    phase: 1,
+    kind: "pr_comment",
+    pull_request: "release_manifest_pr",
+    commands: {
+      uat: "/approve-uat <release_manifest_digest>",
+      production: "/approve-production <release_manifest_digest>",
+    },
+    command_must_be_exact: true,
+    edited_comment_is_invalid: true,
+    approver_identity: "github_numeric_user_id",
+    allowed_approver_user_ids: [228839459],
+    bot_or_app_comments_are_invalid: true,
+    same_approver_for_uat_and_production_allowed: true,
+    gui_records_decisions: false,
+    chat_or_notification_is_approval: false,
+    verification: {
+      backend_automated: "optional",
+      operator_manual_check_allowed: true,
+    },
   },
   approval_record: {
     required_fields: [
@@ -84,16 +122,20 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
       "target_sha",
       "pipeline_run_id",
     ],
+    environments: ["uat", "production"],
     valid_decisions: ["APPROVE", "REJECT", "REQUEST_CHANGES"],
     reject_on_manifest_change: true,
     reject_on_target_sha_change: true,
+    reject_on_pipeline_run_change: true,
     reject_on_expiry: true,
-    ttl_minutes: null,
+    ttl_minutes: 120,
+    production_approval_before_deploy: true,
+    uat_approval_after_deploy: true,
   },
   github_controls: {
     required_status_checks: ["claude-review"],
     require_code_ci_checks: true,
-    require_protected_production_environment: true,
+    require_protected_production_environment: false,
     required_production_reviewer: "project_owner",
     do_not_treat_bot_review_as_human_approval: true,
     no_self_approval_by_ai: true,
@@ -103,11 +145,15 @@ export const RELEASE_POLICY_V1_0_1_FIXTURE = {
     append_only: true,
     record_decisions_and_pipeline_evidence: true,
     notification_channels: [],
+    notification_required_before_automated_verification: true,
+  },
+  owner_absence: {
+    alternate_approver: null,
   },
   implementation: {
     policy_document_approved: true,
     automation_enforced: false,
     notes:
-      "Owner username and first planned release date recorded; daily execution time unset. Not enforced until GitHub/n8n configuration and acceptance tests.",
+      "Policy 1.0.2 composed by Claude from recorded Owner decisions and approved by the Owner (PR #118 and activation PR). Not enforced until policy acceptance tests (P6-12) pass.",
   },
 } as const;

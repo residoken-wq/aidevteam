@@ -1,30 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyHighRiskTriggers,
+  EFFECTIVE_POLICY_VERSION,
+  evaluatePostDeployGates,
   evaluateReleaseGates,
+  KNOWN_POLICY_VERSIONS,
   parseReleasePolicy,
-  SUPPORTED_POLICY_VERSIONS,
-  type ReleasePolicyV1_0_1,
+  type ReleasePolicyV1_0_2,
 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_1_FIXTURE } from "./release-policy.fixture";
+import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
 
 type PolicyDraft = Record<
   | "owner_decision"
   | "defaults"
+  | "environments"
   | "release_train"
   | "emergency_hotfix"
   | "high_risk_changes"
+  | "approval_channel"
   | "approval_record"
   | "github_controls"
-  | "audit",
+  | "audit"
+  | "owner_absence",
   Record<string, unknown>
 >;
 
 function cloneFixture(): Record<string, unknown> {
-  return structuredClone(RELEASE_POLICY_V1_0_1_FIXTURE) as unknown as Record<string, unknown>;
+  return structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
 }
 
-function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_1 {
+function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_2 {
   const draft = cloneFixture();
   mutator?.(draft);
   const res = parseReleasePolicy(draft);
@@ -33,14 +38,15 @@ function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): R
   return res.policy;
 }
 
-describe("parseReleasePolicy", () => {
-  it("1. accepts the v1.0.1 fixture and returns ok with version 1.0.1", () => {
-    expect(SUPPORTED_POLICY_VERSIONS).toEqual(["1.0.1"]);
+describe("parseReleasePolicy (v1.0.2)", () => {
+  it("1. accepts the v1.0.2 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
+    expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.2");
+    expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2"]);
     const res = parseReleasePolicy(cloneFixture());
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.version).toBe("1.0.1");
-      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_1_FIXTURE);
+      expect(res.version).toBe("1.0.2");
+      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_2_FIXTURE);
     }
   });
 
@@ -63,14 +69,14 @@ describe("parseReleasePolicy", () => {
     if (!r1.ok) expect(r1.reason).toBe("policy_version_missing");
 
     const numericVersion = cloneFixture();
-    numericVersion.policy_version = 101;
+    numericVersion.policy_version = 102;
     const r2 = parseReleasePolicy(numericVersion);
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.reason).toBe("policy_version_missing");
   });
 
-  it.each(["1.0.2", "2.0.0", "1.0.1 "])(
-    "4. returns policy_version_unsupported for version %j",
+  it.each(["1.0.1", "1.0.3", "2.0.0", "1.0.2 "])(
+    "4. returns policy_version_unsupported for version %j (fail closed for non-effective versions)",
     (version) => {
       const draft = cloneFixture();
       draft.policy_version = version;
@@ -80,203 +86,263 @@ describe("parseReleasePolicy", () => {
     },
   );
 
-  it("5. rejects unknown keys at root and nested objects (release_train) with policy_invalid", () => {
+  it("5. rejects unknown keys at root, approval_channel, and nested objects with policy_invalid", () => {
     const rootExtra = cloneFixture();
     rootExtra.extra_key = "unexpected";
     const r1 = parseReleasePolicy(rootExtra);
     expect(r1.ok).toBe(false);
     if (!r1.ok) expect(r1.reason).toBe("policy_invalid");
 
-    const nestedExtra = cloneFixture();
-    (nestedExtra.release_train as Record<string, unknown>).extra_nested = true;
-    const r2 = parseReleasePolicy(nestedExtra);
-    expect(r2.ok).toBe(false);
-    if (!r2.ok) expect(r2.reason).toBe("policy_invalid");
-  });
-
-  it("6. rejects weakened safety defaults with policy_invalid", () => {
-    const failOpen = cloneFixture();
-    (failOpen.defaults as Record<string, unknown>).fail_closed = false;
-    const r1 = parseReleasePolicy(failOpen);
-    expect(r1.ok).toBe(false);
-    if (!r1.ok) expect(r1.reason).toBe("policy_invalid");
-
-    const agentDeploy = cloneFixture();
-    (agentDeploy.defaults as Record<string, unknown>).production_deploy_by_agents = true;
-    const r2 = parseReleasePolicy(agentDeploy);
+    const channelExtra = cloneFixture();
+    (channelExtra.approval_channel as Record<string, unknown>).extra_channel = true;
+    const r2 = parseReleasePolicy(channelExtra);
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.reason).toBe("policy_invalid");
 
-    const bypassBranch = cloneFixture();
-    (bypassBranch.defaults as Record<string, unknown>).bypass_branch_protection = true;
-    const r3 = parseReleasePolicy(bypassBranch);
+    const commandsExtra = cloneFixture();
+    ((commandsExtra.approval_channel as Record<string, unknown>).commands as Record<string, unknown>).extra_cmd = "/x";
+    const r3 = parseReleasePolicy(commandsExtra);
     expect(r3.ok).toBe(false);
     if (!r3.ok) expect(r3.reason).toBe("policy_invalid");
 
-    const wrongPolicyId = cloneFixture();
-    wrongPolicyId.policy_id = "other-policy";
-    const r4 = parseReleasePolicy(wrongPolicyId);
+    const verificationExtra = cloneFixture();
+    ((verificationExtra.approval_channel as Record<string, unknown>).verification as Record<string, unknown>).extra_ver = true;
+    const r4 = parseReleasePolicy(verificationExtra);
     expect(r4.ok).toBe(false);
     if (!r4.ok) expect(r4.reason).toBe("policy_invalid");
+
+    const stagingExtra = cloneFixture();
+    ((stagingExtra.environments as Record<string, unknown>).staging as Record<string, unknown>).extra_env = true;
+    const r5 = parseReleasePolicy(stagingExtra);
+    expect(r5.ok).toBe(false);
+    if (!r5.ok) expect(r5.reason).toBe("policy_invalid");
+
+    const absenceExtra = cloneFixture();
+    (absenceExtra.owner_absence as Record<string, unknown>).extra_absence = "x";
+    const r6 = parseReleasePolicy(absenceExtra);
+    expect(r6.ok).toBe(false);
+    if (!r6.ok) expect(r6.reason).toBe("policy_invalid");
   });
 
-  it("7. validates release_train.execution_time_local format and ttl_minutes", () => {
+  it("6. validates field types and bounds (execution_time_local, ttl_minutes, staging.used, alternate_approver, allowed_approver_user_ids, ISO dates)", () => {
     const invalidTime = cloneFixture();
     (invalidTime.release_train as Record<string, unknown>).execution_time_local = "25:00";
-    const r1 = parseReleasePolicy(invalidTime);
-    expect(r1.ok).toBe(false);
-    if (!r1.ok) expect(r1.reason).toBe("policy_invalid");
+    expect(parseReleasePolicy(invalidTime)).toMatchObject({ ok: false, reason: "policy_invalid" });
 
-    const validTime = cloneFixture();
-    (validTime.release_train as Record<string, unknown>).execution_time_local = "14:00";
-    const r2 = parseReleasePolicy(validTime);
-    expect(r2.ok).toBe(true);
+    const nullTime = cloneFixture();
+    (nullTime.release_train as Record<string, unknown>).execution_time_local = null;
+    expect(parseReleasePolicy(nullTime).ok).toBe(true);
 
     const invalidTtl = cloneFixture();
     (invalidTtl.approval_record as Record<string, unknown>).ttl_minutes = 0;
-    const r3 = parseReleasePolicy(invalidTtl);
-    expect(r3.ok).toBe(false);
-    if (!r3.ok) expect(r3.reason).toBe("policy_invalid");
+    expect(parseReleasePolicy(invalidTtl)).toMatchObject({ ok: false, reason: "policy_invalid" });
+
+    const nullTtl = cloneFixture();
+    (nullTtl.approval_record as Record<string, unknown>).ttl_minutes = null;
+    expect(parseReleasePolicy(nullTtl).ok).toBe(true);
+
+    const stagingUsedTrue = cloneFixture();
+    ((stagingUsedTrue.environments as Record<string, unknown>).staging as Record<string, unknown>).used = true;
+    expect(parseReleasePolicy(stagingUsedTrue).ok).toBe(true);
+
+    const stagingUsedString = cloneFixture();
+    ((stagingUsedString.environments as Record<string, unknown>).staging as Record<string, unknown>).used = "no";
+    expect(parseReleasePolicy(stagingUsedString)).toMatchObject({ ok: false, reason: "policy_invalid" });
+
+    const validAlternate = cloneFixture();
+    (validAlternate.owner_absence as Record<string, unknown>).alternate_approver = 900000001;
+    expect(parseReleasePolicy(validAlternate).ok).toBe(true);
+
+    for (const badAlt of [0, -5, 1.5, "900000001"]) {
+      const d = cloneFixture();
+      (d.owner_absence as Record<string, unknown>).alternate_approver = badAlt;
+      expect(parseReleasePolicy(d)).toMatchObject({ ok: false, reason: "policy_invalid" });
+    }
+
+    const badApproversCases: unknown[] = [
+      [],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      [228839459, 228839459],
+      [0],
+      [-10],
+      [12.5],
+    ];
+    for (const ids of badApproversCases) {
+      const d = cloneFixture();
+      (d.approval_channel as Record<string, unknown>).allowed_approver_user_ids = ids;
+      expect(parseReleasePolicy(d)).toMatchObject({ ok: false, reason: "policy_invalid" });
+    }
+
+    const validTenApprovers = cloneFixture();
+    (validTenApprovers.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ];
+    expect(parseReleasePolicy(validTenApprovers).ok).toBe(true);
+
+    const missingEffectiveDate = cloneFixture();
+    delete missingEffectiveDate.effective_date;
+    expect(parseReleasePolicy(missingEffectiveDate)).toMatchObject({ ok: false, reason: "policy_invalid" });
+
+    const badEffectiveDate = cloneFixture();
+    badEffectiveDate.effective_date = "2026/12/05";
+    expect(parseReleasePolicy(badEffectiveDate)).toMatchObject({ ok: false, reason: "policy_invalid" });
+
+    const missingConfirmedOn = cloneFixture();
+    delete (missingConfirmedOn.owner_decision as Record<string, unknown>).confirmed_on;
+    expect(parseReleasePolicy(missingConfirmedOn)).toMatchObject({ ok: false, reason: "policy_invalid" });
+
+    const badConfirmedOn = cloneFixture();
+    (badConfirmedOn.owner_decision as Record<string, unknown>).confirmed_on = "05-12-2026";
+    expect(parseReleasePolicy(badConfirmedOn)).toMatchObject({ ok: false, reason: "policy_invalid" });
   });
 });
 
-describe("parseReleasePolicy: pinned safety rules", () => {
-  const weakenings: Array<[string, (d: PolicyDraft) => void]> = [
-    ["owner_decision.sev1_sev2_requires_separate_owner_approval=false", (d) => { d.owner_decision.sev1_sev2_requires_separate_owner_approval = false; }],
-    ["defaults.approval_is_bound_to_exact_artifact=false", (d) => { d.defaults.approval_is_bound_to_exact_artifact = false; }],
-    ["release_train.require_owner_approval_before_production=false", (d) => { d.release_train.require_owner_approval_before_production = false; }],
-    ["release_train.allow_unapproved_items=true", (d) => { d.release_train.allow_unapproved_items = true; }],
-    ["emergency_hotfix.require_separate_owner_approval_before_production=false", (d) => { d.emergency_hotfix.require_separate_owner_approval_before_production = false; }],
-    ["emergency_hotfix.auto_approve=true", (d) => { d.emergency_hotfix.auto_approve = true; }],
-    ["emergency_hotfix.approval_reuse_from_release_train=true", (d) => { d.emergency_hotfix.approval_reuse_from_release_train = true; }],
-    ["high_risk_changes.require_separate_owner_approval=false", (d) => { d.high_risk_changes.require_separate_owner_approval = false; }],
-    ["approval_record.reject_on_manifest_change=false", (d) => { d.approval_record.reject_on_manifest_change = false; }],
-    ["approval_record.reject_on_target_sha_change=false", (d) => { d.approval_record.reject_on_target_sha_change = false; }],
-    ["approval_record.reject_on_expiry=false", (d) => { d.approval_record.reject_on_expiry = false; }],
-    ["github_controls.require_code_ci_checks=false", (d) => { d.github_controls.require_code_ci_checks = false; }],
-    ["github_controls.do_not_treat_bot_review_as_human_approval=false", (d) => { d.github_controls.do_not_treat_bot_review_as_human_approval = false; }],
-    ["github_controls.no_self_approval_by_ai=false", (d) => { d.github_controls.no_self_approval_by_ai = false; }],
-    ["audit.append_only=false", (d) => { d.audit.append_only = false; }],
+describe("parseReleasePolicy: pinned safety literals (v1.0.2)", () => {
+  const weakenings: Array<[string, (d: Record<string, unknown>) => void]> = [
+    ["policy_id='other-policy'", (d) => { d.policy_id = "other-policy"; }],
+    ["owner_decision.sev1_sev2_requires_separate_owner_approval=false", (d) => { (d as PolicyDraft).owner_decision.sev1_sev2_requires_separate_owner_approval = false; }],
+    ["defaults.fail_closed=false", (d) => { (d as PolicyDraft).defaults.fail_closed = false; }],
+    ["defaults.production_deploy_by_agents=true", (d) => { (d as PolicyDraft).defaults.production_deploy_by_agents = true; }],
+    ["defaults.bypass_branch_protection=true", (d) => { (d as PolicyDraft).defaults.bypass_branch_protection = true; }],
+    ["defaults.approval_is_bound_to_exact_artifact=false", (d) => { (d as PolicyDraft).defaults.approval_is_bound_to_exact_artifact = false; }],
+    ["release_train.require_owner_approval_before_production=false", (d) => { (d as PolicyDraft).release_train.require_owner_approval_before_production = false; }],
+    ["release_train.allow_unapproved_items=true", (d) => { (d as PolicyDraft).release_train.allow_unapproved_items = true; }],
+    ["emergency_hotfix.require_separate_owner_approval_before_production=false", (d) => { (d as PolicyDraft).emergency_hotfix.require_separate_owner_approval_before_production = false; }],
+    ["emergency_hotfix.auto_approve=true", (d) => { (d as PolicyDraft).emergency_hotfix.auto_approve = true; }],
+    ["emergency_hotfix.approval_reuse_from_release_train=true", (d) => { (d as PolicyDraft).emergency_hotfix.approval_reuse_from_release_train = true; }],
+    ["high_risk_changes.require_separate_owner_approval=false", (d) => { (d as PolicyDraft).high_risk_changes.require_separate_owner_approval = false; }],
+    ["approval_channel.kind='gui'", (d) => { (d as PolicyDraft).approval_channel.kind = "gui"; }],
+    ["approval_channel.command_must_be_exact=false", (d) => { (d as PolicyDraft).approval_channel.command_must_be_exact = false; }],
+    ["approval_channel.edited_comment_is_invalid=false", (d) => { (d as PolicyDraft).approval_channel.edited_comment_is_invalid = false; }],
+    ["approval_channel.approver_identity='github_username'", (d) => { (d as PolicyDraft).approval_channel.approver_identity = "github_username"; }],
+    ["approval_channel.bot_or_app_comments_are_invalid=false", (d) => { (d as PolicyDraft).approval_channel.bot_or_app_comments_are_invalid = false; }],
+    ["approval_channel.gui_records_decisions=true", (d) => { (d as PolicyDraft).approval_channel.gui_records_decisions = true; }],
+    ["approval_channel.chat_or_notification_is_approval=true", (d) => { (d as PolicyDraft).approval_channel.chat_or_notification_is_approval = true; }],
+    ["approval_record.reject_on_manifest_change=false", (d) => { (d as PolicyDraft).approval_record.reject_on_manifest_change = false; }],
+    ["approval_record.reject_on_target_sha_change=false", (d) => { (d as PolicyDraft).approval_record.reject_on_target_sha_change = false; }],
+    ["approval_record.reject_on_pipeline_run_change=false", (d) => { (d as PolicyDraft).approval_record.reject_on_pipeline_run_change = false; }],
+    ["approval_record.reject_on_expiry=false", (d) => { (d as PolicyDraft).approval_record.reject_on_expiry = false; }],
+    ["approval_record.production_approval_before_deploy=false", (d) => { (d as PolicyDraft).approval_record.production_approval_before_deploy = false; }],
+    ["github_controls.require_code_ci_checks=false", (d) => { (d as PolicyDraft).github_controls.require_code_ci_checks = false; }],
+    ["github_controls.do_not_treat_bot_review_as_human_approval=false", (d) => { (d as PolicyDraft).github_controls.do_not_treat_bot_review_as_human_approval = false; }],
+    ["github_controls.no_self_approval_by_ai=false", (d) => { (d as PolicyDraft).github_controls.no_self_approval_by_ai = false; }],
+    ["audit.append_only=false", (d) => { (d as PolicyDraft).audit.append_only = false; }],
+    ["audit.notification_required_before_automated_verification=false", (d) => { (d as PolicyDraft).audit.notification_required_before_automated_verification = false; }],
   ];
 
-  for (const [label, mutate] of weakenings) {
-    it(`rejects weakened rule ${label} with policy_invalid`, () => {
-      const draft = cloneFixture() as PolicyDraft;
+  it.each(weakenings)(
+    "rejects weakened literal %s with policy_invalid",
+    (_label, mutate) => {
+      const draft = cloneFixture();
       mutate(draft);
       const res = parseReleasePolicy(draft);
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.reason).toBe("policy_invalid");
-    });
-  }
+    },
+  );
 });
 
-describe("evaluateReleaseGates", () => {
+describe("evaluateReleaseGates (v1.0.2)", () => {
   const allTrainGatesTrue = {
     pull_request_checks_passed: true,
     claude_review_status_passed: true,
-    staging_verified: true,
-    uat_signed_off: true,
+    ci_passed_on_target_sha: true,
+    deploy_dry_run_passed: true,
+    pre_deploy_backup_taken: true,
     release_manifest_generated: true,
     rollback_plan_ready: true,
     owner_approval_valid: true,
   };
 
-  it("8. evaluates release_train gates and blocks when execution_time_local is null", () => {
-    const nullTimePolicy = parseValidPolicy();
+  it("evaluates all 8 v1.0.2 release_train gates without staging_verified and with no execution time blocker", () => {
+    const policy = parseValidPolicy();
+    const eligible = evaluateReleaseGates(policy, "release_train", allTrainGatesTrue);
+    expect(eligible.eligible).toBe(true);
+    expect(eligible.policyVersion).toBe("1.0.2");
+    expect(eligible.blockers).toEqual([]);
+    expect(eligible.gates).toHaveLength(8);
+    expect(eligible.gates.some((g) => g.gate === "staging_verified")).toBe(false);
+
+    const { deploy_dry_run_passed: _omit, ...missingDryRun } = allTrainGatesTrue;
+    void _omit;
+    const missing = evaluateReleaseGates(policy, "release_train", missingDryRun);
+    expect(missing.eligible).toBe(false);
+    expect(missing.gates.find((g) => g.gate === "deploy_dry_run_passed")?.status).toBe("MISSING");
+
+    const failed = evaluateReleaseGates(policy, "release_train", {
+      ...allTrainGatesTrue,
+      deploy_dry_run_passed: false,
+    });
+    expect(failed.eligible).toBe(false);
+    expect(failed.gates.find((g) => g.gate === "deploy_dry_run_passed")?.status).toBe("FAIL");
+
+    const withIgnoredStaging = evaluateReleaseGates(policy, "release_train", {
+      ...allTrainGatesTrue,
+      staging_verified: true,
+    });
+    expect(withIgnoredStaging.eligible).toBe(true);
+    expect(withIgnoredStaging.ignoredEvidence).toEqual(["staging_verified"]);
+  });
+
+  it("blocks release_train with train_execution_time_unset when execution_time_local is null", () => {
+    const nullTimePolicy = parseValidPolicy((d) => {
+      (d.release_train as Record<string, unknown>).execution_time_local = null;
+    });
     const blocked = evaluateReleaseGates(nullTimePolicy, "release_train", allTrainGatesTrue);
     expect(blocked.eligible).toBe(false);
     expect(blocked.blockers).toContain("train_execution_time_unset");
-    expect(blocked.policyVersion).toBe("1.0.1");
     expect(blocked.gates.every((g) => g.status === "PASS")).toBe(true);
-
-    const scheduledPolicy = parseValidPolicy((d) => {
-      (d.release_train as Record<string, unknown>).execution_time_local = "14:00";
-    });
-    const eligible = evaluateReleaseGates(scheduledPolicy, "release_train", allTrainGatesTrue);
-    expect(eligible.eligible).toBe(true);
-    expect(eligible.blockers).toEqual([]);
-    expect(eligible.ignoredEvidence).toEqual([]);
-
-    const oneFail = evaluateReleaseGates(scheduledPolicy, "release_train", {
-      ...allTrainGatesTrue,
-      staging_verified: false,
-    });
-    expect(oneFail.eligible).toBe(false);
-    expect(oneFail.gates.find((g) => g.gate === "staging_verified")?.status).toBe("FAIL");
-
-    const { staging_verified: _omit, ...missingEvidence } = allTrainGatesTrue;
-    void _omit;
-    const oneMissing = evaluateReleaseGates(scheduledPolicy, "release_train", missingEvidence);
-    expect(oneMissing.eligible).toBe(false);
-    expect(oneMissing.gates.find((g) => g.gate === "staging_verified")?.status).toBe("MISSING");
-
-    const withExtra = evaluateReleaseGates(scheduledPolicy, "release_train", {
-      ...allTrainGatesTrue,
-      bypass: true,
-    });
-    expect(withExtra.eligible).toBe(true);
-    expect(withExtra.ignoredEvidence).toEqual(["bypass"]);
   });
 
-  it("9. reads required_gates dynamically from policy rather than hard-coding", () => {
+  it("reads required_gates dynamically from policy rather than hard-coding", () => {
     const customPolicy = parseValidPolicy((d) => {
       const rt = d.release_train as Record<string, unknown>;
-      rt.execution_time_local = "14:00";
-      rt.required_gates = (rt.required_gates as string[]).filter((g) => g !== "staging_verified");
+      rt.required_gates = (rt.required_gates as string[]).filter(
+        (g) => g !== "deploy_dry_run_passed",
+      );
     });
 
-    const { staging_verified: _omit, ...sixGates } = allTrainGatesTrue;
+    const { deploy_dry_run_passed: _omit, ...sevenGates } = allTrainGatesTrue;
     void _omit;
-    const res = evaluateReleaseGates(customPolicy, "release_train", sixGates);
+    const res = evaluateReleaseGates(customPolicy, "release_train", sevenGates);
     expect(res.eligible).toBe(true);
-    expect(res.gates.some((g) => g.gate === "staging_verified")).toBe(false);
-    expect(res.gates).toHaveLength(6);
+    expect(res.gates).toHaveLength(7);
+    expect(res.gates.some((g) => g.gate === "deploy_dry_run_passed")).toBe(false);
   });
 
-  it("10. evaluates emergency_hotfix with all 6 gates true and no train execution time blocker", () => {
+  it("evaluates emergency_hotfix with all 7 gates (including pre_deploy_backup_taken)", () => {
     const policy = parseValidPolicy();
     const res = evaluateReleaseGates(policy, "emergency_hotfix", {
       incident_id_recorded: true,
       severity_justified: true,
       targeted_fix_reviewed: true,
       minimum_safety_tests_passed: true,
+      pre_deploy_backup_taken: true,
       rollback_plan_ready: true,
       owner_approval_valid: true,
     });
     expect(res.eligible).toBe(true);
     expect(res.blockers).toEqual([]);
-    expect(res.gates).toHaveLength(6);
+    expect(res.gates).toHaveLength(7);
   });
-});
 
-describe("evaluateReleaseGates: disabled release kinds", () => {
   it("is never eligible when the release kind is disabled in policy", () => {
-    const trainOff = parseValidPolicy((raw) => {
-      const d = raw as PolicyDraft;
-      d.release_train.enabled = false;
-      d.release_train.execution_time_local = "14:00";
+    const trainOff = parseValidPolicy((d) => {
+      (d as PolicyDraft).release_train.enabled = false;
     });
-    const train = evaluateReleaseGates(trainOff, "release_train", {
-      pull_request_checks_passed: true,
-      claude_review_status_passed: true,
-      staging_verified: true,
-      uat_signed_off: true,
-      release_manifest_generated: true,
-      rollback_plan_ready: true,
-      owner_approval_valid: true,
-    });
+    const train = evaluateReleaseGates(trainOff, "release_train", allTrainGatesTrue);
     expect(train.eligible).toBe(false);
     expect(train.blockers).toContain("release_kind_disabled");
 
-    const hotfixOff = parseValidPolicy((raw) => {
-      const d = raw as PolicyDraft;
-      d.emergency_hotfix.enabled = false;
+    const hotfixOff = parseValidPolicy((d) => {
+      (d as PolicyDraft).emergency_hotfix.enabled = false;
     });
     const hotfix = evaluateReleaseGates(hotfixOff, "emergency_hotfix", {
       incident_id_recorded: true,
       severity_justified: true,
       targeted_fix_reviewed: true,
       minimum_safety_tests_passed: true,
+      pre_deploy_backup_taken: true,
       rollback_plan_ready: true,
       owner_approval_valid: true,
     });
@@ -285,19 +351,59 @@ describe("evaluateReleaseGates: disabled release kinds", () => {
   });
 });
 
-describe("classifyHighRiskTriggers", () => {
-  it("11. classifies known, unknown (fail closed), and empty trigger lists", () => {
+describe("evaluatePostDeployGates (v1.0.2)", () => {
+  it("evaluates release_train.post_deploy_gates and fails when uat_signed_off is missing or false", () => {
     const policy = parseValidPolicy();
 
-    expect(classifyHighRiskTriggers(policy, ["auth_or_authorization"])).toEqual({
-      known: ["auth_or_authorization"],
+    const ok = evaluatePostDeployGates(policy, {
+      production_healthcheck_passed: true,
+      uat_signed_off: true,
+    });
+    expect(ok.passed).toBe(true);
+    expect(ok.policyVersion).toBe("1.0.2");
+    expect(ok.blockers).toEqual([]);
+    expect(ok.gates).toHaveLength(2);
+
+    const missingUat = evaluatePostDeployGates(policy, {
+      production_healthcheck_passed: true,
+    });
+    expect(missingUat.passed).toBe(false);
+    expect(missingUat.gates.find((g) => g.gate === "uat_signed_off")?.status).toBe("MISSING");
+
+    const failedUat = evaluatePostDeployGates(policy, {
+      production_healthcheck_passed: true,
+      uat_signed_off: false,
+    });
+    expect(failedUat.passed).toBe(false);
+    expect(failedUat.gates.find((g) => g.gate === "uat_signed_off")?.status).toBe("FAIL");
+
+    const trainOff = parseValidPolicy((d) => {
+      (d as PolicyDraft).release_train.enabled = false;
+    });
+    const disabled = evaluatePostDeployGates(trainOff, {
+      production_healthcheck_passed: true,
+      uat_signed_off: true,
+    });
+    expect(disabled.passed).toBe(false);
+    expect(disabled.blockers).toContain("release_kind_disabled");
+  });
+});
+
+describe("classifyHighRiskTriggers (v1.0.2)", () => {
+  it("classifies the 8 known triggers including payment_or_billing and multi_tenant_isolation, and fails closed on unknown triggers", () => {
+    const policy = parseValidPolicy();
+
+    expect(
+      classifyHighRiskTriggers(policy, ["payment_or_billing", "multi_tenant_isolation"]),
+    ).toEqual({
+      known: ["payment_or_billing", "multi_tenant_isolation"],
       unknown: [],
       requiresSeparateOwnerApproval: true,
     });
 
-    expect(classifyHighRiskTriggers(policy, ["payment_or_billing"])).toEqual({
+    expect(classifyHighRiskTriggers(policy, ["unknown_new_trigger"])).toEqual({
       known: [],
-      unknown: ["payment_or_billing"],
+      unknown: ["unknown_new_trigger"],
       requiresSeparateOwnerApproval: true,
     });
 
@@ -307,16 +413,13 @@ describe("classifyHighRiskTriggers", () => {
       requiresSeparateOwnerApproval: false,
     });
 
-    // The parser rejects this flag being false (pinned rule), so build the object directly to
-    // prove the classifier itself still fails closed on unknown triggers.
-    const valid = parseValidPolicy();
     const relaxedFlagPolicy = {
-      ...valid,
-      high_risk_changes: { ...valid.high_risk_changes, require_separate_owner_approval: false },
-    } as unknown as ReleasePolicyV1_0_1;
-    expect(classifyHighRiskTriggers(relaxedFlagPolicy, ["payment_or_billing"])).toEqual({
+      ...policy,
+      high_risk_changes: { ...policy.high_risk_changes, require_separate_owner_approval: false },
+    } as unknown as ReleasePolicyV1_0_2;
+    expect(classifyHighRiskTriggers(relaxedFlagPolicy, ["unknown_new_trigger"])).toEqual({
       known: [],
-      unknown: ["payment_or_billing"],
+      unknown: ["unknown_new_trigger"],
       requiresSeparateOwnerApproval: true,
     });
   });

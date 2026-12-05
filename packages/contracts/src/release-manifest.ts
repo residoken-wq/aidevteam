@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { sha256Hex } from "./github-issue";
 import { ProjectSlugSchema } from "./project";
-import { SUPPORTED_POLICY_VERSIONS } from "./release-policy";
+import {
+  EFFECTIVE_POLICY_VERSION,
+  KNOWN_POLICY_VERSIONS,
+  type ReleasePolicyV1_0_2,
+} from "./release-policy";
 
 export const RELEASE_MANIFEST_MAX_BYTES = 256 * 1024;
 const MAX_ISSUES = 10;
@@ -37,7 +41,7 @@ export const ReleaseManifestV1Schema = z
     pull_requests: z.array(z.number().int().positive()).max(500),
     migrations: z.array(z.string().regex(/^\d{4}_[a-z0-9_]+$/)).max(200),
     rollback_plan: z.string().min(1).max(4000),
-    policy_version: z.enum(SUPPORTED_POLICY_VERSIONS),
+    policy_version: z.enum(KNOWN_POLICY_VERSIONS),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -197,4 +201,17 @@ export function canonicalizeReleaseManifest(manifest: ReleaseManifestV1): string
  */
 export function computeReleaseManifestDigest(manifest: ReleaseManifestV1): string {
   return `sha256:${sha256Hex(canonicalizeReleaseManifest(manifest))}`;
+}
+
+/**
+ * Returns true iff the manifest targets the same policy version as the active effective policy.
+ */
+export function manifestMatchesEffectivePolicy(
+  manifest: Pick<ReleaseManifestV1, "policy_version">,
+  policy: Pick<ReleasePolicyV1_0_2, "policy_version">,
+): boolean {
+  return (
+    policy.policy_version === EFFECTIVE_POLICY_VERSION &&
+    manifest.policy_version === policy.policy_version
+  );
 }
