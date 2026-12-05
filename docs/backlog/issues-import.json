@@ -1213,8 +1213,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#110, #111; manifest JSON v1 (image bắt buộc @sha256, policy_version theo P6-01), chuẩn hoá xác định (key theo code point, mảng tập hợp được sắp, NFC) → digest sha256; bảng release_manifests bất biến (migration 0031, trigger forbid_mutation); CLI admin release manifest create|show|list có audit, show tự kiểm digest; chưa có endpoint",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-01,P5-03",
