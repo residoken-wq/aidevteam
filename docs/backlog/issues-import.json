@@ -1196,8 +1196,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#107; nạp policies/approval-policy.yaml v1.0.1 (yaml@2.9.1) lúc khởi động, fail closed 4 mã (missing/version_missing/version_unsupported/invalid, từ chối 1.0.2); khoá 15 quy tắc an toàn; gate lấy từ policy; train bị chặn khi execution_time_local null; trigger lạ cần Owner duyệt riêng; chưa có endpoint",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P1-06,P5-09",
