@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+# Tests for deploy/release.sh using fake docker, backup.sh, deploy.sh, smoke.sh, stat on PATH.
+# No docker daemon, database, or network needed. Test data is synthetic.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPT="$ROOT/deploy/release.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir -p "$TMP/bin" "$TMP/deploy" "$TMP/backups" "$TMP/etc"
+
+D1="sha256:$(printf 'a%.0s' {1..64})"
+D2="sha256:$(printf 'b%.0s' {1..64})"
+API="ghcr.io/example-org/aidevteam-api@$D1"
+WEB="ghcr.io/example-org/aidevteam-web@$D2"
+APPROVAL="https://github.com/example-org/aidevteam/pull/12#issuecomment-1001"
+APP_ENV_MARKER="FAKE_APP_ENV_SECRET_DO_NOT_LEAK_99999"
+
+printf 'APP_SECRET=%s\nGITHUB_ISSUES_ENABLED=false\n' "$APP_ENV_MARKER" > "$TMP/etc/app.env"
+chmod 600 "$TMP/etc/app.env"
+
+# Fake flock when missing (e.g., Windows Git Bash)
+if ! command -v flock >/dev/null 2>&1; then
+  cat > "$TMP/bin/flock" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod +x "$TMP/bin/flock"
+fi
+
+# Fake stat wrapper: reports root (uid 0) and safe mode 600 by default, or delegates for other scenarios.
+cat > "$TMP/bin/stat" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+fmt=""
+target=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -c) fmt="$2"; shift 2 ;;
+    *)  target="$1"; shift ;;
+  esac
+done
+if [ "$fmt" = "%u:%a" ]; then
+  uid="${FAKE_STAT_UID:-0}"
+  mode="${FAKE_STAT_MODE:-600}"
+  echo "${uid}:${mode}"
+  exit 0
+fi
+exec /usr/bin/stat -c "$fmt" "$target"
+EOF
+chmod +x "$TMP/bin/stat"
+
+# Fake docker on PATH: logs calls and simulates pull / flag check / migrate status & up.
+cat > "$TMP/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+log_file="${FAKE_CALL_LOG:-}"
+if [ -n "$log_file" ]; then
+  printf 'docker %s\n' "$*" >> "$log_file"
+fi
+[ -n "${FAKE_RAN_MARKER:-}" ] && touch "$FAKE_RAN_MARKER"
+
+sub="${1:-}"
+shift || true
+case "$sub" in
+  pull)
+    exit "${FAKE_DOCKER_PULL_RC:-0}"
+    ;;
+  run)
+    # Detect whether this is feature-flag check (node -e) or migrate (cli.js status/up)
+    is_flag_check=0
+    migrate_cmd=""
+    for arg in "$@"; do
+      if [ "$arg" = "-e" ]; then
+        is_flag_check=1
+      elif [ "$arg" = "status" ] || [ "$arg" = "up" ]; then
+        migrate_cmd="$arg"
+      fi
+    done
+
+    if [ "$is_flag_check" -eq 1 ]; then
+      if [ -n "${FAKE_ENABLED_FLAGS:-}" ]; then
+        printf '%s\n' "$FAKE_ENABLED_FLAGS"
+      fi
+      exit 0
+    fi
+
+    if [ "$migrate_cmd" = "status" ]; then
+      count_file="${FAKE_MIGRATE_COUNT_FILE:-}"
+      n=0
+      if [ -n "$count_file" ] && [ -f "$count_file" ]; then
+        n="$(cat "$count_file")"
+      fi
+      n=$((n + 1))
+      if [ -n "$count_file" ]; then
+        printf '%s' "$n" > "$count_file"
+      fi
+
+      scenario="${FAKE_MIGRATE_SCENARIO:-normal}"
+      if [ "$scenario" = "none_pending" ]; then
+        echo '{"applied":["0001_init"],"pending":[]}' >&2
+      elif [ "$scenario" = "still_pending_after_up" ]; then
+        echo '{"applied":["0001_init"],"pending":["0026_add_x"]}' >&2
+      else
+        if [ "$n" -eq 1 ]; then
+          echo '{"applied":["0001_init"],"pending":["0026_add_x","0027_add_y"]}' >&2
+        else
+          echo '{"applied":["0001_init","0026_add_x","0027_add_y"],"pending":[]}' >&2
+        fi
+      fi
+      exit 0
+    fi
+
+    if [ "$migrate_cmd" = "up" ]; then
+      if [ -n "${FAKE_MIGRATE_UP_RC:-}" ] && [ "$FAKE_MIGRATE_UP_RC" -ne 0 ]; then
+        echo "migration failed: simulated" >&2
+        exit "$FAKE_MIGRATE_UP_RC"
+      fi
+      echo "applied: 0026, 0027" >&2
+      exit 0
+    fi
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$TMP/bin/docker"
+
+# Fake backup.sh on PATH
+cat > "$TMP/bin/backup.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+[ -n "${FAKE_CALL_LOG:-}" ] && printf 'backup.sh\n' >> "$FAKE_CALL_LOG"
+[ -n "${FAKE_PGPASS_LOG:-}" ] && printf 'PGPASSFILE=%s\n' "${PGPASSFILE:-}" >> "$FAKE_PGPASS_LOG"
+[ -n "${FAKE_RAN_MARKER:-}" ] && touch "$FAKE_RAN_MARKER"
+if [ "${FAKE_BACKUP_RC:-0}" -ne 0 ]; then
+  echo "ERROR: simulated backup failure" >&2
+  exit "${FAKE_BACKUP_RC}"
+fi
+sum="$(printf 'c%.0s' {1..64})"
+name="aidevteam-20261205T140000Z.dump"
+printf '2026-12-05T14:00:00Z backup ok file=%s bytes=1024 sha256=%s\n' "$name" "$sum"
+EOF
+chmod +x "$TMP/bin/backup.sh"
+
+# Fake deploy.sh on PATH
+cat > "$TMP/bin/deploy.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+[ -n "${FAKE_CALL_LOG:-}" ] && printf 'deploy.sh %s\n' "$*" >> "$FAKE_CALL_LOG"
+[ -n "${FAKE_RAN_MARKER:-}" ] && touch "$FAKE_RAN_MARKER"
+if [ "${FAKE_DEPLOY_RC:-0}" -ne 0 ]; then
+  echo "2026-12-05T14:01:00Z operator=root action=deploy result=HEALTH_FAILED" >> "${DEPLOY_DIR}/deploy.log"
+  exit "${FAKE_DEPLOY_RC}"
+fi
+is_dry=0
+for arg in "$@"; do
+  [ "$arg" = "--dry-run" ] && is_dry=1
+done
+if [ "$is_dry" -eq 0 ] && [ -n "${DEPLOY_DIR:-}" ]; then
+  echo "2026-12-05T14:01:00Z operator=root action=deploy result=OK" >> "${DEPLOY_DIR}/deploy.log"
+fi
+echo "deploy.sh ok (dry=$is_dry)"
+EOF
+chmod +x "$TMP/bin/deploy.sh"
+
+# Fake smoke.sh on PATH
+cat > "$TMP/bin/smoke.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+[ -n "${FAKE_CALL_LOG:-}" ] && printf 'smoke.sh %s\n' "$*" >> "$FAKE_CALL_LOG"
+[ -n "${FAKE_RAN_MARKER:-}" ] && touch "$FAKE_RAN_MARKER"
+if [ "${FAKE_SMOKE_RC:-0}" -ne 0 ]; then
+  echo "FAIL api-ready status=503"
+  exit "${FAKE_SMOKE_RC}"
+fi
+echo "PASS api-live"
+echo "PASS api-ready"
+echo "PASS web-root"
+EOF
+chmod +x "$TMP/bin/smoke.sh"
+
+write_valid_env() {
+  local target="$1"
+  cat > "$target" <<EOF
+API_IMAGE=$API
+WEB_IMAGE=$WEB
+HEALTH_URLS="http://127.0.0.1:3001/health/ready http://192.168.250.40:3301/health"
+SMOKE_API_URL=http://127.0.0.1:3001
+SMOKE_WEB_URL=http://192.168.250.40:3301
+PUBLIC_URL=https://aicenter.example.com
+BACKUP_DIR=$TMP/backups
+PGHOST=192.168.250.40
+PGUSER=aidevteam
+PGDATABASE=aidevteam
+APP_ENV_FILE=$TMP/etc/app.env
+EOF
+}
+
+pass=0
+fail=0
+
+ok() { echo "PASS  $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL  $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/      /'; fail=$((fail + 1)); }
+
+run_release() {
+  local call_log="$1" ran_marker="$2"; shift 2
+  env PATH="$TMP/bin:$PATH" \
+    DEPLOY_DIR="$TMP/deploy" \
+    COMPOSE_PROJECT="aidevteam-test" \
+    FAKE_CALL_LOG="$call_log" \
+    FAKE_RAN_MARKER="$ran_marker" \
+    bash "$SCRIPT" "$@" </dev/null 2>&1
+}
+
+# 1. Valid release-env + --dry-run -> no docker pull, no backup.sh, no migrate up; calls deploy.sh --dry-run
+T1_ENV="$TMP/rel1.env"; write_valid_env "$T1_ENV"
+T1_LOG="$TMP/t1.log"; T1_MARK="$TMP/t1.mark"; : > "$T1_LOG"; rm -f "$T1_MARK"
+out="$(run_release "$T1_LOG" "$T1_MARK" --release-env "$T1_ENV" --approval-ref "$APPROVAL" --dry-run)"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && ! grep -q "docker pull" "$T1_LOG" \
+  && ! grep -q "backup.sh" "$T1_LOG" \
+  && ! grep -q "cli.js up" "$T1_LOG" \
+  && grep -qE "^deploy\.sh .*--dry-run" "$T1_LOG"; then
+  ok "Test 1: valid --dry-run skips pull/backup/migrate and calls deploy.sh --dry-run"
+else
+  bad "Test 1: dry-run check failed (rc=$rc)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T1_LOG")"
+fi
+
+# 2. Release-env with unknown key or $(...) -> die (exit 2), no commands run (marker file not created)
+T2_ENV_UNK="$TMP/rel2_unk.env"; write_valid_env "$T2_ENV_UNK"
+echo "UNKNOWN_KEY=evil" >> "$T2_ENV_UNK"
+T2_LOG="$TMP/t2.log"; T2_MARK="$TMP/t2.mark"; : > "$T2_LOG"; rm -f "$T2_MARK"
+out1="$(run_release "$T2_LOG" "$T2_MARK" --release-env "$T2_ENV_UNK" --approval-ref "$APPROVAL")"; rc1=$?
+
+T2_ENV_SUB="$TMP/rel2_sub.env"; write_valid_env "$T2_ENV_SUB"
+sed -i 's|^PGHOST=.*|PGHOST=$(touch '"$T2_MARK"')|' "$T2_ENV_SUB"
+out2="$(run_release "$T2_LOG" "$T2_MARK" --release-env "$T2_ENV_SUB" --approval-ref "$APPROVAL")"; rc2=$?
+
+if [ "$rc1" -eq 2 ] && grep -qF "unknown key" <<<"$out1" \
+  && [ "$rc2" -eq 2 ] && grep -qF "invalid PGHOST" <<<"$out2" \
+  && [ ! -e "$T2_MARK" ] && [ ! -s "$T2_LOG" ]; then
+  ok "Test 2: rejects unknown key and command substitution without running commands"
+else
+  bad "Test 2: unknown key or \$(...) not properly blocked (rc1=$rc1 rc2=$rc2 marker=$([ -e "$T2_MARK" ] && echo exists || echo absent))" "$out1"$'\n'"$out2"
+fi
+
+# 3. Image with tag instead of digest -> die (exit 2)
+T3_ENV="$TMP/rel3.env"; write_valid_env "$T3_ENV"
+sed -i 's|@sha256:[0-9a-f]\{64\}|:latest|' "$T3_ENV"
+T3_LOG="$TMP/t3.log"; T3_MARK="$TMP/t3.mark"; : > "$T3_LOG"; rm -f "$T3_MARK"
+out="$(run_release "$T3_LOG" "$T3_MARK" --release-env "$T3_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "digest required" <<<"$out" && [ ! -e "$T3_MARK" ]; then
+  ok "Test 3: rejects tagged image without running commands"
+else
+  bad "Test 3: tagged image was not rejected (rc=$rc)" "$out"
+fi
+
+# 4. Invalid approval-ref -> die (exit 2)
+T4_ENV="$TMP/rel4.env"; write_valid_env "$T4_ENV"
+T4_LOG="$TMP/t4.log"; T4_MARK="$TMP/t4.mark"; : > "$T4_LOG"; rm -f "$T4_MARK"
+out="$(run_release "$T4_LOG" "$T4_MARK" --release-env "$T4_ENV" --approval-ref "https://github.com/example-org/aidevteam/pull/12")"; rc=$?
+if [ "$rc" -eq 2 ] && grep -qF -- "--approval-ref must be" <<<"$out" && [ ! -e "$T4_MARK" ]; then
+  ok "Test 4: rejects invalid approval-ref without running commands"
+else
+  bad "Test 4: invalid approval-ref was not rejected (rc=$rc)" "$out"
+fi
+
+# 5. Full flow: exact call order pull -> backup -> migrate status -> up -> status -> deploy -> smoke
+T5_ENV="$TMP/rel5.env"; write_valid_env "$T5_ENV"
+T5_LOG="$TMP/t5.log"; T5_MARK="$TMP/t5.mark"; T5_CNT="$TMP/t5.cnt"; : > "$T5_LOG"; rm -f "$T5_MARK" "$T5_CNT"
+rm -f "$TMP/deploy/deploy.log"
+out="$(FAKE_MIGRATE_COUNT_FILE="$T5_CNT" run_release "$T5_LOG" "$T5_MARK" --release-env "$T5_ENV" --approval-ref "$APPROVAL")"; rc=$?
+mapfile -t calls < "$T5_LOG"
+expected_order=1
+if [ "${#calls[@]}" -eq 9 ] \
+  && [[ "${calls[0]}" == "docker pull $API" ]] \
+  && [[ "${calls[1]}" == "docker pull $WEB" ]] \
+  && [[ "${calls[2]}" == "docker run --rm --env-file "* ]] \
+  && [[ "${calls[3]}" == "backup.sh" ]] \
+  && [[ "${calls[4]}" == *"cli.js status" ]] \
+  && [[ "${calls[5]}" == *"cli.js up" ]] \
+  && [[ "${calls[6]}" == *"cli.js status" ]] \
+  && [[ "${calls[7]}" == "deploy.sh "* ]] \
+  && [[ "${calls[8]}" == "smoke.sh "*"--public-url https://aicenter.example.com"* ]]; then
+  expected_order=0
+fi
+if [ "$rc" -eq 0 ] && [ "$expected_order" -eq 0 ]; then
+  ok "Test 5: full flow calls pull -> flags -> backup -> status -> up -> status -> deploy -> smoke in order"
+else
+  bad "Test 5: full flow failed or wrong order (rc=$rc, count=${#calls[@]})" "$out"$'\n'"CALLS:"$'\n'"$(cat "$T5_LOG")"
+fi
+
+# 6. backup.sh fails -> no migrate, no deploy
+T6_ENV="$TMP/rel6.env"; write_valid_env "$T6_ENV"
+T6_LOG="$TMP/t6.log"; T6_MARK="$TMP/t6.mark"; : > "$T6_LOG"; rm -f "$T6_MARK"
+out="$(FAKE_BACKUP_RC=2 run_release "$T6_LOG" "$T6_MARK" --release-env "$T6_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -ne 0 ] \
+  && grep -q "^backup.sh$" "$T6_LOG" \
+  && ! grep -q "cli.js" "$T6_LOG" \
+  && ! grep -q "^deploy.sh" "$T6_LOG"; then
+  ok "Test 6: backup failure stops before migrate and deploy"
+else
+  bad "Test 6: backup failure did not stop pipeline (rc=$rc)" "$out"$'\n'"$(cat "$T6_LOG")"
+fi
+
+# 7. Migrate still has pending after up -> no deploy
+T7_ENV="$TMP/rel7.env"; write_valid_env "$T7_ENV"
+T7_LOG="$TMP/t7.log"; T7_MARK="$TMP/t7.mark"; T7_CNT="$TMP/t7.cnt"; : > "$T7_LOG"; rm -f "$T7_MARK" "$T7_CNT"
+out="$(FAKE_MIGRATE_SCENARIO=still_pending_after_up FAKE_MIGRATE_COUNT_FILE="$T7_CNT" run_release "$T7_LOG" "$T7_MARK" --release-env "$T7_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -ne 0 ] \
+  && grep -q "cli.js up" "$T7_LOG" \
+  && ! grep -q "^deploy.sh" "$T7_LOG"; then
+  ok "Test 7: remaining pending migrations after up aborts before deploy"
+else
+  bad "Test 7: pending migrations after up did not abort deploy (rc=$rc)" "$out"$'\n'"$(cat "$T7_LOG")"
+fi
+
+# 8. deploy.sh exits non-zero -> no smoke, non-zero exit
+T8_ENV="$TMP/rel8.env"; write_valid_env "$T8_ENV"
+T8_LOG="$TMP/t8.log"; T8_MARK="$TMP/t8.mark"; T8_CNT="$TMP/t8.cnt"; : > "$T8_LOG"; rm -f "$T8_MARK" "$T8_CNT"
+out="$(FAKE_DEPLOY_RC=1 FAKE_MIGRATE_COUNT_FILE="$T8_CNT" run_release "$T8_LOG" "$T8_MARK" --release-env "$T8_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -ne 0 ] \
+  && grep -q "^deploy.sh" "$T8_LOG" \
+  && ! grep -q "^smoke.sh" "$T8_LOG"; then
+  ok "Test 8: deploy.sh failure skips smoke and exits non-zero"
+else
+  bad "Test 8: deploy.sh failure did not stop before smoke (rc=$rc)" "$out"$'\n'"$(cat "$T8_LOG")"
+fi
+
+# 9. Feature flag enabled and stdin is not a TTY -> die before backup
+T9_ENV="$TMP/rel9.env"; write_valid_env "$T9_ENV"
+T9_LOG="$TMP/t9.log"; T9_MARK="$TMP/t9.mark"; : > "$T9_LOG"; rm -f "$T9_MARK"
+out="$(FAKE_ENABLED_FLAGS="GITHUB_ISSUES_ENABLED" run_release "$T9_LOG" "$T9_MARK" --release-env "$T9_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "stdin is not a TTY" <<<"$out" && ! grep -q "^backup.sh" "$T9_LOG" && ! grep -q "^deploy.sh" "$T9_LOG"; then
+  ok "Test 9: enabled feature flag on non-TTY dies before backup"
+else
+  bad "Test 9: enabled feature flag on non-TTY did not die before backup (rc=$rc)" "$out"$'\n'"$(cat "$T9_LOG")"
+fi
+
+# 10. Summary output does not contain marker placed in fake app.env
+T10_ENV="$TMP/rel10.env"; write_valid_env "$T10_ENV"
+T10_LOG="$TMP/t10.log"; T10_MARK="$TMP/t10.mark"; T10_CNT="$TMP/t10.cnt"; : > "$T10_LOG"; rm -f "$T10_MARK" "$T10_CNT"
+out="$(FAKE_MIGRATE_COUNT_FILE="$T10_CNT" run_release "$T10_LOG" "$T10_MARK" --release-env "$T10_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && ! grep -qF "$APP_ENV_MARKER" <<<"$out" \
+  && grep -qF "$API" <<<"$out" \
+  && grep -qF "aidevteam-20261205T140000Z.dump" <<<"$out"; then
+  ok "Test 10: summary includes expected metadata and never leaks app.env contents"
+else
+  bad "Test 10: summary check failed or leaked app.env marker (rc=$rc)" "$out"
+fi
+
+# 11. --skip-public-smoke omits --public-url when calling smoke.sh
+T11_ENV="$TMP/rel11.env"; write_valid_env "$T11_ENV"
+T11_LOG="$TMP/t11.log"; T11_MARK="$TMP/t11.mark"; T11_CNT="$TMP/t11.cnt"; : > "$T11_LOG"; rm -f "$T11_MARK" "$T11_CNT"
+out="$(FAKE_MIGRATE_COUNT_FILE="$T11_CNT" run_release "$T11_LOG" "$T11_MARK" --release-env "$T11_ENV" --approval-ref "$APPROVAL" --skip-public-smoke)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q "^smoke.sh " "$T11_LOG" && ! grep -q -- "--public-url" "$T11_LOG"; then
+  ok "Test 11: --skip-public-smoke omits --public-url"
+else
+  bad "Test 11: --skip-public-smoke failed (rc=$rc)" "$out"$'\n'"$(cat "$T11_LOG")"
+fi
+
+# 12. smoke.sh fails -> non-zero exit, no auto-rollback, prints rollback command
+T12_ENV="$TMP/rel12.env"; write_valid_env "$T12_ENV"
+T12_LOG="$TMP/t12.log"; T12_MARK="$TMP/t12.mark"; T12_CNT="$TMP/t12.cnt"; : > "$T12_LOG"; rm -f "$T12_MARK" "$T12_CNT"
+out="$(FAKE_SMOKE_RC=1 FAKE_MIGRATE_COUNT_FILE="$T12_CNT" run_release "$T12_LOG" "$T12_MARK" --release-env "$T12_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q -- "--rollback" "$T12_LOG" && grep -qF -- "--rollback" <<<"$out"; then
+  ok "Test 12: smoke failure does not auto-rollback and prints rollback guidance"
+else
+  bad "Test 12: smoke failure handling wrong (rc=$rc)" "$out"$'\n'"$(cat "$T12_LOG")"
+fi
+
+# 13. Non-root or group/other writable release-env -> die (exit 2), no commands run
+T13_ENV="$TMP/rel13.env"; write_valid_env "$T13_ENV"
+T13_LOG="$TMP/t13.log"; T13_MARK="$TMP/t13.mark"; : > "$T13_LOG"; rm -f "$T13_MARK"
+out_uid="$(FAKE_STAT_UID=1000 run_release "$T13_LOG" "$T13_MARK" --release-env "$T13_ENV" --approval-ref "$APPROVAL")"; rc_uid=$?
+out_mode="$(FAKE_STAT_MODE=664 run_release "$T13_LOG" "$T13_MARK" --release-env "$T13_ENV" --approval-ref "$APPROVAL")"; rc_mode=$?
+if [ "$rc_uid" -eq 2 ] && grep -qF "owned by root" <<<"$out_uid" \
+  && [ "$rc_mode" -eq 2 ] && grep -qF "group/other writable" <<<"$out_mode" \
+  && [ ! -e "$T13_MARK" ]; then
+  ok "Test 13: rejects non-root or group/other writable release-env"
+else
+  bad "Test 13: permission/ownership check failed (rc_uid=$rc_uid rc_mode=$rc_mode)" "$out_uid"$'\n'"$out_mode"
+fi
+
+# 14. .compose-project mismatch -> die before pull/backup/deploy
+T14_ENV="$TMP/rel14.env"; write_valid_env "$T14_ENV"
+T14_LOG="$TMP/t14.log"; T14_MARK="$TMP/t14.mark"; : > "$T14_LOG"; rm -f "$T14_MARK"
+mkdir -p "$TMP/deploy_mismatch"
+printf 'aidevteam\n' > "$TMP/deploy_mismatch/.compose-project"
+out="$(env PATH="$TMP/bin:$PATH" DEPLOY_DIR="$TMP/deploy_mismatch" COMPOSE_PROJECT="aidevteam-staging" FAKE_CALL_LOG="$T14_LOG" FAKE_RAN_MARKER="$T14_MARK" bash "$SCRIPT" --release-env "$T14_ENV" --approval-ref "$APPROVAL" </dev/null 2>&1)"; rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "belongs to compose project" <<<"$out" && [ ! -e "$T14_MARK" ]; then
+  ok "Test 14: rejects .compose-project mismatch before running commands"
+else
+  bad "Test 14: .compose-project mismatch check failed (rc=$rc)" "$out"
+fi
+
+# 15. PGPASSFILE (path only) is passed to backup.sh; absent key -> not set; relative path -> die
+T15_ENV="$TMP/rel15.env"; write_valid_env "$T15_ENV"; printf 'PGPASSFILE=/etc/aidevteam/test.pgpass\n' >> "$T15_ENV"
+T15_PG="$TMP/t15.pg"; : > "$T15_PG"; rm -f "$TMP/t15.cnt"
+out="$(FAKE_PGPASS_LOG="$T15_PG" FAKE_MIGRATE_COUNT_FILE="$TMP/t15.cnt" run_release "$TMP/t15.log" "$TMP/t15.mark" --release-env "$T15_ENV" --approval-ref "$APPROVAL")"; rc=$?
+T15B_ENV="$TMP/rel15b.env"; write_valid_env "$T15B_ENV"
+T15B_PG="$TMP/t15b.pg"; : > "$T15B_PG"; rm -f "$TMP/t15b.cnt"
+outb="$(FAKE_PGPASS_LOG="$T15B_PG" FAKE_MIGRATE_COUNT_FILE="$TMP/t15b.cnt" run_release "$TMP/t15b.log" "$TMP/t15b.mark" --release-env "$T15B_ENV" --approval-ref "$APPROVAL")"; rcb=$?
+T15C_ENV="$TMP/rel15c.env"; write_valid_env "$T15C_ENV"; printf 'PGPASSFILE=relative/.pgpass\n' >> "$T15C_ENV"
+rm -f "$TMP/t15c.mark"
+outc="$(run_release "$TMP/t15c.log" "$TMP/t15c.mark" --release-env "$T15C_ENV" --approval-ref "$APPROVAL")"; rcc=$?
+if [ "$rc" -eq 0 ] && grep -qx 'PGPASSFILE=/etc/aidevteam/test.pgpass' "$T15_PG" \
+  && [ "$rcb" -eq 0 ] && grep -qx 'PGPASSFILE=' "$T15B_PG" \
+  && [ "$rcc" -eq 2 ] && grep -qF "invalid PGPASSFILE" <<<"$outc" && [ ! -e "$TMP/t15c.mark" ]; then
+  ok "Test 15: PGPASSFILE path is passed to backup.sh only when configured; invalid path refused"
+else
+  bad "Test 15: PGPASSFILE handling failed (rc=$rc rcb=$rcb rcc=$rcc)" "$out"$'\n'"$outb"$'\n'"$outc"$'\n'"PG:$(cat "$T15_PG") PGB:$(cat "$T15B_PG")"
+fi
+
+echo "---"
+echo "passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]
