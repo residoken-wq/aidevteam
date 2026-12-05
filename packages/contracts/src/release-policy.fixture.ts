@@ -154,6 +154,6 @@ export const RELEASE_POLICY_V1_0_2_FIXTURE = {
     policy_document_approved: true,
     automation_enforced: false,
     notes:
-      "Policy 1.0.2 composed by Claude from recorded Owner decisions and approved by the Owner (PR #118 and activation PR). Not enforced until policy acceptance tests (P6-12) pass.",
+      "Policy 1.0.2 composed by Claude from recorded Owner decisions and approved by the Owner (PR 118 and the activation PR). Not enforced until policy acceptance tests (P6-12) pass.",
   },
 } as const;
