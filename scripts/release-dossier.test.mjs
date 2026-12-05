@@ -144,7 +144,10 @@ describe("release-dossier (OPS-03)", () => {
     assert.equal(parsed.ok, true);
     assert.deepEqual(parsed.manifest.pull_requests, [12, 15]);
     assert.deepEqual(parsed.manifest.migrations, ["0002_next"]);
-    assert.equal(parsed.manifest.policy_version, "1.0.1");
+    assert.equal(parsed.manifest.policy_version, "1.0.2");
+    const md = fs.readFileSync(mdPath, "utf8");
+    assert.match(md, /Release Policy v1\.0\.2/);
+    assert.doesNotMatch(md, /1\.0\.1/);
     assert.equal(parsed.manifest.kind, "release_train");
     assert.match(parsed.manifest.rollback_plan, /CHƯA CẤU HÌNH/);
 
