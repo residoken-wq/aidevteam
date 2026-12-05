@@ -15,7 +15,8 @@
 | `runs.e2e.cjs` | P4-07: Dispatch mock từ Kanban → trang run hiện QUEUED; viewer không thấy nút Hủy và form Chạy mock; id sai → 404 |
 | `org-chart.e2e.cjs` | P2-06: Sơ đồ tổ chức agent — kéo thả đổi quản lý, phát hiện và chặn vòng lặp, select bàn phím đưa về gốc; viewer chỉ xem |
 | `dashboard.e2e.cjs` | P2-02: org mới → dashboard hiện 0 và "Chưa có dữ liệu"; tạo 1 project + 1 task → số project đang dùng và số task BACKLOG tăng đúng 1 |
-| `approvals.e2e.cjs` | P6-06: Approval Center chỉ đọc — banner + "Chưa có bản ghi duyệt" khi rỗng; chèn bản ghi giả qua psql → hiện đủ cột, đúng environment, không có button/form, không có link github khi chưa cấu hình APPROVAL_REPO; viewer xem được |
+| `approvals.e2e.cjs` | P6-06 + OPS-05: Approval Center chỉ đọc — banner + "Chưa có release manifest" + "Chưa có bản ghi duyệt" khi rỗng; chèn manifest + bản ghi giả qua psql → hiện thẻ release với digest, lệnh `/approve-production …`, nút "Sao chép lệnh", bảng lịch sử, không có `<form>`, không có link github khi chưa cấu hình APPROVAL_REPO; viewer xem được |
+| `inbox.e2e.cjs` | OPS-05: Trang "Việc chờ Owner" (`/inbox`) và link trên trang chủ — đủ 4 nhóm (release, PR có `<script>` hiển thị dạng text, contract chờ duyệt, escalation), tổng số, không có `<form>`; viewer xem được |
 | `members.e2e.cjs` | P2-04: org_admin gán role viewer cho user allowlist → thấy trong bảng → gỡ → biến mất; maintainer không có quyền xem |
 | `a11y.e2e.cjs` | P2-11: a11y — skip link, keyboard navigation, accessible form labels, single h1, html lang="vi", profile trang chỉ đọc không lộ email/token |
 | `app-shell.e2e.cjs` | P2-01: App shell — sidebar theo RBAC, header có logout, mobile viewport không cuộn ngang, aria-current="page" |
