@@ -19,6 +19,8 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production PORT=3001
 WORKDIR /app
 COPY --from=build --chown=node:node /out ./
+# Release policy (P6-01): read-only governance file loaded at startup; evaluator fails closed if missing.
+COPY --chown=root:root policies/approval-policy.yaml ./policies/approval-policy.yaml
 USER node
 EXPOSE 3001
 CMD ["node", "dist/main.js"]
