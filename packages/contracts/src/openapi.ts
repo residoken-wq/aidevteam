@@ -74,7 +74,9 @@ import {
   ApprovalListQuerySchema,
   ApprovalListResponseSchema,
   ApprovalSchema,
+  PendingReleasesResponseSchema,
 } from "./approval";
+import { OwnerInboxResponseSchema } from "./owner-inbox";
 import {
   MemberRoleChangeResultSchema,
   MemberRoleChangeSchema,
@@ -1471,6 +1473,17 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   },
   {
     method: "GET",
+    path: "/approvals/pending-releases",
+    summary: "List recent release manifests and derived approval status for organization",
+    permission: "approval:read",
+    responses: {
+      200: PendingReleasesResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
     path: "/approvals/{id}",
     summary: "Get release approval by UUID",
     permission: "approval:read",
@@ -1479,6 +1492,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+
+  // OwnerInboxController (/owner-inbox)
+  {
+    method: "GET",
+    path: "/owner-inbox",
+    summary: "Get pending owner inbox items (releases, open PRs, unapproved contracts, open escalations)",
+    permission: "approval:read",
+    responses: {
+      200: OwnerInboxResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
     },
   },
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ApprovalListQuerySchema, ApprovalSchema, safeCommentUrl } from "./approval";
+import {
+  ApprovalListQuerySchema,
+  ApprovalSchema,
+  buildApproveLink,
+  derivePendingReleaseStatus,
+  safeCommentUrl,
+  safePipelineRunUrl,
+  safePullRequestUrl,
+} from "./approval";
 
 describe("safeCommentUrl", () => {
   const validRepo = "owner/repo";
@@ -98,5 +106,110 @@ describe("ApprovalListQuerySchema", () => {
     expect(ApprovalListQuerySchema.safeParse({ limit: "0" }).success).toBe(false);
     expect(ApprovalListQuerySchema.safeParse({ limit: "101" }).success).toBe(false);
     expect(ApprovalListQuerySchema.safeParse({ offset: "-1" }).success).toBe(false);
+  });
+});
+
+describe("derivePendingReleaseStatus (OPS-05)", () => {
+  it("1. returns waiting_uat when release_train has no receipts", () => {
+    expect(derivePendingReleaseStatus("release_train", [])).toBe("waiting_uat");
+  });
+
+  it("2. returns waiting_production when release_train has only uat approved", () => {
+    expect(
+      derivePendingReleaseStatus("release_train", [{ environment: "uat", decision: "approved" }]),
+    ).toBe("waiting_production");
+  });
+
+  it("3. returns approved when release_train has uat + production approved", () => {
+    expect(
+      derivePendingReleaseStatus("release_train", [
+        { environment: "uat", decision: "approved" },
+        { environment: "production", decision: "approved" },
+      ]),
+    ).toBe("approved");
+  });
+
+  it("4. returns rejected when any receipt is rejected", () => {
+    expect(
+      derivePendingReleaseStatus("release_train", [
+        { environment: "uat", decision: "approved" },
+        { environment: "production", decision: "rejected" },
+      ]),
+    ).toBe("rejected");
+    expect(
+      derivePendingReleaseStatus("release_train", [{ environment: "uat", decision: "rejected" }]),
+    ).toBe("rejected");
+    expect(
+      derivePendingReleaseStatus("emergency_hotfix", [
+        { environment: "production", decision: "rejected" },
+      ]),
+    ).toBe("rejected");
+  });
+
+  it("5. derives status for manifest kind=emergency_hotfix (skips uat, requires production)", () => {
+    expect(derivePendingReleaseStatus("emergency_hotfix", [])).toBe("waiting_production");
+    expect(
+      derivePendingReleaseStatus("emergency_hotfix", [{ environment: "uat", decision: "approved" }]),
+    ).toBe("waiting_production");
+    expect(
+      derivePendingReleaseStatus("emergency_hotfix", [
+        { environment: "production", decision: "approved" },
+      ]),
+    ).toBe("approved");
+  });
+});
+
+describe("buildApproveLink & URL helpers (OPS-05)", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+
+  it("builds /approve-uat or /approve-production command and null url when APPROVAL_REPO is null", () => {
+    expect(
+      buildApproveLink({ status: "waiting_uat", digest, approvalRepo: null }),
+    ).toEqual({
+      url: null,
+      command: `/approve-uat ${digest}`,
+    });
+    expect(
+      buildApproveLink({ status: "waiting_production", digest, approvalRepo: null }),
+    ).toEqual({
+      url: null,
+      command: `/approve-production ${digest}`,
+    });
+  });
+
+  it("builds GitHub pulls search url when APPROVAL_REPO is configured", () => {
+    expect(
+      buildApproveLink({ status: "waiting_production", digest, approvalRepo: "owner/repo" }),
+    ).toEqual({
+      url: `https://github.com/owner/repo/pulls?q=${encodeURIComponent(digest)}`,
+      command: `/approve-production ${digest}`,
+    });
+  });
+
+  it("returns null when approved, rejected, or invalid", () => {
+    expect(buildApproveLink({ status: "approved", digest, approvalRepo: "owner/repo" })).toBeNull();
+    expect(buildApproveLink({ status: "rejected", digest, approvalRepo: "owner/repo" })).toBeNull();
+    expect(
+      buildApproveLink({ status: "waiting_uat", digest, approvalRepo: "owner/repo", invalid: true }),
+    ).toBeNull();
+  });
+
+  it("validates safePullRequestUrl strictly against repo", () => {
+    expect(safePullRequestUrl("https://github.com/owner/repo/pull/42", "owner/repo")).toBe(
+      "https://github.com/owner/repo/pull/42",
+    );
+    expect(safePullRequestUrl("https://github.com/owner/repo/pull/42?x=1", "owner/repo")).toBeNull();
+    expect(safePullRequestUrl("https://github.com/owner/repo/pull/42#frag", "owner/repo")).toBeNull();
+    expect(safePullRequestUrl("https://github.com/other/repo/pull/42", "owner/repo")).toBeNull();
+    expect(safePullRequestUrl("javascript:alert(1)", "owner/repo")).toBeNull();
+    expect(safePullRequestUrl(null, "owner/repo")).toBeNull();
+  });
+
+  it("builds safePipelineRunUrl only with valid repo and numeric runId", () => {
+    expect(safePipelineRunUrl("123456", "owner/repo")).toBe(
+      "https://github.com/owner/repo/actions/runs/123456",
+    );
+    expect(safePipelineRunUrl("123456", null)).toBeNull();
+    expect(safePipelineRunUrl("bad-id", "owner/repo")).toBeNull();
   });
 });
