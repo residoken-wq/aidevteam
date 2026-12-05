@@ -451,4 +451,52 @@ describe("loadConfig", () => {
       ).toThrow(/APPROVAL_POLICY_FILE/);
     });
   });
+
+  describe("RELEASE_APPROVAL_VERIFY_ENABLED & RELEASE_APPROVER_GITHUB_IDS config (P6-05)", () => {
+    const fullVerifyEnv = {
+      ...validEnv,
+      RELEASE_APPROVAL_VERIFY_ENABLED: "true",
+      RELEASE_APPROVER_GITHUB_IDS: "900000001, 900000002",
+      GITHUB_APP_ID: "6002521",
+      GITHUB_APP_INSTALLATION_ID: "187716338",
+      GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    };
+
+    it("defaults to disabled with empty approverGithubIds", () => {
+      const c = loadConfig(validEnv);
+      expect(c.releaseApprovalVerify?.enabled).toBe(false);
+      expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([]);
+    });
+
+    it("throws when enabled and RELEASE_APPROVER_GITHUB_IDS or GitHub App vars are missing or malformed", () => {
+      expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: undefined })).toThrow(
+        /RELEASE_APPROVER_GITHUB_IDS/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "" })).toThrow(
+        /RELEASE_APPROVER_GITHUB_IDS/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "900000001," })).toThrow(
+        /RELEASE_APPROVER_GITHUB_IDS/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "0" })).toThrow(
+        /RELEASE_APPROVER_GITHUB_IDS/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "abc" })).toThrow(
+        /RELEASE_APPROVER_GITHUB_IDS/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, GITHUB_APP_ID: undefined })).toThrow(/GITHUB_APP_ID/);
+      expect(() => loadConfig({ ...fullVerifyEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+        /GITHUB_APP_INSTALLATION_ID/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+        /GITHUB_APP_PRIVATE_KEY_FILE/,
+      );
+    });
+
+    it("parses valid deduplicated numeric IDs when enabled", () => {
+      const c = loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "900000001, 900000002, 900000001" });
+      expect(c.releaseApprovalVerify?.enabled).toBe(true);
+      expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([900000001, 900000002]);
+    });
+  });
 });

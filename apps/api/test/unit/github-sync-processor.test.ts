@@ -302,8 +302,80 @@ describe("GitHub sync pure processor (AC-2)", () => {
     }
   });
 
+  it("enqueues issue_comment only for created PR comments starting with /approve- without storing body or user", () => {
+    const digest = `sha256:${"a".repeat(64)}`;
+    const valid = processDeliveryPayload(
+      makeDelivery("issue_comment", {
+        action: "created",
+        repository: { id: 1001, full_name: "example-org/example-repo" },
+        issue: {
+          number: 105,
+          pull_request: { url: "https://api.github.com/repos/example-org/example-repo/pulls/105" },
+        },
+        comment: {
+          id: 7433253427,
+          body: `/approve-uat ${digest}\nSECRET_DO_NOT_STORE`,
+          user: { id: 900000001, type: "User", login: "test-user-01" },
+        },
+      }),
+      NOW,
+    );
+    expect(valid.outcome).toBe("apply");
+    if (valid.outcome !== "apply") throw new Error("expected apply");
+    expect(valid.operations).toHaveLength(2);
+    expect(valid.operations[1]).toEqual({
+      kind: "enqueue_approval_verification",
+      verification: {
+        repoId: 1001,
+        commentId: 7433253427,
+      },
+    });
+    const serialized = JSON.stringify(valid);
+    expect(serialized).not.toContain("/approve-uat");
+    expect(serialized).not.toContain("SECRET_DO_NOT_STORE");
+    expect(serialized).not.toContain("900000001");
+
+    // Edited comment -> skip
+    expect(
+      processDeliveryPayload(
+        makeDelivery("issue_comment", {
+          action: "edited",
+          repository: { id: 1001, full_name: "example-org/example-repo" },
+          issue: { number: 105, pull_request: {} },
+          comment: { id: 7433253427, body: `/approve-uat ${digest}` },
+        }),
+      ),
+    ).toEqual({ outcome: "skip", reason: "skipped_issue_comment_action:edited" });
+
+    // Non-PR issue comment -> skip
+    expect(
+      processDeliveryPayload(
+        makeDelivery("issue_comment", {
+          action: "created",
+          repository: { id: 1001, full_name: "example-org/example-repo" },
+          issue: { number: 9 },
+          comment: { id: 7433253428, body: `/approve-uat ${digest}` },
+        }),
+      ),
+    ).toEqual({ outcome: "skip", reason: "issue_comment_not_pull_request" });
+
+    // Non-command comment or leading space -> skip
+    for (const body of ["LGTM", ` /approve-uat ${digest}`, `> /approve-uat ${digest}`]) {
+      expect(
+        processDeliveryPayload(
+          makeDelivery("issue_comment", {
+            action: "created",
+            repository: { id: 1001, full_name: "example-org/example-repo" },
+            issue: { number: 105, pull_request: {} },
+            comment: { id: 7433253429, body },
+          }),
+        ),
+      ).toEqual({ outcome: "skip", reason: "issue_comment_not_approval_command" });
+    }
+  });
+
   it("skips non-sync allowlisted events and rejects malformed payloads", () => {
-    for (const ev of ["ping", "push", "issue_comment", "pull_request_review", "check_suite", "workflow_run"]) {
+    for (const ev of ["ping", "push", "pull_request_review", "check_suite", "workflow_run"]) {
       expect(processDeliveryPayload(makeDelivery(ev, { zen: "ok" })).outcome).toBe("skip");
     }
 

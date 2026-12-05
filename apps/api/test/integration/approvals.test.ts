@@ -87,64 +87,96 @@ beforeAll(async () => {
   tokens.userBOnly = await sessionFor(900000013, "org-test-b");
   tokens.noRole = await sessionFor(900000014);
 
+  // Seed projects and manifests for Org A and Org B
+  const projARes = await pool.query<{ id: string }>(
+    "SELECT id FROM projects WHERE org_id = $1 ORDER BY slug LIMIT 1",
+    [orgAId],
+  );
+  const projAId = projARes.rows[0]!.id;
+  const projBRes = await pool.query<{ id: string }>(
+    "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-approvals-b', 'Proj Approvals B') RETURNING id",
+    [orgBId],
+  );
+  const projBId = projBRes.rows[0]!.id;
+
+  const manifestAId = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO release_manifests (
+         org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+       ) VALUES ($1, $2, 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+         '0123456789abcdef0123456789abcdef01234567', '0.1.0', 'release_train', '{}', 900000099) RETURNING id`,
+      [orgAId, projAId],
+    )
+  ).rows[0]!.id;
+
+  const manifestBId = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO release_manifests (
+         org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+       ) VALUES ($1, $2, 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+         '0123456789abcdef0123456789abcdef01234570', '0.1.0', 'release_train', '{}', 900000099) RETURNING id`,
+      [orgBId, projBId],
+    )
+  ).rows[0]!.id;
+
   // Insert seed approvals
   // 1. In Org A: uat, approved, matching configured repo
   const insA1 = await pool.query<{ id: string }>(
     `INSERT INTO release_approvals (
-       org_id, environment, decision, target_sha, release_manifest_digest,
-       pipeline_run_id, approver_github_user_id, source_comment_url, decided_at
+       org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+       pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
      ) VALUES (
-       $1, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234567',
+       $1, $2, $3, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234567',
        'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-       'TEST-run-001', 900000099, 'https://github.com/${CONFIGURED_REPO}/pull/10#issuecomment-1001',
+       'TEST-run-001', 900000099, 1001, 9000000901, 'https://github.com/${CONFIGURED_REPO}/pull/10#issuecomment-1001',
        '2026-11-27T10:00:00.000Z'
      ) RETURNING id`,
-    [orgAId],
+    [orgAId, projAId, manifestAId],
   );
   approvalA1Id = insA1.rows[0]!.id;
 
   // 2. In Org A: production, rejected, matching configured repo, later decided_at
   const insA2 = await pool.query<{ id: string }>(
     `INSERT INTO release_approvals (
-       org_id, environment, decision, target_sha, release_manifest_digest,
-       pipeline_run_id, approver_github_user_id, source_comment_url, decided_at
+       org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+       pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
      ) VALUES (
-       $1, 'production', 'rejected', '0123456789abcdef0123456789abcdef01234568',
+       $1, $2, $3, 'production', 'rejected', '0123456789abcdef0123456789abcdef01234568',
        'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-       'TEST-run-002', 900000099, 'https://github.com/${CONFIGURED_REPO}/pull/11#issuecomment-1002',
+       'TEST-run-002', 900000099, 1002, 9000000901, 'https://github.com/${CONFIGURED_REPO}/pull/11#issuecomment-1002',
        '2026-11-27T11:00:00.000Z'
      ) RETURNING id`,
-    [orgAId],
+    [orgAId, projAId, manifestAId],
   );
   approvalA2Id = insA2.rows[0]!.id;
 
   // 3. In Org A: different repo URL
   const insDiffRepo = await pool.query<{ id: string }>(
     `INSERT INTO release_approvals (
-       org_id, environment, decision, target_sha, release_manifest_digest,
-       pipeline_run_id, approver_github_user_id, source_comment_url, decided_at
+       org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+       pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
      ) VALUES (
-       $1, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234569',
+       $1, $2, $3, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234569',
        'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-       'TEST-run-003', 900000099, 'https://github.com/different-org/different-repo/pull/12#issuecomment-1003',
+       'TEST-run-003', 900000099, 1003, 9000000902, 'https://github.com/different-org/different-repo/pull/12#issuecomment-1003',
        '2026-11-27T09:00:00.000Z'
      ) RETURNING id`,
-    [orgAId],
+    [orgAId, projAId, manifestAId],
   );
   approvalDiffRepoId = insDiffRepo.rows[0]!.id;
 
   // 4. In Org B: uat, approved
   const insB1 = await pool.query<{ id: string }>(
     `INSERT INTO release_approvals (
-       org_id, environment, decision, target_sha, release_manifest_digest,
-       pipeline_run_id, approver_github_user_id, source_comment_url, decided_at
+       org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+       pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
      ) VALUES (
-       $1, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234570',
+       $1, $2, $3, 'uat', 'approved', '0123456789abcdef0123456789abcdef01234570',
        'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-       'TEST-run-004', 900000099, 'https://github.com/${CONFIGURED_REPO}/pull/20#issuecomment-2001',
+       'TEST-run-004', 900000099, 2001, 9000000901, 'https://github.com/${CONFIGURED_REPO}/pull/20#issuecomment-2001',
        '2026-11-27T12:00:00.000Z'
      ) RETURNING id`,
-    [orgBId],
+    [orgBId, projBId, manifestBId],
   );
   approvalB1Id = insB1.rows[0]!.id;
 

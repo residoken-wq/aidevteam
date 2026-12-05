@@ -336,4 +336,57 @@ describe("GithubHttpClient (AC-3)", () => {
       }),
     ).rejects.toThrow(GithubHttpError);
   });
+
+  it("getIssueComment sends GET only, validates path params and html_url, and parses user/timestamps", async () => {
+    const captured: Array<{ url: string; method: string }> = [];
+    const fakeFetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      captured.push({ url: String(url), method: init?.method ?? "GET" });
+      return new Response(
+        JSON.stringify({
+          id: 7433253427,
+          html_url: "https://github.com/example-org/repo-one/pull/105#issuecomment-7433253427",
+          body: `/approve-uat sha256:${"a".repeat(64)}`,
+          user: { id: 900000001, type: "User", login: "test-user-01" },
+          created_at: "2026-12-05T06:18:27Z",
+          updated_at: "2026-12-05T06:18:27Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const comment = await client.getIssueComment("tok_test_comment", "example-org", "repo-one", 7433253427);
+    expect(comment.id).toBe(7433253427);
+    expect(comment.user?.id).toBe(900000001);
+    expect(comment.user?.type).toBe("User");
+    expect(captured).toEqual([
+      {
+        url: "https://api.github.com/repos/example-org/repo-one/issues/comments/7433253427",
+        method: "GET",
+      },
+    ]);
+
+    await expect(client.getIssueComment("tok_test_comment", "example-org", "repo-one", 0)).rejects.toThrow(
+      GithubClientInputError,
+    );
+
+    const badUrlClient = new GithubHttpClient({
+      fetchFn: vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            id: 7433253427,
+            html_url: "https://evil.example/pull/105#issuecomment-7433253427",
+            body: "x",
+            user: { id: 900000001, type: "User" },
+            created_at: "2026-12-05T06:18:27Z",
+            updated_at: "2026-12-05T06:18:27Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ) as unknown as typeof fetch,
+    });
+    await expect(badUrlClient.getIssueComment("tok_test_comment", "example-org", "repo-one", 7433253427)).rejects.toThrow(
+      GithubHttpError,
+    );
+  });
 });

@@ -43,6 +43,13 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       installationId: null,
       privateKeyFile: null,
     },
+    releaseApprovalVerify: {
+      enabled: false,
+      appId: null,
+      installationId: null,
+      privateKeyFile: null,
+      approverGithubIds: [],
+    },
     trustedReviewAppId: null,
     fixLoopMaxAttempts: 2,
     ...overrides,
