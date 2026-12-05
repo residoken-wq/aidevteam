@@ -8,6 +8,18 @@ import {
 } from "./release-policy";
 import { RELEASE_POLICY_V1_0_1_FIXTURE } from "./release-policy.fixture";
 
+type PolicyDraft = Record<
+  | "owner_decision"
+  | "defaults"
+  | "release_train"
+  | "emergency_hotfix"
+  | "high_risk_changes"
+  | "approval_record"
+  | "github_controls"
+  | "audit",
+  Record<string, unknown>
+>;
+
 function cloneFixture(): Record<string, unknown> {
   return structuredClone(RELEASE_POLICY_V1_0_1_FIXTURE) as unknown as Record<string, unknown>;
 }
@@ -128,6 +140,36 @@ describe("parseReleasePolicy", () => {
   });
 });
 
+describe("parseReleasePolicy: pinned safety rules", () => {
+  const weakenings: Array<[string, (d: PolicyDraft) => void]> = [
+    ["owner_decision.sev1_sev2_requires_separate_owner_approval=false", (d) => { d.owner_decision.sev1_sev2_requires_separate_owner_approval = false; }],
+    ["defaults.approval_is_bound_to_exact_artifact=false", (d) => { d.defaults.approval_is_bound_to_exact_artifact = false; }],
+    ["release_train.require_owner_approval_before_production=false", (d) => { d.release_train.require_owner_approval_before_production = false; }],
+    ["release_train.allow_unapproved_items=true", (d) => { d.release_train.allow_unapproved_items = true; }],
+    ["emergency_hotfix.require_separate_owner_approval_before_production=false", (d) => { d.emergency_hotfix.require_separate_owner_approval_before_production = false; }],
+    ["emergency_hotfix.auto_approve=true", (d) => { d.emergency_hotfix.auto_approve = true; }],
+    ["emergency_hotfix.approval_reuse_from_release_train=true", (d) => { d.emergency_hotfix.approval_reuse_from_release_train = true; }],
+    ["high_risk_changes.require_separate_owner_approval=false", (d) => { d.high_risk_changes.require_separate_owner_approval = false; }],
+    ["approval_record.reject_on_manifest_change=false", (d) => { d.approval_record.reject_on_manifest_change = false; }],
+    ["approval_record.reject_on_target_sha_change=false", (d) => { d.approval_record.reject_on_target_sha_change = false; }],
+    ["approval_record.reject_on_expiry=false", (d) => { d.approval_record.reject_on_expiry = false; }],
+    ["github_controls.require_code_ci_checks=false", (d) => { d.github_controls.require_code_ci_checks = false; }],
+    ["github_controls.do_not_treat_bot_review_as_human_approval=false", (d) => { d.github_controls.do_not_treat_bot_review_as_human_approval = false; }],
+    ["github_controls.no_self_approval_by_ai=false", (d) => { d.github_controls.no_self_approval_by_ai = false; }],
+    ["audit.append_only=false", (d) => { d.audit.append_only = false; }],
+  ];
+
+  for (const [label, mutate] of weakenings) {
+    it(`rejects weakened rule ${label} with policy_invalid`, () => {
+      const draft = cloneFixture() as PolicyDraft;
+      mutate(draft);
+      const res = parseReleasePolicy(draft);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.reason).toBe("policy_invalid");
+    });
+  }
+});
+
 describe("evaluateReleaseGates", () => {
   const allTrainGatesTrue = {
     pull_request_checks_passed: true,
@@ -207,6 +249,42 @@ describe("evaluateReleaseGates", () => {
   });
 });
 
+describe("evaluateReleaseGates: disabled release kinds", () => {
+  it("is never eligible when the release kind is disabled in policy", () => {
+    const trainOff = parseValidPolicy((raw) => {
+      const d = raw as PolicyDraft;
+      d.release_train.enabled = false;
+      d.release_train.execution_time_local = "14:00";
+    });
+    const train = evaluateReleaseGates(trainOff, "release_train", {
+      pull_request_checks_passed: true,
+      claude_review_status_passed: true,
+      staging_verified: true,
+      uat_signed_off: true,
+      release_manifest_generated: true,
+      rollback_plan_ready: true,
+      owner_approval_valid: true,
+    });
+    expect(train.eligible).toBe(false);
+    expect(train.blockers).toContain("release_kind_disabled");
+
+    const hotfixOff = parseValidPolicy((raw) => {
+      const d = raw as PolicyDraft;
+      d.emergency_hotfix.enabled = false;
+    });
+    const hotfix = evaluateReleaseGates(hotfixOff, "emergency_hotfix", {
+      incident_id_recorded: true,
+      severity_justified: true,
+      targeted_fix_reviewed: true,
+      minimum_safety_tests_passed: true,
+      rollback_plan_ready: true,
+      owner_approval_valid: true,
+    });
+    expect(hotfix.eligible).toBe(false);
+    expect(hotfix.blockers).toContain("release_kind_disabled");
+  });
+});
+
 describe("classifyHighRiskTriggers", () => {
   it("11. classifies known, unknown (fail closed), and empty trigger lists", () => {
     const policy = parseValidPolicy();
@@ -229,9 +307,13 @@ describe("classifyHighRiskTriggers", () => {
       requiresSeparateOwnerApproval: false,
     });
 
-    const relaxedFlagPolicy = parseValidPolicy((d) => {
-      (d.high_risk_changes as Record<string, unknown>).require_separate_owner_approval = false;
-    });
+    // The parser rejects this flag being false (pinned rule), so build the object directly to
+    // prove the classifier itself still fails closed on unknown triggers.
+    const valid = parseValidPolicy();
+    const relaxedFlagPolicy = {
+      ...valid,
+      high_risk_changes: { ...valid.high_risk_changes, require_separate_owner_approval: false },
+    } as unknown as ReleasePolicyV1_0_1;
     expect(classifyHighRiskTriggers(relaxedFlagPolicy, ["payment_or_billing"])).toEqual({
       known: [],
       unknown: ["payment_or_billing"],

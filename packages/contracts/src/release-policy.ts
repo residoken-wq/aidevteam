@@ -20,7 +20,7 @@ const OwnerDecisionSchema = z
     confirmed: z.boolean(),
     confirmed_on: IsoDateSchema,
     release_train_frequency: NonEmptyStringSchema,
-    sev1_sev2_requires_separate_owner_approval: z.boolean(),
+    sev1_sev2_requires_separate_owner_approval: z.literal(true),
     github_owner_username: NonEmptyStringSchema,
   })
   .strict();
@@ -30,7 +30,7 @@ const DefaultsSchema = z
     fail_closed: z.literal(true),
     production_deploy_by_agents: z.literal(false),
     bypass_branch_protection: z.literal(false),
-    approval_is_bound_to_exact_artifact: z.boolean(),
+    approval_is_bound_to_exact_artifact: z.literal(true),
   })
   .strict();
 
@@ -41,8 +41,8 @@ const ReleaseTrainSchema = z
     execution_time_local: LocalTimeHhMmSchema.nullable(),
     applicable_severities: z.array(NonEmptyStringSchema),
     batch_strategy: NonEmptyStringSchema,
-    require_owner_approval_before_production: z.boolean(),
-    allow_unapproved_items: z.boolean(),
+    require_owner_approval_before_production: z.literal(true),
+    allow_unapproved_items: z.literal(false),
     carry_over_unapproved_items: z.boolean(),
     required_gates: z.array(NonEmptyStringSchema).min(1),
     first_planned_release_date: IsoDateSchema,
@@ -54,9 +54,9 @@ const EmergencyHotfixSchema = z
     enabled: z.boolean(),
     applicable_severities: z.array(NonEmptyStringSchema),
     release_train_exempt: z.boolean(),
-    require_separate_owner_approval_before_production: z.boolean(),
-    auto_approve: z.boolean(),
-    approval_reuse_from_release_train: z.boolean(),
+    require_separate_owner_approval_before_production: z.literal(true),
+    auto_approve: z.literal(false),
+    approval_reuse_from_release_train: z.literal(false),
     required_gates: z.array(NonEmptyStringSchema).min(1),
     post_release: z.array(NonEmptyStringSchema),
   })
@@ -64,7 +64,7 @@ const EmergencyHotfixSchema = z
 
 const HighRiskChangesSchema = z
   .object({
-    require_separate_owner_approval: z.boolean(),
+    require_separate_owner_approval: z.literal(true),
     triggers: z.array(NonEmptyStringSchema),
   })
   .strict();
@@ -73,9 +73,9 @@ const ApprovalRecordSchema = z
   .object({
     required_fields: z.array(NonEmptyStringSchema).min(1),
     valid_decisions: z.array(NonEmptyStringSchema).min(1),
-    reject_on_manifest_change: z.boolean(),
-    reject_on_target_sha_change: z.boolean(),
-    reject_on_expiry: z.boolean(),
+    reject_on_manifest_change: z.literal(true),
+    reject_on_target_sha_change: z.literal(true),
+    reject_on_expiry: z.literal(true),
     ttl_minutes: z.number().int().positive().nullable(),
   })
   .strict();
@@ -83,18 +83,18 @@ const ApprovalRecordSchema = z
 const GithubControlsSchema = z
   .object({
     required_status_checks: z.array(NonEmptyStringSchema),
-    require_code_ci_checks: z.boolean(),
+    require_code_ci_checks: z.literal(true),
     require_protected_production_environment: z.boolean(),
     required_production_reviewer: NonEmptyStringSchema,
-    do_not_treat_bot_review_as_human_approval: z.boolean(),
-    no_self_approval_by_ai: z.boolean(),
+    do_not_treat_bot_review_as_human_approval: z.literal(true),
+    no_self_approval_by_ai: z.literal(true),
     required_production_reviewer_username: NonEmptyStringSchema,
   })
   .strict();
 
 const AuditSchema = z
   .object({
-    append_only: z.boolean(),
+    append_only: z.literal(true),
     record_decisions_and_pipeline_evidence: z.boolean(),
     notification_channels: z.array(NonEmptyStringSchema),
   })
@@ -143,6 +143,9 @@ export type ParseReleasePolicyResult =
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
+
+// Safety rules of v1.0.1 are pinned with z.literal(...): an edited file that keeps
+// policy_version 1.0.1 but weakens any of them is rejected as policy_invalid.
 
 /**
  * Pure versioned release policy parser (fail-closed).
@@ -250,6 +253,11 @@ export function evaluateReleaseGates(
   const ignoredEvidence = Object.keys(evidence).filter((key) => !requiredSet.has(key));
 
   const blockers: string[] = [];
+  const kindEnabled =
+    kind === "release_train" ? policy.release_train.enabled : policy.emergency_hotfix.enabled;
+  if (!kindEnabled) {
+    blockers.push("release_kind_disabled");
+  }
   if (kind === "release_train" && policy.release_train.execution_time_local === null) {
     blockers.push("train_execution_time_unset");
   }

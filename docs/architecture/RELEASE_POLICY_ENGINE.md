@@ -24,13 +24,26 @@
 | `policy_missing` | File không tồn tại (`ENOENT`), `raw` là `null`/`undefined`, mảng, hoặc kiểu không phải object |
 | `policy_version_missing` | Thiếu `policy_version` hoặc không phải chuỗi khác rỗng |
 | `policy_version_unsupported` | `policy_version` không thuộc `SUPPORTED_POLICY_VERSIONS` (kể cả `"1.0.2"`, `"1.0.1 "`) |
-| `policy_invalid` | File > 64 KiB, YAML hỏng/custom tag/alias quá giới hạn/khóa trùng, hoặc sai `ReleasePolicyV1_0_1Schema` (khóa lạ do `.strict()`, `policy_id` sai, nới `defaults.fail_closed` / `production_deploy_by_agents` / `bypass_branch_protection`, `execution_time_local` sai `HH:MM`, `ttl_minutes <= 0`) |
+| `policy_invalid` | File > 64 KiB, YAML hỏng/custom tag/alias quá giới hạn/khóa trùng, hoặc sai `ReleasePolicyV1_0_1Schema` (khóa lạ do `.strict()`, `policy_id` sai, nới bất kỳ quy tắc an toàn nào được khoá ở §3b, `execution_time_local` sai `HH:MM`, `ttl_minutes <= 0`) |
+
+## 3b. Quy tắc an toàn bị khoá (v1.0.1)
+- File vẫn giữ `policy_version: 1.0.1` nhưng bị sửa yếu đi thì vẫn bị từ chối (`policy_invalid`). Muốn đổi một trong các giá trị dưới đây phải ra phiên bản policy mới, có schema riêng và quyết định của Owner.
+- Giá trị bị khoá:
+  - `defaults`: `fail_closed=true`, `production_deploy_by_agents=false`, `bypass_branch_protection=false`, `approval_is_bound_to_exact_artifact=true`;
+  - `owner_decision.sev1_sev2_requires_separate_owner_approval=true`;
+  - `release_train`: `require_owner_approval_before_production=true`, `allow_unapproved_items=false`;
+  - `emergency_hotfix`: `require_separate_owner_approval_before_production=true`, `auto_approve=false`, `approval_reuse_from_release_train=false`;
+  - `high_risk_changes.require_separate_owner_approval=true`;
+  - `approval_record`: `reject_on_manifest_change`, `reject_on_target_sha_change`, `reject_on_expiry` đều `true`;
+  - `github_controls`: `require_code_ci_checks`, `do_not_treat_bot_review_as_human_approval`, `no_self_approval_by_ai` đều `true`;
+  - `audit.append_only=true`.
 
 ## 4. Ánh xạ gate và high-risk triggers
 - **`evaluateReleaseGates(policy, kind, evidence)`** (`kind` ∈ `"release_train" | "emergency_hotfix"`):
   - Đọc danh sách `required_gates` động từ `policy[kind].required_gates` (không hard-code).
   - Ánh xạ từng gate: `true` → `PASS`, `false` → `FAIL`, `undefined`/thiếu → `MISSING`.
   - Key trong `evidence` không nằm trong `required_gates` được bỏ qua và ghi vào `ignoredEvidence` (không ảnh hưởng `eligible`).
+  - Loại release đang `enabled: false` trong policy luôn có blocker `release_kind_disabled` và `eligible: false`.
   - `release_train` khi `execution_time_local === null` luôn có `blockers: ["train_execution_time_unset"]` và `eligible: false` kể cả khi mọi gate `PASS` (CLAUDE.md §2-1).
 - **`classifyHighRiskTriggers(policy, triggers)`**:
   - Phân loại theo `policy.high_risk_changes.triggers` thành `known` và `unknown`.
