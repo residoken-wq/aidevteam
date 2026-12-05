@@ -31,6 +31,9 @@ import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
 import { ApprovalsController } from "./approvals/approvals.controller";
+import { PendingReleasesService } from "./approvals/pending-releases.service";
+import { OwnerInboxController } from "./owner-inbox/owner-inbox.controller";
+import { OwnerInboxService } from "./owner-inbox/owner-inbox.service";
 import { EpicsController, MilestonesController, SprintsController } from "./planning";
 import { ProjectGithubController } from "./github/project-github.controller";
 import { WebhookController } from "./github/webhook.controller";
@@ -75,6 +78,7 @@ export const APP_CONTROLLERS: Type[] = [
   PlatformOrgsController,
   DashboardController,
   ApprovalsController,
+  OwnerInboxController,
   EpicsController,
   MilestonesController,
   SprintsController,
@@ -154,6 +158,8 @@ export class AppModule {
         FixLoopService,
         RunQueue,
         RunWorker,
+        PendingReleasesService,
+        OwnerInboxService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         ...(ownsPool ? [PoolCloser] : []),
