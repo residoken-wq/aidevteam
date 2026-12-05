@@ -1,0 +1,36 @@
+# Post-push detection guard on main (P5-10, G-04 option 2).
+# Flags force pushes, direct pushes, bot/non-owner merges, and missing/failed CI checks.
+# Uses only GITHUB_TOKEN with minimum read permissions; no external secrets or new third-party actions.
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Verify commits pushed to main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ALLOWED_MERGER_IDS: "228839459"
+        run: node .github/scripts/main-guard.mjs

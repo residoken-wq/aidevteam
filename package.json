@@ -12,10 +12,11 @@
     "typecheck": "pnpm build:packages && pnpm -r typecheck",
     "test": "pnpm build:packages && pnpm -r test",
     "test:integration": "pnpm build:packages && pnpm -r --workspace-concurrency=1 --if-present test:integration",
-    "test:scripts": "node --test scripts/progress.test.mjs tests/dev/test_dev_compose.mjs",
+    "test:scripts": "node --test scripts/progress.test.mjs tests/dev/test_dev_compose.mjs .github/scripts/main-guard.test.mjs scripts/ruleset-evidence.test.mjs",
     "openapi": "node scripts/openapi.mjs",
     "openapi:check": "node scripts/openapi.mjs --check",
     "progress": "node scripts/progress.mjs",
+    "ruleset:evidence": "node scripts/ruleset-evidence.mjs",
     "dev:up": "bash dev/up.sh",
     "dev:down": "bash dev/down.sh"
   },

@@ -35,3 +35,26 @@ Khi PR chỉ sửa tài liệu/cấu hình (`app=false`) nhưng vẫn muốn ch�
   - Khác với bộ lọc path ở cấp workflow (`on.pull_request.paths` — khiến workflow không tạo check run nào và làm required check bị treo ở trạng thái `Pending`), khi **job** bị bỏ qua bằng điều kiện `if:` ở cấp job, GitHub báo trạng thái là `skipped` / được tính là đạt (`Success`) cho required status check và không chặn merge PR.
   - **Lưu ý bảo mật:** job `ci` (chứa mọi gate kiểm tra mã và bảo mật) **không** có điều kiện bỏ qua, nên luôn chạy thật trên mọi PR.
 - `UNVERIFIED` trên repo thật: trạng thái branch protection trên GitHub hiện là `DEFINED – NOT ENFORCED (plan: free)` (xem [`BRANCH_PROTECTION.md`](./BRANCH_PROTECTION.md)), và chưa đọc trực tiếp trang gốc `docs.github.com` trong môi trường offline (xem `RISKS.md` R-22); cần xác nhận lại hành vi `skipped` trên PR thật sau khi bật branch protection.
+
+## 4. Workflow `main-guard` (`.github/workflows/main-guard.yml`, P5-10 / G-04 phương án 2)
+
+Phát hiện sau khi có `push` lên `main` (chỉ kiểm soát phát hiện, không ngăn được push; xem [`G04_ALTERNATIVES.md`](./G04_ALTERNATIVES.md)). Chạy script [`.github/scripts/main-guard.mjs`](../../.github/scripts/main-guard.mjs) với `GITHUB_TOKEN` (quyền tối thiểu `contents: read`, `pull-requests: read`, `checks: read`), không thêm secret hay action bên thứ ba mới.
+
+### Quy tắc kiểm tra (fail closed → exit 1)
+
+| Mã | Vi phạm khi |
+|---|---|
+| `R1` | `forced == true` trên push event |
+| `R2` | Commit (theo `git rev-list --first-parent <before>..<after>`, hoặc chỉ `after` khi `before` toàn số 0) không gắn với PR đã merge vào `main` (`merged_at != null`, `merge_commit_sha == sha`, `base.ref == "main"`), gồm cả push thẳng từ tài khoản Owner |
+| `R3` | `merged_by.type != "User"` hoặc `merged_by.id` không nằm trong `ALLOWED_MERGER_IDS` (`228839459`). Bot hoặc GitHub App merge đều bị đánh dấu vi phạm |
+| `R4` | Check run `ci` trên `head.sha` thiếu hoặc run mới nhất có `conclusion != "success"` |
+| `R5` | Check run `e2e`, `build (api)`, `build (web)` (nếu có) có run mới nhất với `conclusion` khác `success`/`skipped` (ví dụ `failure`, `cancelled`, `timed_out`, `action_required`, hoặc `null`) |
+| `R6` | Check `claude-review` **không** thay thế được `R4` hoặc `R3`: PR có `claude-review` `success` nhưng `ci` fail hoặc bot merge vẫn là vi phạm |
+
+### Endpoint GitHub REST API sử dụng (chỉ `GET`)
+
+- `GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls` (`merged_at`, `merge_commit_sha`, `base.ref`, `number`) — https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit
+- `GET /repos/{owner}/{repo}/pulls/{pull_number}` (`merged_by.id`, `merged_by.type`, `head.sha`) — https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
+- `GET /repos/{owner}/{repo}/commits/{ref}/check-runs?per_page=100` (`check_runs[].name`, `status`, `conclusion`, `id`, `started_at`, `completed_at`) — https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
+
+> Lưu ý: Trong môi trường offline (R-22), chưa đối chiếu trực tiếp trang gốc `docs.github.com` và chưa chạy `main-guard` trên sự kiện `push` thật tới `main` (`UNVERIFIED`: cần xác nhận lại ở lần merge PR thật đầu tiên sau khi `main-guard.yml` vào `main`).
