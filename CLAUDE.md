@@ -311,6 +311,8 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Tạo bản nháp báo cáo sau release + approval record (chỉ GET; OPS-03) | `pnpm release:report --repo residoken-wq/aidevteam --manifest-pr <N> --manifest <path> --deploy-log <file> --smoke-log <file> --approver-ids <ids> --out <dir> [--json]` |
 | Deploy một lệnh trên VPS (operator chạy tay; P6-08: đủ 5 khoá gate trong release-env thì gate bắt buộc, thiếu cả 5 thì phải `--manual-approval`) | `deploy/release.sh --release-env <file> --approval-ref <url> [--manual-approval] [--dry-run] [--skip-public-smoke]` |
 | Test script release | `bash tests/deploy/test_release.sh` |
+| Gom bằng chứng sự cố trên VPS (P6-11; chỉ đọc, operator chạy tay; không đọc `app.env`/`.pgpass`, không `docker inspect`) | `sudo /opt/aidevteam/collect-evidence.sh [--out <dir>] [--health-url <url>]` · test: `bash tests/deploy/test_collect_evidence.sh` |
+| Sinh bản nháp postmortem từ thư mục bằng chứng (P6-11; chỉ đọc file, không gọi mạng, không ghi đè) | `pnpm release:postmortem --evidence <dir> --incident <INC-YYYYMMDD-NNN\|none> --version X.Y.Z --out <file>` |
 | Smoke check sau deploy (chạy tay trên VPS, chỉ GET) | `bash deploy/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 [--public-url https://...]` |
 | Test script smoke | `bash tests/deploy/test_smoke.sh` |
 | Test bộ lọc path CI | `bash tests/ci/test_changes_filter.sh` |
