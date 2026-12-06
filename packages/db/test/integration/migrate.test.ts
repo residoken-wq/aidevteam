@@ -21,6 +21,7 @@ const EXPECTED_TABLES = [
   "hotfix_events",
   "hotfixes",
   "milestones",
+  "notification_outbox",
   "oauth_login_states",
   "orgs",
   "platform_admins",

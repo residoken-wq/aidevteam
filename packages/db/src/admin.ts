@@ -1840,6 +1840,23 @@ export async function openHotfix(
       githubUserId,
     );
 
+    await c.query(
+      `INSERT INTO notification_outbox (org_id, channel, event_kind, payload)
+       VALUES ($1, 'email', 'hotfix_opened', $2::jsonb)`,
+      [
+        orgId,
+        JSON.stringify({
+          project_id: projectId,
+          project_slug: input.projectSlug,
+          hotfix_id: hotfixId,
+          incident_id: input.incidentId,
+          severity: input.severity,
+          opened_by_github_user_id: githubUserId,
+          occurred_at: new Date().toISOString(),
+        }),
+      ],
+    );
+
     return {
       status: "opened",
       id: hotfixId,

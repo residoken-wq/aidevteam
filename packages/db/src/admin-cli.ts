@@ -278,7 +278,7 @@ async function main(): Promise<number> {
         return 1;
       }
       process.stdout.write(
-        `opened hotfix=${res.id} incident=${res.incidentId} severity=${res.severity} state=${res.state}\n`,
+        `opened hotfix=${res.id} incident=${res.incidentId} severity=${res.severity} state=${res.state}\nnotification=queued\n`,
       );
     } else if (area === "release" && cmd === "hotfix" && rest[0] === "attach-manifest") {
       if (rest.length !== 6) {

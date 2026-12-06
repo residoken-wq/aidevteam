@@ -1176,6 +1176,45 @@ export const hotfixEvents = pgTable(
   ],
 );
 
+export const notificationOutbox = pgTable(
+  "notification_outbox",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").references(() => orgs.id),
+    channel: text("channel", { enum: ["email"] }).notNull(),
+    eventKind: text("event_kind", {
+      enum: ["release_approval_recorded", "release_approval_rejected", "hotfix_opened"],
+    }).notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    state: text("state", { enum: ["pending", "sending", "sent", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at").notNull().defaultNow(),
+    leaseUntil: ts("lease_until"),
+    lastErrorCode: text("last_error_code"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    sentAt: ts("sent_at"),
+  },
+  (t) => [
+    check("notification_outbox_channel_check", sql`${t.channel} IN ('email')`),
+    check(
+      "notification_outbox_event_kind_check",
+      sql`${t.eventKind} IN ('release_approval_recorded', 'release_approval_rejected', 'hotfix_opened')`,
+    ),
+    check("notification_outbox_payload_object_check", sql`jsonb_typeof(${t.payload}) = 'object'`),
+    check("notification_outbox_state_check", sql`${t.state} IN ('pending', 'sending', 'sent', 'failed')`),
+    check("notification_outbox_attempts_check", sql`${t.attempts} >= 0`),
+    check(
+      "notification_outbox_last_error_code_len_check",
+      sql`${t.lastErrorCode} IS NULL OR char_length(${t.lastErrorCode}) <= 64`,
+    ),
+    index("notification_outbox_pending_idx").on(t.state, t.nextAttemptAt, t.createdAt, t.id),
+    index("notification_outbox_lease_idx").on(t.state, t.leaseUntil),
+    index("notification_outbox_org_created_idx").on(t.orgId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1191,6 +1230,7 @@ export const allTables = {
   hotfix_events: hotfixEvents,
   hotfixes,
   milestones,
+  notification_outbox: notificationOutbox,
   oauth_login_states: oauthLoginStates,
   orgs,
   platform_admins: platformAdmins,
