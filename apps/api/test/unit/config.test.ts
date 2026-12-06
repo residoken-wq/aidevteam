@@ -611,4 +611,83 @@ describe("loadConfig", () => {
       },
     );
   });
+
+  describe("Run metrics alert threshold config (P7-02)", () => {
+    it("defaults all alert thresholds to null when unset or empty", () => {
+      const c1 = loadConfig(validEnv);
+      expect(c1.runMetricsAlerts).toEqual({
+        failureRateAbove: null,
+        queueWaitP95AboveMs: null,
+        queuedMaxAgeMs: null,
+        runningUnconfirmedAbove: null,
+      });
+
+      const c2 = loadConfig({
+        ...validEnv,
+        RUN_ALERT_FAILURE_RATE: "",
+        RUN_ALERT_QUEUE_WAIT_P95_MS: "",
+        RUN_ALERT_QUEUED_MAX_AGE_MS: "",
+        RUN_ALERT_RUNNING_UNCONFIRMED: "",
+      });
+      expect(c2.runMetricsAlerts).toEqual({
+        failureRateAbove: null,
+        queueWaitP95AboveMs: null,
+        queuedMaxAgeMs: null,
+        runningUnconfirmedAbove: null,
+      });
+    });
+
+    it("parses valid threshold values", () => {
+      const c = loadConfig({
+        ...validEnv,
+        RUN_ALERT_FAILURE_RATE: "0.15",
+        RUN_ALERT_QUEUE_WAIT_P95_MS: "5000",
+        RUN_ALERT_QUEUED_MAX_AGE_MS: "60000",
+        RUN_ALERT_RUNNING_UNCONFIRMED: "0",
+      });
+      expect(c.runMetricsAlerts).toEqual({
+        failureRateAbove: 0.15,
+        queueWaitP95AboveMs: 5000,
+        queuedMaxAgeMs: 60000,
+        runningUnconfirmedAbove: 0,
+      });
+      expect(loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: "0" }).runMetricsAlerts?.failureRateAbove).toBe(0);
+      expect(loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: "1" }).runMetricsAlerts?.failureRateAbove).toBe(1);
+    });
+
+    it.each(["-0.1", "1.01", "2", "bad_rate_val", " ", "NaN"])(
+      "throws on invalid RUN_ALERT_FAILURE_RATE=%s without echoing value",
+      (raw) => {
+        try {
+          loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: raw });
+          expect.unreachable();
+        } catch (err) {
+          const msg = String(err);
+          expect(msg).toContain("RUN_ALERT_FAILURE_RATE");
+          if (raw.trim() !== "") {
+            expect(msg).not.toContain(raw);
+          }
+        }
+      },
+    );
+
+    it.each([
+      "RUN_ALERT_QUEUE_WAIT_P95_MS",
+      "RUN_ALERT_QUEUED_MAX_AGE_MS",
+      "RUN_ALERT_RUNNING_UNCONFIRMED",
+    ] as const)("throws on invalid %s without echoing value", (envName) => {
+      for (const bad of ["-1", "12.5", "not_a_number_token", " "]) {
+        try {
+          loadConfig({ ...validEnv, [envName]: bad });
+          expect.unreachable();
+        } catch (err) {
+          const msg = String(err);
+          expect(msg).toContain(envName);
+          if (bad.trim() !== "") {
+            expect(msg).not.toContain(bad);
+          }
+        }
+      }
+    });
+  });
 });
