@@ -116,3 +116,33 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 ```bash
 bash tests/deploy/test_release.sh
 ```
+
+---
+
+## 6. Lưu bằng chứng, gom log sự cố và soạn postmortem (P6-11)
+
+Chi tiết bảng quyết định cho từng tình huống sự cố sau deploy xem tại [POST_DEPLOY_RUNBOOK.md](./POST_DEPLOY_RUNBOOK.md).
+
+1. **Lưu bằng chứng tự động trong `deploy/release.sh`:**
+   - Mọi lần chạy thật (không áp dụng cho `--dry-run`) tạo thư mục `$DEPLOY_DIR/evidence/<UTC yyyymmddThhmmssZ>/` (thư mục mode `700`, file mode `600`, chủ sở hữu `root`), gồm:
+     - `summary.txt`: khối tóm tắt release khi hoàn tất.
+     - `steps.log`: output các bước sau khi lọc bỏ mọi dòng dạng `KEY=VALUE` mà `KEY` chứa `PASSWORD|SECRET|TOKEN|KEY`.
+     - `result.txt`: `result=OK|GATE_FAILED|BACKUP_FAILED|MIGRATE_FAILED|DEPLOY_FAILED|SMOKE_FAILED` cùng bước dừng (luôn ghi qua `trap EXIT` kể cả khi lỗi giữa chừng).
+   - Không đọc hoặc ghi nội dung `app.env`, `.pgpass`, `release-env`, hay output `docker inspect`/`env`.
+2. **Gom bằng chứng sự cố trên VPS (`deploy/collect-evidence.sh`):**
+   ```bash
+   sudo /opt/aidevteam/collect-evidence.sh [--out <dir>]
+   ```
+   - Chỉ đọc: gom 200 dòng cuối `deploy.log`, `docker compose ps`, 200 dòng log cuối mỗi container `api`/`web`/`notifier` (đã lọc như trên), status code `curl` các `HEALTH_URLS`, và chỉ các dòng `IMAGE_*` của `release.env` / `release.prev.env`.
+   - Cấm `docker inspect`, `env`, đọc `app.env` hoặc `.pgpass`.
+   - Kiểm thử tự động: `bash tests/deploy/test_collect_evidence.sh`.
+3. **Sinh bản nháp postmortem (`pnpm release:postmortem`):**
+   ```bash
+   pnpm release:postmortem \
+     --evidence <dir> \
+     --incident <INC-YYYYMMDD-NNN|none> \
+     --version <x.y.z> \
+     --out docs/incidents/<INC-YYYYMMDD-NNN>.md
+   ```
+   - Sinh bản nháp theo mẫu [POSTMORTEM_TEMPLATE.md](./POSTMORTEM_TEMPLATE.md) gồm tóm tắt, mốc thời gian UTC, ảnh hưởng, nguyên nhân (`CHƯA XÁC ĐỊNH`), rollback đã làm, bảng đường dẫn + SHA-256 từng file bằng chứng, và việc tiếp theo.
+   - Chỉ đọc file, không gọi mạng, từ chối ghi đè nếu `--out` đã tồn tại. Đường dẫn dưới `docs/` dùng được làm `incident_report_ref` cho bước `INCIDENT_POSTMORTEM` (`P6-04`).
