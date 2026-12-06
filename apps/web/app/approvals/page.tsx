@@ -1,6 +1,12 @@
-import type { Approval, PendingReleaseStatus, PendingReleasesResponse } from "@aidevteam/contracts";
+import type {
+  Approval,
+  ApprovalQueuesResponse,
+  PendingReleaseStatus,
+  PendingReleasesResponse,
+} from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, type Me } from "../../lib/server-api";
+import { ApprovalQueuesSections } from "./approval-queues";
 import { CopyCommandButton } from "./copy-command-button";
 
 export const dynamic = "force-dynamic";
@@ -13,11 +19,13 @@ const STATUS_LABELS: Record<PendingReleaseStatus, string> = {
 };
 
 export default async function ApprovalsPage() {
-  const [me, data, pending] = await Promise.all([
+  const [me, data, pending, queues] = await Promise.all([
     apiGet<Me>("/auth/me"),
     apiGet<{ items: Approval[] }>("/approvals"),
     apiGet<PendingReleasesResponse>("/approvals/pending-releases"),
+    apiGet<ApprovalQueuesResponse>("/approvals/queues"),
   ]);
+  const nowMs = Date.now();
 
   return (
     <div>
@@ -30,7 +38,7 @@ export default async function ApprovalsPage() {
         <strong>Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.</strong>
       </p>
 
-      {data === null || pending === null ? (
+      {data === null || pending === null || queues === null ? (
         <p role="status">Bạn chưa có quyền xem duyệt release trong tổ chức này.</p>
       ) : (
         <>
@@ -199,6 +207,8 @@ export default async function ApprovalsPage() {
               </table>
             )}
           </section>
+
+          <ApprovalQueuesSections queues={queues} nowMs={nowMs} />
         </>
       )}
     </div>

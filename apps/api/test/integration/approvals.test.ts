@@ -1,8 +1,15 @@
 import type { INestApplication } from "@nestjs/common";
 import { RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
+import {
+  ApprovalQueuesResponseSchema,
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  computeReleaseManifestDigest,
+  type ReleaseManifestV1,
+} from "@aidevteam/contracts";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
+import path from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ApprovalsController } from "../../src/approvals/approvals.controller";
@@ -280,10 +287,11 @@ describe("AC-1 Read-only controller & route inspection", () => {
   });
 
   it.each(["post", "patch", "delete", "put"] as const)(
-    "returns 404 for %s /approvals, %s /approvals/pending-releases, and %s /approvals/:id",
+    "returns 404 for %s /approvals, %s /approvals/pending-releases, %s /approvals/queues, and %s /approvals/:id",
     async (method) => {
       await api()[method]("/approvals").set("Cookie", as("maintA")).expect(404);
       await api()[method]("/approvals/pending-releases").set("Cookie", as("maintA")).expect(404);
+      await api()[method]("/approvals/queues").set("Cookie", as("maintA")).expect(404);
       await api()[method](`/approvals/${approvalA1Id}`).set("Cookie", as("maintA")).expect(404);
     },
   );
@@ -438,6 +446,339 @@ describe("OPS-05 GET /approvals/pending-releases", () => {
         await pool.query("DELETE FROM release_manifests WHERE id = $1", [corruptedId]);
       }
       await pool.query("ALTER TABLE release_manifests ENABLE TRIGGER release_manifests_no_update_delete");
+    }
+  });
+});
+
+describe("P6-06b GET /approvals/queues", () => {
+  const REPO_POLICY_PATH = path.resolve(__dirname, "../../../../policies/approval-policy.yaml");
+  const SECRET_JUSTIFICATION_MARKER = "TEST_JUSTIFICATION_SECRET_MARKER";
+  const SECRET_EVIDENCE_MARKER = "TEST_EVIDENCE_SECRET_MARKER";
+
+  let queueApp: INestApplication;
+  let unconfiguredPolicyApp: INestApplication;
+
+  const qApi = () => request(queueApp.getHttpServer());
+
+  let projAId: string;
+  let projASlug: string;
+  let projBId: string;
+  let validManifestDigest: string;
+  let expiredManifestDigest: string;
+
+  beforeAll(async () => {
+    const projARes = await pool.query<{ id: string; slug: string }>(
+      "SELECT id, slug FROM projects WHERE org_id = $1 ORDER BY slug LIMIT 1",
+      [orgAId],
+    );
+    projAId = projARes.rows[0]!.id;
+    projASlug = projARes.rows[0]!.slug;
+    projBId = (
+      await pool.query<{ id: string }>(
+        "SELECT id FROM projects WHERE org_id = $1 AND slug = 'proj-approvals-b' LIMIT 1",
+        [orgBId],
+      )
+    ).rows[0]!.id;
+
+    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+
+    // 1. Valid 1.0.2 manifest in Org A (fresh production approval within 120m TTL)
+    const validManifest: ReleaseManifestV1 = {
+      manifest_version: 1,
+      project_slug: projASlug,
+      release_version: "0.2.0",
+      kind: "release_train",
+      target_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"c".repeat(64)}` }],
+      pipeline_runs: [{ workflow: "ci", run_id: "900000011" }],
+      pull_requests: [101],
+      migrations: [],
+      rollback_plan: "Roll back to previous version.",
+      policy_version: "1.0.2",
+    };
+    validManifestDigest = computeReleaseManifestDigest(validManifest);
+
+    const validManifestId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO release_manifests (
+           org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+         ) VALUES ($1, $2, $3, $4, '0.2.0', 'release_train', $5, 900000099)
+         RETURNING id`,
+        [orgAId, projAId, validManifestDigest, validManifest.target_sha, JSON.stringify(validManifest)],
+      )
+    ).rows[0]!.id;
+
+    await pool.query(
+      `INSERT INTO release_approvals (
+         org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+         pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
+       ) VALUES (
+         $1, $2, $3, 'production', 'approved', $4, $5,
+         '900000011', $6, 900001001, 9000000901, $7, now() - interval '10 minutes'
+       )`,
+      [
+        orgAId,
+        projAId,
+        validManifestId,
+        validManifest.target_sha,
+        validManifestDigest,
+        approverId,
+        `https://github.com/${CONFIGURED_REPO}/pull/101#issuecomment-900001001`,
+      ],
+    );
+
+    // 2. Expired 1.0.2 manifest in Org A (decided 4 hours ago > 120m TTL)
+    const expiredManifest: ReleaseManifestV1 = {
+      manifest_version: 1,
+      project_slug: projASlug,
+      release_version: "0.1.9",
+      kind: "release_train",
+      target_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"d".repeat(64)}` }],
+      pipeline_runs: [{ workflow: "ci", run_id: "900000012" }],
+      pull_requests: [100],
+      migrations: [],
+      rollback_plan: "Roll back expired.",
+      policy_version: "1.0.2",
+    };
+    expiredManifestDigest = computeReleaseManifestDigest(expiredManifest);
+
+    const expiredManifestId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO release_manifests (
+           org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+         ) VALUES ($1, $2, $3, $4, '0.1.9', 'release_train', $5, 900000099)
+         RETURNING id`,
+        [orgAId, projAId, expiredManifestDigest, expiredManifest.target_sha, JSON.stringify(expiredManifest)],
+      )
+    ).rows[0]!.id;
+
+    await pool.query(
+      `INSERT INTO release_approvals (
+         org_id, project_id, manifest_id, environment, decision, target_sha, release_manifest_digest,
+         pipeline_run_id, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at
+       ) VALUES (
+         $1, $2, $3, 'production', 'approved', $4, $5,
+         '900000012', $6, 900001002, 9000000901, $7, now() - interval '4 hours'
+       )`,
+      [
+        orgAId,
+        projAId,
+        expiredManifestId,
+        expiredManifest.target_sha,
+        expiredManifestDigest,
+        approverId,
+        `https://github.com/${CONFIGURED_REPO}/pull/100#issuecomment-900001002`,
+      ],
+    );
+
+    // 3. Release trains:
+    // - Org A recent (today) with attached manifest
+    // - Org A old (20 days ago -> must be excluded by 14-day window)
+    // - Org B recent (must not leak to Org A)
+    await pool.query(
+      `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+       VALUES ($1, $2, CURRENT_DATE, 'open', 900000099)`,
+      [orgAId, projAId],
+    );
+    await pool.query(
+      `UPDATE release_trains
+          SET state = 'manifest_attached', manifest_id = $3
+        WHERE org_id = $1 AND project_id = $2 AND train_date = CURRENT_DATE`,
+      [orgAId, projAId, validManifestId],
+    );
+    await pool.query(
+      `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+       VALUES ($1, $2, (CURRENT_DATE - INTERVAL '20 days')::date, 'open', 900000099)`,
+      [orgAId, projAId],
+    );
+    await pool.query(
+      `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+       VALUES ($1, $2, CURRENT_DATE, 'open', 900000099)`,
+      [orgBId, projBId],
+    );
+
+    // 4. Hotfixes:
+    // - Org A open hotfix (INCIDENT_CONFIRMED -> HOTFIX_BRANCH) with secret markers in justification & evidence
+    // - Org A closed hotfix (CANCELLED) -> must not be returned
+    // - Org B open hotfix -> must not leak to Org A
+    const openHotfixAId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO hotfixes (
+           org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
+         ) VALUES ($1, $2, 'INC-20261206-001', 'SEV1', $3, 'INCIDENT_CONFIRMED', 900000099)
+         RETURNING id`,
+        [orgAId, projAId, `Urgent outage ${SECRET_JUSTIFICATION_MARKER} requiring hotfix.`],
+      )
+    ).rows[0]!.id;
+
+    await pool.query(
+      `INSERT INTO hotfix_events (
+         org_id, project_id, hotfix_id, from_state, to_state, actor_github_user_id, evidence
+       ) VALUES ($1, $2, $3, NULL, 'INCIDENT_CONFIRMED', 900000099, $4::jsonb)`,
+      [
+        orgAId,
+        projAId,
+        openHotfixAId,
+        JSON.stringify({ severity_justification: SECRET_JUSTIFICATION_MARKER }),
+      ],
+    );
+
+    await pool.query(
+      `UPDATE hotfixes
+          SET state = 'HOTFIX_BRANCH', branch_name = 'hotfix/INC-20261206-001-fix'
+        WHERE id = $1`,
+      [openHotfixAId],
+    );
+
+    await pool.query(
+      `INSERT INTO hotfix_events (
+         org_id, project_id, hotfix_id, from_state, to_state, actor_github_user_id, evidence
+       ) VALUES ($1, $2, $3, 'INCIDENT_CONFIRMED', 'HOTFIX_BRANCH', 900000099, $4::jsonb)`,
+      [orgAId, projAId, openHotfixAId, JSON.stringify({ branch_name: SECRET_EVIDENCE_MARKER })],
+    );
+
+    // Closed (CANCELLED) hotfix in Org A
+    const closedHotfixAId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO hotfixes (
+           org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
+         ) VALUES ($1, $2, 'INC-20261206-002', 'SEV2', 'Closed incident justification text >= 20 chars.', 'INCIDENT_CONFIRMED', 900000099)
+         RETURNING id`,
+        [orgAId, projAId],
+      )
+    ).rows[0]!.id;
+    await pool.query(`UPDATE hotfixes SET state = 'CANCELLED' WHERE id = $1`, [closedHotfixAId]);
+
+    // Open hotfix in Org B
+    await pool.query(
+      `INSERT INTO hotfixes (
+         org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
+       ) VALUES ($1, $2, 'INC-20261206-901', 'SEV1', 'Org B confidential incident justification >= 20 chars.', 'INCIDENT_CONFIRMED', 900000099)`,
+      [orgBId, projBId],
+    );
+
+    queueApp = await createApp({
+      config: testConfig({
+        approvalRepo: CONFIGURED_REPO,
+        approvalPolicyFile: REPO_POLICY_PATH,
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await queueApp.init();
+
+    unconfiguredPolicyApp = await createApp({
+      config: testConfig({
+        approvalRepo: CONFIGURED_REPO,
+        approvalPolicyFile: "/nonexistent/approval-policy.yaml",
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await unconfiguredPolicyApp.init();
+  });
+
+  afterAll(async () => {
+    await queueApp?.close();
+    await unconfiguredPolicyApp?.close();
+  });
+
+  it("enforces 401/403/200 and rejects write methods on /approvals/queues", async () => {
+    await qApi().get("/approvals/queues").expect(401);
+    await qApi().get("/approvals/queues").set("Cookie", as("noRole")).expect(403);
+    await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
+
+    for (const method of ["post", "put", "delete", "patch"] as const) {
+      await qApi()[method]("/approvals/queues").set("Cookie", as("maintA")).expect(404);
+    }
+  });
+
+  it("isolates trains, hotfixes, and approval_windows by session org (cross-org negative test)", async () => {
+    const resA = await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
+    expect(ApprovalQueuesResponseSchema.safeParse(resA.body).success).toBe(true);
+    expect(resA.body.display_only).toBe(true);
+
+    // Org A sees only Org A train within 14 days (excludes 20-day-old train and Org B train)
+    expect(resA.body.trains).toHaveLength(1);
+    expect(resA.body.trains[0]).toMatchObject({
+      project_slug: projASlug,
+      state: "manifest_attached",
+      manifest_digest: validManifestDigest,
+      manifest_pr_url: `https://github.com/${CONFIGURED_REPO}/pulls?q=${encodeURIComponent(validManifestDigest)}`,
+    });
+
+    // Org A sees only open Org A hotfix (excludes CANCELLED and Org B hotfix)
+    expect(resA.body.hotfixes).toHaveLength(1);
+    expect(resA.body.hotfixes[0]).toMatchObject({
+      project_slug: projASlug,
+      incident_id: "INC-20261206-001",
+      severity: "SEV1",
+      state: "HOTFIX_BRANCH",
+      has_justification: true,
+      has_evidence: true,
+      latest_event: {
+        to_state: "HOTFIX_BRANCH",
+      },
+    });
+
+    // Org B sees only Org B train and Org B hotfix, and none of Org A's
+    const resB = await qApi().get("/approvals/queues").set("Cookie", as("userBOnly")).expect(200);
+    expect(ApprovalQueuesResponseSchema.safeParse(resB.body).success).toBe(true);
+    expect(resB.body.trains).toHaveLength(1);
+    expect(resB.body.trains[0].project_slug).toBe("proj-approvals-b");
+    expect(resB.body.trains[0].manifest_digest).toBeNull();
+    expect(resB.body.hotfixes).toHaveLength(1);
+    expect(resB.body.hotfixes[0].incident_id).toBe("INC-20261206-901");
+    expect(resB.body.hotfixes.some((h: { incident_id: string }) => h.incident_id === "INC-20261206-001")).toBe(false);
+    expect(
+      resB.body.approval_windows.some((w: { digest: string }) => w.digest === validManifestDigest),
+    ).toBe(false);
+  });
+
+  it("never leaks hotfix justification or evidence content in response", async () => {
+    const resA = await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
+    const rawBody = JSON.stringify(resA.body);
+    expect(rawBody).not.toContain(SECRET_JUSTIFICATION_MARKER);
+    expect(rawBody).not.toContain(SECRET_EVIDENCE_MARKER);
+    expect(resA.body.hotfixes[0]).not.toHaveProperty("severity_justification");
+    expect(resA.body.hotfixes[0]).not.toHaveProperty("evidence");
+  });
+
+  it("evaluates approval_windows against active policy: valid TTL vs expired approval_expired", async () => {
+    const resA = await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
+
+    const validWin = resA.body.approval_windows.find(
+      (w: { digest: string; environment: string }) =>
+        w.digest === validManifestDigest && w.environment === "production",
+    );
+    expect(validWin).toBeDefined();
+    expect(validWin.eligible).toBe(true);
+    expect(typeof validWin.expires_at).toBe("string");
+    expect(validWin.reasons).toEqual([]);
+
+    const expiredWin = resA.body.approval_windows.find(
+      (w: { digest: string; environment: string }) =>
+        w.digest === expiredManifestDigest && w.environment === "production",
+    );
+    expect(expiredWin).toBeDefined();
+    expect(expiredWin.eligible).toBe(false);
+    expect(expiredWin.expires_at).toBeNull();
+    expect(expiredWin.reasons).toContain("approval_expired");
+  });
+
+  it("returns policy_invalid and never eligible: true when policy file is missing", async () => {
+    const resA = await request(unconfiguredPolicyApp.getHttpServer())
+      .get("/approvals/queues")
+      .set("Cookie", as("viewerA"))
+      .expect(200);
+
+    expect(resA.body.train_window.available).toBe(false);
+    expect(resA.body.approval_windows.length).toBeGreaterThan(0);
+    for (const w of resA.body.approval_windows) {
+      expect(w.eligible).toBe(false);
+      expect(w.expires_at).toBeNull();
+      expect(w.reasons).toEqual(["policy_invalid"]);
     }
   });
 });
