@@ -12,8 +12,15 @@ import {
   safePipelineRunUrl,
   safePullRequestUrl,
 } from "./approval";
+import type { ReleasePolicyV1_0_2 } from "./release-policy";
 import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
+
+function makePolicy(ttlMinutes: number | null = 120): ReleasePolicyV1_0_2 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+  cloned.approval_record.ttl_minutes = ttlMinutes;
+  return cloned;
+}
 
 describe("safeCommentUrl", () => {
   const validRepo = "owner/repo";
@@ -341,14 +348,8 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
   });
 
   it("never returns eligible: true when ttl_minutes is null", () => {
-    const policyWithNullTtl = {
-      ...RELEASE_POLICY_V1_0_2_FIXTURE,
-      approval_record: {
-        ...RELEASE_POLICY_V1_0_2_FIXTURE.approval_record,
-        ttl_minutes: null,
-      },
-    };
-    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const policyWithNullTtl = makePolicy(null);
+    const approverId = policyWithNullTtl.approval_channel.allowed_approver_user_ids[0]!;
     const result = evaluateApprovalWindow({
       policyResult: { ok: true, policy: policyWithNullTtl, version: "1.0.2" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
@@ -402,7 +403,8 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
   });
 
   it("returns eligible: true with expires_at when valid and within TTL, and approval_expired when expired", () => {
-    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const policy = makePolicy(120);
+    const approverId = policy.approval_channel.allowed_approver_user_ids[0]!;
     const receipt = {
       id: "c0000000-0000-4000-8000-000000000001",
       project_id: "b0000000-0000-4000-8000-000000000001",
@@ -417,7 +419,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     };
 
     const validWin = evaluateApprovalWindow({
-      policyResult: { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      policyResult: { ok: true, policy, version: "1.0.2" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
       projectId: "b0000000-0000-4000-8000-000000000001",
       projectSlug: "proj-a",
@@ -435,7 +437,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     expect(validWin.reasons).toEqual([]);
 
     const expiredWin = evaluateApprovalWindow({
-      policyResult: { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      policyResult: { ok: true, policy, version: "1.0.2" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
       projectId: "b0000000-0000-4000-8000-000000000001",
       projectSlug: "proj-a",
@@ -455,7 +457,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
 
   it("buildApprovalQueueTrainWindow uses planReleaseTrain and fails closed when policy unavailable", () => {
     const okWin = buildApprovalQueueTrainWindow(
-      { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      { ok: true, policy: makePolicy(120), version: "1.0.2" },
       new Date("2026-12-06T06:00:00.000Z"),
     );
     expect(okWin).toEqual({

@@ -4,6 +4,7 @@ import {
   computeReleaseManifestDigest,
   type ParseReleasePolicyResult,
   type ReleaseManifestV1,
+  type ReleasePolicyV1_0_2,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import { describe, expect, it } from "vitest";
@@ -141,13 +142,8 @@ describe("ApprovalQueuesService (unit)", () => {
       },
     ]);
 
-    const nullTtlPolicy = {
-      ...RELEASE_POLICY_V1_0_2_FIXTURE,
-      approval_record: {
-        ...RELEASE_POLICY_V1_0_2_FIXTURE.approval_record,
-        ttl_minutes: null,
-      },
-    };
+    const nullTtlPolicy = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+    nullTtlPolicy.approval_record.ttl_minutes = null;
     const svc = new ApprovalQueuesService(
       pool,
       testConfig(),
