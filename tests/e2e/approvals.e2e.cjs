@@ -1,8 +1,9 @@
 /**
- * P6-06 + OPS-05 — browser E2E for release approvals & pending releases (read-only):
- * (a) org seed chưa có approval/manifest → trang hiện banner + "Chưa có release manifest" + "Chưa có bản ghi duyệt", không có button/form;
- * (b) chèn 1 manifest hợp lệ + 1 biên nhận uat giả bằng psql qua child_process.execFileSync('psql', [...argv mảng...]) —
+ * P6-06 + OPS-05 + P6-06b — browser E2E for release approvals, pending releases, and approval queues (read-only):
+ * (a) org seed chưa có approval/manifest/train/hotfix → trang hiện banner + "Chưa có release manifest" + "Chưa có bản ghi duyệt" + 3 mục hàng đợi rỗng ("Chưa có train nào trong 14 ngày", "Không có hotfix nào đang mở", "Chỉ để xem. Deploy vẫn phải qua gate lúc deploy."), không có button/form;
+ * (b) chèn 1 manifest hợp lệ + 1 biên nhận uat giả + 1 train + 1 hotfix (kèm justification secret marker) bằng psql qua child_process.execFileSync('psql', [...argv mảng...]) —
  *     tải lại: thấy thẻ release có digest, SHA 7 ký tự, lệnh `/approve-production sha256:…`, nút "Sao chép lệnh",
+ *     thấy 3 phần hàng đợi (train, hotfix không lộ justification marker, hạn hiệu lực approval chỉ xem),
  *     không có <form>, không có button nào khác ngoài "Sao chép lệnh", và không có link github.com khi APPROVAL_REPO chưa cấu hình;
  * (c) viewer xem được.
  * Fake data only. See tests/e2e/README.md.
@@ -51,6 +52,12 @@ async function contextFor(browser, token) {
       await page.getByText("Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.").waitFor();
       await page.getByText("Chưa có release manifest").waitFor();
       await page.getByText("Chưa có bản ghi duyệt").waitFor();
+      await page.getByRole("heading", { name: "Release train" }).waitFor();
+      await page.getByText("Chưa có train nào trong 14 ngày").waitFor();
+      await page.getByRole("heading", { name: "Hotfix đang mở" }).waitFor();
+      await page.getByText("Không có hotfix nào đang mở").waitFor();
+      await page.getByRole("heading", { name: "Hạn hiệu lực approval" }).waitFor();
+      await page.getByText("Chỉ để xem. Deploy vẫn phải qua gate lúc deploy.").waitFor();
 
       const buttonCount = await page.locator("main button").count();
       assert.equal(buttonCount, 0, "empty approvals page must not contain any button elements");
@@ -117,6 +124,18 @@ async function contextFor(browser, token) {
                'https://github.com/example-owner/example-repo/pull/1#issuecomment-999999',
                now()
         FROM manifest;
+        INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+        SELECT org_id, project_id, CURRENT_DATE, 'open', 900000099
+        FROM org_proj
+        ON CONFLICT (project_id, train_date) DO NOTHING;
+        INSERT INTO hotfixes (
+          org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
+        )
+        SELECT org_id, project_id, 'INC-20261206-001', 'SEV1',
+               'Fake outage TEST_JUSTIFICATION_SECRET_MARKER for E2E verification.',
+               'INCIDENT_CONFIRMED', 900000099
+        FROM org_proj
+        ON CONFLICT (project_id, incident_id) DO NOTHING;
       `;
 
       execFileSync("psql", ["-w", "-X", "-q", "-d", dbUrl, "-c", insertSql]);
@@ -161,7 +180,14 @@ async function contextFor(browser, token) {
       // APPROVAL_REPO is not configured in E2E, so sourceCommentUrl is null, no link to github.com
       const githubLinksCount = await page.locator("a[href*='github.com']").count();
       assert.equal(githubLinksCount, 0, "must not contain any link to github.com when APPROVAL_REPO is unconfigured");
-      await page.getByRole("cell", { name: "—" }).waitFor();
+      await page.getByRole("cell", { name: "—" }).first().waitFor();
+
+      // P6-06b queues checks
+      await page.getByTestId("release-trains-section").getByText("open").waitFor();
+      await page.getByTestId("open-hotfixes-section").getByText("INC-20261206-001").waitFor();
+      await page.getByTestId("approval-windows-section").getByText("Chỉ để xem. Deploy vẫn phải qua gate lúc deploy.").waitFor();
+      const bodyText = await page.locator("body").innerText();
+      assert.equal(bodyText.includes("TEST_JUSTIFICATION_SECRET_MARKER"), false, "hotfix justification marker must not appear in UI");
     });
 
     await step("viewer can view the approvals page", async () => {
