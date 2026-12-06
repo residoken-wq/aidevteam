@@ -17,10 +17,17 @@
  *   node dist/admin-cli.js release train open      <org_slug> <project_slug> <github_user_id>
  *   node dist/admin-cli.js release train attach    <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id>
  *   node dist/admin-cli.js release train list      <org_slug> <project_slug>
+ *   node dist/admin-cli.js release hotfix open     <org_slug> <project_slug> <incident_id> <severity> <justification_file> <github_user_id>
+ *   node dist/admin-cli.js release hotfix advance  <org_slug> <project_slug> <incident_id> <to_state> <evidence.json> <github_user_id>
+ *   node dist/admin-cli.js release hotfix attach-manifest <org_slug> <project_slug> <incident_id> <manifest_digest> <github_user_id>
+ *   node dist/admin-cli.js release hotfix show     <org_slug> <project_slug> <incident_id>
+ *   node dist/admin-cli.js release hotfix list     <org_slug> <project_slug>
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
  */
 import type { Pool } from "pg";
 import {
+  advanceHotfix,
+  attachHotfixManifest,
   attachReleaseTrainManifest,
   checkReleaseEligibility,
   CliUsageError,
@@ -30,16 +37,22 @@ import {
   grantRole,
   linkProjectRepo,
   listBindings,
+  listHotfixes,
   listPlatformAdmins,
   listProjectRepos,
   listReleaseManifests,
   listReleaseTrains,
+  openHotfix,
   openReleaseTrain,
   revokePlatformAdmin,
   revokeRole,
+  showHotfix,
   showReleaseManifest,
   unlinkProjectRepo,
+  validateAdvanceHotfixArgs,
+  validateAttachHotfixManifestArgs,
   validateAttachReleaseTrainArgs,
+  validateOpenHotfixArgs,
   validateOpenReleaseTrainArgs,
   validateReleaseEligibilityArgs,
 } from "./admin";
@@ -195,9 +208,113 @@ async function main(): Promise<number> {
           `train=${item.id} date=${item.trainDate} state=${item.state} manifest=${item.manifestDigest ?? "none"} opened_by=${item.openedByGithubUserId} created_at=${item.createdAt.toISOString()}\n`,
         );
       }
+    } else if (area === "release" && cmd === "hotfix" && rest[0] === "open") {
+      if (rest.length !== 7) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release hotfix open <org_slug> <project_slug> <incident_id> <severity> <justification_file> <github_user_id>",
+        );
+      }
+      const args = validateOpenHotfixArgs({
+        orgSlug: rest[1]!,
+        projectSlug: rest[2]!,
+        incidentId: rest[3]!,
+        severity: rest[4]!,
+        justificationFile: rest[5]!,
+        githubUserId: rest[6]!,
+      });
+      const res = await openHotfix(pool, args);
+      if (res.status === "policy_error") {
+        process.stdout.write(`refused reason=${res.reason}\n`);
+        return 3;
+      }
+      if (res.status === "refused") {
+        process.stdout.write(`refused reasons=${res.reasons.join(",")}\n`);
+        return 1;
+      }
+      process.stdout.write(
+        `opened hotfix=${res.id} incident=${res.incidentId} severity=${res.severity} state=${res.state}\n`,
+      );
+    } else if (area === "release" && cmd === "hotfix" && rest[0] === "attach-manifest") {
+      if (rest.length !== 6) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release hotfix attach-manifest <org_slug> <project_slug> <incident_id> <manifest_digest> <github_user_id>",
+        );
+      }
+      const args = validateAttachHotfixManifestArgs({
+        orgSlug: rest[1]!,
+        projectSlug: rest[2]!,
+        incidentId: rest[3]!,
+        manifestDigest: rest[4]!,
+        githubUserId: rest[5]!,
+      });
+      const res = await attachHotfixManifest(pool, args);
+      if (res.status === "policy_error") {
+        process.stdout.write(`refused reason=${res.reason}\n`);
+        return 3;
+      }
+      if (res.status === "refused") {
+        process.stdout.write(`refused reasons=${res.reasons.join(",")}\n`);
+        return 1;
+      }
+      process.stdout.write(
+        `attached hotfix=${res.id} incident=${res.incidentId} manifest=${res.manifestDigest}\n`,
+      );
+    } else if (area === "release" && cmd === "hotfix" && rest[0] === "advance") {
+      if (rest.length !== 7) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release hotfix advance <org_slug> <project_slug> <incident_id> <to_state> <evidence.json> <github_user_id>",
+        );
+      }
+      const args = validateAdvanceHotfixArgs({
+        orgSlug: rest[1]!,
+        projectSlug: rest[2]!,
+        incidentId: rest[3]!,
+        toState: rest[4]!,
+        evidenceFile: rest[5]!,
+        githubUserId: rest[6]!,
+      });
+      const res = await advanceHotfix(pool, args);
+      if (res.status === "policy_error") {
+        process.stdout.write(`refused reason=${res.reason}\n`);
+        return 3;
+      }
+      if (res.status === "refused") {
+        process.stdout.write(`refused reasons=${res.reasons.join(",")}\n`);
+        return 1;
+      }
+      process.stdout.write(
+        `advanced hotfix=${res.id} incident=${res.incidentId} from=${res.fromState} to=${res.toState}\n`,
+      );
+    } else if (area === "release" && cmd === "hotfix" && rest[0] === "show") {
+      if (rest.length !== 4) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release hotfix show <org_slug> <project_slug> <incident_id>",
+        );
+      }
+      const item = await showHotfix(pool, rest[1]!, rest[2]!, rest[3]!);
+      process.stdout.write(
+        `hotfix=${item.id} incident=${item.incidentId} severity=${item.severity} state=${item.state} branch=${item.branchName ?? "none"} manifest=${item.manifestDigest ?? "none"} events=${item.events.length}\n`,
+      );
+      for (const ev of item.events) {
+        process.stdout.write(
+          `event=${ev.id} from=${ev.fromState ?? "null"} to=${ev.toState} actor=${ev.actorGithubUserId} created_at=${ev.createdAt.toISOString()}\n`,
+        );
+      }
+    } else if (area === "release" && cmd === "hotfix" && rest[0] === "list") {
+      if (rest.length !== 3) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release hotfix list <org_slug> <project_slug>",
+        );
+      }
+      const items = await listHotfixes(pool, rest[1]!, rest[2]!);
+      for (const item of items) {
+        process.stdout.write(
+          `hotfix=${item.id} incident=${item.incidentId} severity=${item.severity} state=${item.state} branch=${item.branchName ?? "none"} manifest=${item.manifestDigest ?? "none"} created_at=${item.createdAt.toISOString()}\n`,
+        );
+      }
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>",
       );
     }
     return 0;
