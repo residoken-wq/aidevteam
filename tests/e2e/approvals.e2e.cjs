@@ -178,15 +178,17 @@ async function contextFor(browser, token) {
         "Thời điểm ghi",
         "Nguồn",
       ];
+      // Scope to the receipts table: the P6-06b approval-windows table reuses some headers and cells.
+      const receipts = page.getByTestId("approval-receipts-section");
       for (const h of headers) {
-        await page.getByRole("columnheader", { name: h, exact: true }).waitFor();
+        await receipts.getByRole("columnheader", { name: h, exact: true }).waitFor();
       }
 
       // Check row values
-      await page.getByRole("cell", { name: "uat" }).waitFor();
-      await page.getByRole("cell", { name: "approved" }).waitFor();
-      await page.getByText("TEST-pipeline-run-001").waitFor();
-      await page.getByRole("cell", { name: "900000099", exact: true }).waitFor();
+      await receipts.getByRole("cell", { name: "uat" }).waitFor();
+      await receipts.getByRole("cell", { name: "approved" }).waitFor();
+      await receipts.getByText("TEST-pipeline-run-001").waitFor();
+      await receipts.getByRole("cell", { name: "900000099", exact: true }).waitFor();
 
       // Only Copy command button may exist, and zero forms
       const buttons = await page.locator("main button").allInnerTexts();
@@ -200,7 +202,7 @@ async function contextFor(browser, token) {
       await page.getByRole("cell", { name: "—" }).first().waitFor();
 
       // P6-06b queues checks
-      await page.getByTestId("release-trains-section").getByText("open").waitFor();
+      await page.getByTestId("release-trains-section").getByText("open", { exact: true }).waitFor();
       await page.getByTestId("open-hotfixes-section").getByText("INC-20261206-001").waitFor();
       await page.getByTestId("approval-windows-section").getByText("Chỉ để xem. Deploy vẫn phải qua gate lúc deploy.").waitFor();
       const bodyText = await page.locator("body").innerText();
@@ -216,9 +218,10 @@ async function contextFor(browser, token) {
       await vpage.getByText("Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.").waitFor();
 
       await vpage.getByTestId("release-card-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").waitFor();
-      await vpage.getByRole("cell", { name: "uat" }).waitFor();
-      await vpage.getByRole("cell", { name: "approved" }).waitFor();
-      await vpage.getByText("TEST-pipeline-run-001").waitFor();
+      const vreceipts = vpage.getByTestId("approval-receipts-section");
+      await vreceipts.getByRole("cell", { name: "uat" }).waitFor();
+      await vreceipts.getByRole("cell", { name: "approved" }).waitFor();
+      await vreceipts.getByText("TEST-pipeline-run-001").waitFor();
 
       const buttons = await vpage.locator("main button").allInnerTexts();
       assert.deepEqual(buttons.map((b) => b.trim()), ["Sao chép lệnh"]);
