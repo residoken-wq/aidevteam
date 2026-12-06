@@ -23,6 +23,7 @@
  *   node dist/admin-cli.js release hotfix show     <org_slug> <project_slug> <incident_id>
  *   node dist/admin-cli.js release hotfix list     <org_slug> <project_slug>
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
+ *   node dist/admin-cli.js release gate          <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>
  */
 import type { Pool } from "pg";
 import {
@@ -30,6 +31,7 @@ import {
   attachHotfixManifest,
   attachReleaseTrainManifest,
   checkReleaseEligibility,
+  checkReleaseGate,
   CliUsageError,
   createOrg,
   createReleaseManifestFromFile,
@@ -55,6 +57,7 @@ import {
   validateOpenHotfixArgs,
   validateOpenReleaseTrainArgs,
   validateReleaseEligibilityArgs,
+  validateReleaseGateArgs,
 } from "./admin";
 import { parseGithubUserId } from "./allowlist";
 import { createPool } from "./client";
@@ -105,6 +108,49 @@ async function main(): Promise<number> {
         return 0;
       }
       process.stdout.write(`eligible=false reasons=${outcome.result.reasons.join(",")}\n`);
+      return 1;
+    } finally {
+      await pool.end();
+    }
+  }
+
+  if (area === "release" && cmd === "gate") {
+    if (rest.length !== 7) {
+      throw new CliUsageError(
+        "usage: admin-cli.js release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>",
+      );
+    }
+    const args = validateReleaseGateArgs({
+      orgSlug: rest[0]!,
+      projectSlug: rest[1]!,
+      manifestDigest: rest[2]!,
+      targetSha: rest[3]!,
+      pipelineRunId: rest[4]!,
+      apiImage: rest[5]!,
+      webImage: rest[6]!,
+    });
+    const policyPrecheck = loadReleasePolicy({
+      filePath: process.env.APPROVAL_POLICY_FILE ?? null,
+    });
+    if (!policyPrecheck.ok) {
+      process.stdout.write(`gate=refused reasons=${policyPrecheck.reason}\n`);
+      return 3;
+    }
+
+    const pool = requirePool();
+    try {
+      const outcome = await checkReleaseGate(pool, args);
+      if (outcome.status === "policy_error") {
+        process.stdout.write(`gate=refused reasons=${outcome.reason}\n`);
+        return 3;
+      }
+      if (outcome.result.ok) {
+        process.stdout.write(
+          `gate=pass receipt=${outcome.result.receiptId} expires_at=${outcome.result.expiresAt.toISOString()}\n`,
+        );
+        return 0;
+      }
+      process.stdout.write(`gate=refused reasons=${outcome.result.reasons.join(",")}\n`);
       return 1;
     } finally {
       await pool.end();
@@ -314,7 +360,7 @@ async function main(): Promise<number> {
       }
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>",
       );
     }
     return 0;
