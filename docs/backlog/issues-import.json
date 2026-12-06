@@ -1247,8 +1247,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#130; trạng thái hotfix theo policy §7 + CANCELLED; incident INC-YYYYMMDD-NNN, branch hotfix/<incident_id>-<slug>; migration 0034 hotfixes + hotfix_events append-only, trigger chỉ đi tiến, manifest phải kind emergency_hotfix; tới PRODUCTION_DEPLOY cần evaluateReleaseGates(emergency_hotfix) + approval production đúng digest manifest hotfix (không dùng lại approval train); CLI `admin release hotfix …` có audit",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-01,P5-09",
@@ -1317,8 +1317,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#131; evaluateDeployGate thuần (digest JSON tính lại = DB = request, target_sha, tập image khớp đúng, run thuộc manifest, policy version, train hôm nay gắn đúng manifest hoặc hotfix AWAITING_SEPARATE_OWNER_APPROVAL, approval production P6-09); CLI `admin release gate`; release.sh bước [2b] gate bắt buộc khi đủ 5 khoá, ngược lại phải --manual-approval; dossier in digest JSON (D-2026-12-06-02). Chế độ gate chưa dùng được trên production tới khi P6-05 bật",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-02,P6-07",
@@ -1351,8 +1351,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#132; outbox email (migration 0035) ghi cùng transaction với biên nhận approval và hotfix open; SMTP bắt buộc TLS, mật khẩu qua SMTP_PASSWORD_FILE; verify tự động không khởi động nếu tắt email (O-08); email chỉ báo tin; Owner vắng → dừng chờ; nodemailer 10.6.3 (MIT-0). Production chưa có service worker trong compose nên chưa gửi được",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-04",
