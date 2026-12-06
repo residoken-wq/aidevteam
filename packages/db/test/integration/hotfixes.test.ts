@@ -289,7 +289,9 @@ describe("hotfixes CLI, workflow, and DB constraints (P6-04)", { timeout: 30_000
     );
     expect(opened.status).toBe(0);
     expect(opened.stdout.trim()).toMatch(
-      new RegExp(`^opened hotfix=[0-9a-f-]+ incident=${INCIDENT_ID} severity=SEV1 state=INCIDENT_CONFIRMED$`),
+      new RegExp(
+        `^opened hotfix=[0-9a-f-]+ incident=${INCIDENT_ID} severity=SEV1 state=INCIDENT_CONFIRMED\\nnotification=queued$`,
+      ),
     );
 
     // Advance -> HOTFIX_BRANCH

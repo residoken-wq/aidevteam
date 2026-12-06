@@ -2,8 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import { z } from "zod";
 import {
+  buildNotificationEmailConfig,
   FixLoopMaxAttemptsSchema,
+  type NotificationEmailConfig,
+  notificationEmailEnvShape,
   parseApproverGithubIds,
+  validateNotificationEmailEnv,
   validateReleaseApprovalVerifyEnv,
 } from "./config";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
@@ -88,6 +92,7 @@ const WorkerEnvSchema = z
       .transform((v) => v === "true"),
     RELEASE_APPROVER_GITHUB_IDS: optionalTrimmedString,
     FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
+    ...notificationEmailEnvShape,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
     // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
@@ -212,6 +217,7 @@ const WorkerEnvSchema = z
       });
     }
     validateReleaseApprovalVerifyEnv(e, ctx);
+    validateNotificationEmailEnv(e, ctx);
   });
 
 export interface GithubReconcileConfig {
@@ -249,6 +255,7 @@ export interface WorkerConfig {
     privateKeyFile: string | null;
     approverGithubIds: number[];
   };
+  notificationEmail?: NotificationEmailConfig;
   fixLoopMaxAttempts?: number;
 }
 
@@ -309,6 +316,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
         return res.ok ? res.ids : [];
       })(),
     },
+    notificationEmail: buildNotificationEmailConfig(e),
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
   };
 }

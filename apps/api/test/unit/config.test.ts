@@ -1,6 +1,12 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { loadConfig, parsePort, readGithubChecksPublishPrivateKey, readGithubIssuesPrivateKey } from "../../src/config";
+import {
+  loadConfig,
+  parsePort,
+  readGithubChecksPublishPrivateKey,
+  readGithubIssuesPrivateKey,
+  readSmtpPassword,
+} from "../../src/config";
 
 describe("parsePort", () => {
   it("uses the fallback when unset or empty", () => {
@@ -452,7 +458,7 @@ describe("loadConfig", () => {
     });
   });
 
-  describe("RELEASE_APPROVAL_VERIFY_ENABLED & RELEASE_APPROVER_GITHUB_IDS config (P6-05)", () => {
+  describe("RELEASE_APPROVAL_VERIFY_ENABLED & RELEASE_APPROVER_GITHUB_IDS config (P6-05 / P6-10)", () => {
     const fullVerifyEnv = {
       ...validEnv,
       RELEASE_APPROVAL_VERIFY_ENABLED: "true",
@@ -460,15 +466,30 @@ describe("loadConfig", () => {
       GITHUB_APP_ID: "6002521",
       GITHUB_APP_INSTALLATION_ID: "187716338",
       GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+      NOTIFICATION_EMAIL_ENABLED: "true",
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PORT: "587",
+      SMTP_SECURE: "false",
+      SMTP_USER: "notifier",
+      SMTP_PASSWORD_FILE: "/run/secrets/smtp-password",
+      NOTIFICATION_EMAIL_FROM: "noreply@example.com",
+      NOTIFICATION_EMAIL_TO: "owner@example.com",
     };
 
     it("defaults to disabled with empty approverGithubIds", () => {
       const c = loadConfig(validEnv);
       expect(c.releaseApprovalVerify?.enabled).toBe(false);
       expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([]);
+      expect(c.notificationEmail?.enabled).toBe(false);
     });
 
-    it("throws when enabled and RELEASE_APPROVER_GITHUB_IDS or GitHub App vars are missing or malformed", () => {
+    it("throws when enabled and RELEASE_APPROVER_GITHUB_IDS, NOTIFICATION_EMAIL_ENABLED, or GitHub App vars are missing or malformed", () => {
+      expect(() => loadConfig({ ...fullVerifyEnv, NOTIFICATION_EMAIL_ENABLED: "false" })).toThrow(
+        /NOTIFICATION_EMAIL_ENABLED/,
+      );
+      expect(() => loadConfig({ ...fullVerifyEnv, NOTIFICATION_EMAIL_ENABLED: undefined })).toThrow(
+        /NOTIFICATION_EMAIL_ENABLED/,
+      );
       expect(() => loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: undefined })).toThrow(
         /RELEASE_APPROVER_GITHUB_IDS/,
       );
@@ -497,6 +518,79 @@ describe("loadConfig", () => {
       const c = loadConfig({ ...fullVerifyEnv, RELEASE_APPROVER_GITHUB_IDS: "900000001, 900000002, 900000001" });
       expect(c.releaseApprovalVerify?.enabled).toBe(true);
       expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([900000001, 900000002]);
+    });
+  });
+
+  describe("NOTIFICATION_EMAIL_ENABLED & SMTP config (P6-10)", () => {
+    const fullEmailEnv = {
+      ...validEnv,
+      NOTIFICATION_EMAIL_ENABLED: "true",
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PORT: "465",
+      SMTP_SECURE: "true",
+      SMTP_USER: "notifier",
+      SMTP_PASSWORD_FILE: "/run/secrets/smtp-password",
+      NOTIFICATION_EMAIL_FROM: "noreply@example.com",
+      NOTIFICATION_EMAIL_TO: "owner@example.com, backup@example.com",
+    };
+
+    it("rejects missing SMTP_PASSWORD_FILE or NOTIFICATION_EMAIL_TO without echoing secret values", () => {
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_PASSWORD_FILE: undefined })).toThrow(/SMTP_PASSWORD_FILE/);
+      expect(() => loadConfig({ ...fullEmailEnv, NOTIFICATION_EMAIL_TO: undefined })).toThrow(/NOTIFICATION_EMAIL_TO/);
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_HOST: undefined })).toThrow(/SMTP_HOST/);
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_PORT: undefined })).toThrow(/SMTP_PORT/);
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_SECURE: undefined })).toThrow(/SMTP_SECURE/);
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_USER: undefined })).toThrow(/SMTP_USER/);
+      expect(() => loadConfig({ ...fullEmailEnv, NOTIFICATION_EMAIL_FROM: undefined })).toThrow(
+        /NOTIFICATION_EMAIL_FROM/,
+      );
+
+      try {
+        loadConfig({
+          ...fullEmailEnv,
+          SMTP_PASSWORD_FILE: undefined,
+          NOTIFICATION_EMAIL_TO: "secret-recipient@example.com",
+        });
+        expect.unreachable();
+      } catch (err) {
+        const msg = String(err);
+        expect(msg).toContain("SMTP_PASSWORD_FILE");
+        expect(msg).not.toContain("secret-recipient@example.com");
+      }
+    });
+
+    it("forbids plaintext SMTP_PASSWORD and insecure TLS flags", () => {
+      const fakePw = ["smtp", "secret", "value"].join("-");
+      try {
+        loadConfig({ ...fullEmailEnv, SMTP_PASSWORD: fakePw });
+        expect.unreachable();
+      } catch (err) {
+        expect(String(err)).toContain("SMTP_PASSWORD");
+        expect(String(err)).not.toContain(fakePw);
+      }
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_SECURE: "false", SMTP_REQUIRE_TLS: "false" })).toThrow(
+        /SMTP_REQUIRE_TLS/,
+      );
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_IGNORE_TLS: "true" })).toThrow(/SMTP_IGNORE_TLS/);
+      expect(() => loadConfig({ ...fullEmailEnv, SMTP_SECURE: "plaintext" })).toThrow(/SMTP_SECURE/);
+    });
+
+    it("enforces 1-3 recipients and reads password file only when enabled", () => {
+      expect(() =>
+        loadConfig({
+          ...fullEmailEnv,
+          NOTIFICATION_EMAIL_TO: "a@example.com, b@example.com, c@example.com, d@example.com",
+        }),
+      ).toThrow(/NOTIFICATION_EMAIL_TO/);
+
+      const disabledCfg = loadConfig(validEnv);
+      const readFile = vi.fn(() => "unused");
+      expect(readSmtpPassword(disabledCfg, readFile)).toBeNull();
+      expect(readFile).not.toHaveBeenCalled();
+
+      const enabledCfg = loadConfig(fullEmailEnv);
+      expect(enabledCfg.notificationEmail?.to).toEqual(["owner@example.com", "backup@example.com"]);
+      expect(readSmtpPassword(enabledCfg, () => "smtp-pass-value\n")).toBe("smtp-pass-value");
     });
   });
 });
