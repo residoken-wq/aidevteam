@@ -33,6 +33,7 @@ import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
 import { ApprovalsController } from "./approvals/approvals.controller";
+import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
 import { OwnerInboxController } from "./owner-inbox/owner-inbox.controller";
 import { OwnerInboxService } from "./owner-inbox/owner-inbox.service";
@@ -162,6 +163,7 @@ export class AppModule {
         RunQueue,
         RunWorker,
         PendingReleasesService,
+        ApprovalQueuesService,
         OwnerInboxService,
         AgentMonitorService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.

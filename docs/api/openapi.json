@@ -1565,6 +1565,341 @@
         "x-permission": "approval:read"
       }
     },
+    "/approvals/queues": {
+      "get": {
+        "summary": "List read-only release trains, open hotfixes, and display-only approval windows",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "display_only": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "train_window": {
+                      "type": "object",
+                      "properties": {
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "train_date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "timezone": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "execution_time_local": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cutoff_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "is_before_cutoff": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "available",
+                        "train_date",
+                        "timezone",
+                        "execution_time_local",
+                        "cutoff_at",
+                        "is_before_cutoff",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "trains": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "project_slug": {
+                            "type": "string"
+                          },
+                          "train_date": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "manifest_attached",
+                              "cancelled"
+                            ]
+                          },
+                          "manifest_digest": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "manifest_pr_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "project_slug",
+                          "train_date",
+                          "state",
+                          "manifest_digest",
+                          "manifest_pr_url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "hotfixes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "project_slug": {
+                            "type": "string"
+                          },
+                          "incident_id": {
+                            "type": "string"
+                          },
+                          "severity": {
+                            "type": "string",
+                            "enum": [
+                              "SEV1",
+                              "SEV2"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "INCIDENT_CONFIRMED",
+                              "HOTFIX_BRANCH",
+                              "TARGETED_TESTS",
+                              "SECURITY_QA_REVIEW",
+                              "AWAITING_SEPARATE_OWNER_APPROVAL",
+                              "PRODUCTION_DEPLOY",
+                              "HEALTHCHECK",
+                              "INCIDENT_POSTMORTEM",
+                              "CANCELLED"
+                            ]
+                          },
+                          "manifest_digest": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "manifest_pr_url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "opened_at": {
+                            "type": "string"
+                          },
+                          "latest_event": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "to_state": {
+                                    "type": "string",
+                                    "enum": [
+                                      "INCIDENT_CONFIRMED",
+                                      "HOTFIX_BRANCH",
+                                      "TARGETED_TESTS",
+                                      "SECURITY_QA_REVIEW",
+                                      "AWAITING_SEPARATE_OWNER_APPROVAL",
+                                      "PRODUCTION_DEPLOY",
+                                      "HEALTHCHECK",
+                                      "INCIDENT_POSTMORTEM",
+                                      "CANCELLED"
+                                    ]
+                                  },
+                                  "recorded_at": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "to_state",
+                                  "recorded_at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "has_justification": {
+                            "type": "boolean"
+                          },
+                          "has_evidence": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "project_slug",
+                          "incident_id",
+                          "severity",
+                          "state",
+                          "manifest_digest",
+                          "manifest_pr_url",
+                          "opened_at",
+                          "latest_event",
+                          "has_justification",
+                          "has_evidence"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "approval_windows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "manifest_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "project_slug": {
+                            "type": "string"
+                          },
+                          "release_version": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "release_train",
+                              "emergency_hotfix"
+                            ]
+                          },
+                          "digest": {
+                            "type": "string"
+                          },
+                          "target_sha": {
+                            "type": "string"
+                          },
+                          "environment": {
+                            "type": "string",
+                            "enum": [
+                              "uat",
+                              "production"
+                            ]
+                          },
+                          "eligible": {
+                            "type": "boolean"
+                          },
+                          "expires_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "approval_expired",
+                                "approver_not_in_policy",
+                                "manifest_changed",
+                                "no_approval",
+                                "pipeline_run_changed",
+                                "policy_invalid",
+                                "policy_version_mismatch",
+                                "rejected_after_approval",
+                                "target_sha_changed",
+                                "ttl_not_configured",
+                                "manifest_invalid"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "manifest_id",
+                          "project_slug",
+                          "release_version",
+                          "kind",
+                          "digest",
+                          "target_sha",
+                          "environment",
+                          "eligible",
+                          "expires_at",
+                          "reasons"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "display_only",
+                    "note",
+                    "train_window",
+                    "trains",
+                    "hotfixes",
+                    "approval_windows"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "approval:read"
+      }
+    },
     "/approvals/{id}": {
       "get": {
         "summary": "Get release approval by UUID",

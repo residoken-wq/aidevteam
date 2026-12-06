@@ -1,4 +1,13 @@
 import { z } from "zod";
+import { HOTFIX_STATES } from "./hotfix";
+import {
+  ELIGIBILITY_FAILURE_REASONS,
+  evaluateApprovalEligibility,
+  type ApprovalReceiptRow,
+} from "./release-eligibility";
+import { parseReleaseManifest } from "./release-manifest";
+import type { ParseReleasePolicyResult } from "./release-policy";
+import { planReleaseTrain, RELEASE_TRAIN_STATES } from "./release-train";
 
 export const APPROVAL_ENVIRONMENTS = ["uat", "production"] as const;
 export type ApprovalEnvironment = (typeof APPROVAL_ENVIRONMENTS)[number];
@@ -239,4 +248,247 @@ export function buildApproveLink(params: {
     ? `https://github.com/${params.approvalRepo}/pulls?q=${encodeURIComponent(params.digest)}`
     : null;
   return { url, command };
+}
+
+export const APPROVAL_QUEUES_MAX_ITEMS = 50;
+export const APPROVAL_QUEUES_MAX_RECEIPTS = 500;
+export const APPROVAL_QUEUES_TRAIN_DAYS = 14;
+export const APPROVAL_QUEUES_DISPLAY_ONLY_NOTE =
+  "Chỉ để xem. Deploy vẫn phải qua gate lúc deploy (admin release gate)." as const;
+
+export const APPROVAL_WINDOW_REASONS = [
+  ...ELIGIBILITY_FAILURE_REASONS,
+  "manifest_invalid",
+] as const;
+export type ApprovalWindowReason = (typeof APPROVAL_WINDOW_REASONS)[number];
+
+const APPROVAL_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Pure helper: returns the GitHub PR search link for a manifest digest when both
+ * digest and APPROVAL_REPO are valid, or null otherwise.
+ */
+export function safeManifestPrUrl(
+  digest: string | null | undefined,
+  repo: string | null,
+): string | null {
+  if (!repo || !APPROVAL_REPO_RE.test(repo)) return null;
+  if (typeof digest !== "string" || !DIGEST_RE.test(digest)) return null;
+  return `https://github.com/${repo}/pulls?q=${encodeURIComponent(digest)}`;
+}
+
+export const ApprovalQueueTrainSchema = z
+  .object({
+    project_slug: z.string(),
+    train_date: z.string(),
+    state: z.enum(RELEASE_TRAIN_STATES),
+    manifest_digest: z.string().nullable(),
+    manifest_pr_url: z.string().nullable(),
+  })
+  .strict();
+export type ApprovalQueueTrain = z.infer<typeof ApprovalQueueTrainSchema>;
+
+export const ApprovalQueueTrainWindowSchema = z
+  .object({
+    available: z.boolean(),
+    train_date: z.string().nullable(),
+    timezone: z.string().nullable(),
+    execution_time_local: z.string().nullable(),
+    cutoff_at: z.string().nullable(),
+    is_before_cutoff: z.boolean().nullable(),
+    reason: z.string().nullable(),
+  })
+  .strict();
+export type ApprovalQueueTrainWindow = z.infer<typeof ApprovalQueueTrainWindowSchema>;
+
+export const ApprovalQueueHotfixLatestEventSchema = z
+  .object({
+    to_state: z.enum(HOTFIX_STATES),
+    recorded_at: z.string(),
+  })
+  .strict();
+export type ApprovalQueueHotfixLatestEvent = z.infer<typeof ApprovalQueueHotfixLatestEventSchema>;
+
+export const ApprovalQueueHotfixSchema = z
+  .object({
+    project_slug: z.string(),
+    incident_id: z.string(),
+    severity: z.enum(["SEV1", "SEV2"]),
+    state: z.enum(HOTFIX_STATES),
+    manifest_digest: z.string().nullable(),
+    manifest_pr_url: z.string().nullable(),
+    opened_at: z.string(),
+    latest_event: ApprovalQueueHotfixLatestEventSchema.nullable(),
+    has_justification: z.boolean(),
+    has_evidence: z.boolean(),
+  })
+  .strict();
+export type ApprovalQueueHotfix = z.infer<typeof ApprovalQueueHotfixSchema>;
+
+export const ApprovalQueueWindowSchema = z
+  .object({
+    manifest_id: z.string().uuid(),
+    project_slug: z.string(),
+    release_version: z.string(),
+    kind: z.enum(["release_train", "emergency_hotfix"]),
+    digest: z.string(),
+    target_sha: z.string(),
+    environment: z.enum(APPROVAL_ENVIRONMENTS),
+    eligible: z.boolean(),
+    expires_at: z.string().nullable(),
+    reasons: z.array(z.enum(APPROVAL_WINDOW_REASONS)),
+  })
+  .strict();
+export type ApprovalQueueWindow = z.infer<typeof ApprovalQueueWindowSchema>;
+
+export const ApprovalQueuesResponseSchema = z
+  .object({
+    display_only: z.literal(true),
+    note: z.string(),
+    train_window: ApprovalQueueTrainWindowSchema,
+    trains: z.array(ApprovalQueueTrainSchema),
+    hotfixes: z.array(ApprovalQueueHotfixSchema),
+    approval_windows: z.array(ApprovalQueueWindowSchema),
+  })
+  .strict();
+export type ApprovalQueuesResponse = z.infer<typeof ApprovalQueuesResponseSchema>;
+
+export interface EvaluateApprovalWindowInput {
+  policyResult: ParseReleasePolicyResult;
+  manifestId: string;
+  projectId: string;
+  projectSlug: string;
+  releaseVersion: string;
+  kind: "release_train" | "emergency_hotfix";
+  digest: string;
+  targetSha: string;
+  canonicalJson: string;
+  environment: ApprovalEnvironment;
+  receipts: readonly ApprovalReceiptRow[];
+  now: Date;
+}
+
+/**
+ * Pure display-only evaluator for an approval window against a stored manifest and active policy (P6-06b).
+ * Fails closed when policy is unavailable, manifest JSON is invalid, or TTL is null.
+ * Never acts as a deploy gate (real gate is `admin release gate`).
+ */
+export function evaluateApprovalWindow(
+  input: EvaluateApprovalWindowInput,
+): ApprovalQueueWindow {
+  const base = {
+    manifest_id: input.manifestId,
+    project_slug: input.projectSlug,
+    release_version: input.releaseVersion,
+    kind: input.kind,
+    digest: input.digest,
+    target_sha: input.targetSha,
+    environment: input.environment,
+  };
+
+  if (!input.policyResult.ok) {
+    return {
+      ...base,
+      eligible: false,
+      expires_at: null,
+      reasons: ["policy_invalid"],
+    };
+  }
+
+  let parsedManifest: ReturnType<typeof parseReleaseManifest>;
+  try {
+    parsedManifest = parseReleaseManifest(JSON.parse(input.canonicalJson));
+  } catch {
+    return {
+      ...base,
+      eligible: false,
+      expires_at: null,
+      reasons: ["manifest_invalid"],
+    };
+  }
+
+  if (!parsedManifest.ok) {
+    return {
+      ...base,
+      eligible: false,
+      expires_at: null,
+      reasons: ["manifest_invalid"],
+    };
+  }
+
+  const firstRunId = parsedManifest.manifest.pipeline_runs[0]?.run_id ?? "";
+  const eligibility = evaluateApprovalEligibility({
+    policy: input.policyResult.policy,
+    manifest: parsedManifest.manifest,
+    environment: input.environment,
+    deployRequest: {
+      projectId: input.projectId,
+      targetSha: parsedManifest.manifest.target_sha,
+      manifestDigest: input.digest,
+      pipelineRunId: firstRunId,
+    },
+    receipts: input.receipts,
+    now: input.now,
+  });
+
+  if (!eligibility.eligible) {
+    return {
+      ...base,
+      eligible: false,
+      expires_at: null,
+      reasons: [...eligibility.reasons],
+    };
+  }
+
+  return {
+    ...base,
+    eligible: true,
+    expires_at: eligibility.expiresAt.toISOString(),
+    reasons: [],
+  };
+}
+
+/**
+ * Pure display-only helper summarizing today's daily release train window from the active policy (P6-06b).
+ * Fails closed when policy is unavailable or train schedule is disabled/unset.
+ */
+export function buildApprovalQueueTrainWindow(
+  policyResult: ParseReleasePolicyResult,
+  now: Date,
+): ApprovalQueueTrainWindow {
+  if (!policyResult.ok) {
+    return {
+      available: false,
+      train_date: null,
+      timezone: null,
+      execution_time_local: null,
+      cutoff_at: null,
+      is_before_cutoff: null,
+      reason: policyResult.reason,
+    };
+  }
+
+  const plan = planReleaseTrain({ policy: policyResult.policy, now });
+  if (!plan.ok) {
+    return {
+      available: false,
+      train_date: null,
+      timezone: null,
+      execution_time_local: null,
+      cutoff_at: null,
+      is_before_cutoff: null,
+      reason: plan.reason,
+    };
+  }
+
+  return {
+    available: true,
+    train_date: plan.trainDate,
+    timezone: plan.timezone,
+    execution_time_local: plan.executionTimeLocal,
+    cutoff_at: plan.cutoffAt.toISOString(),
+    is_before_cutoff: plan.isBeforeCutoff,
+    reason: null,
+  };
 }

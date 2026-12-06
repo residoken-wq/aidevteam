@@ -15,7 +15,7 @@
 | S-07 | Worker (chỉ loại mock) | `/workers` | `worker:*` | **Đã có** (P2-08) |
 | S-08 | Task: Kanban + chi tiết | `/projects/:slug/tasks` | `task:*` | **Đã có** (P3-02/P3-04) |
 | S-09 | Dispatch + danh sách run + log | trong S-08, `/runs/:id` | `dispatch:execute`, `run:read` | **Đã có** (P4-01/03/07; E2E xanh trong CI) |
-| S-10 | Approval Center (chỉ đọc) | `/approvals` | `approval:read` | **Đã có** (P6-06; link comment chỉ hiện khi cấu hình `APPROVAL_REPO` — CHƯA CẤU HÌNH) |
+| S-10 | Approval Center (chỉ đọc) | `/approvals` | `approval:read` | **Đã có** (P6-06 + P6-06b; gồm danh sách release chờ duyệt, lịch sử biên nhận, và 3 phần chỉ đọc: *Release train*, *Hotfix đang mở*, *Hạn hiệu lực approval*; link PR/comment chỉ hiện khi cấu hình `APPROVAL_REPO` — CHƯA CẤU HÌNH) |
 | S-11 | Audit log | `/audit` | `audit:read` | Có API (P1-06), UI chưa có |
 | S-12 | Quản trị tổ chức (platform admin) | `/platform/orgs` | `platform:org:*` | **Đã có** (P2-03) — chờ Owner duyệt (D-2026-11-26-13) |
 | S-13 | Giám sát agent & worker (chỉ đọc) | `/agents/monitor` | `agent:read` | **Đã có** (P7-01) |
@@ -30,7 +30,7 @@
 
 **F-04 Làm việc với task** (maintainer) — S-08 tạo task → kéo thả giữa cột theo STATE_MACHINES §1 (chuyển không hợp lệ → hoàn tác + thông báo) → dispatch tới worker mock → S-09 xem trạng thái/log (log hiển thị dạng text, đã redact).
 
-**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → S-13 giám sát trạng thái live và heartbeat của worker/agent (chỉ đọc, tự tải lại mỗi 15 giây khi tab hiển thị) → S-10 xem approval, link sang PR GitHub (không có nút duyệt).
+**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → S-13 giám sát trạng thái live và heartbeat của worker/agent (chỉ đọc, tự tải lại mỗi 15 giây khi tab hiển thị) → S-10 xem approval, link sang PR GitHub, cùng 3 phần hàng đợi chỉ đọc (*Release train* 14 ngày gần nhất, *Hotfix đang mở* chỉ hiện trạng thái có/không của giải trình/bằng chứng, và *Hạn hiệu lực approval* kèm ghi chú chỉ để xem, deploy vẫn qua gate `admin release gate`) — **tuân thủ O-07: không có nút duyệt hay ghi quyết định**.
 
 **F-07 Quản trị tổ chức** (platform admin, cấp bằng CLI) — S-02 → S-12 tạo org → (gán role bằng CLI) → đổi tên / lưu trữ (xác nhận; thành viên mất truy cập, dữ liệu giữ nguyên) / khôi phục.
 
