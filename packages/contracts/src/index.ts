@@ -29,6 +29,7 @@ export * from "./release-approval";
 export * from "./release-eligibility";
 export * from "./release-train";
 export * from "./hotfix";
+export * from "./deploy-gate";
 export * from "./member";
 export * from "./planning";
 export * from "./manager";

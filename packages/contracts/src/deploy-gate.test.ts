@@ -1,0 +1,424 @@
+import { describe, expect, it } from "vitest";
+import {
+  evaluateDeployGate,
+  type DeployGateTrainState,
+  type DeployGateHotfixState,
+  type EvaluateDeployGateInput,
+} from "./deploy-gate";
+import type { ApprovalReceiptRow } from "./release-eligibility";
+import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
+import type { ReleasePolicyV1_0_2 } from "./release-policy";
+import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+
+const APPROVER_ID = 900000001;
+const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
+const MANIFEST_ID = "00000000-0000-4000-8000-000000000201";
+const OTHER_MANIFEST_ID = "00000000-0000-4000-8000-000000000202";
+const RECEIPT_ID = "00000000-0000-4000-8000-000000000301";
+const TARGET_SHA = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_SHA = "0123456789abcdef0123456789abcdef01234568";
+const PIPELINE_RUN_ID = "47461651176";
+const OTHER_RUN_ID = "47461651177";
+const API_REF = `ghcr.io/example-org/aidevteam-api@sha256:${"a".repeat(64)}`;
+const WEB_REF = `ghcr.io/example-org/aidevteam-web@sha256:${"b".repeat(64)}`;
+const OTHER_WEB_REF = `ghcr.io/example-org/aidevteam-web@sha256:${"c".repeat(64)}`;
+
+const DECIDED_AT = new Date("2026-12-06T06:00:00.000Z"); // 13:00 Asia/Ho_Chi_Minh on 2026-12-06
+const NOW = new Date("2026-12-06T06:30:00.000Z"); // 13:30 Asia/Ho_Chi_Minh on 2026-12-06
+const TODAY_TRAIN_DATE = "2026-12-06";
+const YESTERDAY_TRAIN_DATE = "2026-12-05";
+
+function makePolicy(overrides?: {
+  ttl_minutes?: number | null;
+  train_enabled?: boolean;
+  execution_time_local?: string | null;
+}): ReleasePolicyV1_0_2 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+  const mutable = cloned as unknown as {
+    owner_decision: { github_owner_user_id: number; github_owner_username: string };
+    approval_channel: { allowed_approver_user_ids: number[] };
+    approval_record: { ttl_minutes: number | null };
+    release_train: { enabled: boolean; execution_time_local: string | null };
+  };
+  mutable.owner_decision.github_owner_user_id = APPROVER_ID;
+  mutable.owner_decision.github_owner_username = "test-user-01";
+  mutable.approval_channel.allowed_approver_user_ids = [APPROVER_ID];
+  if (overrides && "ttl_minutes" in overrides) {
+    mutable.approval_record.ttl_minutes = overrides.ttl_minutes ?? null;
+  }
+  if (overrides?.train_enabled !== undefined) {
+    mutable.release_train.enabled = overrides.train_enabled;
+  }
+  if (overrides && "execution_time_local" in overrides) {
+    mutable.release_train.execution_time_local = overrides.execution_time_local ?? null;
+  }
+  return cloned;
+}
+
+function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManifestV1 {
+  return {
+    manifest_version: 1,
+    project_slug: "aidevteam",
+    release_version: "0.4.0",
+    kind: "release_train",
+    target_sha: TARGET_SHA,
+    images: [
+      { name: "api", ref: API_REF },
+      { name: "web", ref: WEB_REF },
+    ],
+    pipeline_runs: [
+      { workflow: "ci", run_id: PIPELINE_RUN_ID },
+      { workflow: "build-image", run_id: "47461651999" },
+    ],
+    pull_requests: [120],
+    migrations: [],
+    rollback_plan: "Rollback to previous digest.",
+    policy_version: "1.0.2",
+    ...overrides,
+  };
+}
+
+const BASE_MANIFEST = makeManifest();
+const BASE_DIGEST = computeReleaseManifestDigest(BASE_MANIFEST);
+
+function makeReceipt(overrides: Partial<ApprovalReceiptRow> = {}): ApprovalReceiptRow {
+  return {
+    id: RECEIPT_ID,
+    project_id: PROJECT_ID,
+    manifest_id: MANIFEST_ID,
+    environment: "production",
+    decision: "approved",
+    target_sha: TARGET_SHA,
+    release_manifest_digest: BASE_DIGEST,
+    pipeline_run_id: PIPELINE_RUN_ID,
+    approver_github_user_id: APPROVER_ID,
+    decided_at: DECIDED_AT,
+    ...overrides,
+  };
+}
+
+function makeTrain(overrides: Partial<DeployGateTrainState> = {}): DeployGateTrainState {
+  return {
+    trainDate: TODAY_TRAIN_DATE,
+    state: "manifest_attached",
+    manifestId: MANIFEST_ID,
+    ...overrides,
+  };
+}
+
+function makeHotfix(overrides: Partial<DeployGateHotfixState> = {}): DeployGateHotfixState {
+  return {
+    state: "AWAITING_SEPARATE_OWNER_APPROVAL",
+    manifestId: MANIFEST_ID,
+    ...overrides,
+  };
+}
+
+function makeInput(overrides: Partial<EvaluateDeployGateInput> = {}): EvaluateDeployGateInput {
+  return {
+    policy: makePolicy(),
+    manifest: BASE_MANIFEST,
+    storedDigest: BASE_DIGEST,
+    request: {
+      projectId: PROJECT_ID,
+      manifestDigest: BASE_DIGEST,
+      targetSha: TARGET_SHA,
+      pipelineRunId: PIPELINE_RUN_ID,
+      images: [
+        { name: "api", ref: API_REF },
+        { name: "web", ref: WEB_REF },
+      ],
+    },
+    receipts: [makeReceipt()],
+    train: makeTrain(),
+    hotfix: null,
+    manifestId: MANIFEST_ID,
+    now: NOW,
+    ...overrides,
+  };
+}
+
+describe("evaluateDeployGate (P6-08)", () => {
+  it("1. passes when all checks succeed and returns expiresAt per P6-09", () => {
+    const policy = makePolicy({ ttl_minutes: 120 });
+    const res = evaluateDeployGate(makeInput({ policy }));
+
+    expect(res).toEqual({
+      ok: true,
+      receiptId: RECEIPT_ID,
+      expiresAt: new Date(DECIDED_AT.getTime() + 120 * 60_000),
+    });
+  });
+
+  it("1b. passes for emergency_hotfix when hotfix is in AWAITING_SEPARATE_OWNER_APPROVAL with matching manifestId", () => {
+    const hfManifest = makeManifest({
+      kind: "emergency_hotfix",
+      incident_id: "INC-20261206-001",
+    });
+    const hfDigest = computeReleaseManifestDigest(hfManifest);
+    const res = evaluateDeployGate(
+      makeInput({
+        manifest: hfManifest,
+        storedDigest: hfDigest,
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: hfDigest,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: WEB_REF },
+          ],
+        },
+        receipts: [makeReceipt({ release_manifest_digest: hfDigest })],
+        train: null,
+        hotfix: makeHotfix(),
+      }),
+    );
+
+    expect(res).toEqual({
+      ok: true,
+      receiptId: RECEIPT_ID,
+      expiresAt: new Date(DECIDED_AT.getTime() + 120 * 60_000),
+    });
+  });
+
+  it("2. rejects with target_sha_mismatch when request targetSha differs by 1 char", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: OTHER_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: WEB_REF },
+          ],
+        },
+      }),
+    );
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reasons).toContain("target_sha_mismatch");
+    }
+  });
+
+  it("3a. rejects with image_mismatch when web image ref differs", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: OTHER_WEB_REF },
+          ],
+        },
+      }),
+    );
+
+    expect(res).toEqual({ ok: false, reasons: ["image_mismatch"] });
+  });
+
+  it("3b. rejects with image_mismatch when web image is missing from request", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [{ name: "api", ref: API_REF }],
+        },
+      }),
+    );
+
+    expect(res).toEqual({ ok: false, reasons: ["image_mismatch"] });
+  });
+
+  it("3c. rejects with image_mismatch when request contains an extra image or duplicate name", () => {
+    const extraRes = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: WEB_REF },
+            { name: "worker", ref: API_REF },
+          ],
+        },
+      }),
+    );
+    expect(extraRes).toEqual({ ok: false, reasons: ["image_mismatch"] });
+
+    const dupRes = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "api", ref: API_REF },
+          ],
+        },
+      }),
+    );
+    expect(dupRes).toEqual({ ok: false, reasons: ["image_mismatch"] });
+  });
+
+  it("4. rejects with pipeline_run_not_in_manifest when request run is not in manifest", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: TARGET_SHA,
+          pipelineRunId: OTHER_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: WEB_REF },
+          ],
+        },
+      }),
+    );
+
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reasons).toContain("pipeline_run_not_in_manifest");
+    }
+  });
+
+  it("5. rejects with digest_mismatch when storedDigest differs from recomputed digest", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        storedDigest: `sha256:${"f".repeat(64)}`,
+      }),
+    );
+
+    expect(res).toEqual({ ok: false, reasons: ["digest_mismatch"] });
+  });
+
+  it("6. rejects release_train when train is unattached, attached to another manifest, or from yesterday", () => {
+    const unattached = evaluateDeployGate(
+      makeInput({
+        train: makeTrain({ state: "open", manifestId: null }),
+      }),
+    );
+    expect(unattached).toEqual({ ok: false, reasons: ["train_manifest_mismatch"] });
+
+    const otherManifest = evaluateDeployGate(
+      makeInput({
+        train: makeTrain({ state: "manifest_attached", manifestId: OTHER_MANIFEST_ID }),
+      }),
+    );
+    expect(otherManifest).toEqual({ ok: false, reasons: ["train_manifest_mismatch"] });
+
+    const yesterday = evaluateDeployGate(
+      makeInput({
+        train: makeTrain({ trainDate: YESTERDAY_TRAIN_DATE }),
+      }),
+    );
+    expect(yesterday).toEqual({ ok: false, reasons: ["train_missing"] });
+
+    const missing = evaluateDeployGate(
+      makeInput({
+        train: null,
+      }),
+    );
+    expect(missing).toEqual({ ok: false, reasons: ["train_missing"] });
+  });
+
+  it("7. rejects emergency_hotfix with hotfix_not_ready when not in AWAITING_SEPARATE_OWNER_APPROVAL or manifestId differs", () => {
+    const hfManifest = makeManifest({
+      kind: "emergency_hotfix",
+      incident_id: "INC-20261206-001",
+    });
+    const hfDigest = computeReleaseManifestDigest(hfManifest);
+    const baseHf = makeInput({
+      manifest: hfManifest,
+      storedDigest: hfDigest,
+      request: {
+        projectId: PROJECT_ID,
+        manifestDigest: hfDigest,
+        targetSha: TARGET_SHA,
+        pipelineRunId: PIPELINE_RUN_ID,
+        images: [
+          { name: "api", ref: API_REF },
+          { name: "web", ref: WEB_REF },
+        ],
+      },
+      receipts: [makeReceipt({ release_manifest_digest: hfDigest })],
+      train: null,
+    });
+
+    const wrongState = evaluateDeployGate({
+      ...baseHf,
+      hotfix: makeHotfix({ state: "SECURITY_QA_REVIEW" }),
+    });
+    expect(wrongState).toEqual({ ok: false, reasons: ["hotfix_not_ready"] });
+
+    const wrongManifest = evaluateDeployGate({
+      ...baseHf,
+      hotfix: makeHotfix({ manifestId: OTHER_MANIFEST_ID }),
+    });
+    expect(wrongManifest).toEqual({ ok: false, reasons: ["hotfix_not_ready"] });
+
+    const nullHotfix = evaluateDeployGate({
+      ...baseHf,
+      hotfix: null,
+    });
+    expect(nullHotfix).toEqual({ ok: false, reasons: ["hotfix_not_ready"] });
+  });
+
+  it("8. prefixes P6-09 approval failure reasons with approval:", () => {
+    const noApproval = evaluateDeployGate(makeInput({ receipts: [] }));
+    expect(noApproval).toEqual({ ok: false, reasons: ["approval:no_approval"] });
+
+    const expired = evaluateDeployGate(
+      makeInput({
+        now: new Date(DECIDED_AT.getTime() + 120 * 60_000),
+      }),
+    );
+    expect(expired).toEqual({ ok: false, reasons: ["approval:approval_expired"] });
+  });
+
+  it("9. aggregates all failure reasons in deterministic sorted order", () => {
+    const res = evaluateDeployGate(
+      makeInput({
+        manifest: makeManifest({ policy_version: "1.0.1" }),
+        storedDigest: `sha256:${"e".repeat(64)}`,
+        request: {
+          projectId: PROJECT_ID,
+          manifestDigest: BASE_DIGEST,
+          targetSha: OTHER_SHA,
+          pipelineRunId: OTHER_RUN_ID,
+          images: [{ name: "api", ref: API_REF }],
+        },
+        receipts: [],
+        train: makeTrain({ state: "open", manifestId: null }),
+      }),
+    );
+
+    expect(res).toEqual({
+      ok: false,
+      reasons: [
+        "approval:policy_version_mismatch",
+        "digest_mismatch",
+        "image_mismatch",
+        "pipeline_run_not_in_manifest",
+        "policy_version_mismatch",
+        "target_sha_mismatch",
+        "train_manifest_mismatch",
+      ],
+    });
+  });
+});
