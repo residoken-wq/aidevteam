@@ -7,7 +7,6 @@ import {
   type ApprovalManifestInput,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
-import { Logger } from "@nestjs/common";
 import { writeAudit } from "../audit";
 import { GithubClientInputError, GithubHttpError } from "../github/client/errors";
 import type { GithubApiIssueComment, GithubHttpClient } from "../github/client/github-http";
@@ -15,7 +14,7 @@ import {
   APPROVAL_VERIFY_GITHUB_PERMISSIONS,
   type InstallationTokenProvider,
 } from "../github/client/installation-token";
-import type { ApprovalNotificationEvent, ApprovalNotificationPort } from "./notification.port";
+import type { ApprovalNotificationPort } from "./notification.port";
 
 export const APPROVAL_VERIFY_LEASE_MINUTES = 5;
 export const APPROVAL_VERIFY_MAX_ATTEMPTS = 5;
@@ -75,7 +74,6 @@ function classifyErrorReason(err: unknown): string {
 }
 
 export class ApprovalVerifyService {
-  private readonly logger = new Logger("ApprovalVerifyService");
   private readonly leaseMinutes: number;
   private readonly maxAttempts: number;
 
@@ -350,7 +348,7 @@ export class ApprovalVerifyService {
     }
 
     const { receipt } = decision;
-    const committed = await this.inTransaction(async (client) => {
+    await this.inTransaction(async (client) => {
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO release_approvals (
            org_id, project_id, manifest_id, environment, decision, target_sha,
@@ -411,21 +409,23 @@ export class ApprovalVerifyService {
             manifest_id: receipt.manifest_id,
           },
         });
+
+        await this.notificationPort.notify(
+          {
+            kind: "release_approval",
+            environment: receipt.environment,
+            digest: receipt.release_manifest_digest,
+            approverId: receipt.approver_github_user_id,
+            commentUrl: receipt.source_comment_url,
+            outcome: "recorded",
+          },
+          client,
+          { orgId: receipt.org_id },
+        );
       }
 
       return true;
     });
-
-    if (committed) {
-      await this.safeNotify({
-        kind: "release_approval",
-        environment: receipt.environment,
-        digest: receipt.release_manifest_digest,
-        approverId: receipt.approver_github_user_id,
-        commentUrl: receipt.source_comment_url,
-        outcome: "recorded",
-      });
-    }
   }
 
   private async markRejected(
@@ -440,7 +440,7 @@ export class ApprovalVerifyService {
     },
   ): Promise<void> {
     const safeReason = safeReasonCode(info.reason);
-    const committed = await this.inTransaction(async (client) => {
+    await this.inTransaction(async (client) => {
       const upd = await client.query<{ id: string }>(
         `UPDATE release_approval_verifications
             SET state = 'rejected',
@@ -471,20 +471,22 @@ export class ApprovalVerifyService {
         },
       });
 
+      await this.notificationPort.notify(
+        {
+          kind: "release_approval",
+          environment: info.environment,
+          digest: info.digest,
+          approverId: info.approverId,
+          commentUrl: info.commentUrl,
+          outcome: "rejected",
+          reason: safeReason,
+        },
+        client,
+        { orgId: info.orgId },
+      );
+
       return true;
     });
-
-    if (committed) {
-      await this.safeNotify({
-        kind: "release_approval",
-        environment: info.environment,
-        digest: info.digest,
-        approverId: info.approverId,
-        commentUrl: info.commentUrl,
-        outcome: "rejected",
-        reason: safeReason,
-      });
-    }
   }
 
   private async recordRetryOrFail(claimed: ClaimedApprovalVerification, reason: string): Promise<void> {
@@ -556,15 +558,6 @@ export class ApprovalVerifyService {
         },
       });
     });
-  }
-
-  private async safeNotify(event: ApprovalNotificationEvent): Promise<void> {
-    try {
-      await this.notificationPort.notify(event);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? redact(err.message) : "unknown error";
-      this.logger.warn(`approval notification failed: ${msg}`);
-    }
   }
 
   private async inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {

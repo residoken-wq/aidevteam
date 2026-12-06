@@ -54,6 +54,7 @@ export function validateReleaseApprovalVerifyEnv(
   data: {
     RELEASE_APPROVAL_VERIFY_ENABLED?: boolean;
     RELEASE_APPROVER_GITHUB_IDS?: string | null;
+    NOTIFICATION_EMAIL_ENABLED?: boolean;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -73,6 +74,273 @@ export function validateReleaseApprovalVerifyEnv(
       message: "RELEASE_APPROVER_GITHUB_IDS is required when RELEASE_APPROVAL_VERIFY_ENABLED is true",
     });
   }
+  if (data.RELEASE_APPROVAL_VERIFY_ENABLED && !data.NOTIFICATION_EMAIL_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["NOTIFICATION_EMAIL_ENABLED"],
+      message: "NOTIFICATION_EMAIL_ENABLED=true is required when RELEASE_APPROVAL_VERIFY_ENABLED is true",
+    });
+  }
+}
+
+const SIMPLE_EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+const SMTP_HOST_RE = /^[A-Za-z0-9.-]+$/;
+
+export function isValidEmailAddress(raw: string): boolean {
+  return raw.length >= 3 && raw.length <= 254 && SIMPLE_EMAIL_RE.test(raw);
+}
+
+export function parseNotificationEmailTo(
+  raw: string | null | undefined,
+): { ok: true; addresses: string[] } | { ok: false; message: string } {
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return { ok: true, addresses: [] };
+  }
+  const parts = raw.split(",").map((s) => s.trim());
+  if (parts.length > 3 || parts.some((p) => !isValidEmailAddress(p))) {
+    return {
+      ok: false,
+      message: "NOTIFICATION_EMAIL_TO must contain 1 to 3 valid email addresses",
+    };
+  }
+  return { ok: true, addresses: Array.from(new Set(parts)) };
+}
+
+export const notificationEmailEnvShape = {
+  NOTIFICATION_EMAIL_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  SMTP_HOST: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_PORT: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_REQUIRE_TLS: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_IGNORE_TLS: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_USER: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_PASSWORD_FILE: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  SMTP_PASSWORD: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  NOTIFICATION_EMAIL_FROM: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  NOTIFICATION_EMAIL_TO: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+};
+
+export interface NotificationEmailEnvInput {
+  NOTIFICATION_EMAIL_ENABLED: boolean;
+  SMTP_HOST: string | null;
+  SMTP_PORT: string | null;
+  SMTP_SECURE: string | null;
+  SMTP_REQUIRE_TLS: string | null;
+  SMTP_IGNORE_TLS: string | null;
+  SMTP_USER: string | null;
+  SMTP_PASSWORD_FILE: string | null;
+  SMTP_PASSWORD: string | null;
+  NOTIFICATION_EMAIL_FROM: string | null;
+  NOTIFICATION_EMAIL_TO: string | null;
+}
+
+export interface NotificationEmailConfig {
+  enabled: boolean;
+  host: string | null;
+  port: number | null;
+  secure: boolean;
+  requireTls: boolean;
+  user: string | null;
+  passwordFile: string | null;
+  from: string | null;
+  to: string[];
+}
+
+export function validateNotificationEmailEnv(data: NotificationEmailEnvInput, ctx: z.RefinementCtx): void {
+  if (data.SMTP_PASSWORD !== null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_PASSWORD"],
+      message: "SMTP_PASSWORD is not allowed; use SMTP_PASSWORD_FILE",
+    });
+  }
+  if (data.SMTP_IGNORE_TLS !== null && data.SMTP_IGNORE_TLS !== "false") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_IGNORE_TLS"],
+      message: "SMTP_IGNORE_TLS is not allowed; unencrypted SMTP is forbidden",
+    });
+  }
+  if (data.SMTP_REQUIRE_TLS !== null && data.SMTP_REQUIRE_TLS !== "true") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_REQUIRE_TLS"],
+      message: "SMTP_REQUIRE_TLS must be true; unencrypted SMTP is forbidden",
+    });
+  }
+  if (
+    data.SMTP_PASSWORD_FILE !== null &&
+    (data.SMTP_PASSWORD_FILE.includes("\n") ||
+      data.SMTP_PASSWORD_FILE.includes("\r") ||
+      data.SMTP_PASSWORD_FILE.includes("\0"))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_PASSWORD_FILE"],
+      message: "SMTP_PASSWORD_FILE must be a single-line file path",
+    });
+  }
+  if (data.SMTP_PORT !== null) {
+    const portNum = Number(data.SMTP_PORT);
+    if (!/^\d{1,5}$/.test(data.SMTP_PORT) || portNum < 1 || portNum > 65535) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMTP_PORT"],
+        message: "SMTP_PORT must be an integer between 1 and 65535",
+      });
+    }
+  }
+  if (data.SMTP_HOST !== null && !SMTP_HOST_RE.test(data.SMTP_HOST)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_HOST"],
+      message: "SMTP_HOST must be a valid hostname or IP",
+    });
+  }
+  if (data.SMTP_SECURE !== null && data.SMTP_SECURE !== "true" && data.SMTP_SECURE !== "false") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_SECURE"],
+      message: "SMTP_SECURE must be 'true' or 'false'",
+    });
+  }
+  if (data.NOTIFICATION_EMAIL_FROM !== null && !isValidEmailAddress(data.NOTIFICATION_EMAIL_FROM)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["NOTIFICATION_EMAIL_FROM"],
+      message: "NOTIFICATION_EMAIL_FROM must be a valid email address",
+    });
+  }
+  const parsedTo = parseNotificationEmailTo(data.NOTIFICATION_EMAIL_TO);
+  if (!parsedTo.ok) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["NOTIFICATION_EMAIL_TO"],
+      message: parsedTo.message,
+    });
+  }
+
+  if (!data.NOTIFICATION_EMAIL_ENABLED) {
+    return;
+  }
+
+  if (data.SMTP_HOST === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_HOST"],
+      message: "SMTP_HOST is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+  if (data.SMTP_PORT === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_PORT"],
+      message: "SMTP_PORT is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+  if (data.SMTP_SECURE === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_SECURE"],
+      message: "SMTP_SECURE must be 'true' or 'false' when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+  if (data.SMTP_USER === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_USER"],
+      message: "SMTP_USER is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  } else if (/[\r\n\0]/.test(data.SMTP_USER)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_USER"],
+      message: "SMTP_USER contains invalid control characters",
+    });
+  }
+  if (data.SMTP_PASSWORD_FILE === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMTP_PASSWORD_FILE"],
+      message: "SMTP_PASSWORD_FILE is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+  if (data.NOTIFICATION_EMAIL_FROM === null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["NOTIFICATION_EMAIL_FROM"],
+      message: "NOTIFICATION_EMAIL_FROM is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+  if (parsedTo.ok && parsedTo.addresses.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["NOTIFICATION_EMAIL_TO"],
+      message: "NOTIFICATION_EMAIL_TO is required when NOTIFICATION_EMAIL_ENABLED is true",
+    });
+  }
+}
+
+export function buildNotificationEmailConfig(data: NotificationEmailEnvInput): NotificationEmailConfig {
+  if (!data.NOTIFICATION_EMAIL_ENABLED) {
+    return {
+      enabled: false,
+      host: null,
+      port: null,
+      secure: true,
+      requireTls: true,
+      user: null,
+      passwordFile: null,
+      from: null,
+      to: [],
+    };
+  }
+  const secure = data.SMTP_SECURE === "true";
+  const parsedTo = parseNotificationEmailTo(data.NOTIFICATION_EMAIL_TO);
+  return {
+    enabled: true,
+    host: data.SMTP_HOST,
+    port: data.SMTP_PORT !== null ? Number(data.SMTP_PORT) : null,
+    secure,
+    requireTls: !secure,
+    user: data.SMTP_USER,
+    passwordFile: data.SMTP_PASSWORD_FILE,
+    from: data.NOTIFICATION_EMAIL_FROM,
+    to: parsedTo.ok ? parsedTo.addresses : [],
+  };
 }
 
 const EnvSchema = z.object({
@@ -191,6 +459,7 @@ const EnvSchema = z.object({
       return v.trim();
     }),
   FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
+  ...notificationEmailEnvShape,
 }).superRefine((data, ctx) => {
   if (data.GITHUB_APP_PRIVATE_KEY !== null) {
     ctx.addIssue({
@@ -307,6 +576,7 @@ const EnvSchema = z.object({
     });
   }
   validateReleaseApprovalVerifyEnv(data, ctx);
+  validateNotificationEmailEnv(data, ctx);
   if (data.GITHUB_WEBHOOK_ENABLED) {
     if (!data.GITHUB_WEBHOOK_SECRET || data.GITHUB_WEBHOOK_SECRET.trim().length < 32) {
       ctx.addIssue({
@@ -394,6 +664,7 @@ export interface AppConfig {
     privateKeyFile: string | null;
     approverGithubIds: number[];
   };
+  notificationEmail?: NotificationEmailConfig;
   trustedReviewAppId?: number | null;
   fixLoopMaxAttempts?: number;
 }
@@ -467,6 +738,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
         return res.ok ? res.ids : [];
       })(),
     },
+    notificationEmail: buildNotificationEmailConfig(e),
     trustedReviewAppId,
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
   };
@@ -530,4 +802,32 @@ export function readGithubChecksPublishPrivateKey(
     config.githubChecksPublish?.privateKeyFile ?? null,
     readFileFn,
   );
+}
+
+/**
+ * Read and validate the SMTP password from SMTP_PASSWORD_FILE when NOTIFICATION_EMAIL_ENABLED is true.
+ * Never reads the file when disabled, and never echoes the path or password contents in errors.
+ */
+export function readSmtpPassword(
+  config: { notificationEmail?: NotificationEmailConfig },
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  if (!config.notificationEmail?.enabled) {
+    return null;
+  }
+  const passwordFile = config.notificationEmail.passwordFile;
+  if (!passwordFile) {
+    throw new Error("SMTP_PASSWORD_FILE is required when NOTIFICATION_EMAIL_ENABLED is true");
+  }
+  let raw: string;
+  try {
+    raw = readFileFn(passwordFile, "utf8");
+  } catch {
+    throw new Error("failed to read SMTP_PASSWORD_FILE");
+  }
+  const trimmed = raw.replace(/[\r\n]+$/, "");
+  if (trimmed.length === 0) {
+    throw new Error("SMTP_PASSWORD_FILE is empty");
+  }
+  return trimmed;
 }

@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { LogApprovalNotificationPort } from "./notification.port";
+import { OutboxApprovalNotificationPort } from "./notification.port";
 
 export const APPROVAL_NOTIFICATION_PORT = Symbol("APPROVAL_NOTIFICATION_PORT");
 
@@ -7,7 +7,7 @@ export const APPROVAL_NOTIFICATION_PORT = Symbol("APPROVAL_NOTIFICATION_PORT");
   providers: [
     {
       provide: APPROVAL_NOTIFICATION_PORT,
-      useClass: LogApprovalNotificationPort,
+      useFactory: () => new OutboxApprovalNotificationPort(),
     },
   ],
   exports: [APPROVAL_NOTIFICATION_PORT],

@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { readSmtpPassword } from "../../src/config";
 import {
   defaultWorkerLabel,
   loadWorkerConfig,
@@ -278,7 +279,7 @@ describe("loadWorkerConfig Claude PR Review (P5-06)", () => {
   });
 });
 
-describe("loadWorkerConfig Release Approval Verify (P6-05)", () => {
+describe("loadWorkerConfig Release Approval Verify (P6-05 / P6-10)", () => {
   const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
   const fullEnv = {
     ...base,
@@ -287,18 +288,34 @@ describe("loadWorkerConfig Release Approval Verify (P6-05)", () => {
     GITHUB_APP_ID: "6002521",
     GITHUB_APP_INSTALLATION_ID: "187716338",
     GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+    NOTIFICATION_EMAIL_ENABLED: "true",
+    SMTP_HOST: "smtp.example.com",
+    SMTP_PORT: "587",
+    SMTP_SECURE: "false",
+    SMTP_USER: "notifier",
+    SMTP_PASSWORD_FILE: "/run/secrets/smtp-password",
+    NOTIFICATION_EMAIL_FROM: "noreply@example.com",
+    NOTIFICATION_EMAIL_TO: "owner@example.com",
   };
 
-  it("defaults to disabled and does not read private key file", () => {
+  it("defaults to disabled and does not read private key or SMTP password files", () => {
     const c = loadWorkerConfig(base);
     expect(c.releaseApprovalVerify?.enabled).toBe(false);
     expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([]);
+    expect(c.notificationEmail?.enabled).toBe(false);
     const readFile = vi.fn();
     expect(readGithubAppPrivateKey(c, readFile)).toBeNull();
+    expect(readSmtpPassword(c, readFile)).toBeNull();
     expect(readFile).not.toHaveBeenCalled();
   });
 
-  it("throws when enabled and RELEASE_APPROVER_GITHUB_IDS or GitHub App vars are missing or malformed", () => {
+  it("throws when verify is enabled without NOTIFICATION_EMAIL_ENABLED=true or required vars", () => {
+    expect(() => loadWorkerConfig({ ...fullEnv, NOTIFICATION_EMAIL_ENABLED: "false" })).toThrow(
+      /NOTIFICATION_EMAIL_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, NOTIFICATION_EMAIL_ENABLED: undefined })).toThrow(
+      /NOTIFICATION_EMAIL_ENABLED/,
+    );
     expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVER_GITHUB_IDS: undefined })).toThrow(
       /RELEASE_APPROVER_GITHUB_IDS/,
     );
@@ -317,6 +334,15 @@ describe("loadWorkerConfig Release Approval Verify (P6-05)", () => {
     );
   });
 
+  it("throws when email is enabled without SMTP_PASSWORD_FILE or NOTIFICATION_EMAIL_TO", () => {
+    expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVAL_VERIFY_ENABLED: "false", SMTP_PASSWORD_FILE: undefined })).toThrow(
+      /SMTP_PASSWORD_FILE/,
+    );
+    expect(() => loadWorkerConfig({ ...fullEnv, RELEASE_APPROVAL_VERIFY_ENABLED: "false", NOTIFICATION_EMAIL_TO: undefined })).toThrow(
+      /NOTIFICATION_EMAIL_TO/,
+    );
+  });
+
   it("reads private key file when RELEASE_APPROVAL_VERIFY_ENABLED=true", () => {
     const { privateKey } = generateKeyPairSync("rsa", {
       modulusLength: 2048,
@@ -326,6 +352,8 @@ describe("loadWorkerConfig Release Approval Verify (P6-05)", () => {
     const c = loadWorkerConfig(fullEnv);
     expect(c.releaseApprovalVerify?.enabled).toBe(true);
     expect(c.releaseApprovalVerify?.approverGithubIds).toEqual([900000001]);
+    expect(c.notificationEmail?.enabled).toBe(true);
+    expect(c.notificationEmail?.requireTls).toBe(true);
     const readOk = vi.fn(() => privateKey);
     expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
     expect(readOk).toHaveBeenCalledTimes(1);

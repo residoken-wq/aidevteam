@@ -16,8 +16,15 @@ import {
   ApprovalVerifyService,
   createApprovalVerifyGithubClient,
 } from "./release-approvals/approval-verify.service";
-import { LogApprovalNotificationPort } from "./release-approvals/notification.port";
-import type { AppConfig } from "./config";
+import { OutboxApprovalNotificationPort } from "./release-approvals/notification.port";
+import {
+  createSmtpEmailTransport,
+  NotificationEmailSender,
+  type EmailTransport,
+} from "./notifications/email-sender";
+import { NotificationOutboxLoop } from "./notifications/notification-outbox-loop";
+import { NotificationOutboxService } from "./notifications/notification-outbox.service";
+import { readSmtpPassword, type AppConfig } from "./config";
 import { WorkerProcess } from "./runs/worker-process";
 import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
 
@@ -37,6 +44,8 @@ let githubSyncLoop: GithubSyncLoop | null = null;
 let githubReconcileLoop: GithubReconcileLoop | null = null;
 let prReviewLoop: PrReviewLoop | null = null;
 let approvalVerifyLoop: ApprovalVerifyLoop | null = null;
+let notificationOutboxLoop: NotificationOutboxLoop | null = null;
+let emailTransport: EmailTransport | null = null;
 let pool: Pool | null = null;
 
 async function shutdown(signal: string): Promise<void> {
@@ -48,8 +57,10 @@ async function shutdown(signal: string): Promise<void> {
       githubReconcileLoop ? githubReconcileLoop.stop() : Promise.resolve(),
       prReviewLoop ? prReviewLoop.stop() : Promise.resolve(),
       approvalVerifyLoop ? approvalVerifyLoop.stop() : Promise.resolve(),
+      notificationOutboxLoop ? notificationOutboxLoop.stop() : Promise.resolve(),
     ]);
   } finally {
+    emailTransport?.close?.();
     if (pool) {
       await pool.end();
     }
@@ -74,6 +85,7 @@ process.on("SIGINT", () => {
 async function main(): Promise<void> {
   const config = loadWorkerConfig(process.env);
   const githubPrivateKeyPem = readGithubAppPrivateKey(config);
+  const smtpPassword = readSmtpPassword(config);
 
   pool = createPool(config.databaseUrl);
   worker = new WorkerProcess(pool, config);
@@ -150,7 +162,7 @@ async function main(): Promise<void> {
       httpClient,
     });
     const approvalGithub = createApprovalVerifyGithubClient(httpClient, tokenProvider);
-    const notificationPort = new LogApprovalNotificationPort();
+    const notificationPort = new OutboxApprovalNotificationPort();
     const approvalVerifyService = new ApprovalVerifyService(
       pool,
       approvalGithub,
@@ -160,6 +172,33 @@ async function main(): Promise<void> {
     approvalVerifyLoop = new ApprovalVerifyLoop(approvalVerifyService, { enabled: true });
     approvalVerifyLoop.start();
     logger.log("release approval verify loop started (interval=5000ms)");
+  }
+  if (
+    config.notificationEmail?.enabled &&
+    smtpPassword !== null &&
+    config.notificationEmail.host &&
+    config.notificationEmail.port &&
+    config.notificationEmail.user &&
+    config.notificationEmail.from &&
+    config.notificationEmail.to.length > 0
+  ) {
+    emailTransport = createSmtpEmailTransport({
+      host: config.notificationEmail.host,
+      port: config.notificationEmail.port,
+      secure: config.notificationEmail.secure,
+      requireTLS: config.notificationEmail.requireTls,
+      user: config.notificationEmail.user,
+      pass: smtpPassword,
+    });
+    const emailSender = new NotificationEmailSender({
+      from: config.notificationEmail.from,
+      to: config.notificationEmail.to,
+      transport: emailTransport,
+    });
+    const outboxService = new NotificationOutboxService(pool, emailSender);
+    notificationOutboxLoop = new NotificationOutboxLoop(outboxService, { enabled: true });
+    notificationOutboxLoop.start();
+    logger.log("notification outbox loop started (interval=5000ms)");
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }
