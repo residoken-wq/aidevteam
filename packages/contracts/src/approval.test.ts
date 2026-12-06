@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   ApprovalListQuerySchema,
+  ApprovalQueuesResponseSchema,
   ApprovalSchema,
   buildApproveLink,
+  buildApprovalQueueTrainWindow,
   derivePendingReleaseStatus,
+  evaluateApprovalWindow,
   safeCommentUrl,
+  safeManifestPrUrl,
   safePipelineRunUrl,
   safePullRequestUrl,
 } from "./approval";
+import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
 
 describe("safeCommentUrl", () => {
   const validRepo = "owner/repo";
@@ -217,5 +223,256 @@ describe("buildApproveLink & URL helpers (OPS-05)", () => {
     );
     expect(safePipelineRunUrl("123456", null)).toBeNull();
     expect(safePipelineRunUrl("bad-id", "owner/repo")).toBeNull();
+  });
+
+  it("builds safeManifestPrUrl only with valid repo and digest", () => {
+    expect(safeManifestPrUrl(digest, "owner/repo")).toBe(
+      `https://github.com/owner/repo/pulls?q=${encodeURIComponent(digest)}`,
+    );
+    expect(safeManifestPrUrl(digest, null)).toBeNull();
+    expect(safeManifestPrUrl(null, "owner/repo")).toBeNull();
+    expect(safeManifestPrUrl("not-a-digest", "owner/repo")).toBeNull();
+    expect(safeManifestPrUrl(digest, "https://evil.com/repo")).toBeNull();
+  });
+});
+
+describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () => {
+  const manifestObj: ReleaseManifestV1 = {
+    manifest_version: 1,
+    project_slug: "proj-a",
+    release_version: "0.1.0",
+    kind: "release_train",
+    target_sha: "0123456789abcdef0123456789abcdef01234567",
+    images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"a".repeat(64)}` }],
+    pipeline_runs: [{ workflow: "ci", run_id: "900000001" }],
+    pull_requests: [1],
+    migrations: [],
+    rollback_plan: "Roll back to previous image.",
+    policy_version: "1.0.2",
+  };
+  const manifestDigest = computeReleaseManifestDigest(manifestObj);
+  const canonicalJson = JSON.stringify(manifestObj);
+  const now = new Date("2026-12-06T07:00:00.000Z");
+
+  const validResponse = {
+    display_only: true as const,
+    note: "Chỉ để xem. Deploy vẫn phải qua gate lúc deploy (admin release gate).",
+    train_window: {
+      available: true,
+      train_date: "2026-12-06",
+      timezone: "Asia/Ho_Chi_Minh",
+      execution_time_local: "14:00",
+      cutoff_at: "2026-12-06T07:00:00.000Z",
+      is_before_cutoff: false,
+      reason: null,
+    },
+    trains: [
+      {
+        project_slug: "proj-a",
+        train_date: "2026-12-06",
+        state: "manifest_attached" as const,
+        manifest_digest: manifestDigest,
+        manifest_pr_url: null,
+      },
+    ],
+    hotfixes: [
+      {
+        project_slug: "proj-a",
+        incident_id: "INC-20261206-001",
+        severity: "SEV1" as const,
+        state: "INCIDENT_CONFIRMED" as const,
+        manifest_digest: null,
+        manifest_pr_url: null,
+        opened_at: "2026-12-06T06:00:00.000Z",
+        latest_event: {
+          to_state: "INCIDENT_CONFIRMED" as const,
+          recorded_at: "2026-12-06T06:00:00.000Z",
+        },
+        has_justification: true,
+        has_evidence: true,
+      },
+    ],
+    approval_windows: [
+      {
+        manifest_id: "a0000000-0000-4000-8000-000000000001",
+        project_slug: "proj-a",
+        release_version: "0.1.0",
+        kind: "release_train" as const,
+        digest: manifestDigest,
+        target_sha: manifestObj.target_sha,
+        environment: "production" as const,
+        eligible: true,
+        expires_at: "2026-12-06T08:30:00.000Z",
+        reasons: [],
+      },
+    ],
+  };
+
+  it("validates a well-formed ApprovalQueuesResponse", () => {
+    expect(ApprovalQueuesResponseSchema.safeParse(validResponse).success).toBe(true);
+  });
+
+  it("rejects unknown fields (strict) at root and in nested items", () => {
+    expect(ApprovalQueuesResponseSchema.safeParse({ ...validResponse, extra: 1 }).success).toBe(false);
+    expect(
+      ApprovalQueuesResponseSchema.safeParse({
+        ...validResponse,
+        trains: [{ ...validResponse.trains[0], extra: "x" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ApprovalQueuesResponseSchema.safeParse({
+        ...validResponse,
+        hotfixes: [{ ...validResponse.hotfixes[0], severity_justification: "leak" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ApprovalQueuesResponseSchema.safeParse({
+        ...validResponse,
+        approval_windows: [{ ...validResponse.approval_windows[0], extra: true }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ApprovalQueuesResponseSchema.safeParse({
+        ...validResponse,
+        display_only: false,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("never returns eligible: true when ttl_minutes is null", () => {
+    const policyWithNullTtl = {
+      ...RELEASE_POLICY_V1_0_2_FIXTURE,
+      approval_record: {
+        ...RELEASE_POLICY_V1_0_2_FIXTURE.approval_record,
+        ttl_minutes: null,
+      },
+    };
+    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const result = evaluateApprovalWindow({
+      policyResult: { ok: true, policy: policyWithNullTtl, version: "1.0.2" },
+      manifestId: "a0000000-0000-4000-8000-000000000001",
+      projectId: "b0000000-0000-4000-8000-000000000001",
+      projectSlug: "proj-a",
+      releaseVersion: "0.1.0",
+      kind: "release_train",
+      digest: manifestDigest,
+      targetSha: manifestObj.target_sha,
+      canonicalJson,
+      environment: "production",
+      receipts: [
+        {
+          id: "c0000000-0000-4000-8000-000000000001",
+          project_id: "b0000000-0000-4000-8000-000000000001",
+          manifest_id: "a0000000-0000-4000-8000-000000000001",
+          environment: "production",
+          decision: "approved",
+          target_sha: manifestObj.target_sha,
+          release_manifest_digest: manifestDigest,
+          pipeline_run_id: "900000001",
+          approver_github_user_id: approverId,
+          decided_at: "2026-12-06T06:30:00.000Z",
+        },
+      ],
+      now,
+    });
+    expect(result.eligible).toBe(false);
+    expect(result.expires_at).toBeNull();
+    expect(result.reasons).toContain("ttl_not_configured");
+  });
+
+  it("returns policy_invalid when policy is not loaded", () => {
+    const result = evaluateApprovalWindow({
+      policyResult: { ok: false, reason: "policy_missing", message: "missing" },
+      manifestId: "a0000000-0000-4000-8000-000000000001",
+      projectId: "b0000000-0000-4000-8000-000000000001",
+      projectSlug: "proj-a",
+      releaseVersion: "0.1.0",
+      kind: "release_train",
+      digest: manifestDigest,
+      targetSha: manifestObj.target_sha,
+      canonicalJson,
+      environment: "production",
+      receipts: [],
+      now,
+    });
+    expect(result.eligible).toBe(false);
+    expect(result.expires_at).toBeNull();
+    expect(result.reasons).toEqual(["policy_invalid"]);
+  });
+
+  it("returns eligible: true with expires_at when valid and within TTL, and approval_expired when expired", () => {
+    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const receipt = {
+      id: "c0000000-0000-4000-8000-000000000001",
+      project_id: "b0000000-0000-4000-8000-000000000001",
+      manifest_id: "a0000000-0000-4000-8000-000000000001",
+      environment: "production",
+      decision: "approved",
+      target_sha: manifestObj.target_sha,
+      release_manifest_digest: manifestDigest,
+      pipeline_run_id: "900000001",
+      approver_github_user_id: approverId,
+      decided_at: "2026-12-06T06:30:00.000Z",
+    };
+
+    const validWin = evaluateApprovalWindow({
+      policyResult: { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      manifestId: "a0000000-0000-4000-8000-000000000001",
+      projectId: "b0000000-0000-4000-8000-000000000001",
+      projectSlug: "proj-a",
+      releaseVersion: "0.1.0",
+      kind: "release_train",
+      digest: manifestDigest,
+      targetSha: manifestObj.target_sha,
+      canonicalJson,
+      environment: "production",
+      receipts: [receipt],
+      now,
+    });
+    expect(validWin.eligible).toBe(true);
+    expect(validWin.expires_at).toBe("2026-12-06T08:30:00.000Z");
+    expect(validWin.reasons).toEqual([]);
+
+    const expiredWin = evaluateApprovalWindow({
+      policyResult: { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      manifestId: "a0000000-0000-4000-8000-000000000001",
+      projectId: "b0000000-0000-4000-8000-000000000001",
+      projectSlug: "proj-a",
+      releaseVersion: "0.1.0",
+      kind: "release_train",
+      digest: manifestDigest,
+      targetSha: manifestObj.target_sha,
+      canonicalJson,
+      environment: "production",
+      receipts: [receipt],
+      now: new Date("2026-12-06T09:00:00.000Z"),
+    });
+    expect(expiredWin.eligible).toBe(false);
+    expect(expiredWin.expires_at).toBeNull();
+    expect(expiredWin.reasons).toContain("approval_expired");
+  });
+
+  it("buildApprovalQueueTrainWindow uses planReleaseTrain and fails closed when policy unavailable", () => {
+    const okWin = buildApprovalQueueTrainWindow(
+      { ok: true, policy: RELEASE_POLICY_V1_0_2_FIXTURE, version: "1.0.2" },
+      new Date("2026-12-06T06:00:00.000Z"),
+    );
+    expect(okWin).toEqual({
+      available: true,
+      train_date: "2026-12-06",
+      timezone: "Asia/Ho_Chi_Minh",
+      execution_time_local: "14:00",
+      cutoff_at: "2026-12-06T07:00:00.000Z",
+      is_before_cutoff: true,
+      reason: null,
+    });
+
+    const badWin = buildApprovalQueueTrainWindow(
+      { ok: false, reason: "policy_missing", message: "missing" },
+      now,
+    );
+    expect(badWin.available).toBe(false);
+    expect(badWin.reason).toBe("policy_missing");
   });
 });

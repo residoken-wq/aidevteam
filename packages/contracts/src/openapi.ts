@@ -73,6 +73,7 @@ import { DashboardSchema } from "./dashboard";
 import {
   ApprovalListQuerySchema,
   ApprovalListResponseSchema,
+  ApprovalQueuesResponseSchema,
   ApprovalSchema,
   PendingReleasesResponseSchema,
 } from "./approval";
@@ -1478,6 +1479,17 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "approval:read",
     responses: {
       200: PendingReleasesResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/approvals/queues",
+    summary: "List read-only release trains, open hotfixes, and display-only approval windows",
+    permission: "approval:read",
+    responses: {
+      200: ApprovalQueuesResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },
