@@ -1282,16 +1282,14 @@
         "phase:6"
       ],
       "status": "MERGED",
-      "notes": "O-07; residoken-wq/aidevteam#23; E2E approvals.e2e.cjs xanh trong CI",
+      "notes": "O-07; residoken-wq/aidevteam#23; E2E approvals.e2e.cjs xanh trong CI; #138 thêm hàng đợi train 14 ngày, hotfix đang mở, hạn hiệu lực approval (chỉ đọc, display_only, không phải gate deploy)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-05",
         "output": "Approval screens",
         "acceptance": "Diff, SHA, digest, pipeline run, rollback visible",
         "responsible": "Frontend Dev"
-      },
-      "coverage": "partial",
-      "remaining": "pending queues; 0.1 chỉ đọc (O-07)"
+      }
     },
     {
       "id": "P6-07",
@@ -1385,15 +1383,17 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#136; test [G1]–[G8] + docs/reports/POLICY_TEST_EVIDENCE.md; G4–G6 ứng viên ENFORCEMENT_VERIFIED, G1/G2/G3/G7/G8 IMPLEMENTATION_PENDING; 6 khoảng trống (G2 claude-review, G7 replay tuần tự, G8 user_allowlist…). CHỜ OWNER KÝ §5",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-08,P6-09",
         "output": "POLICY_TEST_EVIDENCE.md",
         "acceptance": "All 8 tests from §6.3 pass; Owner signoff",
         "responsible": "QA/Security"
-      }
+      },
+      "coverage": "partial",
+      "remaining": "Owner signoff (acceptance Master Plan)"
     },
     {
       "id": "P7-01",
