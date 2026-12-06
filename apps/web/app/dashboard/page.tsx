@@ -1,6 +1,6 @@
 import type { Dashboard } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,14 @@ export default async function DashboardPage() {
     <div>
       <p>
         <Link href="/">← Trang chủ</Link>
+        {can(me, "provider_account:read") ? (
+          <>
+            {" · "}
+            <Link href="/usage" data-testid="link-usage-analytics">
+              Phân tích usage &amp; chi phí ước tính
+            </Link>
+          </>
+        ) : null}
       </p>
       <h1>Tổng quan {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
 
