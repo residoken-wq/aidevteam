@@ -65,9 +65,14 @@ describe("computeRunMetrics (P7-02)", () => {
     ]);
   });
 
-  describe("nearest-rank percentiles for 1, 2, 10, and 100 elements", () => {
+  describe("nearest-rank percentiles for 1, 2, 10, 13, and 100 elements", () => {
     it.each([
       { values: [42], expected: { count: 1, p50: 42, p95: 42, max: 42 } },
+      // 13 values: p95 rank = ceil(0.95 * 13) = ceil(12.35) = 13. A rounding (not ceiling) rank would give 12.
+      {
+        values: Array.from({ length: 13 }, (_, i) => i + 1),
+        expected: { count: 13, p50: 7, p95: 13, max: 13 },
+      },
       { values: [20, 10], expected: { count: 2, p50: 10, p95: 20, max: 20 } },
       {
         values: [10, 3, 7, 1, 9, 2, 8, 4, 6, 5],
