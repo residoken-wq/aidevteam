@@ -6,7 +6,7 @@
 
 Hai script hỗ trợ giảm thao tác thủ công khi lập hồ sơ release (mẫu `docs/releases/0.2/*.md`):
 
-1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.1"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§8, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`).
+1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.2"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§8, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`), in digest JSON chuẩn hoá (`computeReleaseManifestDigest`) làm `release_manifest_digest` (D-2026-12-06-02).
 2. `scripts/post-release-report.mjs` (`pnpm release:report`): đối chiếu comment `/approve-(uat|production)` trên PR manifest bằng GitHub API, tính lại SHA-256 của manifest tại `head.sha` của PR bằng `git show`, lọc/escape log triển khai và smoke, rồi xuất bản nháp `APPROVAL_RECORD.md` và `POST_RELEASE_REPORT.md` (trạng thái `DRAFT — CHỜ OWNER XÁC NHẬN`).
 
 Cả hai script đều **chỉ đọc** GitHub qua `execFileSync('gh', ['api', '--method', 'GET', ...])` (`shell: false`), không tạo PR, không comment, không push, không đọc `.env` hay biến môi trường chứa secret.
@@ -71,10 +71,11 @@ Script `deploy/release.sh` gộp các bước trong runbook (`pull`, kiểm tra 
 sudo /opt/aidevteam/release.sh \
   --release-env /etc/aidevteam/release.env \
   --approval-ref "https://github.com/residoken-wq/aidevteam/pull/<N>#issuecomment-<ID>" \
-  [--dry-run] [--skip-public-smoke]
+  [--manual-approval] [--dry-run] [--skip-public-smoke]
 ```
 
-- `--dry-run`: chạy bước 1 (Preflight), bước 3 (chỉ in lệnh `docker run`), và gọi `deploy.sh --dry-run`. Không `docker pull`, không backup, không migrate và không deploy thật.
+- `--manual-approval`: chỉ dùng trong giai đoạn 1 khi bảng `release_approvals` chưa có biên nhận và file `--release-env` không cấu hình 5 khoá gate. Không thể dùng chung với các khoá gate.
+- `--dry-run`: chạy bước 1 (Preflight), bước 2b (chạy thật `release gate` vì chỉ đọc và ghi audit; nếu gate fail vẫn thoát khác 0), bước 3 (chỉ in lệnh `docker run`), và gọi `deploy.sh --dry-run`. Không `docker pull`, không backup, không migrate và không deploy thật.
 - `--skip-public-smoke`: bỏ `--public-url` khi gọi `smoke.sh` (hữu ích trên VPS khi gặp hairpin timeout tới domain công khai qua NPM; khi đó kiểm tra `--public-url` từ máy ngoài VPS).
 
 ### Định dạng `--release-env`
@@ -88,17 +89,23 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 - `BACKUP_DIR`, `PGHOST`, `PGUSER`, `PGDATABASE` (không chứa mật khẩu; mật khẩu DB chỉ đi qua `.pgpass`/`PGPASSFILE` như `backup.sh`).
 - `PGPASSFILE` (tuỳ chọn): đường dẫn tuyệt đối tới file mật khẩu PostgreSQL (mode 600). `release.sh` chạy bằng `sudo` nên HOME là `/root` và `~/.pgpass` của operator không được tìm thấy; đặt key này để `backup.sh` dùng đúng file. Script **không mở** file, chỉ truyền đường dẫn cho `backup.sh`.
 - `APP_ENV_FILE`: đường dẫn tới file env ứng dụng (ví dụ `/etc/aidevteam/app.env`). Script **không đọc nội dung** file này, chỉ truyền qua `--env-file` cho `docker run`.
+- Nhóm 5 khoá gate lúc deploy (bắt buộc đủ cả 5 khi chạy chế độ gate; thiếu một phần sẽ dừng ngay ở preflight; thiếu cả 5 thì bắt buộc truyền `--manual-approval`):
+  - `GATE_ORG`, `GATE_PROJECT`: slug (`^[a-z0-9][a-z0-9-]{1,62}$`).
+  - `MANIFEST_DIGEST`: `sha256:<64 hex>` (digest JSON chuẩn hoá của manifest trong `release_manifests`).
+  - `TARGET_SHA`: 40 hex lowercase.
+  - `PIPELINE_RUN_ID`: chuỗi số (`^[0-9]{1,20}$`).
 
 ### Thứ tự các bước
 
-1. **Preflight**: kiểm tra digest image theo `IMAGE_RE`, `--approval-ref`, danh tính stack (`DEPLOY_DIR`, `COMPOSE_PROJECT`, `.compose-project`) và giữ lock file `.release.lock`.
+1. **Preflight**: kiểm tra digest image theo `IMAGE_RE`, `--approval-ref`, chế độ gate (`gate` đủ 5 khoá hoặc `manual` với `--manual-approval`), danh tính stack (`DEPLOY_DIR`, `COMPOSE_PROJECT`, `.compose-project`) và giữ lock file `.release.lock`.
 2. **Pull**: `docker pull` cho cả `API_IMAGE` và `WEB_IMAGE`.
+   **2b. Deploy gate**: chạy `docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/admin-cli.js release gate …` (kể cả khi `--dry-run`). Nếu exit khác 0 → dừng ngay trước kiểm tra cờ, backup, migrate và deploy; không có cờ nào bỏ qua được khi đã cấu hình đủ khoá gate. Khi chạy `--manual-approval` (và thiếu khoá gate), in `MANUAL APPROVAL MODE: gate not run (policy phase 1)` và ghi `gate: manual`.
 3. **Kiểm tra cờ tính năng**: chỉ in *tên* các cờ đang đặt `true` trong `APP_ENV_FILE` (`GITHUB_ISSUES_ENABLED`, `CLAUDE_PR_REVIEW_ENABLED`, `GITHUB_CHECKS_PUBLISH_ENABLED`, `GITHUB_RECONCILE_ENABLED`, `CLAUDE_MANAGER_ENABLED`, `MOCK_WORKER_ENABLED`, `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED`). Nếu có cờ bật, yêu cầu xác nhận `yes` trên TTY tương tác; không phải TTY sẽ dừng.
 4. **Backup**: gọi `backup.sh` và in tên file backup cùng SHA-256.
 5. **Migrate**: chạy `cli.js status` bằng `API_IMAGE`; nếu có pending thì chạy `cli.js up` rồi `cli.js status` lại và xác nhận còn `0` pending.
 6. **Deploy**: gọi `deploy.sh` với từng `--health-url`. Nếu `deploy.sh` fail, `deploy.sh` tự rollback container; `release.sh` dừng và in hướng dẫn khôi phục dữ liệu bằng `restore.sh` (**không** chạy `migrate down`).
 7. **Smoke**: gọi `smoke.sh` (`--public-url` mặc định được truyền nếu có `PUBLIC_URL` và không bật `--skip-public-smoke`). Nếu smoke fail, script thoát khác 0, không tự rollback và in lệnh rollback cho operator quyết định.
-8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
+8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
 
 ### Kiểm thử tự động
 

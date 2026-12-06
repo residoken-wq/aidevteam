@@ -11,7 +11,6 @@
  * - Fails closed (`BLOCKED: ...`, exit 1, no files written) if `ci` or `build-image` is missing/unsuccessful or digests are missing/invalid.
  */
 import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -203,11 +202,6 @@ export function computeNewMigrations(prevList, currList) {
   return [...new Set(currList.filter((m) => !prevSet.has(m)))].sort();
 }
 
-function sha256Prefixed(content) {
-  const hex = crypto.createHash("sha256").update(content, "utf8").digest("hex");
-  return `sha256:${hex}`;
-}
-
 async function fetchComparePrs(ghApiGet, repo, prevSha, sha) {
   const prMap = new Map();
   let page = 1;
@@ -291,7 +285,6 @@ function renderReleaseManifestMarkdown({
   migrations,
   rollbackPlan,
   jsonDigest,
-  outRelPath,
   policyVersion,
 }) {
   const prevShort = prevSha.slice(0, 7);
@@ -339,8 +332,7 @@ function renderReleaseManifestMarkdown({
 | Image api | \`${apiImageRef}\` | build-image run ${buildRun.runId} |
 | Image web | \`${webImageRef}\` | build-image run ${buildRun.runId} |
 | \`pipeline_run_id\` | ${pipelineIdParts.join(" · ")} | Từ GitHub API |
-| \`release_manifest_digest\` | Không ghi trong file này vì sẽ tự thay đổi. Tính theo công thức §8 | — |
-| \`manifest.json\` digest | \`${jsonDigest}\` | \`computeReleaseManifestDigest\` |
+| \`release_manifest_digest\` | \`${jsonDigest}\` | \`computeReleaseManifestDigest\` (digest JSON chuẩn hoá) |
 | Bản trước (để rollback) | \`${prevSha}\` (\`${prevShort}\`), api ${prevApiText}, web ${prevWebText} | Bản để rollback |
 | Policy áp dụng | Release Policy v${policyVersion} | — |
 
@@ -381,9 +373,10 @@ ${rollbackPlan}
 
 ## 8. Digest của manifest
 
-SHA-256 của file này tại commit head của PR manifest:
-\`\`\`bash
-printf 'sha256:%s\\n' "$(git show <manifest_pr_head_sha>:${outRelPath}/RELEASE_MANIFEST.md | sha256sum | cut -d' ' -f1)"
+Digest dùng để duyệt (D-2026-12-06-02) là digest của \`manifest.json\` chuẩn hoá (\`computeReleaseManifestDigest\`):
+
+\`\`\`text
+${jsonDigest}
 \`\`\`
 `;
 }
@@ -556,7 +549,6 @@ export async function runReleaseDossier({
   }
 
   const jsonDigest = contracts.computeReleaseManifestDigest(parsed.manifest);
-  const outRelPath = path.relative(path.resolve(repoRoot), args.outDir).replace(/\\/g, "/");
   const mdContent = renderReleaseManifestMarkdown({
     repo: args.repo,
     version: args.version,
@@ -572,10 +564,9 @@ export async function runReleaseDossier({
     migrations,
     rollbackPlan,
     jsonDigest,
-    outRelPath,
     policyVersion: contracts.EFFECTIVE_POLICY_VERSION,
   });
-  const manifestDigest = sha256Prefixed(mdContent);
+  const manifestDigest = jsonDigest;
 
   fs.mkdirSync(args.outDir, { recursive: true });
   const manifestJsonPath = path.join(args.outDir, "manifest.json");

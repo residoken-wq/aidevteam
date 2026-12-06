@@ -68,16 +68,29 @@ case "$sub" in
     exit "${FAKE_DOCKER_PULL_RC:-0}"
     ;;
   run)
-    # Detect whether this is feature-flag check (node -e) or migrate (cli.js status/up)
+    # Detect whether this is deploy gate (admin-cli.js release gate), feature-flag check (node -e), or migrate (cli.js status/up)
     is_flag_check=0
+    is_gate_check=0
     migrate_cmd=""
     for arg in "$@"; do
       if [ "$arg" = "-e" ]; then
         is_flag_check=1
+      elif [ "$arg" = "gate" ]; then
+        is_gate_check=1
       elif [ "$arg" = "status" ] || [ "$arg" = "up" ]; then
         migrate_cmd="$arg"
       fi
     done
+
+    if [ "$is_gate_check" -eq 1 ]; then
+      rc="${FAKE_GATE_RC:-0}"
+      if [ "$rc" -ne 0 ]; then
+        echo "gate=refused reasons=${FAKE_GATE_REASONS:-approval:no_approval}"
+        exit "$rc"
+      fi
+      echo "gate=pass receipt=${FAKE_GATE_RECEIPT:-00000000-0000-4000-8000-000000000999} expires_at=2026-12-06T12:00:00.000Z"
+      exit 0
+    fi
 
     if [ "$is_flag_check" -eq 1 ]; then
       if [ -n "${FAKE_ENABLED_FLAGS:-}" ]; then
@@ -183,7 +196,7 @@ echo "PASS web-root"
 EOF
 chmod +x "$TMP/bin/smoke.sh"
 
-write_valid_env() {
+write_manual_env() {
   local target="$1"
   cat > "$target" <<EOF
 API_IMAGE=$API
@@ -197,6 +210,18 @@ PGHOST=192.168.250.40
 PGUSER=aidevteam
 PGDATABASE=aidevteam
 APP_ENV_FILE=$TMP/etc/app.env
+EOF
+}
+
+write_valid_env() {
+  local target="$1"
+  write_manual_env "$target"
+  cat >> "$target" <<EOF
+GATE_ORG=example-org
+GATE_PROJECT=aidevteam
+MANIFEST_DIGEST=sha256:$(printf 'd%.0s' {1..64})
+TARGET_SHA=0123456789abcdef0123456789abcdef01234567
+PIPELINE_RUN_ID=900000101
 EOF
 }
 
@@ -269,27 +294,28 @@ else
   bad "Test 4: invalid approval-ref was not rejected (rc=$rc)" "$out"
 fi
 
-# 5. Full flow: exact call order pull -> backup -> migrate status -> up -> status -> deploy -> smoke
+# 5. Full flow: exact call order pull -> gate -> flags -> backup -> migrate status -> up -> status -> deploy -> smoke
 T5_ENV="$TMP/rel5.env"; write_valid_env "$T5_ENV"
 T5_LOG="$TMP/t5.log"; T5_MARK="$TMP/t5.mark"; T5_CNT="$TMP/t5.cnt"; : > "$T5_LOG"; rm -f "$T5_MARK" "$T5_CNT"
 rm -f "$TMP/deploy/deploy.log"
 out="$(FAKE_MIGRATE_COUNT_FILE="$T5_CNT" run_release "$T5_LOG" "$T5_MARK" --release-env "$T5_ENV" --approval-ref "$APPROVAL")"; rc=$?
 mapfile -t calls < "$T5_LOG"
 expected_order=1
-if [ "${#calls[@]}" -eq 9 ] \
+if [ "${#calls[@]}" -eq 10 ] \
   && [[ "${calls[0]}" == "docker pull $API" ]] \
   && [[ "${calls[1]}" == "docker pull $WEB" ]] \
-  && [[ "${calls[2]}" == "docker run --rm --env-file "* ]] \
-  && [[ "${calls[3]}" == "backup.sh" ]] \
-  && [[ "${calls[4]}" == *"cli.js status" ]] \
-  && [[ "${calls[5]}" == *"cli.js up" ]] \
-  && [[ "${calls[6]}" == *"cli.js status" ]] \
-  && [[ "${calls[7]}" == "deploy.sh "* ]] \
-  && [[ "${calls[8]}" == "smoke.sh "*"--public-url https://aicenter.example.com"* ]]; then
+  && [[ "${calls[2]}" == *"admin-cli.js release gate "* ]] \
+  && [[ "${calls[3]}" == "docker run --rm --env-file "* ]] \
+  && [[ "${calls[4]}" == "backup.sh" ]] \
+  && [[ "${calls[5]}" == *"cli.js status" ]] \
+  && [[ "${calls[6]}" == *"cli.js up" ]] \
+  && [[ "${calls[7]}" == *"cli.js status" ]] \
+  && [[ "${calls[8]}" == "deploy.sh "* ]] \
+  && [[ "${calls[9]}" == "smoke.sh "*"--public-url https://aicenter.example.com"* ]]; then
   expected_order=0
 fi
 if [ "$rc" -eq 0 ] && [ "$expected_order" -eq 0 ]; then
-  ok "Test 5: full flow calls pull -> flags -> backup -> status -> up -> status -> deploy -> smoke in order"
+  ok "Test 5: full flow calls pull -> gate -> flags -> backup -> status -> up -> status -> deploy -> smoke in order"
 else
   bad "Test 5: full flow failed or wrong order (rc=$rc, count=${#calls[@]})" "$out"$'\n'"CALLS:"$'\n'"$(cat "$T5_LOG")"
 fi
@@ -300,7 +326,7 @@ T6_LOG="$TMP/t6.log"; T6_MARK="$TMP/t6.mark"; : > "$T6_LOG"; rm -f "$T6_MARK"
 out="$(FAKE_BACKUP_RC=2 run_release "$T6_LOG" "$T6_MARK" --release-env "$T6_ENV" --approval-ref "$APPROVAL")"; rc=$?
 if [ "$rc" -ne 0 ] \
   && grep -q "^backup.sh$" "$T6_LOG" \
-  && ! grep -q "cli.js" "$T6_LOG" \
+  && ! grep -q "dist/cli.js" "$T6_LOG" \
   && ! grep -q "^deploy.sh" "$T6_LOG"; then
   ok "Test 6: backup failure stops before migrate and deploy"
 else
@@ -415,6 +441,109 @@ if [ "$rc" -eq 0 ] && grep -qx 'PGPASSFILE=/etc/aidevteam/test.pgpass' "$T15_PG"
   ok "Test 15: PGPASSFILE path is passed to backup.sh only when configured; invalid path refused"
 else
   bad "Test 15: PGPASSFILE handling failed (rc=$rc rcb=$rcb rcc=$rcc)" "$out"$'\n'"$outb"$'\n'"$outc"$'\n'"PG:$(cat "$T15_PG") PGB:$(cat "$T15B_PG")"
+fi
+
+# 16. All 5 gate keys + gate exit 1 -> stops before backup/migrate/deploy (including --dry-run)
+T16_ENV="$TMP/rel16.env"; write_valid_env "$T16_ENV"
+T16_LOG="$TMP/t16.log"; T16_MARK="$TMP/t16.mark"; : > "$T16_LOG"; rm -f "$T16_MARK"
+out="$(FAKE_GATE_RC=1 run_release "$T16_LOG" "$T16_MARK" --release-env "$T16_ENV" --approval-ref "$APPROVAL")"; rc=$?
+T16D_LOG="$TMP/t16d.log"; T16D_MARK="$TMP/t16d.mark"; : > "$T16D_LOG"; rm -f "$T16D_MARK"
+out_dry="$(FAKE_GATE_RC=1 run_release "$T16D_LOG" "$T16D_MARK" --release-env "$T16_ENV" --approval-ref "$APPROVAL" --dry-run)"; rc_dry=$?
+if [ "$rc" -ne 0 ] && [ "$rc_dry" -ne 0 ] \
+  && grep -q "admin-cli.js release gate" "$T16_LOG" \
+  && ! grep -q "backup.sh" "$T16_LOG" \
+  && ! grep -q "cli.js up" "$T16_LOG" \
+  && ! grep -q "deploy.sh" "$T16_LOG" \
+  && grep -q "admin-cli.js release gate" "$T16D_LOG" \
+  && ! grep -q "deploy.sh" "$T16D_LOG"; then
+  ok "Test 16: gate exit 1 stops release.sh before backup/migrate/deploy (including --dry-run)"
+else
+  bad "Test 16: gate exit 1 did not stop release.sh (rc=$rc rc_dry=$rc_dry)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T16_LOG")"$'\n'"DRY:"$'\n'"$out_dry"
+fi
+
+# 17. All 5 gate keys + gate exit 0 -> continues and summary includes gate: pass receipt=...
+T17_ENV="$TMP/rel17.env"; write_valid_env "$T17_ENV"
+T17_LOG="$TMP/t17.log"; T17_MARK="$TMP/t17.mark"; T17_CNT="$TMP/t17.cnt"; : > "$T17_LOG"; rm -f "$T17_MARK" "$T17_CNT"
+FAKE_RECEIPT="11111111-2222-4333-8444-555555555555"
+out="$(FAKE_GATE_RECEIPT="$FAKE_RECEIPT" FAKE_MIGRATE_COUNT_FILE="$T17_CNT" run_release "$T17_LOG" "$T17_MARK" --release-env "$T17_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && grep -qF "gate: pass receipt=$FAKE_RECEIPT" <<<"$out" \
+  && grep -q "^deploy.sh " "$T17_LOG"; then
+  ok "Test 17: gate exit 0 continues and summary includes gate: pass receipt"
+else
+  bad "Test 17: gate exit 0 summary/flow failed (rc=$rc)" "$out"
+fi
+
+# 18. Missing gate keys without --manual-approval -> die before running commands
+T18_ENV="$TMP/rel18.env"; write_manual_env "$T18_ENV"
+T18_LOG="$TMP/t18.log"; T18_MARK="$TMP/t18.mark"; : > "$T18_LOG"; rm -f "$T18_MARK"
+out="$(run_release "$T18_LOG" "$T18_MARK" --release-env "$T18_ENV" --approval-ref "$APPROVAL")"; rc=$?
+if [ "$rc" -eq 2 ] && grep -qF "gate keys missing" <<<"$out" && [ ! -e "$T18_MARK" ] && [ ! -s "$T18_LOG" ]; then
+  ok "Test 18: missing gate keys without --manual-approval dies before commands"
+else
+  bad "Test 18: missing gate keys without --manual-approval was not rejected (rc=$rc)" "$out"
+fi
+
+# 19. Missing gate keys + --manual-approval -> runs, prints warning, summary includes gate: manual
+T19_ENV="$TMP/rel19.env"; write_manual_env "$T19_ENV"
+T19_LOG="$TMP/t19.log"; T19_MARK="$TMP/t19.mark"; T19_CNT="$TMP/t19.cnt"; : > "$T19_LOG"; rm -f "$T19_MARK" "$T19_CNT"
+out="$(FAKE_MIGRATE_COUNT_FILE="$T19_CNT" run_release "$T19_LOG" "$T19_MARK" --release-env "$T19_ENV" --approval-ref "$APPROVAL" --manual-approval)"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && grep -qF "MANUAL APPROVAL MODE: gate not run (policy phase 1)" <<<"$out" \
+  && grep -qF "gate: manual" <<<"$out" \
+  && ! grep -q "admin-cli.js release gate" "$T19_LOG" \
+  && grep -q "^deploy.sh " "$T19_LOG"; then
+  ok "Test 19: --manual-approval runs with warning and gate: manual summary"
+else
+  bad "Test 19: --manual-approval flow failed (rc=$rc)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T19_LOG")"
+fi
+
+# 20. Partial gate keys -> die; all gate keys + --manual-approval -> die
+T20_PART_ENV="$TMP/rel20_partial.env"; write_manual_env "$T20_PART_ENV"
+printf 'GATE_ORG=example-org\nGATE_PROJECT=aidevteam\n' >> "$T20_PART_ENV"
+T20_LOG="$TMP/t20.log"; T20_MARK="$TMP/t20.mark"; : > "$T20_LOG"; rm -f "$T20_MARK"
+out_part="$(run_release "$T20_LOG" "$T20_MARK" --release-env "$T20_PART_ENV" --approval-ref "$APPROVAL")"; rc_part=$?
+out_part_man="$(run_release "$T20_LOG" "$T20_MARK" --release-env "$T20_PART_ENV" --approval-ref "$APPROVAL" --manual-approval)"; rc_part_man=$?
+
+T20_MIX_ENV="$TMP/rel20_mix.env"; write_valid_env "$T20_MIX_ENV"
+out_mix="$(run_release "$T20_LOG" "$T20_MARK" --release-env "$T20_MIX_ENV" --approval-ref "$APPROVAL" --manual-approval)"; rc_mix=$?
+
+if [ "$rc_part" -eq 2 ] && grep -qF "partial gate configuration" <<<"$out_part" \
+  && [ "$rc_part_man" -eq 2 ] && grep -qF "partial gate configuration" <<<"$out_part_man" \
+  && [ "$rc_mix" -eq 2 ] && grep -qF -- "--manual-approval cannot be used" <<<"$out_mix" \
+  && [ ! -e "$T20_MARK" ] && [ ! -s "$T20_LOG" ]; then
+  ok "Test 20: rejects partial gate keys and refuses mixing --manual-approval with gate keys"
+else
+  bad "Test 20: partial or mixed mode check failed (rc_part=$rc_part rc_part_man=$rc_part_man rc_mix=$rc_mix)" "$out_part"$'\n'"$out_part_man"$'\n'"$out_mix"
+fi
+
+# 21. Malformed gate key values -> die in preflight before running commands
+T21_LOG="$TMP/t21.log"; T21_MARK="$TMP/t21.mark"; : > "$T21_LOG"; rm -f "$T21_MARK"
+
+T21_ORG="$TMP/rel21_org.env"; write_valid_env "$T21_ORG"
+sed -i 's|^GATE_ORG=.*|GATE_ORG=Bad_Org!|' "$T21_ORG"
+out_org="$(run_release "$T21_LOG" "$T21_MARK" --release-env "$T21_ORG" --approval-ref "$APPROVAL")"; rc_org=$?
+
+T21_DIG="$TMP/rel21_dig.env"; write_valid_env "$T21_DIG"
+sed -i 's|^MANIFEST_DIGEST=.*|MANIFEST_DIGEST=sha256:nothex|' "$T21_DIG"
+out_dig="$(run_release "$T21_LOG" "$T21_MARK" --release-env "$T21_DIG" --approval-ref "$APPROVAL")"; rc_dig=$?
+
+T21_SHA="$TMP/rel21_sha.env"; write_valid_env "$T21_SHA"
+sed -i 's|^TARGET_SHA=.*|TARGET_SHA=1234|' "$T21_SHA"
+out_sha="$(run_release "$T21_LOG" "$T21_MARK" --release-env "$T21_SHA" --approval-ref "$APPROVAL")"; rc_sha=$?
+
+T21_RUN="$TMP/rel21_run.env"; write_valid_env "$T21_RUN"
+sed -i 's|^PIPELINE_RUN_ID=.*|PIPELINE_RUN_ID=run-abc|' "$T21_RUN"
+out_run="$(run_release "$T21_LOG" "$T21_MARK" --release-env "$T21_RUN" --approval-ref "$APPROVAL")"; rc_run=$?
+
+if [ "$rc_org" -eq 2 ] && grep -qF "invalid GATE_ORG" <<<"$out_org" \
+  && [ "$rc_dig" -eq 2 ] && grep -qF "invalid MANIFEST_DIGEST" <<<"$out_dig" \
+  && [ "$rc_sha" -eq 2 ] && grep -qF "invalid TARGET_SHA" <<<"$out_sha" \
+  && [ "$rc_run" -eq 2 ] && grep -qF "invalid PIPELINE_RUN_ID" <<<"$out_run" \
+  && [ ! -e "$T21_MARK" ] && [ ! -s "$T21_LOG" ]; then
+  ok "Test 21: rejects invalid GATE_ORG, MANIFEST_DIGEST, TARGET_SHA, PIPELINE_RUN_ID in preflight"
+else
+  bad "Test 21: malformed gate key validation failed (rc_org=$rc_org rc_dig=$rc_dig rc_sha=$rc_sha rc_run=$rc_run)" "$out_org"$'\n'"$out_dig"$'\n'"$out_sha"$'\n'"$out_run"
 fi
 
 echo "---"

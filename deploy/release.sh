@@ -5,7 +5,7 @@
 # without modifying the behavior of deploy.sh, backup.sh, or smoke.sh.
 #
 # Usage:
-#   release.sh --release-env <file> --approval-ref <url> [--dry-run] [--skip-public-smoke]
+#   release.sh --release-env <file> --approval-ref <url> [--manual-approval] [--dry-run] [--skip-public-smoke]
 #
 # Rules enforced here (OPS-04, CLAUDE.md §2, §9):
 #   - Never uses `source`/`.`/`eval` on release-env; parses KEY=VALUE lines with strict allowlist & regexes.
@@ -36,6 +36,10 @@ HTTPS_URL_RE='^https://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:([0-9]{1,5}))?
 ABS_PATH_RE='^/[A-Za-z0-9._/-]+$'
 PGHOST_RE='^[A-Za-z0-9]([A-Za-z0-9._:-]*[A-Za-z0-9])?$'
 PGIDENT_RE='^[A-Za-z_][A-Za-z0-9_-]{0,62}$'
+SLUG_RE='^[a-z0-9][a-z0-9-]{1,62}$'
+DIGEST_RE='^sha256:[0-9a-f]{64}$'
+SHA40_RE='^[0-9a-f]{40}$'
+RUN_ID_RE='^[0-9]{1,20}$'
 
 readonly -a FEATURE_FLAGS=(
   GITHUB_ISSUES_ENABLED
@@ -51,11 +55,19 @@ readonly -a FEATURE_FLAGS=(
 
 RELEASE_ENV_FILE=""
 APPROVAL_REF=""
+MANUAL_APPROVAL=0
 DRY_RUN=0
 SKIP_PUBLIC_SMOKE=0
 
 API_IMAGE=""
 WEB_IMAGE=""
+GATE_ORG=""
+GATE_PROJECT=""
+MANIFEST_DIGEST=""
+TARGET_SHA=""
+PIPELINE_RUN_ID=""
+GATE_MODE=""
+GATE_SUMMARY=""
 SMOKE_API_URL=""
 SMOKE_WEB_URL=""
 PUBLIC_URL=""
@@ -229,11 +241,53 @@ parse_release_env() {
         [[ "$val" =~ $ABS_PATH_RE && "$val" != *..* ]] || die "invalid APP_ENV_FILE: $val"
         APP_ENV_FILE="$val"
         ;;
+      GATE_ORG)
+        [[ "$val" =~ $SLUG_RE ]] || die "invalid GATE_ORG: $val"
+        GATE_ORG="$val"
+        ;;
+      GATE_PROJECT)
+        [[ "$val" =~ $SLUG_RE ]] || die "invalid GATE_PROJECT: $val"
+        GATE_PROJECT="$val"
+        ;;
+      MANIFEST_DIGEST)
+        [[ "$val" =~ $DIGEST_RE ]] || die "invalid MANIFEST_DIGEST: $val"
+        MANIFEST_DIGEST="$val"
+        ;;
+      TARGET_SHA)
+        [[ "$val" =~ $SHA40_RE ]] || die "invalid TARGET_SHA: $val"
+        TARGET_SHA="$val"
+        ;;
+      PIPELINE_RUN_ID)
+        [[ "$val" =~ $RUN_ID_RE ]] || die "invalid PIPELINE_RUN_ID: $val"
+        PIPELINE_RUN_ID="$val"
+        ;;
       *)
         die "unknown key in release-env (not in allowlist): $key"
         ;;
     esac
   done < "$file"
+
+  local gate_count=0
+  [ -n "$GATE_ORG" ] && gate_count=$((gate_count + 1))
+  [ -n "$GATE_PROJECT" ] && gate_count=$((gate_count + 1))
+  [ -n "$MANIFEST_DIGEST" ] && gate_count=$((gate_count + 1))
+  [ -n "$TARGET_SHA" ] && gate_count=$((gate_count + 1))
+  [ -n "$PIPELINE_RUN_ID" ] && gate_count=$((gate_count + 1))
+
+  if [ "$gate_count" -gt 0 ] && [ "$gate_count" -lt 5 ]; then
+    die "partial gate configuration: all 5 keys (GATE_ORG, GATE_PROJECT, MANIFEST_DIGEST, TARGET_SHA, PIPELINE_RUN_ID) are required together"
+  fi
+  if [ "$gate_count" -eq 5 ] && [ "$MANUAL_APPROVAL" -eq 1 ]; then
+    die "--manual-approval cannot be used when gate keys are configured"
+  fi
+  if [ "$gate_count" -eq 0 ] && [ "$MANUAL_APPROVAL" -eq 0 ]; then
+    die "gate keys missing in release-env (require GATE_ORG, GATE_PROJECT, MANIFEST_DIGEST, TARGET_SHA, PIPELINE_RUN_ID, or pass --manual-approval)"
+  fi
+  if [ "$gate_count" -eq 5 ]; then
+    GATE_MODE="gate"
+  else
+    GATE_MODE="manual"
+  fi
 
   [ -n "$API_IMAGE" ] || die "API_IMAGE is required in release-env"
   [ -n "$WEB_IMAGE" ] || die "WEB_IMAGE is required in release-env"
@@ -252,6 +306,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --release-env)       [ $# -ge 2 ] || die "--release-env needs a value"; RELEASE_ENV_FILE="$2"; shift 2 ;;
     --approval-ref)      [ $# -ge 2 ] || die "--approval-ref needs a value"; APPROVAL_REF="$2"; shift 2 ;;
+    --manual-approval)   MANUAL_APPROVAL=1; shift ;;
     --dry-run)           DRY_RUN=1; shift ;;
     --skip-public-smoke) SKIP_PUBLIC_SMOKE=1; shift ;;
     -h|--help)           usage; exit 0 ;;
@@ -284,12 +339,14 @@ if [ -f "$PROJECT_FILE" ]; then
 fi
 
 DEPLOY_CMD="$(resolve_script deploy.sh)" || die "deploy.sh not found"
+if [ "$GATE_MODE" = "gate" ] || [ "$DRY_RUN" -eq 0 ]; then
+  command -v docker >/dev/null || die "docker not found"
+  [ -f "$APP_ENV_FILE" ] || die "app env file not found: $APP_ENV_FILE"
+fi
 if [ "$DRY_RUN" -eq 0 ]; then
   BACKUP_CMD="$(resolve_script backup.sh)" || die "backup.sh not found"
   SMOKE_CMD="$(resolve_script smoke.sh)" || die "smoke.sh not found"
-  command -v docker >/dev/null || die "docker not found"
   command -v flock >/dev/null || die "flock not found"
-  [ -f "$APP_ENV_FILE" ] || die "app env file not found: $APP_ENV_FILE"
   mkdir -p "$DEPLOY_DIR"
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another release is running"
@@ -305,6 +362,32 @@ else
   docker pull "$API_IMAGE" || die "docker pull failed for $API_IMAGE"
   docker pull "$WEB_IMAGE" || die "docker pull failed for $WEB_IMAGE"
   echo "Pull OK"
+fi
+
+# ---------- Step 2b: Deploy gate ----------
+echo "==> [2b] Deploy gate"
+if [ "$GATE_MODE" = "manual" ]; then
+  echo "MANUAL APPROVAL MODE: gate not run (policy phase 1)"
+  GATE_SUMMARY="manual"
+else
+  gate_rc=0
+  gate_out="$(
+    docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" \
+      node node_modules/@aidevteam/db/dist/admin-cli.js release gate \
+      "$GATE_ORG" "$GATE_PROJECT" "$MANIFEST_DIGEST" "$TARGET_SHA" "$PIPELINE_RUN_ID" "$API_IMAGE" "$WEB_IMAGE" \
+      2>&1
+  )" || gate_rc=$?
+  printf '%s\n' "$gate_out"
+  [ "$gate_rc" -eq 0 ] || die "deploy gate failed (exit=$gate_rc)"
+
+  gate_receipt=""
+  if [[ "$gate_out" =~ gate=pass[[:space:]]+receipt=([0-9a-f-]{36})([[:space:]]|$) ]]; then
+    gate_receipt="${BASH_REMATCH[1]}"
+  elif [[ "$gate_out" =~ gate=pass[[:space:]]+receipt=([^[:space:]]+) ]]; then
+    gate_receipt="${BASH_REMATCH[1]}"
+  fi
+  [ -n "$gate_receipt" ] || die "deploy gate did not return a valid receipt"
+  GATE_SUMMARY="pass receipt=$gate_receipt"
 fi
 
 # ---------- Step 3: Feature flags check ----------
@@ -422,6 +505,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "==> [7/8] Smoke"
   echo "DRY-RUN: skip smoke.sh"
   echo "==> [8/8] Summary"
+  echo "gate: $GATE_SUMMARY"
   echo "DRY-RUN complete (no pull, backup, migrate, or deploy performed)."
   exit 0
 fi
@@ -477,6 +561,7 @@ timestamp_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 api_image: $API_IMAGE
 web_image: $WEB_IMAGE
 approval_ref: $APPROVAL_REF
+gate: $GATE_SUMMARY
 backup_file: $BACKUP_FILE
 backup_sha256: $BACKUP_SHA256
 migrations_run: $MIGRATIONS_RUN

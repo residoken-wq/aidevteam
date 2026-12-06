@@ -3,8 +3,12 @@ import {
   type ApprovalReceiptRow,
   canonicalizeReleaseManifest,
   computeReleaseManifestDigest,
+  type DeployGateHotfixState,
+  type DeployGateTrainState,
   evaluateApprovalEligibility,
   type EvaluateApprovalEligibilityResult,
+  evaluateDeployGate,
+  type EvaluateDeployGateResult,
   HOTFIX_EVIDENCE_MAX_BYTES,
   HOTFIX_STATES,
   type HotfixPriorContext,
@@ -383,6 +387,7 @@ export async function listProjectRepos(pool: Pool, orgSlug: string): Promise<Pro
 }
 
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const IMAGE_DIGEST_REF_RE = /^[a-z0-9./-]+@sha256:[0-9a-f]{64}$/;
 
 export interface CreateReleaseManifestResult {
   id: string;
@@ -799,6 +804,261 @@ export async function checkReleaseEligibility(
       pipeline_run_id: args.pipelineRunId,
       eligible: result.eligible,
       reasons: result.eligible ? [] : result.reasons,
+    });
+
+    return { status: "checked", result };
+  });
+}
+
+export interface CheckReleaseGateInput {
+  orgSlug: string;
+  projectSlug: string;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+  apiImage: string;
+  webImage: string;
+  policyFilePath?: string | null;
+  now?: Date;
+}
+
+export type CheckReleaseGateOutcome =
+  | {
+      readonly status: "policy_error";
+      readonly reason: ReleasePolicyFailureReason;
+    }
+  | {
+      readonly status: "checked";
+      readonly result: EvaluateDeployGateResult;
+    };
+
+export interface ValidatedReleaseGateArgs {
+  orgSlug: string;
+  projectSlug: string;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+  apiImage: string;
+  webImage: string;
+}
+
+/**
+ * Validate CLI arguments for `release gate` before loading policy or connecting to DB.
+ */
+export function validateReleaseGateArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  manifestDigest: string;
+  targetSha: string;
+  pipelineRunId: string;
+  apiImage: string;
+  webImage: string;
+}): ValidatedReleaseGateArgs {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!DIGEST_RE.test(input.manifestDigest)) {
+    throw new CliUsageError("invalid digest format; expected sha256:<64 lowercase hex chars>");
+  }
+  if (!SHA_40_RE.test(input.targetSha)) {
+    throw new CliUsageError("invalid target_sha; expected 40 lowercase hex chars");
+  }
+  if (
+    !input.pipelineRunId ||
+    input.pipelineRunId.length > 64 ||
+    /[\r\n\0\s]/.test(input.pipelineRunId)
+  ) {
+    throw new CliUsageError(
+      "pipeline_run_id must be 1-64 characters without whitespace or control characters",
+    );
+  }
+  if (!IMAGE_DIGEST_REF_RE.test(input.apiImage)) {
+    throw new CliUsageError("invalid api_image; expected <repo>@sha256:<64 lowercase hex chars>");
+  }
+  if (!IMAGE_DIGEST_REF_RE.test(input.webImage)) {
+    throw new CliUsageError("invalid web_image; expected <repo>@sha256:<64 lowercase hex chars>");
+  }
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    manifestDigest: input.manifestDigest,
+    targetSha: input.targetSha,
+    pipelineRunId: input.pipelineRunId,
+    apiImage: input.apiImage,
+    webImage: input.webImage,
+  };
+}
+
+/**
+ * Evaluate the runtime deploy gate (read-only on release/approval state, writes release.deploy_gate_checked audit) (P6-08).
+ */
+export async function checkReleaseGate(
+  pool: Pool,
+  input: CheckReleaseGateInput,
+): Promise<CheckReleaseGateOutcome> {
+  const args = validateReleaseGateArgs(input);
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "policy_error", reason: policyRes.reason };
+  }
+
+  return tx(pool, async (c) => {
+    const org = await c.query<{ id: string }>(
+      "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+      [args.orgSlug],
+    );
+    if (!org.rows[0]) throw new CliUsageError("org not found");
+    const orgId = org.rows[0].id;
+
+    const proj = await c.query<{ id: string }>(
+      "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+      [orgId, args.projectSlug],
+    );
+    if (!proj.rows[0]) throw new CliUsageError("project not found in org");
+    const projectId = proj.rows[0].id;
+
+    const manifestRes = await c.query<{ id: string; digest: string; canonical_json: string }>(
+      `SELECT id, digest, canonical_json
+         FROM release_manifests
+        WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
+      [orgId, projectId, args.manifestDigest],
+    );
+    const manifestRow = manifestRes.rows[0];
+    if (!manifestRow) {
+      throw new CliUsageError("release manifest not found");
+    }
+
+    if (!verifyCanonicalManifest(manifestRow.canonical_json, args.manifestDigest)) {
+      throw new Error("stored release manifest failed canonical digest verification");
+    }
+
+    const parsedManifest = parseReleaseManifest(JSON.parse(manifestRow.canonical_json));
+    if (!parsedManifest.ok) {
+      throw new Error("stored release manifest failed schema validation");
+    }
+
+    const receiptsRes = await c.query<{
+      id: string;
+      project_id: string;
+      manifest_id: string;
+      environment: string;
+      decision: string;
+      target_sha: string;
+      release_manifest_digest: string;
+      pipeline_run_id: string;
+      approver_github_user_id: string;
+      decided_at: Date;
+    }>(
+      `SELECT id, project_id, manifest_id, environment, decision, target_sha,
+              release_manifest_digest, pipeline_run_id, approver_github_user_id::text, decided_at
+         FROM release_approvals
+        WHERE org_id = $1
+          AND project_id = $2
+          AND (release_manifest_digest = $3 OR manifest_id = $4)
+        ORDER BY decided_at DESC, id DESC`,
+      [orgId, projectId, args.manifestDigest, manifestRow.id],
+    );
+
+    const receipts: ApprovalReceiptRow[] = receiptsRes.rows.map((r) => ({
+      id: r.id,
+      project_id: r.project_id,
+      manifest_id: r.manifest_id,
+      environment: r.environment,
+      decision: r.decision,
+      target_sha: r.target_sha,
+      release_manifest_digest: r.release_manifest_digest,
+      pipeline_run_id: r.pipeline_run_id,
+      approver_github_user_id: Number(r.approver_github_user_id),
+      decided_at: r.decided_at,
+    }));
+
+    const now = input.now ?? new Date();
+    let train: DeployGateTrainState | null = null;
+    let hotfix: DeployGateHotfixState | null = null;
+
+    if (parsedManifest.manifest.kind === "release_train") {
+      const trainPlan = planReleaseTrain({ policy: policyRes.policy, now });
+      if (trainPlan.ok) {
+        const trainRes = await c.query<{
+          train_date: string;
+          state: string;
+          manifest_id: string | null;
+        }>(
+          `SELECT train_date::text, state, manifest_id
+             FROM release_trains
+            WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date`,
+          [orgId, projectId, trainPlan.trainDate],
+        );
+        const trainRow = trainRes.rows[0];
+        if (trainRow) {
+          train = {
+            trainDate: trainRow.train_date,
+            state: trainRow.state,
+            manifestId: trainRow.manifest_id,
+          };
+        }
+      }
+    } else if (parsedManifest.manifest.kind === "emergency_hotfix") {
+      const hotfixRes = await c.query<{
+        state: string;
+        manifest_id: string | null;
+      }>(
+        `SELECT state, manifest_id
+           FROM hotfixes
+          WHERE org_id = $1 AND project_id = $2 AND manifest_id = $3
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1`,
+        [orgId, projectId, manifestRow.id],
+      );
+      const hotfixRow = hotfixRes.rows[0];
+      if (hotfixRow) {
+        hotfix = {
+          state: hotfixRow.state,
+          manifestId: hotfixRow.manifest_id,
+        };
+      }
+    }
+
+    const result = evaluateDeployGate({
+      policy: policyRes.policy,
+      manifest: parsedManifest.manifest,
+      storedDigest: manifestRow.digest,
+      request: {
+        projectId,
+        manifestDigest: args.manifestDigest,
+        targetSha: args.targetSha,
+        pipelineRunId: args.pipelineRunId,
+        images: [
+          { name: "api", ref: args.apiImage },
+          { name: "web", ref: args.webImage },
+        ],
+      },
+      receipts,
+      train,
+      hotfix,
+      manifestId: manifestRow.id,
+      now,
+    });
+
+    await audit(c, "release.deploy_gate_checked", orgId, "release_manifest", manifestRow.id, {
+      digest: args.manifestDigest,
+      target_sha: args.targetSha,
+      pipeline_run_id: args.pipelineRunId,
+      images: {
+        api: args.apiImage,
+        web: args.webImage,
+      },
+      ok: result.ok,
+      receipt_id: result.ok ? result.receiptId : null,
+      reasons: result.ok ? [] : result.reasons,
     });
 
     return { status: "checked", result };
