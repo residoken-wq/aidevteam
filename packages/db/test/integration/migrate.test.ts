@@ -18,6 +18,8 @@ const EXPECTED_TABLES = [
   "github_pull_requests",
   "github_repositories",
   "github_webhook_deliveries",
+  "hotfix_events",
+  "hotfixes",
   "milestones",
   "oauth_login_states",
   "orgs",

@@ -55,8 +55,19 @@ Phase 4 (D-2026-11-30-03): **không thêm chuyển trạng thái**. Retry tự �
 
 Ràng buộc: approval khớp `target_sha` + `release_manifest_digest` + `pipeline_run_id` **tại thời điểm deploy** (§9); `ttl_minutes = null` → chặn deploy.
 
-## 4. Hotfix (SEV1/SEV2 — sau 0.1)
-`OPENED → FIX_IN_PROGRESS → OWNER_APPROVAL_PENDING → APPROVED → DEPLOYED → POSTMORTEM → CLOSED`. Owner duyệt riêng từng lần (D-OWN-08). Tên theo policy: `SOURCE_MISSING`.
+## 4. Hotfix (SEV1/SEV2 — theo `RELEASE_POLICY.md` §7, P6-04)
+
+`INCIDENT_CONFIRMED → HOTFIX_BRANCH → TARGETED_TESTS → SECURITY_QA_REVIEW → AWAITING_SEPARATE_OWNER_APPROVAL → PRODUCTION_DEPLOY → HEALTHCHECK → INCIDENT_POSTMORTEM` (cộng trạng thái kết thúc `CANCELLED`, chỉ huỷ được từ các trạng thái trước `PRODUCTION_DEPLOY`). Owner duyệt riêng từng lần trên đúng manifest `kind = emergency_hotfix` (D-OWN-08, `approval_reuse_from_release_train: false`); triển khai trong `packages/contracts/src/hotfix.ts`, migration `0034_hotfixes`.
+
+| Tên cũ (đề xuất trước policy) | Tên theo policy §7 (`HOTFIX_STATES`) | Ghi chú |
+|---|---|---|
+| `OPENED` | `INCIDENT_CONFIRMED` | Ghi nhận `incident_id` (`INC-YYYYMMDD-NNN`), severity theo `policy.emergency_hotfix.applicable_severities`, justification |
+| `FIX_IN_PROGRESS` | `HOTFIX_BRANCH` → `TARGETED_TESTS` → `SECURITY_QA_REVIEW` | Branch `hotfix/<incident_id>-<slug>`, run CI xanh, reviewer GitHub ID dương |
+| `OWNER_APPROVAL_PENDING` | `AWAITING_SEPARATE_OWNER_APPROVAL` | Gắn manifest `kind = emergency_hotfix` có `rollback_plan` |
+| `APPROVED` | (điều kiện vào `PRODUCTION_DEPLOY`) | Kiểm qua `evaluateApprovalEligibility(... environment: "production" ...)` theo đúng digest manifest hotfix + đủ `evaluateReleaseGates` |
+| `DEPLOYED` | `PRODUCTION_DEPLOY` → `HEALTHCHECK` | Backup trước deploy (`backup_file` + `backup_sha256`), ghi chú healthcheck |
+| `POSTMORTEM` / `CLOSED` | `INCIDENT_POSTMORTEM` | Ghi chú kết quả + `incident_report_ref` (`docs/…` hoặc URL GitHub); terminal |
+| — | `CANCELLED` | Terminal; chỉ chuyển được trước `PRODUCTION_DEPLOY` |
 
 ## 5. Support ticket (Phase 8 — ngoài 0.1)
 `NEW → TRIAGED → IN_PROGRESS → WAITING_CUSTOMER → RESOLVED → CLOSED`. Tên theo policy: `SOURCE_MISSING`.

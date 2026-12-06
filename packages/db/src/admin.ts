@@ -5,15 +5,24 @@ import {
   computeReleaseManifestDigest,
   evaluateApprovalEligibility,
   type EvaluateApprovalEligibilityResult,
+  HOTFIX_EVIDENCE_MAX_BYTES,
+  HOTFIX_STATES,
+  type HotfixPriorContext,
+  type HotfixState,
   isRoleKey,
+  manifestMatchesEffectivePolicy,
+  parseIncidentId,
   parseReleaseManifest,
+  planHotfixTransition,
   planReleaseTrain,
   RELEASE_MANIFEST_MAX_BYTES,
+  type ReleaseManifestV1,
   type ReleasePolicyFailureReason,
   type ReleaseTrainPlanFailureReason,
   type ReleaseTrainState,
   resolveTaskRefFromPullRequest,
   ROLE_KEYS,
+  sanitizeHotfixEvidence,
   sha256Hex,
 } from "@aidevteam/contracts";
 import { readFileSync, statSync } from "node:fs";
@@ -1189,6 +1198,978 @@ export async function listReleaseTrains(
   return r.rows.map((row) => ({
     id: row.id,
     trainDate: row.train_date,
+    state: row.state,
+    manifestId: row.manifest_id,
+    manifestDigest: row.manifest_digest,
+    openedByGithubUserId: Number(row.opened_by_github_user_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
+function readSmallUtf8File(filePath: string, maxBytes: number, label: string): string {
+  if (!filePath || /[\r\n\0]/.test(filePath)) {
+    throw new CliUsageError(`${label} path is invalid`);
+  }
+  const st = statSync(filePath);
+  if (!st.isFile()) {
+    throw new CliUsageError(`${label} path must be a regular file`);
+  }
+  if (st.size > maxBytes) {
+    throw new CliUsageError(`${label} exceeds ${maxBytes} byte limit`);
+  }
+  const rawText = readFileSync(filePath, "utf8");
+  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+    throw new CliUsageError(`${label} exceeds ${maxBytes} byte limit`);
+  }
+  return rawText;
+}
+
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export interface OpenHotfixInput {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  severity: string;
+  justificationFile?: string;
+  justificationText?: string;
+  githubUserId: number;
+  policyFilePath?: string | null;
+}
+
+export type OpenHotfixResult =
+  | { readonly status: "policy_error"; readonly reason: ReleasePolicyFailureReason }
+  | { readonly status: "refused"; readonly reasons: string[] }
+  | {
+      readonly status: "opened";
+      readonly id: string;
+      readonly incidentId: string;
+      readonly severity: string;
+      readonly state: HotfixState;
+    };
+
+export interface AttachHotfixManifestInput {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  manifestDigest: string;
+  githubUserId: number;
+  policyFilePath?: string | null;
+}
+
+export type AttachHotfixManifestResult =
+  | { readonly status: "policy_error"; readonly reason: ReleasePolicyFailureReason }
+  | { readonly status: "refused"; readonly reasons: string[] }
+  | {
+      readonly status: "attached";
+      readonly id: string;
+      readonly incidentId: string;
+      readonly manifestId: string;
+      readonly manifestDigest: string;
+    };
+
+export interface AdvanceHotfixInput {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  toState: HotfixState;
+  evidenceFile?: string;
+  evidence?: Record<string, unknown>;
+  githubUserId: number;
+  policyFilePath?: string | null;
+  now?: Date;
+}
+
+export type AdvanceHotfixResult =
+  | { readonly status: "policy_error"; readonly reason: ReleasePolicyFailureReason }
+  | { readonly status: "refused"; readonly reasons: string[] }
+  | {
+      readonly status: "advanced";
+      readonly id: string;
+      readonly incidentId: string;
+      readonly fromState: HotfixState;
+      readonly toState: HotfixState;
+    };
+
+export interface HotfixEventSummary {
+  id: string;
+  fromState: HotfixState | null;
+  toState: HotfixState;
+  actorGithubUserId: number;
+  evidence: Record<string, unknown>;
+  createdAt: Date;
+}
+
+export interface HotfixSummary {
+  id: string;
+  incidentId: string;
+  severity: string;
+  severityJustification: string;
+  branchName: string | null;
+  state: HotfixState;
+  manifestId: string | null;
+  manifestDigest: string | null;
+  openedByGithubUserId: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ShowHotfixResult extends HotfixSummary {
+  events: HotfixEventSummary[];
+}
+
+/**
+ * Validate CLI arguments for `release hotfix open`.
+ */
+export function validateOpenHotfixArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  severity: string;
+  justificationFile: string;
+  githubUserId: string | number;
+}): {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  severity: string;
+  justificationFile: string;
+  githubUserId: number;
+} {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(input.incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+  if (!input.severity || input.severity.length > 16 || /[\r\n\0]/.test(input.severity)) {
+    throw new CliUsageError("severity must be a non-empty string up to 16 chars");
+  }
+  if (!input.justificationFile || /[\r\n\0]/.test(input.justificationFile)) {
+    throw new CliUsageError("justification_file path is required");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    incidentId: input.incidentId,
+    severity: input.severity,
+    justificationFile: input.justificationFile,
+    githubUserId,
+  };
+}
+
+/**
+ * Validate CLI arguments for `release hotfix attach-manifest`.
+ */
+export function validateAttachHotfixManifestArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  manifestDigest: string;
+  githubUserId: string | number;
+}): {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  manifestDigest: string;
+  githubUserId: number;
+} {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(input.incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+  if (!DIGEST_RE.test(input.manifestDigest)) {
+    throw new CliUsageError("invalid digest format; expected sha256:<64 lowercase hex chars>");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    incidentId: input.incidentId,
+    manifestDigest: input.manifestDigest,
+    githubUserId,
+  };
+}
+
+/**
+ * Validate CLI arguments for `release hotfix advance`.
+ */
+export function validateAdvanceHotfixArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  toState: string;
+  evidenceFile: string;
+  githubUserId: string | number;
+}): {
+  orgSlug: string;
+  projectSlug: string;
+  incidentId: string;
+  toState: HotfixState;
+  evidenceFile: string;
+  githubUserId: number;
+} {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(input.incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+  if (
+    !(HOTFIX_STATES as readonly string[]).includes(input.toState) ||
+    input.toState === "INCIDENT_CONFIRMED"
+  ) {
+    throw new CliUsageError("to_state must be a valid target hotfix state");
+  }
+  if (!input.evidenceFile || /[\r\n\0]/.test(input.evidenceFile)) {
+    throw new CliUsageError("evidence_file path is required");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    incidentId: input.incidentId,
+    toState: input.toState as HotfixState,
+    evidenceFile: input.evidenceFile,
+    githubUserId,
+  };
+}
+
+/**
+ * Open a new SEV1/SEV2 emergency hotfix incident for a project (P6-04).
+ */
+export async function openHotfix(
+  pool: Pool,
+  input: OpenHotfixInput,
+): Promise<OpenHotfixResult> {
+  if (!SLUG_RE.test(input.orgSlug) || !SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("org and project slugs must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(input.incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+
+  const justification =
+    input.justificationText !== undefined
+      ? input.justificationText
+      : readSmallUtf8File(
+          input.justificationFile ?? "",
+          HOTFIX_EVIDENCE_MAX_BYTES,
+          "justification file",
+        );
+
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "policy_error", reason: policyRes.reason };
+  }
+
+  const plan = planHotfixTransition({
+    policy: policyRes.policy,
+    from: null,
+    to: "INCIDENT_CONFIRMED",
+    incidentId: input.incidentId,
+    evidence: {
+      incident_id: input.incidentId,
+      severity: input.severity,
+      severity_justification: justification,
+    },
+  });
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, input.orgSlug, input.projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+      githubUserId,
+    ]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    if (!plan.ok) {
+      await audit(
+        c,
+        "release.hotfix_refused",
+        orgId,
+        "project",
+        projectId,
+        {
+          action: "open",
+          project_slug: input.projectSlug,
+          incident_id: input.incidentId,
+          reasons: plan.reasons,
+        },
+        githubUserId,
+      );
+      return { status: "refused", reasons: plan.reasons };
+    }
+
+    const sanitized = sanitizeHotfixEvidence("INCIDENT_CONFIRMED", {
+      incident_id: input.incidentId,
+      severity: input.severity,
+      severity_justification: justification,
+    });
+    const cleanJustification = String(sanitized.severity_justification);
+
+    const ins = await c.query<{ id: string }>(
+      `INSERT INTO hotfixes (
+         org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
+       ) VALUES ($1, $2, $3, $4, $5, 'INCIDENT_CONFIRMED', $6)
+       ON CONFLICT (project_id, incident_id) DO NOTHING
+       RETURNING id`,
+      [orgId, projectId, input.incidentId, input.severity, cleanJustification, githubUserId],
+    );
+
+    if (ins.rowCount !== 1) {
+      await audit(
+        c,
+        "release.hotfix_refused",
+        orgId,
+        "project",
+        projectId,
+        {
+          action: "open",
+          project_slug: input.projectSlug,
+          incident_id: input.incidentId,
+          reasons: ["duplicate_incident_id"],
+        },
+        githubUserId,
+      );
+      return { status: "refused", reasons: ["duplicate_incident_id"] };
+    }
+
+    const hotfixId = ins.rows[0]!.id;
+    await c.query(
+      `INSERT INTO hotfix_events (
+         org_id, project_id, hotfix_id, from_state, to_state, actor_github_user_id, evidence
+       ) VALUES ($1, $2, $3, NULL, 'INCIDENT_CONFIRMED', $4, $5::jsonb)`,
+      [orgId, projectId, hotfixId, githubUserId, JSON.stringify(sanitized)],
+    );
+
+    await audit(
+      c,
+      "release.hotfix_opened",
+      orgId,
+      "hotfix",
+      hotfixId,
+      {
+        project_slug: input.projectSlug,
+        incident_id: input.incidentId,
+        severity: input.severity,
+        state: "INCIDENT_CONFIRMED",
+      },
+      githubUserId,
+    );
+
+    return {
+      status: "opened",
+      id: hotfixId,
+      incidentId: input.incidentId,
+      severity: input.severity,
+      state: "INCIDENT_CONFIRMED",
+    };
+  });
+}
+
+/**
+ * Attach an immutable `emergency_hotfix` manifest to an open hotfix before owner approval (P6-04).
+ */
+export async function attachHotfixManifest(
+  pool: Pool,
+  input: AttachHotfixManifestInput,
+): Promise<AttachHotfixManifestResult> {
+  const args = validateAttachHotfixManifestArgs(input);
+
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "policy_error", reason: policyRes.reason };
+  }
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+      args.githubUserId,
+    ]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const hotfixRes = await c.query<{
+      id: string;
+      state: HotfixState;
+      manifest_id: string | null;
+    }>(
+      `SELECT id, state, manifest_id
+         FROM hotfixes
+        WHERE org_id = $1 AND project_id = $2 AND incident_id = $3
+        FOR UPDATE`,
+      [orgId, projectId, args.incidentId],
+    );
+    const hotfix = hotfixRes.rows[0];
+    if (!hotfix) {
+      throw new Error("hotfix not found");
+    }
+
+    const manifestRes = await c.query<{
+      id: string;
+      kind: "release_train" | "emergency_hotfix";
+      release_version: string;
+      target_sha: string;
+      canonical_json: string;
+    }>(
+      `SELECT id, kind, release_version, target_sha, canonical_json
+         FROM release_manifests
+        WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
+      [orgId, projectId, args.manifestDigest],
+    );
+    const manifestRow = manifestRes.rows[0];
+    if (!manifestRow) {
+      throw new Error("release manifest not found in project");
+    }
+
+    if (!verifyCanonicalManifest(manifestRow.canonical_json, args.manifestDigest)) {
+      throw new Error("stored release manifest failed canonical digest verification");
+    }
+    const parsedManifest = parseReleaseManifest(JSON.parse(manifestRow.canonical_json));
+    if (!parsedManifest.ok) {
+      throw new Error("stored release manifest failed schema validation");
+    }
+
+    const reasons: string[] = [];
+    if (hotfix.manifest_id !== null) {
+      reasons.push("manifest_already_attached");
+    }
+    if (
+      [
+        "AWAITING_SEPARATE_OWNER_APPROVAL",
+        "PRODUCTION_DEPLOY",
+        "HEALTHCHECK",
+        "INCIDENT_POSTMORTEM",
+        "CANCELLED",
+      ].includes(hotfix.state)
+    ) {
+      reasons.push("invalid_state_for_manifest_attach");
+    }
+    if (
+      policyRes.policy.emergency_hotfix.approval_reuse_from_release_train !== false ||
+      parsedManifest.manifest.kind !== "emergency_hotfix"
+    ) {
+      reasons.push("manifest_kind_not_hotfix");
+    }
+    if (parsedManifest.manifest.incident_id !== args.incidentId) {
+      reasons.push("manifest_incident_mismatch");
+    }
+    if (!manifestMatchesEffectivePolicy(parsedManifest.manifest, policyRes.policy)) {
+      reasons.push("policy_version_mismatch");
+    }
+    if (parsedManifest.manifest.rollback_plan.trim().length === 0) {
+      reasons.push("rollback_plan_missing");
+    }
+
+    if (reasons.length > 0) {
+      await audit(
+        c,
+        "release.hotfix_refused",
+        orgId,
+        "hotfix",
+        hotfix.id,
+        {
+          action: "attach_manifest",
+          project_slug: args.projectSlug,
+          incident_id: args.incidentId,
+          manifest_digest: args.manifestDigest,
+          reasons,
+        },
+        args.githubUserId,
+      );
+      return { status: "refused", reasons };
+    }
+
+    const upd = await c.query(
+      `UPDATE hotfixes
+          SET manifest_id = $1,
+              updated_at = now()
+        WHERE id = $2
+          AND org_id = $3
+          AND project_id = $4
+          AND manifest_id IS NULL`,
+      [manifestRow.id, hotfix.id, orgId, projectId],
+    );
+    if (upd.rowCount !== 1) {
+      throw new Error("hotfix manifest could not be attached");
+    }
+
+    await audit(
+      c,
+      "release.hotfix_manifest_attached",
+      orgId,
+      "hotfix",
+      hotfix.id,
+      {
+        project_slug: args.projectSlug,
+        incident_id: args.incidentId,
+        manifest_id: manifestRow.id,
+        manifest_digest: args.manifestDigest,
+        release_version: manifestRow.release_version,
+        target_sha: manifestRow.target_sha,
+      },
+      args.githubUserId,
+    );
+
+    return {
+      status: "attached",
+      id: hotfix.id,
+      incidentId: args.incidentId,
+      manifestId: manifestRow.id,
+      manifestDigest: args.manifestDigest,
+    };
+  });
+}
+
+/**
+ * Advance a hotfix one step forward (or to CANCELLED before PRODUCTION_DEPLOY),
+ * recording an append-only `hotfix_events` row and audit event (P6-04).
+ */
+export async function advanceHotfix(
+  pool: Pool,
+  input: AdvanceHotfixInput,
+): Promise<AdvanceHotfixResult> {
+  if (!SLUG_RE.test(input.orgSlug) || !SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("org and project slugs must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(input.incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+  if (
+    !(HOTFIX_STATES as readonly string[]).includes(input.toState) ||
+    input.toState === "INCIDENT_CONFIRMED"
+  ) {
+    throw new CliUsageError("to_state must be a valid target hotfix state");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+
+  let rawEvidence: Record<string, unknown>;
+  if (input.evidence !== undefined) {
+    if (!isPlainJsonObject(input.evidence)) {
+      throw new CliUsageError("evidence must be a JSON object");
+    }
+    const serializedBytes = Buffer.byteLength(JSON.stringify(input.evidence), "utf8");
+    if (serializedBytes > HOTFIX_EVIDENCE_MAX_BYTES) {
+      throw new CliUsageError(`evidence exceeds ${HOTFIX_EVIDENCE_MAX_BYTES} byte limit`);
+    }
+    rawEvidence = input.evidence;
+  } else {
+    const rawText = readSmallUtf8File(
+      input.evidenceFile ?? "",
+      HOTFIX_EVIDENCE_MAX_BYTES,
+      "evidence file",
+    );
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      throw new CliUsageError("evidence file is not valid JSON");
+    }
+    if (!isPlainJsonObject(parsedJson)) {
+      throw new CliUsageError("evidence JSON must be an object");
+    }
+    rawEvidence = parsedJson;
+  }
+
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "policy_error", reason: policyRes.reason };
+  }
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, input.orgSlug, input.projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+      githubUserId,
+    ]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const hotfixRes = await c.query<{
+      id: string;
+      incident_id: string;
+      severity: string;
+      severity_justification: string;
+      branch_name: string | null;
+      state: HotfixState;
+      manifest_id: string | null;
+    }>(
+      `SELECT id, incident_id, severity, severity_justification, branch_name, state, manifest_id
+         FROM hotfixes
+        WHERE org_id = $1 AND project_id = $2 AND incident_id = $3
+        FOR UPDATE`,
+      [orgId, projectId, input.incidentId],
+    );
+    const hotfix = hotfixRes.rows[0];
+    if (!hotfix) {
+      throw new Error("hotfix not found");
+    }
+
+    const eventsRes = await c.query<{
+      to_state: HotfixState;
+      evidence: Record<string, unknown>;
+    }>(
+      `SELECT to_state, evidence
+         FROM hotfix_events
+        WHERE org_id = $1 AND project_id = $2 AND hotfix_id = $3
+        ORDER BY created_at ASC, id ASC`,
+      [orgId, projectId, hotfix.id],
+    );
+
+    const priorContext: HotfixPriorContext = {
+      severity: hotfix.severity,
+      severityJustification: hotfix.severity_justification,
+    };
+    for (const ev of eventsRes.rows) {
+      if (ev.to_state === "TARGETED_TESTS" && typeof ev.evidence.ci_run_id === "string") {
+        priorContext.ciRunId = ev.evidence.ci_run_id;
+      }
+      if (
+        ev.to_state === "SECURITY_QA_REVIEW" &&
+        typeof ev.evidence.reviewer_github_user_id === "number"
+      ) {
+        priorContext.reviewerGithubUserId = ev.evidence.reviewer_github_user_id;
+      }
+    }
+
+    let manifest: ReleaseManifestV1 | null = null;
+    let manifestDigest: string | null = null;
+    if (hotfix.manifest_id !== null) {
+      const manifestRes = await c.query<{ digest: string; canonical_json: string }>(
+        `SELECT digest, canonical_json
+           FROM release_manifests
+          WHERE id = $1 AND project_id = $2 AND org_id = $3`,
+        [hotfix.manifest_id, projectId, orgId],
+      );
+      const manifestRow = manifestRes.rows[0];
+      if (!manifestRow) {
+        throw new Error("attached release manifest not found");
+      }
+      if (!verifyCanonicalManifest(manifestRow.canonical_json, manifestRow.digest)) {
+        throw new Error("stored release manifest failed canonical digest verification");
+      }
+      const parsedManifest = parseReleaseManifest(JSON.parse(manifestRow.canonical_json));
+      if (!parsedManifest.ok) {
+        throw new Error("stored release manifest failed schema validation");
+      }
+      manifest = parsedManifest.manifest;
+      manifestDigest = manifestRow.digest;
+    }
+
+    let receipts: ApprovalReceiptRow[] = [];
+    if (input.toState === "PRODUCTION_DEPLOY" && manifest !== null) {
+      const receiptsRes = await c.query<{
+        id: string;
+        project_id: string;
+        manifest_id: string;
+        environment: string;
+        decision: string;
+        target_sha: string;
+        release_manifest_digest: string;
+        pipeline_run_id: string;
+        approver_github_user_id: string;
+        decided_at: Date;
+      }>(
+        `SELECT id, project_id, manifest_id, environment, decision, target_sha,
+                release_manifest_digest, pipeline_run_id, approver_github_user_id::text, decided_at
+           FROM release_approvals
+          WHERE org_id = $1 AND project_id = $2
+          ORDER BY decided_at DESC, id DESC`,
+        [orgId, projectId],
+      );
+      receipts = receiptsRes.rows.map((r) => ({
+        id: r.id,
+        project_id: r.project_id,
+        manifest_id: r.manifest_id,
+        environment: r.environment,
+        decision: r.decision,
+        target_sha: r.target_sha,
+        release_manifest_digest: r.release_manifest_digest,
+        pipeline_run_id: r.pipeline_run_id,
+        approver_github_user_id: Number(r.approver_github_user_id),
+        decided_at: r.decided_at,
+      }));
+    }
+
+    const plan = planHotfixTransition({
+      policy: policyRes.policy,
+      from: hotfix.state,
+      to: input.toState,
+      evidence: rawEvidence,
+      incidentId: hotfix.incident_id,
+      projectId,
+      manifest,
+      manifestDigest,
+      receipts,
+      now: input.now,
+      priorContext,
+    });
+
+    if (!plan.ok) {
+      await audit(
+        c,
+        "release.hotfix_refused",
+        orgId,
+        "hotfix",
+        hotfix.id,
+        {
+          action: "advance",
+          project_slug: input.projectSlug,
+          incident_id: hotfix.incident_id,
+          from_state: hotfix.state,
+          to_state: input.toState,
+          reasons: plan.reasons,
+        },
+        githubUserId,
+      );
+      return { status: "refused", reasons: plan.reasons };
+    }
+
+    const sanitizedEvidence = sanitizeHotfixEvidence(input.toState, rawEvidence);
+
+    if (input.toState === "HOTFIX_BRANCH") {
+      const upd = await c.query(
+        `UPDATE hotfixes
+            SET state = $1,
+                branch_name = $2,
+                updated_at = now()
+          WHERE id = $3 AND org_id = $4 AND project_id = $5 AND state = $6`,
+        [
+          input.toState,
+          String(sanitizedEvidence.branch_name),
+          hotfix.id,
+          orgId,
+          projectId,
+          hotfix.state,
+        ],
+      );
+      if (upd.rowCount !== 1) throw new Error("hotfix could not be updated");
+    } else {
+      const upd = await c.query(
+        `UPDATE hotfixes
+            SET state = $1,
+                updated_at = now()
+          WHERE id = $2 AND org_id = $3 AND project_id = $4 AND state = $5`,
+        [input.toState, hotfix.id, orgId, projectId, hotfix.state],
+      );
+      if (upd.rowCount !== 1) throw new Error("hotfix could not be updated");
+    }
+
+    await c.query(
+      `INSERT INTO hotfix_events (
+         org_id, project_id, hotfix_id, from_state, to_state, actor_github_user_id, evidence
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+      [
+        orgId,
+        projectId,
+        hotfix.id,
+        hotfix.state,
+        input.toState,
+        githubUserId,
+        JSON.stringify(sanitizedEvidence),
+      ],
+    );
+
+    await audit(
+      c,
+      "release.hotfix_advanced",
+      orgId,
+      "hotfix",
+      hotfix.id,
+      {
+        project_slug: input.projectSlug,
+        incident_id: hotfix.incident_id,
+        from_state: hotfix.state,
+        to_state: input.toState,
+      },
+      githubUserId,
+    );
+
+    return {
+      status: "advanced",
+      id: hotfix.id,
+      incidentId: hotfix.incident_id,
+      fromState: hotfix.state,
+      toState: input.toState,
+    };
+  });
+}
+
+/**
+ * Show a single hotfix and its append-only transition events within a project (P6-04).
+ */
+export async function showHotfix(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+  incidentId: string,
+): Promise<ShowHotfixResult> {
+  if (!SLUG_RE.test(orgSlug) || !SLUG_RE.test(projectSlug)) {
+    throw new CliUsageError("org and project slugs must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!parseIncidentId(incidentId)) {
+    throw new CliUsageError("incident_id must match ^INC-\\d{8}-\\d{3}$");
+  }
+
+  const { orgId, projectId } = await resolveOrgAndProject(pool, orgSlug, projectSlug);
+  const r = await pool.query<{
+    id: string;
+    incident_id: string;
+    severity: string;
+    severity_justification: string;
+    branch_name: string | null;
+    state: HotfixState;
+    manifest_id: string | null;
+    manifest_digest: string | null;
+    opened_by_github_user_id: string;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `SELECT h.id,
+            h.incident_id,
+            h.severity,
+            h.severity_justification,
+            h.branch_name,
+            h.state,
+            h.manifest_id,
+            rm.digest AS manifest_digest,
+            h.opened_by_github_user_id::text,
+            h.created_at,
+            h.updated_at
+       FROM hotfixes h
+       LEFT JOIN release_manifests rm
+         ON rm.id = h.manifest_id AND rm.project_id = h.project_id AND rm.org_id = h.org_id
+      WHERE h.org_id = $1 AND h.project_id = $2 AND h.incident_id = $3`,
+    [orgId, projectId, incidentId],
+  );
+  const row = r.rows[0];
+  if (!row) {
+    throw new Error("hotfix not found");
+  }
+
+  const evRes = await pool.query<{
+    id: string;
+    from_state: HotfixState | null;
+    to_state: HotfixState;
+    actor_github_user_id: string;
+    evidence: Record<string, unknown>;
+    created_at: Date;
+  }>(
+    `SELECT id, from_state, to_state, actor_github_user_id::text, evidence, created_at
+       FROM hotfix_events
+      WHERE org_id = $1 AND project_id = $2 AND hotfix_id = $3
+      ORDER BY created_at ASC, id ASC`,
+    [orgId, projectId, row.id],
+  );
+
+  return {
+    id: row.id,
+    incidentId: row.incident_id,
+    severity: row.severity,
+    severityJustification: row.severity_justification,
+    branchName: row.branch_name,
+    state: row.state,
+    manifestId: row.manifest_id,
+    manifestDigest: row.manifest_digest,
+    openedByGithubUserId: Number(row.opened_by_github_user_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    events: evRes.rows.map((ev) => ({
+      id: ev.id,
+      fromState: ev.from_state,
+      toState: ev.to_state,
+      actorGithubUserId: Number(ev.actor_github_user_id),
+      evidence: ev.evidence,
+      createdAt: ev.created_at,
+    })),
+  };
+}
+
+/**
+ * List hotfixes for a project, newest first (P6-04).
+ */
+export async function listHotfixes(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+): Promise<HotfixSummary[]> {
+  if (!SLUG_RE.test(orgSlug) || !SLUG_RE.test(projectSlug)) {
+    throw new CliUsageError("org and project slugs must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+
+  const { orgId, projectId } = await resolveOrgAndProject(pool, orgSlug, projectSlug);
+  const r = await pool.query<{
+    id: string;
+    incident_id: string;
+    severity: string;
+    severity_justification: string;
+    branch_name: string | null;
+    state: HotfixState;
+    manifest_id: string | null;
+    manifest_digest: string | null;
+    opened_by_github_user_id: string;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `SELECT h.id,
+            h.incident_id,
+            h.severity,
+            h.severity_justification,
+            h.branch_name,
+            h.state,
+            h.manifest_id,
+            rm.digest AS manifest_digest,
+            h.opened_by_github_user_id::text,
+            h.created_at,
+            h.updated_at
+       FROM hotfixes h
+       LEFT JOIN release_manifests rm
+         ON rm.id = h.manifest_id AND rm.project_id = h.project_id AND rm.org_id = h.org_id
+      WHERE h.org_id = $1 AND h.project_id = $2
+      ORDER BY h.created_at DESC, h.id DESC`,
+    [orgId, projectId],
+  );
+
+  return r.rows.map((row) => ({
+    id: row.id,
+    incidentId: row.incident_id,
+    severity: row.severity,
+    severityJustification: row.severity_justification,
+    branchName: row.branch_name,
     state: row.state,
     manifestId: row.manifest_id,
     manifestDigest: row.manifest_digest,
