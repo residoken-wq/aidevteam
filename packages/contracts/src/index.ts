@@ -28,6 +28,7 @@ export * from "./release-manifest";
 export * from "./release-approval";
 export * from "./release-eligibility";
 export * from "./release-train";
+export * from "./hotfix";
 export * from "./member";
 export * from "./planning";
 export * from "./manager";
