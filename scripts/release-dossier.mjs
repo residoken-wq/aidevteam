@@ -46,11 +46,15 @@ export async function loadReleaseManifestContracts(repoRoot = DEFAULT_REPO_ROOT)
     }
     contracts = await import(`file://${distPath.replace(/\\/g, "/")}`);
   }
-  const { parseReleaseManifest, computeReleaseManifestDigest } = contracts;
-  if (typeof parseReleaseManifest !== "function" || typeof computeReleaseManifestDigest !== "function") {
+  const { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION } = contracts;
+  if (
+    typeof parseReleaseManifest !== "function" ||
+    typeof computeReleaseManifestDigest !== "function" ||
+    typeof EFFECTIVE_POLICY_VERSION !== "string"
+  ) {
     throw new Error("Missing release manifest exports from @aidevteam/contracts");
   }
-  return { parseReleaseManifest, computeReleaseManifestDigest };
+  return { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION };
 }
 
 export function parseDossierCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = process.cwd() } = {}) {
@@ -288,6 +292,7 @@ function renderReleaseManifestMarkdown({
   rollbackPlan,
   jsonDigest,
   outRelPath,
+  policyVersion,
 }) {
   const prevShort = prevSha.slice(0, 7);
   const prevApiText = prevImages?.api ? `\`${prevImages.api}\`` : "`CHƯA CẤU HÌNH`";
@@ -337,7 +342,7 @@ function renderReleaseManifestMarkdown({
 | \`release_manifest_digest\` | Không ghi trong file này vì sẽ tự thay đổi. Tính theo công thức §8 | — |
 | \`manifest.json\` digest | \`${jsonDigest}\` | \`computeReleaseManifestDigest\` |
 | Bản trước (để rollback) | \`${prevSha}\` (\`${prevShort}\`), api ${prevApiText}, web ${prevWebText} | Bản để rollback |
-| Policy áp dụng | Release Policy v1.0.1 | — |
+| Policy áp dụng | Release Policy v${policyVersion} | — |
 
 ## 2. Phạm vi: những gì thay đổi so với \`${prevShort}\`
 
@@ -367,7 +372,7 @@ ${migrationRows}
 
 ## 6. Biện pháp bù / ghi chú policy
 
-- Policy đang hiệu lực: \`1.0.1\`. Nếu có ngoại lệ hoặc biện pháp bù (như D-2026-12-02-03), ghi rõ trước khi trình Owner duyệt.
+- Policy đang hiệu lực: \`${policyVersion}\`. Nếu có ngoại lệ hoặc biện pháp bù (như D-2026-12-02-03), ghi rõ trước khi trình Owner duyệt.
 - Mục approval: *(để trống — chỉ Owner duyệt qua comment \`/approve-*\` trên PR)*.
 
 ## 7. Kế hoạch rollback
@@ -541,7 +546,7 @@ export async function runReleaseDossier({
     pull_requests: compareData.numbers,
     migrations,
     rollback_plan: rollbackPlan,
-    policy_version: "1.0.1",
+    policy_version: contracts.EFFECTIVE_POLICY_VERSION,
   };
 
   const parsed = contracts.parseReleaseManifest(manifestInput);
@@ -568,6 +573,7 @@ export async function runReleaseDossier({
     rollbackPlan,
     jsonDigest,
     outRelPath,
+    policyVersion: contracts.EFFECTIVE_POLICY_VERSION,
   });
   const manifestDigest = sha256Prefixed(mdContent);
 
