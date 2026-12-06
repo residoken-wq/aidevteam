@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -159,11 +158,15 @@ describe("release-dossier (OPS-03)", () => {
     }
 
     const expectedJsonDigest = computeReleaseManifestDigest(parsed.manifest);
-    const expectedMdDigest = `sha256:${crypto.createHash("sha256").update(mdText, "utf8").digest("hex")}`;
+    assert.match(
+      mdText,
+      new RegExp(`\\| \\\`release_manifest_digest\\\` \\| \\\`${expectedJsonDigest}\\\` \\|`),
+    );
+    assert.equal(mdText.includes("git show <manifest_pr_head_sha>"), false);
 
     const lines = stdout.read().trim().split(/\r?\n/);
     const lastLine = lines[lines.length - 1];
-    assert.equal(lastLine, `manifest_digest=${expectedMdDigest} json_digest=${expectedJsonDigest}`);
+    assert.equal(lastLine, `manifest_digest=${expectedJsonDigest} json_digest=${expectedJsonDigest}`);
   });
 
   it("2a. exits 1 and writes no files when ci fails", async () => {
