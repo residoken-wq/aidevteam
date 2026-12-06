@@ -30,6 +30,8 @@ import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
+import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
+import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
@@ -78,6 +80,7 @@ export const APP_CONTROLLERS: Type[] = [
   RunsController,
   PlatformOrgsController,
   DashboardController,
+  UsageAnalyticsController,
   ApprovalsController,
   OwnerInboxController,
   EpicsController,
@@ -162,6 +165,7 @@ export class AppModule {
         PendingReleasesService,
         ApprovalQueuesService,
         OwnerInboxService,
+        UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         ...(ownsPool ? [PoolCloser] : []),
