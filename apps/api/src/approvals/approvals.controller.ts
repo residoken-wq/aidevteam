@@ -11,6 +11,7 @@ import {
   ApprovalListQuerySchema,
   safeCommentUrl,
   type Approval,
+  type ApprovalQueuesResponse,
   type PendingReleasesResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
@@ -20,6 +21,7 @@ import { getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
+import { ApprovalQueuesService } from "./approval-queues.service";
 import { PendingReleasesService } from "./pending-releases.service";
 
 interface ApprovalRow {
@@ -62,6 +64,7 @@ export class ApprovalsController {
     @Inject(DB_POOL) private readonly pool: Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly pendingReleases: PendingReleasesService,
+    private readonly approvalQueues: ApprovalQueuesService,
   ) {}
 
   @RequirePermission("approval:read")
@@ -73,6 +76,13 @@ export class ApprovalsController {
       onlyPending: false,
     });
     return { items: result.items };
+  }
+
+  @RequirePermission("approval:read")
+  @Get("queues")
+  async getQueues(@Req() req: Request): Promise<ApprovalQueuesResponse> {
+    const org = getOrg(req);
+    return this.approvalQueues.getQueuesForOrg(org.orgId);
   }
 
   @RequirePermission("approval:read")
