@@ -73,3 +73,26 @@ Biên nhận trong `release_approvals` là bất biến (trigger `forbid_mutatio
    - Đọc policy từ `APPROVAL_POLICY_FILE` bằng `loadReleasePolicy` dùng chung (`packages/db/src/policy-loader.ts`); đọc biên nhận bằng truy vấn tham số hoá theo `org_id`, `project_id` và `digest`/`manifest_id`.
    - In đúng một dòng `eligible=true receipt=<uuid> approver=<id> expires_at=<iso>` (exit `0`) hoặc `eligible=false reasons=a,b` (exit `1`, hoặc exit `3` khi policy lỗi); exit `2` khi tham số sai.
    - Ghi sự kiện audit `release.eligibility_checked` (không ghi dữ liệu người dùng ngoài ID số).
+
+## Gate lúc deploy (P6-08)
+
+Tại thời điểm deploy trên VPS, cổng kiểm tra runtime buộc yêu cầu triển khai phải khớp chính xác SHA, digest manifest JSON chuẩn hoá, pipeline run, bộ image ref và trạng thái release train / hotfix cùng biên nhận approval còn hiệu lực (tất cả đều fail closed):
+
+1. **Hàm thuần `evaluateDeployGate` (`packages/contracts/src/deploy-gate.ts`):**
+   - Gom mọi lý do từ chối và sắp xếp ổn định:
+     - `digest_mismatch`: `computeReleaseManifestDigest(manifest)`, `storedDigest` và `request.manifestDigest` không trùng khớp tuyệt đối.
+     - `target_sha_mismatch`: `manifest.target_sha !== request.targetSha`.
+     - `image_mismatch`: tập `{name -> ref}` của request không bằng đúng tập trong manifest (thiếu, thừa, trùng tên hoặc lệch ref từng ký tự).
+     - `pipeline_run_not_in_manifest`: `request.pipelineRunId` không nằm trong `manifest.pipeline_runs[].run_id`.
+     - `policy_version_mismatch`: `manifestMatchesEffectivePolicy(manifest, policy)` trả `false`.
+     - Với `kind = "release_train"`: gọi `planReleaseTrain(policy, now)` (trả lý do của planner nếu không hợp lệ); `train` rỗng hoặc khác ngày train hôm nay → `train_missing`; `train.state !== "manifest_attached"` hoặc `train.manifestId !== manifestId` → `train_manifest_mismatch`.
+     - Với `kind = "emergency_hotfix"`: `hotfix` rỗng, `hotfix.state !== "AWAITING_SEPARATE_OWNER_APPROVAL"` hoặc `hotfix.manifestId !== manifestId` → `hotfix_not_ready`.
+     - Gọi `evaluateApprovalEligibility(..., environment: "production", ...)` với `deployRequest` lấy từ request; nếu không eligible thì thêm `approval:<lý do P6-09>`.
+2. **CLI (`packages/db`):**
+   - Lệnh: `admin release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>`.
+   - Đọc manifest theo `(org_id, project_id, digest)`, kiểm tra canonical JSON như P6-09; đọc `release_approvals`, `release_trains` (theo `planReleaseTrain`) hoặc `hotfixes` gắn manifest đó bằng truy vấn tham số hoá có `org_id`.
+   - In đúng một dòng `gate=pass receipt=<uuid> expires_at=<iso>` (exit `0`) hoặc `gate=refused reasons=a,b` (exit `1`, hoặc exit `3` khi policy lỗi); exit `2` khi tham số sai hoặc không thấy manifest.
+   - Ghi audit `release.deploy_gate_checked` (digest, `target_sha`, `pipeline_run_id`, image ref, kết quả, lý do; không ghi dữ liệu người dùng ngoài ID số).
+3. **Tích hợp vào `deploy/release.sh`:**
+   - Bước `[2b] Deploy gate` chạy sau Pull và trước kiểm tra cờ, backup, migrate, deploy (kể cả khi `--dry-run`); fail closed khi gate thoát khác 0 và không có cờ bỏ qua khi đã cấu hình đủ 5 khoá gate (`GATE_ORG`, `GATE_PROJECT`, `MANIFEST_DIGEST`, `TARGET_SHA`, `PIPELINE_RUN_ID`).
+   - Khi thiếu cả 5 khoá gate (giai đoạn 1 chưa bật xác minh comment tự động), phải truyền tường minh `--manual-approval` (không trộn chung với khoá gate).
