@@ -18,6 +18,7 @@
 | S-10 | Approval Center (chỉ đọc) | `/approvals` | `approval:read` | **Đã có** (P6-06; link comment chỉ hiện khi cấu hình `APPROVAL_REPO` — CHƯA CẤU HÌNH) |
 | S-11 | Audit log | `/audit` | `audit:read` | Có API (P1-06), UI chưa có |
 | S-12 | Quản trị tổ chức (platform admin) | `/platform/orgs` | `platform:org:*` | **Đã có** (P2-03) — chờ Owner duyệt (D-2026-11-26-13) |
+| S-13 | Giám sát agent & worker (chỉ đọc) | `/agents/monitor` | `agent:read` | **Đã có** (P7-01) |
 
 ## 2. Luồng chính
 
@@ -29,7 +30,7 @@
 
 **F-04 Làm việc với task** (maintainer) — S-08 tạo task → kéo thả giữa cột theo STATE_MACHINES §1 (chuyển không hợp lệ → hoàn tác + thông báo) → dispatch tới worker mock → S-09 xem trạng thái/log (log hiển thị dạng text, đã redact).
 
-**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → S-10 xem approval, link sang PR GitHub (không có nút duyệt).
+**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → S-13 giám sát trạng thái live và heartbeat của worker/agent (chỉ đọc, tự tải lại mỗi 15 giây khi tab hiển thị) → S-10 xem approval, link sang PR GitHub (không có nút duyệt).
 
 **F-07 Quản trị tổ chức** (platform admin, cấp bằng CLI) — S-02 → S-12 tạo org → (gán role bằng CLI) → đổi tên / lưu trữ (xác nhận; thành viên mất truy cập, dữ liệu giữ nguyên) / khôi phục.
 
