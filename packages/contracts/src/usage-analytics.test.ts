@@ -24,13 +24,14 @@ describe("usage-analytics contracts (P7-03)", () => {
 
     expect(budget).toEqual({
       monthly_usd: null,
+      scope: "all_orgs",
       used_estimated_usd_micros: "1500000",
       reserved_open_usd_micros: "250000",
       remaining_usd_micros: null,
     });
   });
 
-  it("computes remaining_usd_micros using BigInt when monthly_usd cap is configured", () => {
+  it("never derives remaining_usd_micros from one org's share, even when the shared cap is configured", () => {
     const budget = computeUsageBudget({
       monthlyUsd: 25.5,
       usedEstimatedUsdMicros: "10000000",
@@ -39,9 +40,10 @@ describe("usage-analytics contracts (P7-03)", () => {
 
     expect(budget).toEqual({
       monthly_usd: 25.5,
+      scope: "all_orgs",
       used_estimated_usd_micros: "10000000",
       reserved_open_usd_micros: "2500000",
-      remaining_usd_micros: "13000000",
+      remaining_usd_micros: null,
     });
   });
 

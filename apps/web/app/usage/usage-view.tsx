@@ -312,11 +312,10 @@ export function UsageView({
                 </p>
               </>
             ) : (
-              <BudgetProgressBar
+              <SharedBudgetSummary
                 monthlyUsd={data.budget.monthly_usd}
                 usedMicros={data.budget.used_estimated_usd_micros}
                 reservedMicros={data.budget.reserved_open_usd_micros}
-                remainingMicros={data.budget.remaining_usd_micros ?? "0"}
               />
             )}
           </section>
@@ -383,52 +382,30 @@ export function UsageView({
   );
 }
 
-function BudgetProgressBar({
+function SharedBudgetSummary({
   monthlyUsd,
   usedMicros,
   reservedMicros,
-  remainingMicros,
 }: {
   monthlyUsd: number;
   usedMicros: string;
   reservedMicros: string;
-  remainingMicros: string;
 }) {
   const capMicros = BigInt(Math.round(monthlyUsd * 1_000_000));
-  const committedMicros = BigInt(usedMicros) + BigInt(reservedMicros);
-  const rawPct = capMicros > 0n ? Number((committedMicros * 100n) / capMicros) : 0;
-  const pct = Math.max(0, Math.min(100, rawPct));
-
   return (
-    <div>
+    <div data-testid="budget-shared">
       <p>
-        Trần cấu hình: <strong>{formatMicroUsdToUsd(capMicros.toString())}</strong> · Đã dùng ước
-        tính: <strong>{formatMicroUsdToUsd(usedMicros)}</strong> · Đang tạm giữ:{" "}
-        <strong>{formatMicroUsdToUsd(reservedMicros)}</strong> · Còn lại ước tính:{" "}
-        <strong>{formatMicroUsdToUsd(remainingMicros)}</strong>
+        Trần cấu hình (chung cho mọi tổ chức): <strong>{formatMicroUsdToUsd(capMicros.toString())}</strong>
       </p>
-      <div
-        role="progressbar"
-        aria-label="Mức sử dụng trần chi tiêu tháng ước tính"
-        aria-valuenow={pct}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        style={{
-          width: "100%",
-          height: "12px",
-          backgroundColor: "#eaeef2",
-          borderRadius: "6px",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            backgroundColor: pct >= 90 ? "#cf222e" : "#0969da",
-          }}
-        />
-      </div>
+      <p>
+        Tổ chức này đã dùng ước tính: <strong>{formatMicroUsdToUsd(usedMicros)}</strong> · Đang tạm giữ:{" "}
+        <strong>{formatMicroUsdToUsd(reservedMicros)}</strong>
+      </p>
+      <p>
+        <small>
+          Trần được tính trên tổng chi tiêu của mọi tổ chức, nên trang này không hiển thị phần trần còn lại.
+        </small>
+      </p>
     </div>
   );
 }

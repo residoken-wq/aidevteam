@@ -16445,6 +16445,10 @@
                             }
                           ]
                         },
+                        "scope": {
+                          "type": "string",
+                          "const": "all_orgs"
+                        },
                         "used_estimated_usd_micros": {
                           "type": "string",
                           "pattern": "^\\d+$"
@@ -16454,19 +16458,12 @@
                           "pattern": "^\\d+$"
                         },
                         "remaining_usd_micros": {
-                          "anyOf": [
-                            {
-                              "type": "string",
-                              "pattern": "^-?\\d+$"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
+                          "type": "null"
                         }
                       },
                       "required": [
                         "monthly_usd",
+                        "scope",
                         "used_estimated_usd_micros",
                         "reserved_open_usd_micros",
                         "remaining_usd_micros"

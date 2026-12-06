@@ -73,6 +73,7 @@ const sampleUsage: UsageAnalyticsResponse = {
   ],
   budget: {
     monthly_usd: null,
+    scope: "all_orgs",
     used_estimated_usd_micros: "15000",
     reserved_open_usd_micros: "4500",
     remaining_usd_micros: null,
@@ -129,16 +130,17 @@ describe("UsageView (P7-03)", () => {
     expect(invalidHtml).not.toContain("<form");
   });
 
-  it("renders budget progress bar when monthly_usd cap is configured and formats micro-USD to 2-4 decimals", () => {
+  it("shows the shared cap and this org's share without a per-org remaining amount or progress bar", () => {
     const html = renderToStaticMarkup(
       createElement(UsageView, {
         data: {
           ...sampleUsage,
           budget: {
             monthly_usd: 25,
+            scope: "all_orgs",
             used_estimated_usd_micros: "1500000",
             reserved_open_usd_micros: "250000",
-            remaining_usd_micros: "23250000",
+            remaining_usd_micros: null,
           },
         },
         month: "2026-12",
@@ -147,11 +149,12 @@ describe("UsageView (P7-03)", () => {
       }),
     );
 
-    expect(html).toContain('role="progressbar"');
+    expect(html).not.toContain('role="progressbar"');
     expect(html).toContain("$25.00");
     expect(html).toContain("$1.50");
     expect(html).toContain("$0.25");
-    expect(html).toContain("$23.25");
+    expect(html).toContain("chung cho mọi tổ chức");
+    expect(html).not.toContain("Còn lại");
     expect(html).not.toContain("<form");
   });
 

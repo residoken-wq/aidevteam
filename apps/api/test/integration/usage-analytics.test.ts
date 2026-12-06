@@ -312,6 +312,7 @@ describe("Cross-org isolation, Asia/Ho_Chi_Minh month slicing, and invoice separ
 
     expect(parsedA.budget).toEqual({
       monthly_usd: null,
+      scope: "all_orgs",
       used_estimated_usd_micros: "15000",
       reserved_open_usd_micros: "4500",
       remaining_usd_micros: null,
@@ -340,17 +341,19 @@ describe("Cross-org isolation, Asia/Ho_Chi_Minh month slicing, and invoice separ
     expect(resB.body.by_model.map((m: { model: string }) => m.model)).toEqual(["test-model-b"]);
   });
 
-  it("computes remaining_usd_micros when monthly budget cap is configured", async () => {
+  it("reports the shared cap but never a per-org remaining amount when the cap is configured", async () => {
     const res = await request(budgetedApp.getHttpServer())
       .get("/usage?month=2026-12")
       .set("Cookie", as("viewerA"))
       .expect(200);
 
+    // The cap is enforced on all orgs' spend together; one org's share must not yield a remaining amount.
     expect(res.body.budget).toEqual({
       monthly_usd: 25,
+      scope: "all_orgs",
       used_estimated_usd_micros: "15000",
       reserved_open_usd_micros: "4500",
-      remaining_usd_micros: "24980500",
+      remaining_usd_micros: null,
     });
   });
 });

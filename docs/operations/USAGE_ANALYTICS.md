@@ -30,8 +30,9 @@
     - `reserved_open_usd_micros`: tổng `reserved_usd_micros` của dòng còn trạng thái `reserved`.
   - `daily[]`: các ngày có phát sinh usage trong tháng theo ngày `Asia/Ho_Chi_Minh` (`date`, `requests`, `estimated_cost_usd_micros`), sắp xếp tăng dần theo ngày.
   - `budget`:
-    - `monthly_usd`: đọc từ `CLAUDE_MANAGER_MONTHLY_BUDGET_USD`; nếu chưa cấu hình thì là `null` và `remaining_usd_micros` là `null` (không đoán).
-    - Khi có cấu hình: `remaining_usd_micros = cap_micros - used_estimated_usd_micros - reserved_open_usd_micros`. Lưu ý `used_estimated_usd_micros` và `reserved_open_usd_micros` chỉ tính dữ liệu của org trong session (không gộp org khác).
+    - `monthly_usd`: đọc từ `CLAUDE_MANAGER_MONTHLY_BUDGET_USD`; chưa cấu hình thì là `null` (không đoán).
+    - `scope: "all_orgs"`: trần do `reserveProviderBudget` áp dụng trên **tổng chi tiêu của mọi org** (truy vấn chỉ lọc theo `provider`), trong khi `used_estimated_usd_micros` và `reserved_open_usd_micros` chỉ là phần của org trong session.
+    - `remaining_usd_micros` **luôn là `null`**: lấy trần trừ phần của một org sẽ cho số còn lại cao hơn thực tế khi có nhiều org, còn dùng tổng của mọi org thì lộ chi tiêu của org khác. Xem phần còn lại của trần chung là việc của platform admin (chưa có màn hình).
 
 ## 3. Giao diện `/usage`
 

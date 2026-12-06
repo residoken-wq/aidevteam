@@ -100,9 +100,15 @@ export type UsageDailyItem = z.infer<typeof UsageDailyItemSchema>;
 export const UsageBudgetSchema = z
   .object({
     monthly_usd: z.number().positive().nullable(),
+    /**
+     * The monthly cap (reserveProviderBudget) is enforced on the spend of ALL orgs together.
+     * used/reserved below are this org's share only, so a per-org remaining amount cannot be
+     * derived without exposing other orgs' spend: remaining_usd_micros is always null.
+     */
+    scope: z.literal("all_orgs"),
     used_estimated_usd_micros: NonNegativeMicroUsdSchema,
     reserved_open_usd_micros: NonNegativeMicroUsdSchema,
-    remaining_usd_micros: SignedMicroUsdSchema.nullable(),
+    remaining_usd_micros: z.null(),
   })
   .strict();
 export type UsageBudget = z.infer<typeof UsageBudgetSchema>;
@@ -296,7 +302,9 @@ export function sumMicroUsd(
 
 /**
  * Compute budget summary in micro-USD.
- * When monthlyUsd is null (not configured), remaining_usd_micros is strictly null (never guessed).
+ * The cap applies to all orgs together (reserveProviderBudget filters by provider only), while
+ * used/reserved are this org's share. remaining_usd_micros is therefore always null: computing it
+ * from one org's share would overstate the headroom, and using all orgs' spend would leak data.
  */
 export function computeUsageBudget(params: {
   monthlyUsd: number | null;
@@ -305,21 +313,12 @@ export function computeUsageBudget(params: {
 }): UsageBudget {
   const used = toBigInt(params.usedEstimatedUsdMicros);
   const reserved = toBigInt(params.reservedOpenUsdMicros);
-  if (params.monthlyUsd === null) {
-    return {
-      monthly_usd: null,
-      used_estimated_usd_micros: used.toString(),
-      reserved_open_usd_micros: reserved.toString(),
-      remaining_usd_micros: null,
-    };
-  }
-  const capMicros = BigInt(Math.round(params.monthlyUsd * 1_000_000));
-  const remaining = capMicros - used - reserved;
   return {
     monthly_usd: params.monthlyUsd,
+    scope: "all_orgs",
     used_estimated_usd_micros: used.toString(),
     reserved_open_usd_micros: reserved.toString(),
-    remaining_usd_micros: remaining.toString(),
+    remaining_usd_micros: null,
   };
 }
 
