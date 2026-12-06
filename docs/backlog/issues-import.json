@@ -1352,7 +1352,7 @@
         "phase:6"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#132; outbox email (migration 0035) ghi cùng transaction với biên nhận approval và hotfix open; SMTP bắt buộc TLS, mật khẩu qua SMTP_PASSWORD_FILE; verify tự động không khởi động nếu tắt email (O-08); email chỉ báo tin; Owner vắng → dừng chờ; nodemailer 10.6.3 (MIT-0). Production chưa có service worker trong compose nên chưa gửi được",
+      "notes": "residoken-wq/aidevteam#132; outbox email (migration 0035) ghi cùng transaction với biên nhận approval và hotfix open; SMTP bắt buộc TLS, mật khẩu qua SMTP_PASSWORD_FILE; verify tự động không khởi động nếu tắt email (O-08); email chỉ báo tin; Owner vắng → dừng chờ; nodemailer 10.6.3 (MIT-0). Service notifier trên production thêm ở OPS-06 (#134); email vẫn tắt cho tới khi Owner cấu hình SMTP",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-04",
@@ -1368,8 +1368,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#135; release.sh lưu bằng chứng vào $DEPLOY_DIR/evidence/<UTC>/ (summary, steps.log đã lọc secret, result.txt qua trap EXIT); collect-evidence.sh chỉ đọc; pnpm release:postmortem sinh nháp postmortem dùng làm incident_report_ref; POST_DEPLOY_RUNBOOK.md. Chưa chạy trên VPS thật (UNVERIFIED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-08",
