@@ -1006,6 +1006,45 @@ export const releaseApprovalVerifications = pgTable(
   ],
 );
 
+export const releaseTrains = pgTable(
+  "release_trains",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    trainDate: date("train_date").notNull(),
+    state: text("state", { enum: ["open", "manifest_attached", "cancelled"] })
+      .notNull()
+      .default("open"),
+    manifestId: uuid("manifest_id"),
+    openedByGithubUserId: bigint("opened_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("release_trains_state_check", sql`${t.state} IN ('open', 'manifest_attached', 'cancelled')`),
+    check("release_trains_opened_by_github_user_id_check", sql`${t.openedByGithubUserId} > 0`),
+    check(
+      "release_trains_manifest_iff_attached",
+      sql`(${t.state} = 'manifest_attached') = (${t.manifestId} IS NOT NULL)`,
+    ),
+    foreignKey({
+      name: "release_trains_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "release_trains_manifest_same_project_fk",
+      columns: [t.manifestId, t.projectId, t.orgId],
+      foreignColumns: [releaseManifests.id, releaseManifests.projectId, releaseManifests.orgId],
+    }),
+    unique("release_trains_project_date_unique").on(t.projectId, t.trainDate),
+    index("release_trains_org_project_date_idx").on(t.orgId, t.projectId, t.trainDate, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1032,6 +1071,7 @@ export const allTables = {
   release_approval_verifications: releaseApprovalVerifications,
   release_approvals: releaseApprovals,
   release_manifests: releaseManifests,
+  release_trains: releaseTrains,
   role_bindings: roleBindings,
   roles,
   sessions,

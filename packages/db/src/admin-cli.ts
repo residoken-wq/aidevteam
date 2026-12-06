@@ -14,10 +14,14 @@
  *   node dist/admin-cli.js release manifest create <org_slug> <project_slug> <file.json> <github_user_id>
  *   node dist/admin-cli.js release manifest show   <org_slug> <project_slug> <digest>
  *   node dist/admin-cli.js release manifest list   <org_slug> <project_slug>
+ *   node dist/admin-cli.js release train open      <org_slug> <project_slug> <github_user_id>
+ *   node dist/admin-cli.js release train attach    <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id>
+ *   node dist/admin-cli.js release train list      <org_slug> <project_slug>
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
  */
 import type { Pool } from "pg";
 import {
+  attachReleaseTrainManifest,
   checkReleaseEligibility,
   CliUsageError,
   createOrg,
@@ -29,10 +33,14 @@ import {
   listPlatformAdmins,
   listProjectRepos,
   listReleaseManifests,
+  listReleaseTrains,
+  openReleaseTrain,
   revokePlatformAdmin,
   revokeRole,
   showReleaseManifest,
   unlinkProjectRepo,
+  validateAttachReleaseTrainArgs,
+  validateOpenReleaseTrainArgs,
   validateReleaseEligibilityArgs,
 } from "./admin";
 import { parseGithubUserId } from "./allowlist";
@@ -137,9 +145,59 @@ async function main(): Promise<number> {
           `digest=${item.digest} version=${item.releaseVersion} kind=${item.kind} target_sha=${item.targetSha} created_at=${item.createdAt.toISOString()}\n`,
         );
       }
+    } else if (area === "release" && cmd === "train" && rest[0] === "open") {
+      if (rest.length !== 4) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release train open <org_slug> <project_slug> <github_user_id>",
+        );
+      }
+      const args = validateOpenReleaseTrainArgs({
+        orgSlug: rest[1]!,
+        projectSlug: rest[2]!,
+        githubUserId: rest[3]!,
+      });
+      const res = await openReleaseTrain(pool, args);
+      if (res.status === "refused") {
+        process.stdout.write(`refused reason=${res.reason}\n`);
+        return 1;
+      }
+      if (res.status === "opened") {
+        process.stdout.write(`opened train=${res.id} date=${res.trainDate} state=${res.state}\n`);
+      } else {
+        process.stdout.write(`exists train=${res.id} state=${res.state} date=${res.trainDate}\n`);
+      }
+    } else if (area === "release" && cmd === "train" && rest[0] === "attach") {
+      if (rest.length !== 6) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id>",
+        );
+      }
+      const args = validateAttachReleaseTrainArgs({
+        orgSlug: rest[1]!,
+        projectSlug: rest[2]!,
+        trainDate: rest[3]!,
+        manifestDigest: rest[4]!,
+        githubUserId: rest[5]!,
+      });
+      const res = await attachReleaseTrainManifest(pool, args);
+      process.stdout.write(
+        `attached train=${res.id} date=${res.trainDate} state=${res.state} manifest=${res.manifestDigest}\n`,
+      );
+    } else if (area === "release" && cmd === "train" && rest[0] === "list") {
+      if (rest.length !== 3) {
+        throw new CliUsageError(
+          "usage: admin-cli.js release train list <org_slug> <project_slug>",
+        );
+      }
+      const items = await listReleaseTrains(pool, rest[1]!, rest[2]!);
+      for (const item of items) {
+        process.stdout.write(
+          `train=${item.id} date=${item.trainDate} state=${item.state} manifest=${item.manifestDigest ?? "none"} opened_by=${item.openedByGithubUserId} created_at=${item.createdAt.toISOString()}\n`,
+        );
+      }
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>",
       );
     }
     return 0;

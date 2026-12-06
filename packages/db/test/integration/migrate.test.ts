@@ -32,6 +32,7 @@ const EXPECTED_TABLES = [
   "release_approval_verifications",
   "release_approvals",
   "release_manifests",
+  "release_trains",
   "role_bindings",
   "roles",
   "schema_migrations",

@@ -7,8 +7,11 @@ import {
   type EvaluateApprovalEligibilityResult,
   isRoleKey,
   parseReleaseManifest,
+  planReleaseTrain,
   RELEASE_MANIFEST_MAX_BYTES,
   type ReleasePolicyFailureReason,
+  type ReleaseTrainPlanFailureReason,
+  type ReleaseTrainState,
   resolveTaskRefFromPullRequest,
   ROLE_KEYS,
   sha256Hex,
@@ -791,4 +794,406 @@ export async function checkReleaseEligibility(
 
     return { status: "checked", result };
   });
+}
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidIsoDate(value: string): boolean {
+  const m = ISO_DATE_RE.exec(value);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() + 1 === mo && dt.getUTCDate() === d;
+}
+
+function parsePositiveGithubUserIdForCli(raw: string | number): number {
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw <= 0) {
+      throw new CliUsageError("github user id must be a positive integer");
+    }
+    return raw;
+  }
+  if (!/^[1-9]\d{0,15}$/.test(raw)) {
+    throw new CliUsageError("github user id must be a positive integer (numeric id, not the login)");
+  }
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id)) {
+    throw new CliUsageError("github user id is out of range");
+  }
+  return id;
+}
+
+export interface OpenReleaseTrainInput {
+  orgSlug: string;
+  projectSlug: string;
+  githubUserId: number;
+  policyFilePath?: string | null;
+  now?: Date;
+}
+
+export type OpenReleaseTrainResult =
+  | {
+      readonly status: "refused";
+      readonly reason: ReleasePolicyFailureReason | ReleaseTrainPlanFailureReason;
+    }
+  | {
+      readonly status: "opened";
+      readonly id: string;
+      readonly trainDate: string;
+      readonly state: ReleaseTrainState;
+      readonly cutoffAt: Date;
+      readonly isBeforeCutoff: boolean;
+    }
+  | {
+      readonly status: "exists";
+      readonly id: string;
+      readonly trainDate: string;
+      readonly state: ReleaseTrainState;
+      readonly manifestId: string | null;
+    };
+
+export interface AttachReleaseTrainManifestInput {
+  orgSlug: string;
+  projectSlug: string;
+  trainDate: string;
+  manifestDigest: string;
+  githubUserId: number;
+}
+
+export interface AttachReleaseTrainManifestResult {
+  id: string;
+  trainDate: string;
+  state: ReleaseTrainState;
+  manifestId: string;
+  manifestDigest: string;
+}
+
+export interface ReleaseTrainSummary {
+  id: string;
+  trainDate: string;
+  state: ReleaseTrainState;
+  manifestId: string | null;
+  manifestDigest: string | null;
+  openedByGithubUserId: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Validate CLI arguments for `release train open`.
+ */
+export function validateOpenReleaseTrainArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  githubUserId: string | number;
+}): { orgSlug: string; projectSlug: string; githubUserId: number } {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+  return { orgSlug: input.orgSlug, projectSlug: input.projectSlug, githubUserId };
+}
+
+/**
+ * Validate CLI arguments for `release train attach`.
+ */
+export function validateAttachReleaseTrainArgs(input: {
+  orgSlug: string;
+  projectSlug: string;
+  trainDate: string;
+  manifestDigest: string;
+  githubUserId: string | number;
+}): AttachReleaseTrainManifestInput {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!isValidIsoDate(input.trainDate)) {
+    throw new CliUsageError("train_date must be a valid YYYY-MM-DD calendar date");
+  }
+  if (!DIGEST_RE.test(input.manifestDigest)) {
+    throw new CliUsageError("invalid digest format; expected sha256:<64 lowercase hex chars>");
+  }
+  const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    trainDate: input.trainDate,
+    manifestDigest: input.manifestDigest,
+    githubUserId,
+  };
+}
+
+/**
+ * Open (or report existing) daily release train for a project (P6-03).
+ * Refuses fail-closed if policy cannot be loaded, release_train is disabled, or execution_time_local is null.
+ */
+export async function openReleaseTrain(
+  pool: Pool,
+  input: OpenReleaseTrainInput,
+): Promise<OpenReleaseTrainResult> {
+  const args = validateOpenReleaseTrainArgs(input);
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
+
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    return { status: "refused", reason: policyRes.reason };
+  }
+
+  const plan = planReleaseTrain({
+    policy: policyRes.policy,
+    now: input.now,
+  });
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+      args.githubUserId,
+    ]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    if (!plan.ok) {
+      await audit(
+        c,
+        "release.train_open_refused",
+        orgId,
+        "project",
+        projectId,
+        {
+          project_slug: args.projectSlug,
+          reason: plan.reason,
+        },
+        args.githubUserId,
+      );
+      return { status: "refused", reason: plan.reason };
+    }
+
+    const ins = await c.query<{ id: string; train_date: string; state: ReleaseTrainState }>(
+      `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
+       VALUES ($1, $2, $3::date, 'open', $4)
+       ON CONFLICT (project_id, train_date) DO NOTHING
+       RETURNING id, train_date::text, state`,
+      [orgId, projectId, plan.trainDate, args.githubUserId],
+    );
+
+    if (ins.rowCount === 1) {
+      const row = ins.rows[0]!;
+      await audit(
+        c,
+        "release.train_opened",
+        orgId,
+        "release_train",
+        row.id,
+        {
+          project_slug: args.projectSlug,
+          train_date: row.train_date,
+          state: row.state,
+          timezone: plan.timezone,
+          cutoff_at: plan.cutoffAt.toISOString(),
+          is_before_cutoff: plan.isBeforeCutoff,
+        },
+        args.githubUserId,
+      );
+      return {
+        status: "opened",
+        id: row.id,
+        trainDate: row.train_date,
+        state: row.state,
+        cutoffAt: plan.cutoffAt,
+        isBeforeCutoff: plan.isBeforeCutoff,
+      };
+    }
+
+    const existing = await c.query<{
+      id: string;
+      train_date: string;
+      state: ReleaseTrainState;
+      manifest_id: string | null;
+    }>(
+      `SELECT id, train_date::text, state, manifest_id
+         FROM release_trains
+        WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date`,
+      [orgId, projectId, plan.trainDate],
+    );
+    const row = existing.rows[0];
+    if (!row) {
+      throw new Error("release train conflict could not be resolved");
+    }
+    return {
+      status: "exists",
+      id: row.id,
+      trainDate: row.train_date,
+      state: row.state,
+      manifestId: row.manifest_id,
+    };
+  });
+}
+
+/**
+ * Attach an immutable `release_train` manifest to an `open` release train (P6-03).
+ */
+export async function attachReleaseTrainManifest(
+  pool: Pool,
+  input: AttachReleaseTrainManifestInput,
+): Promise<AttachReleaseTrainManifestResult> {
+  const args = validateAttachReleaseTrainArgs(input);
+
+  return tx(pool, async (c) => {
+    const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+      args.githubUserId,
+    ]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const trainRes = await c.query<{ id: string; state: ReleaseTrainState }>(
+      `SELECT id, state
+         FROM release_trains
+        WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
+        FOR UPDATE`,
+      [orgId, projectId, args.trainDate],
+    );
+    const train = trainRes.rows[0];
+    if (!train) {
+      throw new Error("release train not found");
+    }
+    if (train.state !== "open") {
+      throw new Error(`release train is not open (state=${train.state})`);
+    }
+
+    const manifestRes = await c.query<{
+      id: string;
+      kind: "release_train" | "emergency_hotfix";
+      release_version: string;
+      target_sha: string;
+    }>(
+      `SELECT id, kind, release_version, target_sha
+         FROM release_manifests
+        WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
+      [orgId, projectId, args.manifestDigest],
+    );
+    const manifest = manifestRes.rows[0];
+    if (!manifest) {
+      throw new Error("release manifest not found in project");
+    }
+    if (manifest.kind !== "release_train") {
+      throw new Error("only release_train manifests can be attached to a release train");
+    }
+
+    const upd = await c.query<{
+      id: string;
+      train_date: string;
+      state: ReleaseTrainState;
+      manifest_id: string;
+    }>(
+      `UPDATE release_trains
+          SET state = 'manifest_attached',
+              manifest_id = $1,
+              updated_at = now()
+        WHERE id = $2
+          AND org_id = $3
+          AND project_id = $4
+          AND state = 'open'
+        RETURNING id, train_date::text, state, manifest_id`,
+      [manifest.id, train.id, orgId, projectId],
+    );
+    if (upd.rowCount !== 1) {
+      throw new Error("release train could not be updated");
+    }
+    const updated = upd.rows[0]!;
+
+    await audit(
+      c,
+      "release.train_manifest_attached",
+      orgId,
+      "release_train",
+      updated.id,
+      {
+        project_slug: args.projectSlug,
+        train_date: updated.train_date,
+        manifest_id: manifest.id,
+        manifest_digest: args.manifestDigest,
+        release_version: manifest.release_version,
+        target_sha: manifest.target_sha,
+      },
+      args.githubUserId,
+    );
+
+    return {
+      id: updated.id,
+      trainDate: updated.train_date,
+      state: updated.state,
+      manifestId: updated.manifest_id,
+      manifestDigest: args.manifestDigest,
+    };
+  });
+}
+
+/**
+ * List release trains for a project, newest first (P6-03).
+ */
+export async function listReleaseTrains(
+  pool: Pool,
+  orgSlug: string,
+  projectSlug: string,
+): Promise<ReleaseTrainSummary[]> {
+  if (!SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(projectSlug)) {
+    throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+
+  const { orgId, projectId } = await resolveOrgAndProject(pool, orgSlug, projectSlug);
+  const r = await pool.query<{
+    id: string;
+    train_date: string;
+    state: ReleaseTrainState;
+    manifest_id: string | null;
+    manifest_digest: string | null;
+    opened_by_github_user_id: string;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `SELECT rt.id,
+            rt.train_date::text,
+            rt.state,
+            rt.manifest_id,
+            rm.digest AS manifest_digest,
+            rt.opened_by_github_user_id::text,
+            rt.created_at,
+            rt.updated_at
+       FROM release_trains rt
+       LEFT JOIN release_manifests rm
+         ON rm.id = rt.manifest_id AND rm.project_id = rt.project_id AND rm.org_id = rt.org_id
+      WHERE rt.org_id = $1 AND rt.project_id = $2
+      ORDER BY rt.train_date DESC, rt.created_at DESC, rt.id DESC`,
+    [orgId, projectId],
+  );
+
+  return r.rows.map((row) => ({
+    id: row.id,
+    trainDate: row.train_date,
+    state: row.state,
+    manifestId: row.manifest_id,
+    manifestDigest: row.manifest_digest,
+    openedByGithubUserId: Number(row.opened_by_github_user_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
 }
