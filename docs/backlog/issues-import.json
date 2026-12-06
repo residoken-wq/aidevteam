@@ -1230,8 +1230,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#126; planReleaseTrain thuần (ngày train + cutoff theo policy.timezone, từ chối khi enabled=false hoặc execution_time_local null); migration 0033 release_trains UNIQUE (project_id, train_date), trigger chỉ đi tiến, manifest gắn phải kind release_train, cấm DELETE; CLI `admin release train open|attach|list` có audit. Chưa chặn deploy tay (P6-08)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-02",
@@ -1334,8 +1334,8 @@
         "post-0.1",
         "phase:6"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#123; evaluateApprovalEligibility thuần, fail closed: tính hiệu lực lúc hỏi từ biên nhận bất biến (target_sha/digest/pipeline_run đổi, hết TTL theo policy, ttl null, rejected sau approved, policy_version, approver ngoài allowed_approver_user_ids); CLI chỉ đọc `admin release eligibility` (exit 0/1/2/3, audit release.eligibility_checked); loader policy chuyển sang packages/db (yaml@2.9.1)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-05",
