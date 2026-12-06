@@ -61,3 +61,14 @@ services:
       - "${WEB_PUBLISH_ADDR:-127.0.0.1}:${WEB_PUBLISH_PORT:-3301}:3000"
     depends_on:
       - api
+
+  notifier:
+    <<: *hardening
+    image: ${IMAGE_API:?IMAGE_API must be set by deploy.sh (digest reference)}
+    command: ["node", "dist/notifier-main.js"]
+    networks: [internal]
+    volumes:
+      # Host SMTP password file path from host.env; falls back to /dev/null when email is disabled.
+      - ${SMTP_PASSWORD_HOST_FILE:-/dev/null}:/run/secrets/smtp_password:ro
+    depends_on:
+      - api

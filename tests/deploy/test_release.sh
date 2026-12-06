@@ -155,6 +155,7 @@ if [ "${FAKE_BACKUP_RC:-0}" -ne 0 ]; then
 fi
 sum="$(printf 'c%.0s' {1..64})"
 name="aidevteam-20261205T140000Z.dump"
+[ -n "${FAKE_BACKUP_EXTRA_LINE:-}" ] && printf '%s\n' "$FAKE_BACKUP_EXTRA_LINE"
 printf '2026-12-05T14:00:00Z backup ok file=%s bytes=1024 sha256=%s\n' "$name" "$sum"
 EOF
 chmod +x "$TMP/bin/backup.sh"
@@ -544,6 +545,105 @@ if [ "$rc_org" -eq 2 ] && grep -qF "invalid GATE_ORG" <<<"$out_org" \
   ok "Test 21: rejects invalid GATE_ORG, MANIFEST_DIGEST, TARGET_SHA, PIPELINE_RUN_ID in preflight"
 else
   bad "Test 21: malformed gate key validation failed (rc_org=$rc_org rc_dig=$rc_dig rc_sha=$rc_sha rc_run=$rc_run)" "$out_org"$'\n'"$out_dig"$'\n'"$out_sha"$'\n'"$out_run"
+fi
+
+check_ev_perms() {
+  local dir="$1"
+  if [ "$(uname -o 2>/dev/null || true)" = "Msys" ]; then
+    return 0
+  fi
+  local dmode fmode f
+  dmode="$(/usr/bin/stat -c '%a' "$dir")"
+  [ "$dmode" = "700" ] || return 1
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    fmode="$(/usr/bin/stat -c '%a' "$f")"
+    [ "$fmode" = "600" ] || return 1
+  done
+  return 0
+}
+
+# 22. Successful real run creates $DEPLOY_DIR/evidence/<UTC>/ with summary.txt, steps.log, result.txt (700/600) and prints path
+T22_ENV="$TMP/rel22.env"; write_valid_env "$T22_ENV"
+T22_DIR="$TMP/deploy_t22"; mkdir -p "$T22_DIR"
+T22_LOG="$TMP/t22.log"; T22_MARK="$TMP/t22.mark"; T22_CNT="$TMP/t22.cnt"; : > "$T22_LOG"; rm -f "$T22_MARK" "$T22_CNT"
+out="$(env PATH="$TMP/bin:$PATH" DEPLOY_DIR="$T22_DIR" COMPOSE_PROJECT="aidevteam-t22" FAKE_CALL_LOG="$T22_LOG" FAKE_RAN_MARKER="$T22_MARK" FAKE_MIGRATE_COUNT_FILE="$T22_CNT" bash "$SCRIPT" --release-env "$T22_ENV" --approval-ref "$APPROVAL" </dev/null 2>&1)"; rc=$?
+ev_dirs=("$T22_DIR/evidence/"*)
+ev_dir="${ev_dirs[0]:-}"
+ev_base="$(basename "$ev_dir" 2>/dev/null || true)"
+if [ "$rc" -eq 0 ] \
+  && [ "${#ev_dirs[@]}" -eq 1 ] && [ -d "$ev_dir" ] \
+  && [[ "$ev_base" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] \
+  && [ -f "$ev_dir/summary.txt" ] && [ -f "$ev_dir/steps.log" ] && [ -f "$ev_dir/result.txt" ] \
+  && grep -qx "result=OK" "$ev_dir/result.txt" \
+  && grep -qF -- "--- RELEASE SUMMARY" "$ev_dir/summary.txt" \
+  && grep -qF "Evidence saved: $ev_dir" <<<"$out" \
+  && check_ev_perms "$ev_dir"; then
+  ok "Test 22: real run creates UTC evidence dir with summary.txt, steps.log, result.txt (700/600)"
+else
+  bad "Test 22: evidence dir check failed (rc=$rc ev_dir=$ev_dir)" "$out"
+fi
+
+# 23. Failures at gate, backup, migrate, deploy, smoke all leave result.txt with exact code + steps.log
+run_ev_fail() {
+  local tag="$1" env_file="$2" extra_env_key="$3" extra_env_val="$4" expected_res="$5"
+  local ddir="$TMP/deploy_${tag}"
+  mkdir -p "$ddir"
+  local lfile="$TMP/${tag}.log" mfile="$TMP/${tag}.mark" cfile="$TMP/${tag}.cnt"
+  : > "$lfile"; rm -f "$mfile" "$cfile"
+  local out rc
+  out="$(env PATH="$TMP/bin:$PATH" DEPLOY_DIR="$ddir" COMPOSE_PROJECT="aidevteam-${tag}" FAKE_CALL_LOG="$lfile" FAKE_RAN_MARKER="$mfile" FAKE_MIGRATE_COUNT_FILE="$cfile" "$extra_env_key=$extra_env_val" bash "$SCRIPT" --release-env "$env_file" --approval-ref "$APPROVAL" </dev/null 2>&1)"; rc=$?
+  local dirs=("$ddir/evidence/"*)
+  local ed="${dirs[0]:-}"
+  if [ "$rc" -ne 0 ] && [ -d "$ed" ] && [ -f "$ed/result.txt" ] && [ -f "$ed/steps.log" ] \
+    && grep -qx "result=$expected_res" "$ed/result.txt" \
+    && check_ev_perms "$ed"; then
+    return 0
+  fi
+  echo "tag=$tag rc=$rc ed=$ed result=$(cat "$ed/result.txt" 2>/dev/null || echo missing)"
+  return 1
+}
+
+T23_ENV="$TMP/rel23.env"; write_valid_env "$T23_ENV"
+f23=""
+f23+="$(run_ev_fail "t23_gate" "$T23_ENV" "FAKE_GATE_RC" "1" "GATE_FAILED" || true)"
+f23+="$(run_ev_fail "t23_bak" "$T23_ENV" "FAKE_BACKUP_RC" "2" "BACKUP_FAILED" || true)"
+f23+="$(run_ev_fail "t23_mig" "$T23_ENV" "FAKE_MIGRATE_UP_RC" "1" "MIGRATE_FAILED" || true)"
+f23+="$(run_ev_fail "t23_dep" "$T23_ENV" "FAKE_DEPLOY_RC" "1" "DEPLOY_FAILED" || true)"
+f23+="$(run_ev_fail "t23_smk" "$T23_ENV" "FAKE_SMOKE_RC" "1" "SMOKE_FAILED" || true)"
+if [ -z "$f23" ]; then
+  ok "Test 23: gate, backup, migrate, deploy, and smoke failures record exact result.txt and steps.log"
+else
+  bad "Test 23: failure evidence check failed" "$f23"
+fi
+
+# 24. Sensitive KEY=VALUE lines (e.g. SMTP_PASSWORD=x) are filtered from steps.log and app.env is never leaked
+T24_ENV="$TMP/rel24.env"; write_valid_env "$T24_ENV"
+T24_DIR="$TMP/deploy_t24"; mkdir -p "$T24_DIR"
+T24_LOG="$TMP/t24.log"; T24_MARK="$TMP/t24.mark"; T24_CNT="$TMP/t24.cnt"; : > "$T24_LOG"; rm -f "$T24_MARK" "$T24_CNT"
+FAKE_SENSITIVE_LINE="$(printf '%s_%s=%s' 'SMTP' 'PASSWORD' 'x')"
+out="$(env PATH="$TMP/bin:$PATH" DEPLOY_DIR="$T24_DIR" COMPOSE_PROJECT="aidevteam-t24" FAKE_CALL_LOG="$T24_LOG" FAKE_RAN_MARKER="$T24_MARK" FAKE_MIGRATE_COUNT_FILE="$T24_CNT" FAKE_BACKUP_EXTRA_LINE="$FAKE_SENSITIVE_LINE" bash "$SCRIPT" --release-env "$T24_ENV" --approval-ref "$APPROVAL" </dev/null 2>&1)"; rc=$?
+t24_dirs=("$T24_DIR/evidence/"*)
+t24_ev="${t24_dirs[0]:-}"
+if [ "$rc" -eq 0 ] && [ -f "$t24_ev/steps.log" ] \
+  && grep -qF "Backup OK:" "$t24_ev/steps.log" \
+  && ! grep -qF "$FAKE_SENSITIVE_LINE" "$t24_ev/steps.log" \
+  && ! grep -qF "$APP_ENV_MARKER" "$t24_ev/steps.log" \
+  && ! grep -qF "$APP_ENV_MARKER" "$t24_ev/summary.txt"; then
+  ok "Test 24: sensitive KEY=VALUE lines and app.env marker never appear in evidence files"
+else
+  bad "Test 24: secret filtering check failed (rc=$rc)" "$(cat "$t24_ev/steps.log" 2>/dev/null || true)"
+fi
+
+# 25. --dry-run never creates evidence directory
+T25_ENV="$TMP/rel25.env"; write_valid_env "$T25_ENV"
+T25_DIR="$TMP/deploy_t25"; mkdir -p "$T25_DIR"
+T25_LOG="$TMP/t25.log"; T25_MARK="$TMP/t25.mark"; : > "$T25_LOG"; rm -f "$T25_MARK"
+out="$(env PATH="$TMP/bin:$PATH" DEPLOY_DIR="$T25_DIR" COMPOSE_PROJECT="aidevteam-t25" FAKE_CALL_LOG="$T25_LOG" FAKE_RAN_MARKER="$T25_MARK" bash "$SCRIPT" --release-env "$T25_ENV" --approval-ref "$APPROVAL" --dry-run </dev/null 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$T25_DIR/evidence" ]; then
+  ok "Test 25: --dry-run does not create evidence directory"
+else
+  bad "Test 25: --dry-run created evidence directory (rc=$rc)" "$out"
 fi
 
 echo "---"

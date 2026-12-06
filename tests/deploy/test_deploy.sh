@@ -45,11 +45,66 @@ expect "rollback needs previous release" 2 "no previous release"     --rollback 
 # rollback dry-run with a recorded previous release
 printf 'IMAGE_API=%s\n' "$API" > "$TMP/release.prev.env"
 expect "rollback dry-run plan"           0 "DRY-RUN: docker compose" --rollback --health-url "$HEALTH" --dry-run
+expect "rollback uses --remove-orphans"  0 "up -d --remove-orphans"  --rollback --health-url "$HEALTH" --dry-run
 
 # host.env is passed to compose before release env when present
 printf 'WEB_PUBLISH_ADDR=192.168.250.40\nWEB_PUBLISH_PORT=3301\n' > "$TMP/host.env"
 expect "dry-run includes host.env"       0 "--env-file $TMP/host.env --env-file" --image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "http://192.168.250.40:3301/" --dry-run
 rm -f "$TMP/host.env"
+
+# host.env with SMTP_PASSWORD_HOST_FILE also passes deploy.sh --dry-run
+printf 'WEB_PUBLISH_ADDR=192.168.250.40\nWEB_PUBLISH_PORT=3301\nSMTP_PASSWORD_HOST_FILE=/etc/aidevteam/smtp-password\n' > "$TMP/host.env"
+expect "dry-run includes host.env with smtp file" 0 "--env-file $TMP/host.env --env-file" --image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "http://192.168.250.40:3301/" --dry-run
+rm -f "$TMP/host.env"
+
+# ---------- notifier service in deploy/compose.yaml & host.env.example (OPS-06) ----------
+COMPOSE_YAML="$ROOT/deploy/compose.yaml"
+HOST_ENV_EXAMPLE="$ROOT/deploy/host.env.example"
+
+# Structured extraction of x-hardening block and services.notifier block
+HARDENING_BLOCK="$(awk '
+  /^x-hardening:/ { in_block=1; print; next }
+  in_block && /^[^[:space:]#]/ { exit }
+  in_block { print }
+' "$COMPOSE_YAML")"
+
+NOTIFIER_BLOCK="$(awk '
+  /^services:/ { in_services=1; next }
+  in_services && /^[^[:space:]#]/ { exit }
+  in_services && /^  notifier:[[:space:]]*$/ { in_notifier=1; print; next }
+  in_notifier && /^  [a-zA-Z0-9_-]+:/ { exit }
+  in_notifier { print }
+' "$COMPOSE_YAML")"
+
+check_compose() { # name, haystack, mode (has|lacks), regex
+  local name="$1" text="$2" mode="$3" pattern="$4"
+  if [ "$mode" = "has" ]; then
+    if grep -Eq -- "$pattern" <<<"$text"; then
+      echo "PASS  $name"; pass=$((pass + 1))
+    else
+      echo "FAIL  $name (missing pattern: $pattern)"; fail=$((fail + 1))
+    fi
+  else
+    if ! grep -Eq -- "$pattern" <<<"$text"; then
+      echo "PASS  $name"; pass=$((pass + 1))
+    else
+      echo "FAIL  $name (forbidden pattern matched: $pattern)"; fail=$((fail + 1))
+    fi
+  fi
+}
+
+check_compose "compose hardening has read_only: true"        "$HARDENING_BLOCK" has   '^[[:space:]]*read_only:[[:space:]]*true'
+check_compose "compose hardening has no-new-privileges"      "$HARDENING_BLOCK" has   'no-new-privileges:true'
+check_compose "compose hardening has cap_drop ALL"           "$HARDENING_BLOCK" has   '^[[:space:]]*-[[:space:]]*ALL[[:space:]]*$'
+check_compose "compose defines notifier service"             "$NOTIFIER_BLOCK"  has   '^  notifier:'
+check_compose "notifier reuses hardening anchor"             "$NOTIFIER_BLOCK"  has   '<<:[[:space:]]*\*hardening'
+check_compose "notifier uses IMAGE_API"                      "$NOTIFIER_BLOCK"  has   'IMAGE_API'
+check_compose "notifier runs dist/notifier-main.js"          "$NOTIFIER_BLOCK"  has   'dist/notifier-main\.js'
+check_compose "notifier joins internal network"              "$NOTIFIER_BLOCK"  has   'networks:.*internal'
+check_compose "notifier depends on api"                      "$NOTIFIER_BLOCK"  has   'depends_on:'
+check_compose "notifier mounts smtp password ro with /dev/null fallback" "$NOTIFIER_BLOCK" has '\$\{SMTP_PASSWORD_HOST_FILE:-/dev/null\}:/run/secrets/smtp_password:ro'
+check_compose "notifier exposes no ports"                    "$NOTIFIER_BLOCK"  lacks '^[[:space:]]*ports:'
+check_compose "host.env.example defines empty SMTP_PASSWORD_HOST_FILE" "$(cat "$HOST_ENV_EXAMPLE")" has '^SMTP_PASSWORD_HOST_FILE=[[:space:]]*$'
 
 # ---------- separate stacks on one VPS (OPS-01: staging next to production) ----------
 ARGS=(--image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "$HEALTH" --dry-run)
