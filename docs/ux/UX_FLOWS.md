@@ -9,6 +9,7 @@
 | S-01 | Đăng nhập | `/login` | Công khai | **Đã có** (P1-05G) |
 | S-02 | Trang chủ / chọn tổ chức | `/` | Đã đăng nhập | **Đã có** (P1-06) |
 | S-03 | Dashboard tổng quan | `/dashboard` | `dashboard:read` | **Đã có** (P2-02; E2E xanh trong CI) |
+| S-03b | Phân tích usage & chi phí ước tính | `/usage` | `provider_account:read` | **Đã có** (P7-03; chỉ đọc, tách bạch hoá đơn) |
 | S-04 | Project: danh sách, tạo/sửa | `/projects` | `project:read` / `project:write` | **Đã có** (P2-10) |
 | S-05 | Agent | `/agents` | `agent:read` / `agent:write` | **Đã có** (P2-05; mô hình dữ liệu đề xuất, chờ xác nhận) |
 | S-06 | Provider account (chỉ `secret_ref`) | `/provider-accounts` | `provider_account:*` | **Đã có** (P2-07) |
@@ -29,7 +30,7 @@
 
 **F-04 Làm việc với task** (maintainer) — S-08 tạo task → kéo thả giữa cột theo STATE_MACHINES §1 (chuyển không hợp lệ → hoàn tác + thông báo) → dispatch tới worker mock → S-09 xem trạng thái/log (log hiển thị dạng text, đã redact).
 
-**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → S-10 xem approval, link sang PR GitHub, cùng 3 phần hàng đợi chỉ đọc (*Release train* 14 ngày gần nhất, *Hotfix đang mở* chỉ hiện trạng thái có/không của giải trình/bằng chứng, và *Hạn hiệu lực approval* kèm ghi chú chỉ để xem, deploy vẫn qua gate `admin release gate`) — **tuân thủ O-07: không có nút duyệt hay ghi quyết định**.
+**F-05 Theo dõi** (viewer trở lên) — S-03 dashboard số liệu thật của org → (từ S-03 sang S-03b xem usage/token/chi phí **ước tính** theo tháng `Asia/Ho_Chi_Minh`, luôn kèm banner ước tính và mục hoá đơn "Chưa nhập", chọn tháng bằng link) → S-10 xem approval, link sang PR GitHub, cùng 3 phần hàng đợi chỉ đọc (*Release train* 14 ngày gần nhất, *Hotfix đang mở* chỉ hiện trạng thái có/không của giải trình/bằng chứng, và *Hạn hiệu lực approval* kèm ghi chú chỉ để xem, deploy vẫn qua gate `admin release gate`) — **tuân thủ O-07: không có nút duyệt hay ghi quyết định**.
 
 **F-07 Quản trị tổ chức** (platform admin, cấp bằng CLI) — S-02 → S-12 tạo org → (gán role bằng CLI) → đổi tên / lưu trữ (xác nhận; thành viên mất truy cập, dữ liệu giữ nguyên) / khôi phục.
 
