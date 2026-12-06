@@ -124,10 +124,27 @@ async function contextFor(browser, token) {
                'https://github.com/example-owner/example-repo/pull/1#issuecomment-999999',
                now()
         FROM manifest;
+        -- Each statement needs its own CTE: a WITH clause is scoped to a single SQL statement.
+        WITH org_proj AS (
+          SELECT o.id AS org_id, p.id AS project_id
+            FROM orgs o
+            JOIN projects p ON p.org_id = o.id
+           WHERE o.slug = 'org-test-a'
+           ORDER BY p.slug
+           LIMIT 1
+        )
         INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
         SELECT org_id, project_id, CURRENT_DATE, 'open', 900000099
         FROM org_proj
         ON CONFLICT (project_id, train_date) DO NOTHING;
+        WITH org_proj AS (
+          SELECT o.id AS org_id, p.id AS project_id
+            FROM orgs o
+            JOIN projects p ON p.org_id = o.id
+           WHERE o.slug = 'org-test-a'
+           ORDER BY p.slug
+           LIMIT 1
+        )
         INSERT INTO hotfixes (
           org_id, project_id, incident_id, severity, severity_justification, state, opened_by_github_user_id
         )
