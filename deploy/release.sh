@@ -79,7 +79,96 @@ PGPASSFILE_PATH=""
 APP_ENV_FILE=""
 declare -a HEALTH_URL_LIST=()
 
-die() { echo "ERROR: $*" >&2; exit 2; }
+EVIDENCE_INITIALIZED=0
+EVIDENCE_DIR=""
+STEPS_LOG=""
+CURRENT_STEP="1_preflight"
+STEP_FAIL_RESULT="FAILED"
+EVIDENCE_RESULT="IN_PROGRESS"
+
+filter_sensitive_output() {
+  awk '{
+    u = toupper($0)
+    if (u ~ /(^|[[:space:]])(EXPORT[[:space:]]+)?[A-Z0-9_]*(PASSWORD|SECRET|TOKEN|KEY)[A-Z0-9_]*=/) next
+    print
+  }'
+}
+
+record_step_text() {
+  local text="$1"
+  [ "$EVIDENCE_INITIALIZED" -eq 1 ] || return 0
+  [ -n "$STEPS_LOG" ] || return 0
+  printf '%s\n' "$text" | filter_sensitive_output >> "$STEPS_LOG"
+  chmod 600 "$STEPS_LOG" 2>/dev/null || true
+}
+
+step_echo() {
+  printf '%s\n' "$*"
+  record_step_text "$*"
+}
+
+step_err() {
+  printf '%s\n' "$*" >&2
+  record_step_text "$*"
+}
+
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  if [ "$EVIDENCE_INITIALIZED" -eq 1 ] && [ -n "$EVIDENCE_DIR" ] && [ -d "$EVIDENCE_DIR" ]; then
+    local final_result="$EVIDENCE_RESULT"
+    if [ "$rc" -eq 0 ] && [ "$final_result" = "IN_PROGRESS" ]; then
+      final_result="OK"
+    elif [ "$rc" -ne 0 ] && { [ "$final_result" = "IN_PROGRESS" ] || [ "$final_result" = "OK" ]; }; then
+      final_result="${STEP_FAIL_RESULT:-FAILED}"
+    fi
+    {
+      printf 'result=%s\n' "$final_result"
+      printf 'step=%s\n' "$CURRENT_STEP"
+      printf 'timestamp_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      printf 'exit_code=%s\n' "$rc"
+    } > "$EVIDENCE_DIR/result.txt"
+    chmod 600 "$EVIDENCE_DIR/result.txt" 2>/dev/null || true
+    [ -f "$STEPS_LOG" ] && chmod 600 "$STEPS_LOG" 2>/dev/null || true
+    [ -f "$EVIDENCE_DIR/summary.txt" ] && chmod 600 "$EVIDENCE_DIR/summary.txt" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ]; then
+      chown -R 0:0 "$EVIDENCE_DIR" 2>/dev/null || true
+    fi
+    if [ "$rc" -ne 0 ]; then
+      echo "Evidence saved: $EVIDENCE_DIR" >&2
+    fi
+  fi
+  exit "$rc"
+}
+
+init_evidence_dir() {
+  local ev_root="$DEPLOY_DIR/evidence"
+  mkdir -p "$ev_root"
+  chmod 700 "$ev_root"
+  local ts candidate suffix
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  candidate="$ev_root/$ts"
+  if [ -e "$candidate" ]; then
+    suffix=1
+    while [ -e "${candidate}-${suffix}" ]; do
+      suffix=$((suffix + 1))
+    done
+    candidate="${candidate}-${suffix}"
+  fi
+  mkdir -p "$candidate"
+  chmod 700 "$candidate"
+  EVIDENCE_DIR="$candidate"
+  STEPS_LOG="$EVIDENCE_DIR/steps.log"
+  : > "$STEPS_LOG"
+  chmod 600 "$STEPS_LOG"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown 0:0 "$ev_root" "$EVIDENCE_DIR" "$STEPS_LOG" 2>/dev/null || true
+  fi
+  EVIDENCE_INITIALIZED=1
+  trap on_exit EXIT
+}
+
+die() { echo "ERROR: $*" >&2; record_step_text "ERROR: $*"; exit 2; }
 usage() { sed -n '2,16p' "$0"; }
 
 validate_url() {
@@ -350,24 +439,39 @@ if [ "$DRY_RUN" -eq 0 ]; then
   mkdir -p "$DEPLOY_DIR"
   exec 9>"$LOCK_FILE"
   flock -n 9 || die "another release is running"
+  init_evidence_dir
+  record_step_text "==> [1/8] Preflight"
 fi
-echo "Preflight OK (project=$PROJECT, deploy_dir=$DEPLOY_DIR)"
+step_echo "Preflight OK (project=$PROJECT, deploy_dir=$DEPLOY_DIR)"
 
 # ---------- Step 2: Pull ----------
-echo "==> [2/8] Pull"
+CURRENT_STEP="2_pull"
+STEP_FAIL_RESULT="PULL_FAILED"
+step_echo "==> [2/8] Pull"
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "DRY-RUN: skip docker pull $API_IMAGE"
   echo "DRY-RUN: skip docker pull $WEB_IMAGE"
 else
-  docker pull "$API_IMAGE" || die "docker pull failed for $API_IMAGE"
-  docker pull "$WEB_IMAGE" || die "docker pull failed for $WEB_IMAGE"
-  echo "Pull OK"
+  pull_rc=0
+  pull_out="$(docker pull "$API_IMAGE" 2>&1)" || pull_rc=$?
+  [ -n "$pull_out" ] && printf '%s\n' "$pull_out"
+  [ -n "$pull_out" ] && record_step_text "$pull_out"
+  [ "$pull_rc" -eq 0 ] || die "docker pull failed for $API_IMAGE"
+
+  pull_rc=0
+  pull_out="$(docker pull "$WEB_IMAGE" 2>&1)" || pull_rc=$?
+  [ -n "$pull_out" ] && printf '%s\n' "$pull_out"
+  [ -n "$pull_out" ] && record_step_text "$pull_out"
+  [ "$pull_rc" -eq 0 ] || die "docker pull failed for $WEB_IMAGE"
+  step_echo "Pull OK"
 fi
 
 # ---------- Step 2b: Deploy gate ----------
-echo "==> [2b] Deploy gate"
+CURRENT_STEP="2b_gate"
+STEP_FAIL_RESULT="GATE_FAILED"
+step_echo "==> [2b] Deploy gate"
 if [ "$GATE_MODE" = "manual" ]; then
-  echo "MANUAL APPROVAL MODE: gate not run (policy phase 1)"
+  step_echo "MANUAL APPROVAL MODE: gate not run (policy phase 1)"
   GATE_SUMMARY="manual"
 else
   gate_rc=0
@@ -378,6 +482,7 @@ else
       2>&1
   )" || gate_rc=$?
   printf '%s\n' "$gate_out"
+  record_step_text "$gate_out"
   [ "$gate_rc" -eq 0 ] || die "deploy gate failed (exit=$gate_rc)"
 
   gate_receipt=""
@@ -391,8 +496,10 @@ else
 fi
 
 # ---------- Step 3: Feature flags check ----------
-echo "==> [3/8] Feature flags"
-echo "Feature flags checked: ${FEATURE_FLAGS[*]}"
+CURRENT_STEP="3_feature_flags"
+STEP_FAIL_RESULT="FEATURE_FLAGS_FAILED"
+step_echo "==> [3/8] Feature flags"
+step_echo "Feature flags checked: ${FEATURE_FLAGS[*]}"
 flags_csv="$(IFS=,; printf '%s' "${FEATURE_FLAGS[*]}")"
 node_flag_script="for (const k of '${flags_csv}'.split(',')) { if (process.env[k] === 'true') console.log(k); }"
 
@@ -412,18 +519,20 @@ else
   done <<< "$raw_flag_out"
 
   if [ "${#enabled_flags[@]}" -gt 0 ]; then
-    echo "Enabled feature flags: ${enabled_flags[*]}"
+    step_echo "Enabled feature flags: ${enabled_flags[*]}"
     [ -t 0 ] || die "feature flags enabled (${enabled_flags[*]}); stdin is not a TTY for 'yes' confirmation"
     printf "Confirm release with enabled feature flags? Type 'yes' to continue: "
     read -r confirm_answer
     [ "$confirm_answer" = "yes" ] || die "release aborted by operator"
   else
-    echo "Enabled feature flags: none"
+    step_echo "Enabled feature flags: none"
   fi
 fi
 
 # ---------- Step 4: Backup ----------
-echo "==> [4/8] Backup"
+CURRENT_STEP="4_backup"
+STEP_FAIL_RESULT="BACKUP_FAILED"
+step_echo "==> [4/8] Backup"
 BACKUP_FILE=""
 BACKUP_SHA256=""
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -435,6 +544,7 @@ else
     PGHOST="$PGHOST" PGUSER="$PGUSER" PGDATABASE="$PGDATABASE" BACKUP_DIR="$BACKUP_DIR" run_script "$BACKUP_CMD" 2>&1
   )" || backup_rc=$?
   printf '%s\n' "$backup_out"
+  record_step_text "$backup_out"
   [ "$backup_rc" -eq 0 ] || die "backup.sh failed (exit=$backup_rc)"
 
   if [[ "$backup_out" =~ file=([^[:space:]]+) ]]; then
@@ -447,11 +557,13 @@ else
     BACKUP_SHA256="$(awk 'NR==1 {print $1}' "$BACKUP_DIR/$BACKUP_FILE.sha256")"
   fi
   [ -n "$BACKUP_FILE" ] && [ -n "$BACKUP_SHA256" ] || die "could not extract backup file and sha256 from backup.sh output"
-  echo "Backup OK: file=$BACKUP_FILE sha256=$BACKUP_SHA256"
+  step_echo "Backup OK: file=$BACKUP_FILE sha256=$BACKUP_SHA256"
 fi
 
 # ---------- Step 5: Migrate ----------
-echo "==> [5/8] Migrate"
+CURRENT_STEP="5_migrate"
+STEP_FAIL_RESULT="MIGRATE_FAILED"
+step_echo "==> [5/8] Migrate"
 MIGRATIONS_RUN="none"
 declare -a PENDING_LIST=()
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -460,24 +572,27 @@ else
   status_rc=0
   status_out="$(docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/cli.js status 2>&1)" || status_rc=$?
   printf '%s\n' "$status_out"
+  record_step_text "$status_out"
   [ "$status_rc" -eq 0 ] || die "migrate status failed (exit=$status_rc)"
 
   parse_pending_migrations "$status_out" || die "could not parse migrate status output"
   if [ "${#PENDING_LIST[@]}" -eq 0 ]; then
-    echo "Pending migrations: none"
+    step_echo "Pending migrations: none"
     MIGRATIONS_RUN="none (0 pending)"
   else
     declare -a applied_migrations=("${PENDING_LIST[@]}")
-    echo "Pending migrations (${#applied_migrations[@]}): ${applied_migrations[*]}"
+    step_echo "Pending migrations (${#applied_migrations[@]}): ${applied_migrations[*]}"
 
     up_rc=0
     up_out="$(docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/cli.js up 2>&1)" || up_rc=$?
     printf '%s\n' "$up_out"
+    record_step_text "$up_out"
     [ "$up_rc" -eq 0 ] || die "migrate up failed (exit=$up_rc)"
 
     after_rc=0
     after_out="$(docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/cli.js status 2>&1)" || after_rc=$?
     printf '%s\n' "$after_out"
+    record_step_text "$after_out"
     [ "$after_rc" -eq 0 ] || die "post-migrate status failed (exit=$after_rc)"
 
     parse_pending_migrations "$after_out" || die "could not parse post-migrate status output"
@@ -485,12 +600,14 @@ else
       die "migrations still pending after up (${PENDING_LIST[*]}); aborting before deploy"
     fi
     MIGRATIONS_RUN="${applied_migrations[*]}"
-    echo "Migrate OK (0 pending)"
+    step_echo "Migrate OK (0 pending)"
   fi
 fi
 
 # ---------- Step 6: Deploy ----------
-echo "==> [6/8] Deploy"
+CURRENT_STEP="6_deploy"
+STEP_FAIL_RESULT="DEPLOY_FAILED"
+step_echo "==> [6/8] Deploy"
 declare -a deploy_args=(
   --image "api=$API_IMAGE"
   --image "web=$WEB_IMAGE"
@@ -511,18 +628,22 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 deploy_rc=0
-DEPLOY_DIR="$DEPLOY_DIR" COMPOSE_PROJECT="$PROJECT" run_script "$DEPLOY_CMD" "${deploy_args[@]}" || deploy_rc=$?
+deploy_out="$(DEPLOY_DIR="$DEPLOY_DIR" COMPOSE_PROJECT="$PROJECT" run_script "$DEPLOY_CMD" "${deploy_args[@]}" 2>&1)" || deploy_rc=$?
+[ -n "$deploy_out" ] && printf '%s\n' "$deploy_out"
+[ -n "$deploy_out" ] && record_step_text "$deploy_out"
 if [ "$deploy_rc" -ne 0 ]; then
-  echo "ERROR: deploy.sh failed (exit=$deploy_rc). deploy.sh handles automatic container rollback on health failure." >&2
-  echo "Data rollback guidance: DO NOT run migrate down." >&2
-  echo "If data must be restored, create an empty target DB and run:" >&2
-  echo "  $DEPLOY_DIR/restore.sh --file $BACKUP_DIR/$BACKUP_FILE --target-db <empty_db> --yes" >&2
+  step_err "ERROR: deploy.sh failed (exit=$deploy_rc). deploy.sh handles automatic container rollback on health failure."
+  step_err "Data rollback guidance: DO NOT run migrate down."
+  step_err "If data must be restored, create an empty target DB and run:"
+  step_err "  $DEPLOY_DIR/restore.sh --file $BACKUP_DIR/$BACKUP_FILE --target-db <empty_db> --yes"
   exit "$deploy_rc"
 fi
-echo "Deploy OK"
+step_echo "Deploy OK"
 
 # ---------- Step 7: Smoke ----------
-echo "==> [7/8] Smoke"
+CURRENT_STEP="7_smoke"
+STEP_FAIL_RESULT="SMOKE_FAILED"
+step_echo "==> [7/8] Smoke"
 declare -a smoke_args=(
   --api-url "$SMOKE_API_URL"
   --web-url "$SMOKE_WEB_URL"
@@ -533,12 +654,13 @@ fi
 
 smoke_rc=0
 smoke_out="$(run_script "$SMOKE_CMD" "${smoke_args[@]}" 2>&1)" || smoke_rc=$?
-printf '%s\n' "$smoke_out"
+[ -n "$smoke_out" ] && printf '%s\n' "$smoke_out"
+[ -n "$smoke_out" ] && record_step_text "$smoke_out"
 if [ "$smoke_rc" -ne 0 ]; then
-  echo "ERROR: smoke.sh failed (exit=$smoke_rc). No automatic rollback performed." >&2
-  echo "Rollback command (containers only; DO NOT run migrate down):" >&2
-  echo "  $DEPLOY_CMD --rollback --health-url ${HEALTH_URL_LIST[0]}" >&2
-  echo "If data must be restored, run restore.sh --file $BACKUP_DIR/$BACKUP_FILE --target-db <empty_db> --yes" >&2
+  step_err "ERROR: smoke.sh failed (exit=$smoke_rc). No automatic rollback performed."
+  step_err "Rollback command (containers only; DO NOT run migrate down):"
+  step_err "  $DEPLOY_CMD --rollback --health-url ${HEALTH_URL_LIST[0]}"
+  step_err "If data must be restored, run restore.sh --file $BACKUP_DIR/$BACKUP_FILE --target-db <empty_db> --yes"
   exit "$smoke_rc"
 fi
 SMOKE_RESULT="PASS"
@@ -549,13 +671,14 @@ elif [ -z "$PUBLIC_URL" ]; then
 fi
 
 # ---------- Step 8: Summary ----------
-echo "==> [8/8] Summary"
+CURRENT_STEP="8_summary"
+step_echo "==> [8/8] Summary"
 deploy_log_last="(no deploy.log)"
 if [ -f "$LOG_FILE" ]; then
   deploy_log_last="$(tail -n 1 "$LOG_FILE")"
 fi
 
-cat <<EOF
+summary_block="$(cat <<EOF
 --- RELEASE SUMMARY (paste to Claude) ---
 timestamp_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 api_image: $API_IMAGE
@@ -569,3 +692,12 @@ deploy_log_last: $deploy_log_last
 smoke_result: $SMOKE_RESULT
 --- END RELEASE SUMMARY ---
 EOF
+)"
+printf '%s\n' "$summary_block"
+record_step_text "$summary_block"
+if [ "$EVIDENCE_INITIALIZED" -eq 1 ]; then
+  printf '%s\n' "$summary_block" > "$EVIDENCE_DIR/summary.txt"
+  chmod 600 "$EVIDENCE_DIR/summary.txt"
+  EVIDENCE_RESULT="OK"
+  echo "Evidence saved: $EVIDENCE_DIR"
+fi
