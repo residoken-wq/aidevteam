@@ -1045,6 +1045,137 @@ export const releaseTrains = pgTable(
   ],
 );
 
+export const hotfixes = pgTable(
+  "hotfixes",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    incidentId: text("incident_id").notNull(),
+    severity: text("severity", { enum: ["SEV1", "SEV2"] }).notNull(),
+    severityJustification: text("severity_justification").notNull(),
+    branchName: text("branch_name"),
+    state: text("state", {
+      enum: [
+        "INCIDENT_CONFIRMED",
+        "HOTFIX_BRANCH",
+        "TARGETED_TESTS",
+        "SECURITY_QA_REVIEW",
+        "AWAITING_SEPARATE_OWNER_APPROVAL",
+        "PRODUCTION_DEPLOY",
+        "HEALTHCHECK",
+        "INCIDENT_POSTMORTEM",
+        "CANCELLED",
+      ],
+    })
+      .notNull()
+      .default("INCIDENT_CONFIRMED"),
+    manifestId: uuid("manifest_id"),
+    openedByGithubUserId: bigint("opened_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("hotfixes_incident_id_check", sql`${t.incidentId} ~ '^INC-[0-9]{8}-[0-9]{3}$'`),
+    check("hotfixes_severity_check", sql`${t.severity} IN ('SEV1', 'SEV2')`),
+    check(
+      "hotfixes_severity_justification_len_check",
+      sql`char_length(btrim(${t.severityJustification})) BETWEEN 20 AND 2000`,
+    ),
+    check(
+      "hotfixes_state_check",
+      sql`${t.state} IN ('INCIDENT_CONFIRMED', 'HOTFIX_BRANCH', 'TARGETED_TESTS', 'SECURITY_QA_REVIEW', 'AWAITING_SEPARATE_OWNER_APPROVAL', 'PRODUCTION_DEPLOY', 'HEALTHCHECK', 'INCIDENT_POSTMORTEM', 'CANCELLED')`,
+    ),
+    check("hotfixes_opened_by_github_user_id_check", sql`${t.openedByGithubUserId} > 0`),
+    check(
+      "hotfixes_branch_format_check",
+      sql`${t.branchName} IS NULL OR (${t.branchName} ~ '^hotfix/INC-[0-9]{8}-[0-9]{3}-[a-z0-9][a-z0-9-]{0,40}$' AND left(${t.branchName}, 23) = ('hotfix/' || ${t.incidentId}))`,
+    ),
+    check(
+      "hotfixes_branch_iff_past_branch",
+      sql`(${t.state} = 'INCIDENT_CONFIRMED' AND ${t.branchName} IS NULL) OR (${t.state} IN ('HOTFIX_BRANCH', 'TARGETED_TESTS', 'SECURITY_QA_REVIEW', 'AWAITING_SEPARATE_OWNER_APPROVAL', 'PRODUCTION_DEPLOY', 'HEALTHCHECK', 'INCIDENT_POSTMORTEM') AND ${t.branchName} IS NOT NULL) OR ${t.state} = 'CANCELLED'`,
+    ),
+    check(
+      "hotfixes_manifest_required_from_approval",
+      sql`${t.state} NOT IN ('AWAITING_SEPARATE_OWNER_APPROVAL', 'PRODUCTION_DEPLOY', 'HEALTHCHECK', 'INCIDENT_POSTMORTEM') OR ${t.manifestId} IS NOT NULL`,
+    ),
+    foreignKey({
+      name: "hotfixes_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "hotfixes_manifest_same_project_fk",
+      columns: [t.manifestId, t.projectId, t.orgId],
+      foreignColumns: [releaseManifests.id, releaseManifests.projectId, releaseManifests.orgId],
+    }),
+    unique("hotfixes_project_incident_unique").on(t.projectId, t.incidentId),
+    unique("hotfixes_id_project_org_unique").on(t.id, t.projectId, t.orgId),
+    index("hotfixes_org_project_created_idx").on(t.orgId, t.projectId, t.createdAt, t.id),
+  ],
+);
+
+export const hotfixEvents = pgTable(
+  "hotfix_events",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    hotfixId: uuid("hotfix_id").notNull(),
+    fromState: text("from_state", {
+      enum: [
+        "INCIDENT_CONFIRMED",
+        "HOTFIX_BRANCH",
+        "TARGETED_TESTS",
+        "SECURITY_QA_REVIEW",
+        "AWAITING_SEPARATE_OWNER_APPROVAL",
+        "PRODUCTION_DEPLOY",
+        "HEALTHCHECK",
+        "INCIDENT_POSTMORTEM",
+        "CANCELLED",
+      ],
+    }),
+    toState: text("to_state", {
+      enum: [
+        "INCIDENT_CONFIRMED",
+        "HOTFIX_BRANCH",
+        "TARGETED_TESTS",
+        "SECURITY_QA_REVIEW",
+        "AWAITING_SEPARATE_OWNER_APPROVAL",
+        "PRODUCTION_DEPLOY",
+        "HEALTHCHECK",
+        "INCIDENT_POSTMORTEM",
+        "CANCELLED",
+      ],
+    }).notNull(),
+    actorGithubUserId: bigint("actor_github_user_id", { mode: "number" }).notNull(),
+    evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "hotfix_events_from_state_check",
+      sql`${t.fromState} IS NULL OR ${t.fromState} IN ('INCIDENT_CONFIRMED', 'HOTFIX_BRANCH', 'TARGETED_TESTS', 'SECURITY_QA_REVIEW', 'AWAITING_SEPARATE_OWNER_APPROVAL', 'PRODUCTION_DEPLOY', 'HEALTHCHECK', 'INCIDENT_POSTMORTEM', 'CANCELLED')`,
+    ),
+    check(
+      "hotfix_events_to_state_check",
+      sql`${t.toState} IN ('INCIDENT_CONFIRMED', 'HOTFIX_BRANCH', 'TARGETED_TESTS', 'SECURITY_QA_REVIEW', 'AWAITING_SEPARATE_OWNER_APPROVAL', 'PRODUCTION_DEPLOY', 'HEALTHCHECK', 'INCIDENT_POSTMORTEM', 'CANCELLED')`,
+    ),
+    check("hotfix_events_actor_github_user_id_check", sql`${t.actorGithubUserId} > 0`),
+    check("hotfix_events_evidence_object_check", sql`jsonb_typeof(${t.evidence}) = 'object'`),
+    foreignKey({
+      name: "hotfix_events_hotfix_same_project_fk",
+      columns: [t.hotfixId, t.projectId, t.orgId],
+      foreignColumns: [hotfixes.id, hotfixes.projectId, hotfixes.orgId],
+    }),
+    index("hotfix_events_hotfix_created_idx").on(t.orgId, t.projectId, t.hotfixId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1057,6 +1188,8 @@ export const allTables = {
   github_pull_requests: githubPullRequests,
   github_repositories: githubRepositories,
   github_webhook_deliveries: githubWebhookDeliveries,
+  hotfix_events: hotfixEvents,
+  hotfixes,
   milestones,
   oauth_login_states: oauthLoginStates,
   orgs,
