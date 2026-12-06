@@ -70,6 +70,7 @@ import {
   OrgUpdateSchema,
 } from "./org";
 import { DashboardSchema } from "./dashboard";
+import { UsageAnalyticsResponseSchema, UsageQuerySchema } from "./usage-analytics";
 import {
   ApprovalListQuerySchema,
   ApprovalListResponseSchema,
@@ -1453,6 +1454,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "dashboard:read",
     responses: {
       200: DashboardSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
+  // UsageAnalyticsController (/usage)
+  {
+    method: "GET",
+    path: "/usage",
+    summary: "Get estimated provider token usage and cost analytics for a month (Asia/Ho_Chi_Minh)",
+    permission: "provider_account:read",
+    query: UsageQuerySchema,
+    responses: {
+      200: UsageAnalyticsResponseSchema,
+      400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },
