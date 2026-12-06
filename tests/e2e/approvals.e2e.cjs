@@ -202,7 +202,7 @@ async function contextFor(browser, token) {
       await page.getByRole("cell", { name: "—" }).first().waitFor();
 
       // P6-06b queues checks
-      await page.getByTestId("release-trains-section").getByText("open", { exact: true }).waitFor();
+      await page.getByTestId("release-trains-section").getByText("Đang mở (open)", { exact: true }).waitFor();
       await page.getByTestId("open-hotfixes-section").getByText("INC-20261206-001").waitFor();
       await page.getByTestId("approval-windows-section").getByText("Chỉ để xem. Deploy vẫn phải qua gate lúc deploy.").waitFor();
       const bodyText = await page.locator("body").innerText();
