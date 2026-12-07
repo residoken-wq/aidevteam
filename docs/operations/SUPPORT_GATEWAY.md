@@ -72,6 +72,7 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 
 | Method & Path | Xác thực | Ghi chú |
 |---|---|---|
+| `GET /support/embed/frame-policy?publishable_key_id=…` | `publishable_key_id` | Công khai; rate limit theo IP; chỉ trả `{ allowed_origins }` khi product active, project chưa archive và gateway bật (key sai/tắt/không tồn tại trả `404` giống nhau) |
 | `POST /support/embed/handshake` | `publishable_key_id` + `host_origin` (+ `identity_token` tuỳ chọn) | Trả `conversation_token` (32 byte random, TTL 2 giờ, lưu SHA-256 trong DB) |
 | `POST /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Redact PII/secret trước khi lưu, tối đa 4000 ký tự, trả phản hồi `system` cố định (chưa bật AI) |
 | `GET /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Trả tin nhắn của đúng hội thoại gắn với token đó |
@@ -83,3 +84,16 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 - **Dọn nonce (`support_token_nonces`):** Thực hiện khi handshake (sau bước ghi nonce thành công) bằng lệnh xoá giới hạn tối đa `100` dòng hết hạn (`WHERE expires_at < now() LIMIT 100` theo `ctid`), tránh quét/khoá bảng lớn trong luồng request.
 - **Lưu giữ hội thoại (`support_conversations`, `support_messages`):** Hiện ở trạng thái **`CHƯA CẤU HÌNH`** (chờ Owner quyết định Q2 trong `SUPPORT_SDK_SPEC.md §8`). Không tự xoá dữ liệu hội thoại.
 - **Người dùng ẩn danh:** Luôn tạo hội thoại mới, không nhận lịch sử hội thoại cũ và không cho phép gửi bug ticket (chờ Owner quyết định Q3).
+
+---
+
+## 6. Nhúng UI `/embed`, CSP động và SDK mỏng (P8-02B)
+
+- **Trang nhúng `apps/web/app/embed/page.tsx`:** Render động phía server mỗi request (`force-dynamic`, không cache), bỏ qua `AppShell` quản trị để không truyền session người vận hành vào iframe.
+- **Tách header toàn cục (`apps/web/next.config.ts` & `apps/web/proxy.ts`):**
+  - Mọi path khác `/embed` và `/embed/*` giữ nguyên `X-Frame-Options: DENY` và `Content-Security-Policy: frame-ancestors 'none'; ...`.
+  - Riêng `/embed` và `/embed/*` không gửi `X-Frame-Options`; `apps/web/proxy.ts` gọi `GET /support/embed/frame-policy` qua `apiInternalUrl()` mỗi request và phát sinh nonce ngẫu nhiên:
+    - Hợp lệ → HTTP 200, `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<random>'; style-src 'self'; frame-ancestors <allowed_origins>; object-src 'none'; base-uri 'none'; form-action 'self'`, `Cache-Control: no-store`.
+    - Key sai/không tồn tại hoặc `SUPPORT_GATEWAY_ENABLED` tắt → HTTP 404 với `frame-ancestors 'none'`.
+- **Cô lập phiên trong iframe:** `conversation_token` chỉ giữ trong `useRef` bộ nhớ JS (không `localStorage`/`sessionStorage`/cookie), gửi qua `Authorization: Bearer`, giao tiếp `postMessage` kiểm tra chính xác `event.source === window.parent` và `isOriginAllowed(event.origin, allowed_origins)`.
+- **SDK mỏng (`packages/support-sdk`):** ESM không dependency, cung cấp `mountSupportWidget()` tạo `<iframe sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer">`, gửi init và nhận sự kiện `ready`/`error` với `targetOrigin = new URL(baseUrl).origin` (không bao giờ `"*"`). Identity token phải do **backend** của sản phẩm ký.

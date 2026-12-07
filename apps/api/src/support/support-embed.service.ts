@@ -1,8 +1,10 @@
 import {
+  AllowedOriginSchema,
   DEFAULT_CLOCK_SKEW_SECONDS,
   SUPPORT_CONVERSATION_HISTORY_LIMIT,
   SUPPORT_CONVERSATION_TTL_SECONDS,
   SUPPORT_MESSAGE_MAX_CHARS,
+  SupportEmbedFramePolicyQuerySchema,
   SupportEmbedHandshakeRequestSchema,
   SupportEmbedMessageCreateSchema,
   SupportEmbedMessageListQuerySchema,
@@ -10,6 +12,7 @@ import {
   isSdkVersionSupported,
   redact,
   resolveReleaseVersion,
+  type SupportEmbedFramePolicyResponse,
   type SupportEmbedHandshakeResponse,
   type SupportEmbedMessage,
   type SupportEmbedMessageCreateResponse,
@@ -73,6 +76,16 @@ interface MessageRow {
   created_at: Date;
 }
 
+interface FramePolicyLookupRow {
+  allowed_origins: string[];
+  product_status: SupportProductStatus;
+  project_archived_at: Date | null;
+}
+
+export type FramePolicyResult =
+  | { kind: "rate_limited"; retryAfterSeconds: number }
+  | { kind: "ok"; body: SupportEmbedFramePolicyResponse };
+
 export type HandshakeResult =
   | { kind: "rate_limited"; retryAfterSeconds: number }
   | { kind: "ok"; body: SupportEmbedHandshakeResponse };
@@ -122,6 +135,46 @@ export class SupportEmbedService {
         messagePerConversation: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
       }
     );
+  }
+
+  async framePolicy(rawQuery: unknown, clientIp: string): Promise<FramePolicyResult> {
+    const rl = this.rateLimitSettings();
+    const ipLimit = await this.rateLimit.hit(
+      { scope: "support.frame_policy.ip", limit: rl.handshakePerIp, windowSeconds: rl.windowSeconds },
+      clientIp,
+    );
+    if (!ipLimit.allowed) {
+      await this.recordRejection(null, "frame_policy_rate_limited_ip", null);
+      return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
+    }
+
+    const parsedQuery = SupportEmbedFramePolicyQuerySchema.safeParse(rawQuery);
+    if (!parsedQuery.success) {
+      throw new NotFoundException({ statusCode: 404, message: "not_found" });
+    }
+
+    const res = await this.pool.query<FramePolicyLookupRow>(
+      `SELECT e.allowed_origins, p.status AS product_status, pr.archived_at AS project_archived_at
+         FROM support_product_environments e
+         JOIN support_products p ON p.id = e.product_id AND p.org_id = e.org_id
+         JOIN projects pr ON pr.id = p.project_id AND pr.org_id = p.org_id
+        WHERE e.publishable_key_id = $1`,
+      [parsedQuery.data.publishable_key_id],
+    );
+    const row = res.rows[0];
+    if (!row || row.product_status !== "active" || row.project_archived_at !== null) {
+      throw new NotFoundException({ statusCode: 404, message: "not_found" });
+    }
+
+    const validOrigins = row.allowed_origins.filter((o) => AllowedOriginSchema.safeParse(o).success);
+    if (validOrigins.length === 0) {
+      throw new NotFoundException({ statusCode: 404, message: "not_found" });
+    }
+
+    return {
+      kind: "ok",
+      body: { allowed_origins: validOrigins },
+    };
   }
 
   async handshake(rawBody: unknown, clientIp: string): Promise<HandshakeResult> {

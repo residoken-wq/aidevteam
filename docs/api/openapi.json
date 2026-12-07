@@ -18965,6 +18965,69 @@
         ]
       }
     },
+    "/support/embed/frame-policy": {
+      "get": {
+        "summary": "Get allowed frame-ancestors origins for an active support product environment",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "allowed_origins": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "allowed_origins"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests (rate limit exceeded)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "public",
+        "parameters": [
+          {
+            "name": "publishable_key_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pk_[a-z0-9][a-z0-9_-]{7,63}$"
+            }
+          }
+        ]
+      }
+    },
     "/support/embed/handshake": {
       "post": {
         "summary": "Perform support widget handshake and issue short-lived conversation token",

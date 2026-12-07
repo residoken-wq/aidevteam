@@ -1,7 +1,12 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 import { apiInternalUrl } from "./lib/api";
-import { securityHeaders } from "./lib/security-headers";
+import {
+  EMBED_HEADERS_SOURCE,
+  NON_EMBED_HEADERS_SOURCE,
+  embedBaseSecurityHeaders,
+  securityHeaders,
+} from "./lib/security-headers";
 
 const nextConfig: NextConfig = {
   output: "standalone",
@@ -19,7 +24,10 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [{ source: "/:path*", headers: [...securityHeaders] }];
+    return [
+      { source: NON_EMBED_HEADERS_SOURCE, headers: [...securityHeaders] },
+      { source: EMBED_HEADERS_SOURCE, headers: [...embedBaseSecurityHeaders] },
+    ];
   },
 };
 

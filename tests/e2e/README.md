@@ -22,6 +22,7 @@
 | `app-shell.e2e.cjs` | P2-01: App shell — sidebar theo RBAC, header có logout, mobile viewport không cuộn ngang, aria-current="page" |
 | `task-acceptance.e2e.cjs` | P3-10: Luồng task tạo → gán → bị chặn → sẵn sàng → dispatch; không vượt quyền |
 | `project-github.e2e.cjs` | P5-11: GitHub PR & checks chỉ đọc trong project từ seed — SHA 7 ký tự, tổng hợp "Lỗi", lọc "Tất cả" thấy PR #2 Merged, viewer xem được, project_member không được giao bị 404 |
+| `support-embed.e2e.cjs` | P8-02B: Nhúng `/embed` qua `@aidevteam/support-sdk` từ origin hợp lệ → handshake + chat + system reply + không ghi storage/cookie; origin không hợp lệ bị chặn bởi CSP `frame-ancestors`; `SUPPORT_GATEWAY_ENABLED=false` trả 404 |
 
 ## Chạy cục bộ
 

@@ -13,6 +13,7 @@ import {
   Res,
 } from "@nestjs/common";
 import type {
+  SupportEmbedFramePolicyResponse,
   SupportEmbedHandshakeResponse,
   SupportEmbedMessageCreateResponse,
   SupportEmbedMessageListResponse,
@@ -43,6 +44,23 @@ export class SupportEmbedController {
     if (!this.config.supportGateway?.enabled) {
       throw new NotFoundException({ statusCode: 404, message: "not_found" });
     }
+  }
+
+  @Public()
+  @Get("frame-policy")
+  async framePolicy(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Query() query: unknown,
+  ): Promise<SupportEmbedFramePolicyResponse> {
+    this.ensureEnabled();
+    res.setHeader("Cache-Control", "no-store");
+    const result = await this.embedService.framePolicy(query, req.ip ?? "unknown");
+    if (result.kind === "rate_limited") {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      throw new HttpException({ statusCode: 429, message: "rate_limited" }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return result.body;
   }
 
   @Public()
