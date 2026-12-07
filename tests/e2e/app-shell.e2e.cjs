@@ -98,6 +98,8 @@ async function contextFor(browser, token) {
       });
       assert.ok(noHorizontalScroll, "page must not scroll horizontally on 375px viewport");
 
+      // UX-01: below 768px the main nav lives in a drawer opened by the ☰ toggle (Owner request 07/12/2026).
+      await maintPage.getByTestId("mobile-nav-toggle").click();
       const projectLink = maintPage.getByRole("navigation", { name: "Điều hướng chính" }).getByRole("link", { name: "Dự án" });
       await projectLink.waitFor();
       await projectLink.click();
@@ -106,6 +108,8 @@ async function contextFor(browser, token) {
     });
 
     await step("page /projects has Dự án link with aria-current='page'", async () => {
+      // UX-01: aria-current is checked on the desktop sidebar; the mobile drawer is covered by responsive.e2e.cjs.
+      await maintPage.setViewportSize({ width: 1280, height: 800 });
       await maintPage.goto(`${BASE}/projects`);
       await maintPage.getByRole("heading", { name: /Dự án/ }).waitFor();
 

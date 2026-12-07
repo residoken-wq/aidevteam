@@ -2,7 +2,7 @@
 
 import type { Agent } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useState, type DragEvent, type FormEvent } from "react";
+import { useId, useState, type DragEvent, type FormEvent } from "react";
 import { sendJson } from "../../../lib/api-errors";
 import { buildOrgTree, canDrop, type OrgTreeNode } from "../../../lib/org-tree";
 
@@ -13,6 +13,7 @@ interface OrgChartProps {
 
 export function OrgChart({ agents, canWrite }: OrgChartProps) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -52,9 +53,9 @@ export function OrgChart({ agents, canWrite }: OrgChartProps) {
   }
 
   return (
-    <>
+    <div className="stack">
       {error ? (
-        <p role="alert" style={{ color: "#c00", fontWeight: "bold" }}>
+        <p id={errorId} role="alert" className="alert-error">
           {error}
         </p>
       ) : null}
@@ -66,17 +67,10 @@ export function OrgChart({ agents, canWrite }: OrgChartProps) {
           data-testid="drop-root"
           onDragOver={canWrite && !saving ? (e) => e.preventDefault() : undefined}
           onDrop={canWrite && !saving ? onDropRoot : undefined}
-          style={{
-            border: "2px dashed #0066cc",
-            borderRadius: "4px",
-            padding: "1rem",
-            marginBottom: "1.5rem",
-            background: "#f0f7ff",
-            textAlign: "center",
-          }}
+          className="org-drop-root"
         >
           <strong>Không có quản lý (gốc)</strong>
-          <p style={{ margin: "0.25rem 0 0" }}>Kéo agent vào đây để đặt làm agent gốc (không có cấp trên).</p>
+          <p className="mt-1">Kéo agent vào đây để đặt làm agent gốc (không có cấp trên).</p>
         </div>
       ) : null}
 
@@ -84,15 +78,16 @@ export function OrgChart({ agents, canWrite }: OrgChartProps) {
         {tree.length === 0 ? (
           <p>Chưa có agent nào.</p>
         ) : (
-          <ul style={{ listStyle: "none", paddingLeft: 0, margin: 0 }}>
+          <ul className="list-plain stack-sm">
             {tree.map((node) => (
-              <li key={node.slug} style={{ marginBottom: "0.75rem" }}>
+              <li key={node.slug}>
                 <TreeNodeItem
                   node={node}
                   tree={tree}
                   agents={agents}
                   canWrite={canWrite}
                   saving={saving}
+                  errorId={error ? errorId : undefined}
                   onDropNode={onDropNode}
                   moveAgent={moveAgent}
                 />
@@ -101,7 +96,7 @@ export function OrgChart({ agents, canWrite }: OrgChartProps) {
           </ul>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -111,6 +106,7 @@ function TreeNodeItem({
   agents,
   canWrite,
   saving,
+  errorId,
   onDropNode,
   moveAgent,
 }: {
@@ -119,9 +115,18 @@ function TreeNodeItem({
   agents: Agent[];
   canWrite: boolean;
   saving: boolean;
+  errorId?: string;
   onDropNode: (e: DragEvent<HTMLElement>, targetSlug: string) => void;
   moveAgent: (dragSlug: string, targetSlug: string | null) => Promise<void>;
 }) {
+  const nodeClass = [
+    "org-node",
+    !node.enabled ? "org-node-disabled" : "",
+    canWrite ? "org-node-draggable" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div
       data-testid={`agent-node-${node.slug}`}
@@ -135,40 +140,35 @@ function TreeNodeItem({
       }
       onDragOver={canWrite && !saving ? (e) => e.preventDefault() : undefined}
       onDrop={canWrite && !saving ? (e) => onDropNode(e, node.slug) : undefined}
-      style={{
-        border: "1px solid #ccc",
-        borderRadius: "4px",
-        padding: "0.75rem",
-        background: node.enabled ? "#fff" : "#f9f9f9",
-        cursor: canWrite ? "grab" : "default",
-      }}
+      className={nodeClass}
     >
       <div>
         <strong>{node.name}</strong> <code>({node.slug})</code>
       </div>
       <div>
-        <small>
+        <small className="muted">
           Chức danh: {node.title ?? "—"} · Trạng thái: {node.enabled ? "Đang bật" : "Đã tắt"}
           {node.cycle ? " · (Vòng lặp)" : ""}
         </small>
       </div>
 
       {canWrite ? (
-        <div style={{ marginTop: "0.5rem" }}>
-          <KeyboardControl node={node} tree={tree} agents={agents} saving={saving} onMove={moveAgent} />
+        <div className="mt-2">
+          <KeyboardControl node={node} tree={tree} agents={agents} saving={saving} errorId={errorId} onMove={moveAgent} />
         </div>
       ) : null}
 
       {node.children.length > 0 ? (
-        <ul style={{ listStyle: "none", paddingLeft: "1.5rem", marginTop: "0.75rem", borderLeft: "2px solid #ddd" }}>
+        <ul className="org-children stack-sm">
           {node.children.map((child) => (
-            <li key={child.slug} style={{ marginTop: "0.5rem" }}>
+            <li key={child.slug}>
               <TreeNodeItem
                 node={child}
                 tree={tree}
                 agents={agents}
                 canWrite={canWrite}
                 saving={saving}
+                errorId={errorId}
                 onDropNode={onDropNode}
                 moveAgent={moveAgent}
               />
@@ -185,12 +185,14 @@ function KeyboardControl({
   tree,
   agents,
   saving,
+  errorId,
   onMove,
 }: {
   node: OrgTreeNode;
   tree: OrgTreeNode[];
   agents: Agent[];
   saving: boolean;
+  errorId?: string;
   onMove: (dragSlug: string, targetSlug: string | null) => Promise<void>;
 }) {
   const validManagers = agents.filter(
@@ -208,14 +210,15 @@ function KeyboardControl({
   const hasValidCurrent = node.reportsToSlug && validManagers.some((m) => m.slug === node.reportsToSlug);
 
   return (
-    <form onSubmit={onSubmit} aria-label={`Đổi cấp trên ${node.slug}`} style={{ display: "inline-block" }}>
-      <label>
+    <form onSubmit={onSubmit} aria-label={`Đổi cấp trên ${node.slug}`} className="form-inline-compact">
+      <label className="cluster-sm">
         Báo cáo cho:{" "}
         <select
           name="reportsToSlug"
           aria-label="Báo cáo cho"
           defaultValue={hasValidCurrent ? node.reportsToSlug! : ""}
           disabled={saving}
+          aria-describedby={errorId}
         >
           <option value="">(gốc - không có quản lý)</option>
           {validManagers.map((m) => (
@@ -224,8 +227,8 @@ function KeyboardControl({
             </option>
           ))}
         </select>
-      </label>{" "}
-      <button type="submit" disabled={saving}>
+      </label>
+      <button type="submit" disabled={saving} className="btn-secondary">
         Lưu
       </button>
     </form>

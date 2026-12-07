@@ -17,7 +17,7 @@ import {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
 
 const LABELS: Record<TaskStatus, string> = {
@@ -58,6 +58,13 @@ function fixLoopBadgeLabel(fixLoop: FixLoopState): string | null {
   }
 }
 
+function fixLoopBadgeClass(status: FixLoopState["status"] | undefined): string {
+  if (status === "passed") return "badge badge-success";
+  if (status === "blocked") return "badge badge-danger";
+  if (status === "needs_human") return "badge badge-warning";
+  return "badge badge-neutral";
+}
+
 export function TaskDetailView({
   projectSlug,
   task,
@@ -90,6 +97,7 @@ export function TaskDetailView({
   canWrite: boolean;
 }) {
   const router = useRouter();
+  const addErrorId = useId();
   const [deps, setDeps] = useState<TaskDependencies>(initialDeps);
   const [prReviews, setPrReviews] = useState<PrReview[]>(initialPrReviews);
   const [fixLoops, setFixLoops] = useState<TaskPrFixLoop[]>(initialFixLoops);
@@ -234,72 +242,62 @@ export function TaskDetailView({
   }
 
   return (
-    <div>
-      <div>
-        <strong>Trạng thái:</strong> {LABELS[task.status]}{" "}
-        {isBlocked ? (
-          <span
-            data-testid={`task-${task.number}-blocked`}
-            style={{
-              marginLeft: "0.5rem",
-              padding: "0.1rem 0.35rem",
-              backgroundColor: "#fee",
-              color: "#c00",
-              border: "1px solid #c00",
-              borderRadius: "3px",
-              fontSize: "0.85rem",
-              fontWeight: "bold",
-            }}
-          >
-            Bị chặn
-          </span>
+    <div className="stack">
+      <div className="card stack-sm">
+        <div className="cluster-sm">
+          <strong>Trạng thái:</strong> {LABELS[task.status]}
+          {isBlocked ? (
+            <span data-testid={`task-${task.number}-blocked`} className="badge badge-danger">
+              Bị chặn
+            </span>
+          ) : null}
+        </div>
+        <div>
+          <strong>Ưu tiên:</strong> {PRIORITY[task.priority]}
+        </div>
+        <div>
+          <strong>Năng lực yêu cầu:</strong>{" "}
+          {task.requiredCapabilities && task.requiredCapabilities.length > 0
+            ? task.requiredCapabilities.join(", ")
+            : "(không có)"}
+        </div>
+        {task.agentSlug ? (
+          <div>
+            <strong>Agent:</strong> {task.agentSlug}
+          </div>
         ) : null}
-      </div>
-      <div>
-        <strong>Ưu tiên:</strong> {PRIORITY[task.priority]}
-      </div>
-      <div>
-        <strong>Năng lực yêu cầu:</strong>{" "}
-        {task.requiredCapabilities && task.requiredCapabilities.length > 0
-          ? task.requiredCapabilities.join(", ")
-          : "(không có)"}
-      </div>
-      {task.agentSlug ? (
-        <div>
-          <strong>Agent:</strong> {task.agentSlug}
+        {task.description ? (
+          <div className="mt-2">
+            <strong>Mô tả:</strong>
+            <p className="pre-wrap mt-1">{task.description}</p>
+          </div>
+        ) : null}
+        {task.cancelReason ? (
+          <div>
+            <strong>Lý do hủy:</strong> {task.cancelReason}
+          </div>
+        ) : null}
+        <div className="mt-2">
+          <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/runs`}>Lịch sử chạy</Link>
         </div>
-      ) : null}
-      {task.description ? (
-        <div style={{ marginTop: "0.5rem" }}>
-          <strong>Mô tả:</strong>
-          <p style={{ whiteSpace: "pre-wrap" }}>{task.description}</p>
-        </div>
-      ) : null}
-      {task.cancelReason ? (
-        <div>
-          <strong>Lý do hủy:</strong> {task.cancelReason}
-        </div>
-      ) : null}
-      <div style={{ marginTop: "0.5rem" }}>
-        <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/runs`}>Lịch sử chạy</Link>
       </div>
 
-      <hr style={{ margin: "1rem 0" }} />
+      <hr className="mt-4 mb-4" />
 
-      <section aria-label="Pull request" data-testid="task-pull-requests-section">
+      <section aria-label="Pull request" data-testid="task-pull-requests-section" className="stack">
         <h2>Pull request</h2>
         {reviewError ? (
-          <p role="alert" style={{ color: "#c00" }}>
+          <p role="alert" className="alert-error">
             {reviewError}
           </p>
         ) : null}
         {fixError ? (
-          <p role="alert" style={{ color: "#c00" }}>
+          <p role="alert" className="alert-error">
             {fixError}
           </p>
         ) : null}
         {initialPullRequests.length === 0 ? (
-          <div>
+          <div className="stack-sm">
             <p role="status">Chưa có Pull request nào gắn với task này.</p>
             <div>
               <strong>Branch gợi ý:</strong>{" "}
@@ -311,7 +309,7 @@ export function TaskDetailView({
             </div>
           </div>
         ) : (
-          <ul>
+          <ul className="list-plain stack">
             {initialPullRequests.map((pr) => {
               const safeUrl = safeGithubHtmlUrl(pr.htmlUrl);
               const statusLabel = pr.merged ? "merged" : pr.state;
@@ -339,63 +337,42 @@ export function TaskDetailView({
                   !latestReview.stale,
               );
               return (
-                <li key={`${pr.repoFullName}-${pr.number}`} data-testid={`task-pr-${pr.number}`}>
-                  <div>
-                    <strong>#{pr.number}</strong>{" "}
-                    <span style={{ fontSize: "0.85em", color: "#57606a" }}>{pr.repoFullName}</span>
-                    {" — "}
-                    <span>{pr.title}</span>{" "}
-                    <span style={{ fontSize: "0.85em", color: "#57606a" }}>
+                <li key={`${pr.repoFullName}-${pr.number}`} data-testid={`task-pr-${pr.number}`} className="card stack-sm">
+                  <div className="cluster-sm">
+                    <strong>#{pr.number}</strong>
+                    <span className="text-sm muted">{pr.repoFullName}</span>
+                    <span>—</span>
+                    <span>{pr.title}</span>
+                    <span className="text-sm muted">
                       ({statusLabel}
                       {pr.draft ? " · draft" : ""})
                     </span>
                     {safeUrl ? (
-                      <>
-                        {" "}
-                        <a href={safeUrl} rel="noopener noreferrer" target="_blank">
-                          Mở trên GitHub
-                        </a>
-                      </>
+                      <a href={safeUrl} rel="noopener noreferrer" target="_blank">
+                        Mở trên GitHub
+                      </a>
                     ) : null}
                     {showReviewButton ? (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          data-testid={`claude-review-btn-${pr.number}`}
-                          disabled={busyThisPr}
-                          onClick={() => requestPrReview(pr.repoId!, pr.number)}
-                        >
-                          {busyThisPr ? "Đang gửi…" : "Claude review"}
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        data-testid={`claude-review-btn-${pr.number}`}
+                        disabled={busyThisPr}
+                        onClick={() => requestPrReview(pr.repoId!, pr.number)}
+                        className="btn-secondary"
+                      >
+                        {busyThisPr ? "Đang gửi…" : "Claude review"}
+                      </button>
                     ) : null}
                     {badgeText ? (
-                      <>
-                        {" "}
-                        <span
-                          data-testid={`pr-${pr.number}-fix-loop-badge`}
-                          style={{
-                            padding: "0.1rem 0.4rem",
-                            borderRadius: "3px",
-                            fontSize: "0.85em",
-                            border: "1px solid #d0d7de",
-                            backgroundColor:
-                              fixLoop?.status === "passed"
-                                ? "#dafbe1"
-                                : fixLoop?.status === "blocked"
-                                  ? "#ffebe9"
-                                  : fixLoop?.status === "needs_human"
-                                    ? "#fff8c5"
-                                    : "#f6f8fa",
-                          }}
-                        >
-                          {badgeText}
-                        </span>
-                      </>
+                      <span
+                        data-testid={`pr-${pr.number}-fix-loop-badge`}
+                        className={fixLoopBadgeClass(fixLoop?.status)}
+                      >
+                        {badgeText}
+                      </span>
                     ) : null}
                   </div>
-                  <div style={{ fontSize: "0.9em", marginTop: "0.15rem" }}>
+                  <div className="text-sm mt-1">
                     <code>{pr.baseRef}</code>{" "}
                     <code title={pr.baseSha}>{pr.baseSha.slice(0, 7)}</code>
                     {" ← "}
@@ -403,10 +380,7 @@ export function TaskDetailView({
                     <code title={pr.headSha}>{pr.headSha.slice(0, 7)}</code>
                   </div>
                   {pr.checks && pr.checks.length > 0 ? (
-                    <ul
-                      data-testid={`pr-${pr.number}-checks`}
-                      style={{ margin: "0.25rem 0", paddingLeft: "1.2rem", fontSize: "0.85em" }}
-                    >
+                    <ul data-testid={`pr-${pr.number}-checks`} className="list-compact">
                       {pr.checks.map((c) => {
                         const statusText = c.conclusion ? `${c.status} / ${c.conclusion}` : c.status;
                         const isUntrustedClaudeReview =
@@ -419,15 +393,7 @@ export function TaskDetailView({
                             {isUntrustedClaudeReview ? (
                               <span
                                 data-testid={`pr-${pr.number}-untrusted-check-${c.id}`}
-                                style={{
-                                  marginLeft: "0.35rem",
-                                  padding: "0.05rem 0.3rem",
-                                  backgroundColor: "#ffebe9",
-                                  color: "#cf222e",
-                                  border: "1px solid #cf222e",
-                                  borderRadius: "3px",
-                                  fontWeight: 600,
-                                }}
+                                className="badge badge-danger"
                               >
                                 Không tin cậy (App khác)
                               </span>
@@ -440,55 +406,41 @@ export function TaskDetailView({
                   {latestReview ? (
                     <div
                       data-testid={`pr-${pr.number}-review-box`}
-                      style={{
-                        marginTop: "0.4rem",
-                        marginBottom: "0.5rem",
-                        padding: "0.5rem",
-                        border: "1px solid #d0d7de",
-                        borderRadius: "4px",
-                        fontSize: "0.9em",
-                      }}
+                      className="card-compact text-sm mt-2 mb-2 stack-sm"
                     >
                       {latestReview.status === "queued" || latestReview.status === "running" ? (
-                        <div>
-                          <span data-testid={`pr-${pr.number}-review-pending`}>Đang review…</span>{" "}
+                        <div className="cluster-sm">
+                          <span data-testid={`pr-${pr.number}-review-pending`}>Đang review…</span>
                           <button
                             type="button"
                             data-testid={`pr-${pr.number}-review-reload-btn`}
                             disabled={reviewReloading}
                             onClick={reloadReviews}
+                            className="btn-secondary"
                           >
                             {reviewReloading ? "Đang tải…" : "Tải lại"}
                           </button>
                         </div>
                       ) : (
-                        <div>
-                          <div>
+                        <div className="stack-sm">
+                          <div className="cluster-sm">
                             <strong data-testid={`pr-${pr.number}-review-verdict`}>
                               {latestReview.status === "failed" ? "FAILED" : latestReview.verdict}
-                            </strong>{" "}
+                            </strong>
                             {latestReview.headSha ? (
                               <code title={latestReview.headSha}>{latestReview.headSha.slice(0, 7)}</code>
-                            ) : null}{" "}
+                            ) : null}
                             {latestReview.stale ? (
-                              <span
-                                data-testid={`pr-${pr.number}-review-stale`}
-                                style={{
-                                  padding: "0.1rem 0.35rem",
-                                  backgroundColor: "#fff8c5",
-                                  border: "1px solid #d4a72c",
-                                  borderRadius: "3px",
-                                  fontSize: "0.85em",
-                                }}
-                              >
+                              <span data-testid={`pr-${pr.number}-review-stale`} className="badge badge-warning">
                                 Đã cũ
                               </span>
-                            ) : null}{" "}
+                            ) : null}
                             <button
                               type="button"
                               data-testid={`pr-${pr.number}-review-reload-btn`}
                               disabled={reviewReloading}
                               onClick={reloadReviews}
+                              className="btn-secondary"
                             >
                               {reviewReloading ? "Đang tải…" : "Tải lại"}
                             </button>
@@ -499,21 +451,19 @@ export function TaskDetailView({
                             !latestReview.publishedAt &&
                             canRequestPrReview &&
                             githubChecksPublishEnabled ? (
-                              <>
-                                {" "}
-                                <button
-                                  type="button"
-                                  data-testid={`publish-check-btn-${pr.number}`}
-                                  disabled={publishBusyReviewId === latestReview.id}
-                                  onClick={() => setPublishConfirmReviewId(latestReview.id)}
-                                >
-                                  Đăng lên GitHub
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                data-testid={`publish-check-btn-${pr.number}`}
+                                disabled={publishBusyReviewId === latestReview.id}
+                                onClick={() => setPublishConfirmReviewId(latestReview.id)}
+                                className="btn-secondary"
+                              >
+                                Đăng lên GitHub
+                              </button>
                             ) : null}
                           </div>
                           {latestReview.publishedAt ? (
-                            <div data-testid={`pr-${pr.number}-review-published`} style={{ marginTop: "0.25rem", fontSize: "0.9em" }}>
+                            <div data-testid={`pr-${pr.number}-review-published`} className="text-sm mt-1">
                               <span>Đã đăng lúc {formatDateTimeVi(latestReview.publishedAt)}</span>
                               {(() => {
                                 const safeCheckUrl = safeGithubHtmlUrl(latestReview.checkRunUrl);
@@ -544,36 +494,34 @@ export function TaskDetailView({
                               role="region"
                               aria-label="Xác nhận đăng check claude-review lên GitHub"
                               data-testid={`publish-check-confirm-${pr.number}`}
-                              style={{
-                                marginTop: "0.4rem",
-                                padding: "0.5rem",
-                                border: "1px solid #d4a72c",
-                                backgroundColor: "#fff8c5",
-                                borderRadius: "4px",
-                              }}
+                              className="banner-warning mt-2"
                             >
-                              <p style={{ margin: "0 0 0.4rem 0" }}>
+                              <p className="mb-2">
                                 Kết quả sẽ hiện trên PR dưới dạng check <code>claude-review</code>, không phải phê duyệt.
                               </p>
-                              <button
-                                type="button"
-                                data-testid={`publish-check-confirm-btn-${pr.number}`}
-                                disabled={publishBusyReviewId === latestReview.id}
-                                onClick={() => publishReviewCheck(latestReview.id)}
-                              >
-                                {publishBusyReviewId === latestReview.id ? "Đang đăng…" : "Xác nhận đăng"}
-                              </button>{" "}
-                              <button
-                                type="button"
-                                data-testid={`publish-check-cancel-btn-${pr.number}`}
-                                disabled={publishBusyReviewId === latestReview.id}
-                                onClick={() => setPublishConfirmReviewId(null)}
-                              >
-                                Hủy
-                              </button>
+                              <div className="cluster-sm">
+                                <button
+                                  type="button"
+                                  data-testid={`publish-check-confirm-btn-${pr.number}`}
+                                  disabled={publishBusyReviewId === latestReview.id}
+                                  onClick={() => publishReviewCheck(latestReview.id)}
+                                  className="btn-primary"
+                                >
+                                  {publishBusyReviewId === latestReview.id ? "Đang đăng…" : "Xác nhận đăng"}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`publish-check-cancel-btn-${pr.number}`}
+                                  disabled={publishBusyReviewId === latestReview.id}
+                                  onClick={() => setPublishConfirmReviewId(null)}
+                                  className="btn-secondary"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
                             </div>
                           ) : null}
-                          <div data-testid={`pr-${pr.number}-review-disclaimer`} style={{ color: "#57606a", fontSize: "0.85em" }}>
+                          <div data-testid={`pr-${pr.number}-review-disclaimer`} className="muted text-xs">
                             Kết quả tham khảo của AI, không phải phê duyệt
                           </div>
                           {latestReview.inconclusiveReason ? (
@@ -582,7 +530,7 @@ export function TaskDetailView({
                             </div>
                           ) : null}
                           {latestReview.summary ? (
-                            <p data-testid={`pr-${pr.number}-review-summary`} style={{ margin: "0.25rem 0", whiteSpace: "pre-wrap" }}>
+                            <p data-testid={`pr-${pr.number}-review-summary`} className="pre-wrap mt-1">
                               {latestReview.summary}
                             </p>
                           ) : null}
@@ -613,73 +561,74 @@ export function TaskDetailView({
                   {canShowFixControls && latestReview ? (
                     <div
                       data-testid={`pr-${pr.number}-fix-loop-controls`}
-                      style={{ marginTop: "0.35rem", marginBottom: "0.4rem" }}
+                      className="mt-1 mb-2 stack-sm"
                     >
-                      <select
-                        name="workerSlug"
-                        aria-label={`Chọn worker sửa PR #${pr.number}`}
-                        data-testid={`fix-loop-worker-select-${pr.number}`}
-                        value={selectedWorkerSlug}
-                        onChange={(e) =>
-                          setSelectedFixWorkerByPr((prev) => ({ ...prev, [prKey]: e.target.value }))
-                        }
-                      >
-                        {workers.length === 0 ? (
-                          <option value="" disabled>
-                            (không có worker mock)
-                          </option>
-                        ) : (
-                          workers.map((w) => (
-                            <option key={w.slug} value={w.slug}>
-                              {w.name}
+                      <div className="cluster-sm">
+                        <select
+                          name="workerSlug"
+                          aria-label={`Chọn worker sửa PR #${pr.number}`}
+                          data-testid={`fix-loop-worker-select-${pr.number}`}
+                          value={selectedWorkerSlug}
+                          onChange={(e) =>
+                            setSelectedFixWorkerByPr((prev) => ({ ...prev, [prKey]: e.target.value }))
+                          }
+                        >
+                          {workers.length === 0 ? (
+                            <option value="" disabled>
+                              (không có worker mock)
                             </option>
-                          ))
-                        )}
-                      </select>{" "}
-                      <button
-                        type="button"
-                        data-testid={`fix-loop-request-btn-${pr.number}`}
-                        disabled={fixBusyPrKey === prKey || workers.length === 0}
-                        onClick={() => {
-                          setFixError(null);
-                          setFixConfirmPrKey(prKey);
-                        }}
-                      >
-                        {`Gửi agent sửa (lần ${fixLoop!.attemptsUsed + 1}/${fixLoop!.maxAttempts})`}
-                      </button>
+                          ) : (
+                            workers.map((w) => (
+                              <option key={w.slug} value={w.slug}>
+                                {w.name}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          data-testid={`fix-loop-request-btn-${pr.number}`}
+                          disabled={fixBusyPrKey === prKey || workers.length === 0}
+                          onClick={() => {
+                            setFixError(null);
+                            setFixConfirmPrKey(prKey);
+                          }}
+                          className="btn-secondary"
+                        >
+                          {`Gửi agent sửa (lần ${fixLoop!.attemptsUsed + 1}/${fixLoop!.maxAttempts})`}
+                        </button>
+                      </div>
                       {fixConfirmPrKey === prKey ? (
                         <div
                           role="region"
                           aria-label="Xác nhận gửi agent sửa"
                           data-testid={`fix-loop-confirm-${pr.number}`}
-                          style={{
-                            marginTop: "0.4rem",
-                            padding: "0.5rem",
-                            border: "1px solid #d4a72c",
-                            backgroundColor: "#fff8c5",
-                            borderRadius: "4px",
-                          }}
+                          className="banner-warning mt-2"
                         >
-                          <p style={{ margin: "0 0 0.4rem 0" }}>
+                          <p className="mb-2">
                             Xác nhận gửi agent sửa (lần {fixLoop!.attemptsUsed + 1}/{fixLoop!.maxAttempts}) cho PR #
                             {pr.number} với worker <code>{selectedWorkerSlug}</code>?
                           </p>
-                          <button
-                            type="button"
-                            data-testid={`fix-loop-confirm-btn-${pr.number}`}
-                            disabled={fixBusyPrKey === prKey || !selectedWorkerSlug}
-                            onClick={() => requestFixRun(prKey, latestReview.id, selectedWorkerSlug)}
-                          >
-                            {fixBusyPrKey === prKey ? "Đang gửi…" : "Xác nhận gửi sửa"}
-                          </button>{" "}
-                          <button
-                            type="button"
-                            data-testid={`fix-loop-cancel-btn-${pr.number}`}
-                            disabled={fixBusyPrKey === prKey}
-                            onClick={() => setFixConfirmPrKey(null)}
-                          >
-                            Hủy
-                          </button>
+                          <div className="cluster-sm">
+                            <button
+                              type="button"
+                              data-testid={`fix-loop-confirm-btn-${pr.number}`}
+                              disabled={fixBusyPrKey === prKey || !selectedWorkerSlug}
+                              onClick={() => requestFixRun(prKey, latestReview.id, selectedWorkerSlug)}
+                              className="btn-primary"
+                            >
+                              {fixBusyPrKey === prKey ? "Đang gửi…" : "Xác nhận gửi sửa"}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`fix-loop-cancel-btn-${pr.number}`}
+                              disabled={fixBusyPrKey === prKey}
+                              onClick={() => setFixConfirmPrKey(null)}
+                              className="btn-secondary"
+                            >
+                              Hủy
+                            </button>
+                          </div>
                         </div>
                       ) : null}
                     </div>
@@ -688,21 +637,13 @@ export function TaskDetailView({
                     <div
                       data-testid={`pr-${pr.number}-fix-loop-blocked`}
                       role="status"
-                      style={{
-                        marginTop: "0.35rem",
-                        marginBottom: "0.5rem",
-                        padding: "0.5rem",
-                        border: "1px solid #cf222e",
-                        backgroundColor: "#ffebe9",
-                        borderRadius: "4px",
-                        fontSize: "0.9em",
-                      }}
+                      className="banner-danger text-sm mt-1 mb-2"
                     >
                       <strong>Đã hết số lần sửa tự động, cần người xử lý</strong>
                       {latestReview && latestReview.findings.length > 0 ? (
                         <ul
                           data-testid={`pr-${pr.number}-blocked-findings`}
-                          style={{ margin: "0.25rem 0 0 0", paddingLeft: "1.2rem" }}
+                          className="list-compact mt-1"
                         >
                           {latestReview.findings.map((f, idx) => (
                             <li key={idx}>
@@ -721,11 +662,11 @@ export function TaskDetailView({
         )}
       </section>
 
-      <hr style={{ margin: "1rem 0" }} />
+      <hr className="mt-4 mb-4" />
 
-      <section aria-label="Phụ thuộc của task" data-testid="task-dependencies-section">
+      <section aria-label="Phụ thuộc của task" data-testid="task-dependencies-section" className="stack-sm">
         <h2>Phụ thuộc ({deps.dependsOn?.length ?? 0})</h2>
-        {error ? <p role="alert" style={{ color: "#c00" }}>{error}</p> : null}
+        {error ? <p role="alert" className="alert-error">{error}</p> : null}
 
         <div>
           <h3>Phụ thuộc vào:</h3>
@@ -739,7 +680,7 @@ export function TaskDetailView({
                   {canWrite ? (
                     <button
                       type="button"
-                      style={{ marginLeft: "0.5rem" }}
+                      className="btn-secondary btn-sm"
                       onClick={() => removeDep(dep.number)}
                       aria-label={`Gỡ phụ thuộc #${dep.number}`}
                     >
@@ -754,10 +695,10 @@ export function TaskDetailView({
 
         {isBlocked ? (
           <div>
-            <h3 style={{ color: "#c00" }}>Bị chặn bởi:</h3>
+            <h3 className="alert-error">Bị chặn bởi:</h3>
             <ul>
               {deps.blockedBy.map((b) => (
-                <li key={b.number} style={{ color: "#c00" }}>
+                <li key={b.number} className="alert-error">
                   #{b.number} {b.title} ({LABELS[b.status]})
                 </li>
               ))}
@@ -779,8 +720,8 @@ export function TaskDetailView({
         ) : null}
 
         {canWrite && task.status !== "DONE" && task.status !== "CANCELLED" ? (
-          <form onSubmit={onAddSubmit} aria-label={`Thêm phụ thuộc cho task #${task.number}`} style={{ marginTop: "1rem" }}>
-            <label>
+          <form onSubmit={onAddSubmit} aria-label={`Thêm phụ thuộc cho task #${task.number}`} className="form-inline mt-3">
+            <label className="cluster-sm">
               Số task phụ thuộc:{" "}
               <input
                 type="number"
@@ -788,14 +729,15 @@ export function TaskDetailView({
                 min={1}
                 required
                 aria-label="Số task phụ thuộc"
-                style={{ width: "5rem" }}
+                aria-describedby={addError ? addErrorId : undefined}
+                className="input-sm"
               />
-            </label>{" "}
-            <button type="submit" disabled={loading}>
+            </label>
+            <button type="submit" disabled={loading} className="btn-primary">
               Thêm phụ thuộc
             </button>
             {addError ? (
-              <p role="alert" style={{ color: "#c00", margin: "0.25rem 0" }}>
+              <p id={addErrorId} role="alert" className="alert-error">
                 {addError}
               </p>
             ) : null}

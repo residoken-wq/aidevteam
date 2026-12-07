@@ -2,6 +2,7 @@ import type { Run } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../../../lib/server-api";
+import { TableWrap } from "../../../../../components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ export default async function TaskRunsPage({
   const me = await apiGet<Me>("/auth/me");
   if (!can(me, "run:read")) {
     return (
-      <div>
+      <div className="stack">
         <p>
           <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
         </p>
@@ -34,7 +35,7 @@ export default async function TaskRunsPage({
   if (data === null) notFound();
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
       </p>
@@ -42,34 +43,36 @@ export default async function TaskRunsPage({
       {data.items.length === 0 ? (
         <p>Chưa có lượt chạy nào.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Lần thử</th>
-              <th>Worker</th>
-              <th>Trạng thái</th>
-              <th>Thời điểm xếp hàng</th>
-              <th>Bắt đầu</th>
-              <th>Kết thúc</th>
-              <th>Chi tiết</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.items.map((r) => (
-              <tr key={r.id} data-testid={`run-row-${r.id}`}>
-                <td>#{r.attempt}</td>
-                <td>{r.workerSlug}</td>
-                <td>{r.status}</td>
-                <td>{r.queuedAt}</td>
-                <td>{r.startedAt ?? "—"}</td>
-                <td>{r.finishedAt ?? "—"}</td>
-                <td>
-                  <Link href={`/runs/${r.id}`}>Chi tiết</Link>
-                </td>
+        <TableWrap label={`Lịch sử chạy task #${numberStr}`}>
+          <table>
+            <thead>
+              <tr>
+                <th>Lần thử</th>
+                <th>Worker</th>
+                <th>Trạng thái</th>
+                <th>Thời điểm xếp hàng</th>
+                <th>Bắt đầu</th>
+                <th>Kết thúc</th>
+                <th>Chi tiết</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data.items.map((r) => (
+                <tr key={r.id} data-testid={`run-row-${r.id}`}>
+                  <td>#{r.attempt}</td>
+                  <td>{r.workerSlug}</td>
+                  <td>{r.status}</td>
+                  <td>{r.queuedAt}</td>
+                  <td>{r.startedAt ?? "—"}</td>
+                  <td>{r.finishedAt ?? "—"}</td>
+                  <td>
+                    <Link href={`/runs/${r.id}`}>Chi tiết</Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
     </div>
   );

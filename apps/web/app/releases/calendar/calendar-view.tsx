@@ -8,6 +8,7 @@ import {
   type ReleaseCalendarResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
+import { TableWrap } from "../../components/ui";
 
 function monthIndex(ym: string): number {
   const [y, m] = ym.split("-").map(Number);
@@ -62,7 +63,7 @@ export function ReleaseCalendarView({
 
   return (
     <div>
-      <p style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
+      <p className="cluster">
         <Link href="/approvals">← Duyệt release</Link>
         <Link href="/">Trang chủ</Link>
       </p>
@@ -72,12 +73,7 @@ export function ReleaseCalendarView({
       <p
         role="status"
         data-testid="release-calendar-note"
-        style={{
-          border: "1px solid #d0d7de",
-          backgroundColor: "#f6f8fa",
-          borderRadius: "6px",
-          padding: "0.75rem 1rem",
-        }}
+        className="banner-info"
       >
         <strong>{RELEASE_CALENDAR_DISPLAY_NOTE}</strong>
       </p>
@@ -98,13 +94,7 @@ export function ReleaseCalendarView({
         <>
           <nav
             aria-label="Chuyển tháng"
-            style={{
-              display: "flex",
-              gap: "1rem",
-              alignItems: "center",
-              flexWrap: "wrap",
-              margin: "1rem 0",
-            }}
+            className="cluster mt-4 mb-4"
           >
             {canGoPrev ? (
               <Link
@@ -135,7 +125,7 @@ export function ReleaseCalendarView({
             method="get"
             action="/releases/calendar"
             data-testid="calendar-project-filter"
-            style={{ display: "flex", gap: "0.75rem", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap" }}
+ className="cluster mb-4"
           >
             <input type="hidden" name="month" value={data.month} />
             <label htmlFor="calendar-project-select">
@@ -161,9 +151,10 @@ export function ReleaseCalendarView({
             ) : null}
           </form>
 
-          <table
+          <TableWrap label="Lưới lịch release theo tháng">
+<table
             data-testid="release-calendar-grid"
-            style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}
+ className="table-fixed"
           >
             <thead>
               <tr>
@@ -184,7 +175,7 @@ export function ReleaseCalendarView({
                       return (
                         <td
                           key={`blank-${wIdx}-${cIdx}`}
-                          style={{ border: "1px solid #d0d7de", padding: "0.5rem", backgroundColor: "#fafbfc", verticalAlign: "top" }}
+                          className="calendar-cell calendar-cell-empty"
                         />
                       );
                     }
@@ -193,12 +184,7 @@ export function ReleaseCalendarView({
                       <td
                         key={cell.date}
                         data-testid={`calendar-day-${cell.date}`}
-                        style={{
-                          border: "1px solid #d0d7de",
-                          padding: "0.5rem",
-                          verticalAlign: "top",
-                          minHeight: "96px",
-                        }}
+                        className="calendar-cell"
                       >
                         <div>
                           <strong>{cell.dayOfMonth}</strong>{" "}
@@ -208,7 +194,7 @@ export function ReleaseCalendarView({
                         </div>
 
                         {day ? (
-                          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.1rem", fontSize: "0.875rem" }}>
+                          <ul className="calendar-list">
                             {day.trains.map((t, i) => (
                               <li key={`train-${t.project_slug}-${t.train_date}-${i}`}>
                                 <Link href="/approvals">
@@ -246,6 +232,7 @@ export function ReleaseCalendarView({
               ))}
             </tbody>
           </table>
+</TableWrap>
         </>
       )}
     </div>

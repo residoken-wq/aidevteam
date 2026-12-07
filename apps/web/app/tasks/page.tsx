@@ -2,6 +2,7 @@ import type { Agent, Project, ProjectStatsResponse, TaskSearchResponse } from "@
 import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
+import { TableWrap } from "../components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
   const nextOffset = offset + limit;
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/">← Trang chủ</Link>
       </p>
@@ -82,56 +83,58 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
       <h1>Tìm task {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
 
       {/* 1. Khối thống kê theo project */}
-      <section data-testid="project-stats-section" style={{ marginBottom: "2rem" }}>
+      <section data-testid="project-stats-section" className="section-block">
         <h2>Thống kê task theo dự án</h2>
         {statsResults === null ? (
           <p role="status">Bạn chưa có quyền xem thống kê dự án.</p>
         ) : statsResults.items.length === 0 ? (
           <p>Chưa có dự án nào.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Dự án</th>
-                <th scope="col">BACKLOG</th>
-                <th scope="col">TODO</th>
-                <th scope="col">IN_PROGRESS</th>
-                <th scope="col">IN_REVIEW</th>
-                <th scope="col">DONE</th>
-                <th scope="col">CANCELLED</th>
-                <th scope="col">Tổng</th>
-              </tr>
-            </thead>
-            <tbody>
-              {statsResults.items.map((ps) => (
-                <tr key={ps.projectSlug} data-testid={`stats-row-${ps.projectSlug}`}>
-                  <td>
-                    <Link href={`/projects/${ps.projectSlug}/tasks`} title={`Xem Kanban dự án ${ps.projectName}`}>
-                      {ps.projectName} ({ps.projectSlug})
-                    </Link>
-                  </td>
-                  <td>{ps.counts.BACKLOG}</td>
-                  <td>{ps.counts.TODO}</td>
-                  <td>{ps.counts.IN_PROGRESS}</td>
-                  <td>{ps.counts.IN_REVIEW}</td>
-                  <td>{ps.counts.DONE}</td>
-                  <td>{ps.counts.CANCELLED}</td>
-                  <td>
-                    <strong>{ps.total}</strong>
-                  </td>
+          <TableWrap label="Thống kê task theo dự án">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Dự án</th>
+                  <th scope="col">BACKLOG</th>
+                  <th scope="col">TODO</th>
+                  <th scope="col">IN_PROGRESS</th>
+                  <th scope="col">IN_REVIEW</th>
+                  <th scope="col">DONE</th>
+                  <th scope="col">CANCELLED</th>
+                  <th scope="col">Tổng</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {statsResults.items.map((ps) => (
+                  <tr key={ps.projectSlug} data-testid={`stats-row-${ps.projectSlug}`}>
+                    <td>
+                      <Link href={`/projects/${ps.projectSlug}/tasks`} title={`Xem Kanban dự án ${ps.projectName}`}>
+                        {ps.projectName} ({ps.projectSlug})
+                      </Link>
+                    </td>
+                    <td>{ps.counts.BACKLOG}</td>
+                    <td>{ps.counts.TODO}</td>
+                    <td>{ps.counts.IN_PROGRESS}</td>
+                    <td>{ps.counts.IN_REVIEW}</td>
+                    <td>{ps.counts.DONE}</td>
+                    <td>{ps.counts.CANCELLED}</td>
+                    <td>
+                      <strong>{ps.total}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
 
       {/* 2. Form lọc task */}
-      <section style={{ marginBottom: "2rem" }}>
+      <section className="section-block card">
         <h2>Bộ lọc tìm kiếm</h2>
-        <form method="GET" action="/tasks" role="search" aria-label="Tìm kiếm task" data-testid="task-search-form">
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="search-q" style={{ display: "block", fontWeight: "bold" }}>
+        <form method="GET" action="/tasks" role="search" aria-label="Tìm kiếm task" data-testid="task-search-form" className="stack">
+          <div className="field">
+            <label htmlFor="search-q" className="font-bold">
               Từ khóa tiêu đề:
             </label>
             <input
@@ -141,44 +144,60 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
               defaultValue={q}
               maxLength={100}
               placeholder="Nhập tiêu đề cần tìm..."
-              style={{ width: "300px", padding: "0.25rem" }}
+              className="input-md"
             />
           </div>
 
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="search-project" style={{ display: "block", fontWeight: "bold" }}>
-              Dự án:
-            </label>
-            <select id="search-project" name="project" defaultValue={project} style={{ minWidth: "200px", padding: "0.25rem" }}>
-              <option value="">Tất cả dự án</option>
-              {projectsList?.items.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.name} ({p.slug})
-                </option>
-              ))}
-            </select>
+          <div className="cluster">
+            <div className="field">
+              <label htmlFor="search-project" className="font-bold">
+                Dự án:
+              </label>
+              <select id="search-project" name="project" defaultValue={project} className="input-md">
+                <option value="">Tất cả dự án</option>
+                {projectsList?.items.map((p) => (
+                  <option key={p.slug} value={p.slug}>
+                    {p.name} ({p.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="search-agent" className="font-bold">
+                Agent:
+              </label>
+              <select id="search-agent" name="agent" defaultValue={agent} className="input-md">
+                <option value="">Tất cả agent</option>
+                <option value="none">Chưa phân công (none)</option>
+                {agentsList?.items.map((a) => (
+                  <option key={a.slug} value={a.slug}>
+                    {a.name} ({a.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="search-priority" className="font-bold">
+                Mức ưu tiên:
+              </label>
+              <select id="search-priority" name="priority" defaultValue={priority} className="input-md">
+                <option value="">Tất cả</option>
+                {TASK_PRIORITIES.map((pr) => (
+                  <option key={pr} value={pr}>
+                    {pr}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="search-agent" style={{ display: "block", fontWeight: "bold" }}>
-              Agent:
-            </label>
-            <select id="search-agent" name="agent" defaultValue={agent} style={{ minWidth: "200px", padding: "0.25rem" }}>
-              <option value="">Tất cả agent</option>
-              <option value="none">Chưa phân công (none)</option>
-              {agentsList?.items.map((a) => (
-                <option key={a.slug} value={a.slug}>
-                  {a.name} ({a.slug})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <fieldset style={{ marginBottom: "1rem", border: "1px solid #ccc", padding: "0.5rem" }}>
-            <legend style={{ fontWeight: "bold" }}>Trạng thái:</legend>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem" }}>
+          <fieldset>
+            <legend>Trạng thái:</legend>
+            <div className="cluster">
               {TASK_STATUSES.map((st) => (
-                <label key={st} htmlFor={`status-${st}`} style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}>
+                <label key={st} htmlFor={`status-${st}`} className="check-label">
                   <input
                     id={`status-${st}`}
                     type="checkbox"
@@ -193,25 +212,11 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
             </div>
           </fieldset>
 
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="search-priority" style={{ display: "block", fontWeight: "bold" }}>
-              Mức ưu tiên:
-            </label>
-            <select id="search-priority" name="priority" defaultValue={priority} style={{ minWidth: "150px", padding: "0.25rem" }}>
-              <option value="">Tất cả</option>
-              {TASK_PRIORITIES.map((pr) => (
-                <option key={pr} value={pr}>
-                  {pr}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <button type="submit" data-testid="search-submit-btn" style={{ padding: "0.4rem 1rem", marginRight: "1rem" }}>
+          <div className="cluster">
+            <button type="submit" data-testid="search-submit-btn" className="btn-primary">
               Lọc kết quả
             </button>
-            <Link href="/tasks" data-testid="search-reset-link">
+            <Link href="/tasks" data-testid="search-reset-link" className="btn btn-secondary">
               Xóa bộ lọc
             </Link>
           </div>
@@ -226,57 +231,59 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
         ) : (
           <>
             <p data-testid="search-total-count">
-              Tổng số task tìm thấy: <strong>{searchResults.total}</strong>
+              Tổng số task tìm thấy: <strong className="tabular-nums">{searchResults.total}</strong>
             </p>
 
             {searchResults.items.length === 0 ? (
               <p>Không tìm thấy task nào phù hợp.</p>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Dự án</th>
-                    <th scope="col">Mã</th>
-                    <th scope="col">Tiêu đề</th>
-                    <th scope="col">Trạng thái</th>
-                    <th scope="col">Ưu tiên</th>
-                    <th scope="col">Agent</th>
-                    <th scope="col">Cập nhật</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {searchResults.items.map((t) => (
-                    <tr key={`${t.projectSlug}-${t.number}`} data-testid={`task-row-${t.projectSlug}-${t.number}`}>
-                      <td>
-                        <Link href={`/projects/${t.projectSlug}/tasks`}>{t.projectName}</Link>
-                      </td>
-                      <td>
-                        <Link href={`/projects/${t.projectSlug}/tasks`} title={`Xem task #${t.number} trên Kanban`}>
-                          #{t.number}
-                        </Link>
-                      </td>
-                      <td>{t.title}</td>
-                      <td>{t.status}</td>
-                      <td>{t.priority}</td>
-                      <td>{t.agentSlug ?? "—"}</td>
-                      <td>{new Date(t.updatedAt).toLocaleString("vi-VN")}</td>
+              <TableWrap label="Kết quả tìm kiếm task">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Dự án</th>
+                      <th scope="col">Mã</th>
+                      <th scope="col">Tiêu đề</th>
+                      <th scope="col">Trạng thái</th>
+                      <th scope="col">Ưu tiên</th>
+                      <th scope="col">Agent</th>
+                      <th scope="col">Cập nhật</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {searchResults.items.map((t) => (
+                      <tr key={`${t.projectSlug}-${t.number}`} data-testid={`task-row-${t.projectSlug}-${t.number}`}>
+                        <td>
+                          <Link href={`/projects/${t.projectSlug}/tasks`}>{t.projectName}</Link>
+                        </td>
+                        <td>
+                          <Link href={`/projects/${t.projectSlug}/tasks`} title={`Xem task #${t.number} trên Kanban`}>
+                            #{t.number}
+                          </Link>
+                        </td>
+                        <td>{t.title}</td>
+                        <td>{t.status}</td>
+                        <td>{t.priority}</td>
+                        <td>{t.agentSlug ?? "—"}</td>
+                        <td>{new Date(t.updatedAt).toLocaleString("vi-VN")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
             )}
 
             {/* Phân trang */}
             {total > limit ? (
-              <nav aria-label="Phân trang kết quả tìm kiếm" style={{ marginTop: "1rem", display: "flex", gap: "1rem", alignItems: "center" }}>
+              <nav aria-label="Phân trang kết quả tìm kiếm" className="pagination-nav">
                 {hasPrev ? (
                   <Link href={buildPageUrl(prevOffset)} data-testid="prev-page-link">
                     ← Trang trước
                   </Link>
                 ) : (
-                  <span style={{ color: "#888" }}>← Trang trước</span>
+                  <span className="muted">← Trang trước</span>
                 )}
-                <span>
+                <span className="tabular-nums">
                   Hiển thị {offset + 1}–{Math.min(offset + limit, total)} trên {total}
                 </span>
                 {hasNext ? (
@@ -284,7 +291,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
                     Trang sau →
                   </Link>
                 ) : (
-                  <span style={{ color: "#888" }}>Trang sau →</span>
+                  <span className="muted">Trang sau →</span>
                 )}
               </nav>
             ) : null}

@@ -3,6 +3,7 @@ import {
   type AuditSearchResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
+import { TableWrap } from "../components/ui";
 import { can, type Me } from "../../lib/server-api";
 
 export interface AuditFilterValues {
@@ -56,7 +57,7 @@ export function AuditExplorerView({
 
   return (
     <div>
-      <p style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
+      <p className="cluster">
         <Link href="/approvals">← Duyệt release</Link>
         <Link href="/releases/calendar">Lịch release</Link>
         <Link href="/">Trang chủ</Link>
@@ -67,12 +68,7 @@ export function AuditExplorerView({
       {canReadAudit ? (
         <section
           data-testid="receipt-export-section"
-          style={{
-            border: "1px solid #d0d7de",
-            borderRadius: "6px",
-            padding: "0.75rem 1rem",
-            marginBottom: "1.5rem",
-          }}
+          className="card mb-6"
         >
           <h2>Xuất biên nhận approval bất biến</h2>
           <p>{APPROVAL_RECEIPTS_EXPORT_NOTE}</p>
@@ -83,7 +79,7 @@ export function AuditExplorerView({
             </code>{" "}
             (điều chỉnh <code>from</code> / <code>to</code> ở bộ lọc bên dưới rồi nhấn Lọc để đổi khoảng).
           </p>
-          <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap" }}>
+          <div className="cluster">
             <a
               href={buildExportHref("json", exportRange)}
               download
@@ -108,21 +104,16 @@ export function AuditExplorerView({
         </p>
       ) : (
         <>
-          <section style={{ marginBottom: "1.5rem" }}>
+          <section className="mb-6">
             <h2>Bộ lọc tìm kiếm</h2>
             <form
               method="get"
               action="/audit"
               data-testid="audit-search-form"
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-                gap: "0.75rem",
-                alignItems: "end",
-              }}
+              className="grid grid-end"
             >
               <div>
-                <label htmlFor="audit-action" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-action" className="label-block">
                   Tiền tố action:
                 </label>
                 <input
@@ -135,7 +126,7 @@ export function AuditExplorerView({
               </div>
 
               <div>
-                <label htmlFor="audit-actor" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-actor" className="label-block">
                   Actor (GitHub user ID):
                 </label>
                 <input
@@ -148,7 +139,7 @@ export function AuditExplorerView({
               </div>
 
               <div>
-                <label htmlFor="audit-target-type" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-target-type" className="label-block">
                   Target type:
                 </label>
                 <input
@@ -161,7 +152,7 @@ export function AuditExplorerView({
               </div>
 
               <div>
-                <label htmlFor="audit-from" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-from" className="label-block">
                   Từ ngày/giờ (ISO / YYYY-MM-DD):
                 </label>
                 <input
@@ -174,7 +165,7 @@ export function AuditExplorerView({
               </div>
 
               <div>
-                <label htmlFor="audit-to" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-to" className="label-block">
                   Đến ngày/giờ (ISO / YYYY-MM-DD):
                 </label>
                 <input
@@ -187,7 +178,7 @@ export function AuditExplorerView({
               </div>
 
               <div>
-                <label htmlFor="audit-limit" style={{ display: "block", fontWeight: "bold" }}>
+                <label htmlFor="audit-limit" className="label-block">
                   Số dòng:
                 </label>
                 <select id="audit-limit" name="limit" defaultValue={String(filters.limit)}>
@@ -197,7 +188,7 @@ export function AuditExplorerView({
                 </select>
               </div>
 
-              <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+              <div className="cluster">
                 <button type="submit">Lọc</button>
                 <Link href="/audit">Xóa bộ lọc</Link>
               </div>
@@ -216,7 +207,8 @@ export function AuditExplorerView({
               {data.items.length === 0 ? (
                 <p>Không có sự kiện audit nào khớp bộ lọc.</p>
               ) : (
-                <table>
+                <TableWrap label="Bảng sự kiện audit">
+<table>
                   <thead>
                     <tr>
                       <th scope="col">ID</th>
@@ -244,10 +236,11 @@ export function AuditExplorerView({
                     ))}
                   </tbody>
                 </table>
+</TableWrap>
               )}
 
               {data.next_before_id !== null ? (
-                <nav aria-label="Phân trang audit" style={{ marginTop: "1rem" }}>
+                <nav aria-label="Phân trang audit" className="mt-4">
                   <Link
                     href={buildAuditPageHref(filters, data.next_before_id)}
                     data-testid="audit-next-page"

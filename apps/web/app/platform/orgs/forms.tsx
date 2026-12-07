@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../lib/api-errors";
 
 export function CreateOrgForm() {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -20,21 +21,22 @@ export function CreateOrgForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo tổ chức">
-      <label>
-        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Tạo tổ chức" className="form-inline card">
+      <label className="field">
+        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Tên <input name="name" required maxLength={200} />
-      </label>{" "}
-      <button type="submit">Tạo tổ chức</button>
-      {error ? <p role="alert">{error}</p> : null}
+      </label>
+      <button type="submit" className="btn-primary">Tạo tổ chức</button>
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function OrgRowActions({ slug, name, archived }: { slug: string; name: string; archived: boolean }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
 
@@ -61,32 +63,32 @@ export function OrgRowActions({ slug, name, archived }: { slug: string; name: st
   }
 
   return (
-    <span>
+    <span className="cluster-sm">
       {archived ? (
-        <button type="button" onClick={() => act("restore")}>
+        <button type="button" className="btn-secondary" onClick={() => act("restore")} aria-describedby={error ? errorId : undefined}>
           Khôi phục
         </button>
       ) : renaming ? (
-        <form onSubmit={rename} aria-label={`Đổi tên ${slug}`} style={{ display: "inline" }}>
-          <label>
-            Tên tổ chức mới <input name="name" required maxLength={200} defaultValue={name} />
-          </label>{" "}
-          <button type="submit">Lưu</button>{" "}
-          <button type="button" onClick={() => setRenaming(false)}>
+        <form onSubmit={rename} aria-label={`Đổi tên ${slug}`} className="form-inline-compact">
+          <label className="cluster-sm">
+            Tên tổ chức mới <input name="name" required maxLength={200} defaultValue={name} aria-describedby={error ? errorId : undefined} />
+          </label>
+          <button type="submit" className="btn-primary">Lưu</button>
+          <button type="button" className="btn-secondary" onClick={() => setRenaming(false)}>
             Hủy
           </button>
         </form>
       ) : (
         <>
-          <button type="button" onClick={() => setRenaming(true)}>
+          <button type="button" className="btn-secondary" onClick={() => setRenaming(true)}>
             Đổi tên
-          </button>{" "}
-          <button type="button" onClick={() => act("archive")}>
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => act("archive")}>
             Lưu trữ
           </button>
         </>
       )}
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }
