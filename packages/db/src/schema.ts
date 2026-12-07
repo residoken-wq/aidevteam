@@ -1473,6 +1473,64 @@ export const supportKbDocuments = pgTable(
   ],
 );
 
+export const supportTickets = pgTable(
+  "support_tickets",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productEnvId: uuid("product_env_id").notNull(),
+    conversationId: uuid("conversation_id").notNull(),
+    tenantHash: text("tenant_hash").notNull(),
+    endUserRef: text("end_user_ref").notNull(),
+    releaseVersion: text("release_version"),
+    releaseVersionUnverified: boolean("release_version_unverified").notNull().default(true),
+    kind: text("kind", { enum: ["bug", "question", "feature"] }).notNull(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    evidence: jsonb("evidence").$type<Record<string, unknown> | null>(),
+    evidenceConsent: boolean("evidence_consent").notNull().default(false),
+    consentAt: ts("consent_at"),
+    status: text("status", { enum: ["open", "triaged", "closed"] })
+      .notNull()
+      .default("open"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_tickets_product_same_org_fk",
+      columns: [t.productId, t.orgId, t.projectId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId, supportProducts.projectId],
+    }),
+    foreignKey({
+      name: "support_tickets_env_same_org_fk",
+      columns: [t.productEnvId, t.orgId, t.productId],
+      foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId, supportProductEnvironments.productId],
+    }),
+    foreignKey({
+      name: "support_tickets_conversation_same_org_fk",
+      columns: [t.conversationId, t.orgId],
+      foreignColumns: [supportConversations.id, supportConversations.orgId],
+    }),
+    check("support_tickets_evidence_consent_check", sql`${t.evidence} IS NULL OR ${t.evidenceConsent} = true`),
+    check(
+      "support_tickets_evidence_size_check",
+      sql`${t.evidence} IS NULL OR octet_length(${t.evidence}::text) <= 65536`,
+    ),
+    index("support_tickets_org_product_status_created_idx").on(t.orgId, t.productId, t.status, t.createdAt),
+    index("support_tickets_embed_owner_created_idx").on(
+      t.orgId,
+      t.productEnvId,
+      t.tenantHash,
+      t.endUserRef,
+      t.createdAt,
+    ),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1514,6 +1572,7 @@ export const allTables = {
   support_product_releases: supportProductReleases,
   support_products: supportProducts,
   support_tenants: supportTenants,
+  support_tickets: supportTickets,
   support_token_nonces: supportTokenNonces,
   task_comments: taskComments,
   task_dependencies: taskDependencies,

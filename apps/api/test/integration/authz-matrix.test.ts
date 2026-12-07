@@ -48,6 +48,7 @@ let pool: Pool;
 let app: INestApplication;
 const tokens: Record<string, string> = {};
 let orgBId = "";
+let supportProdBId = "";
 
 let matrixPassCount = 0;
 let crossTenantPassCount = 0;
@@ -74,6 +75,7 @@ function resolvePath(pathTemplate: string): string {
     .replace(/\{milestoneSlug\}/g, "does-not-exist")
     .replace(/\{env\}/g, "staging")
     .replace(/\{docId\}/g, "00000000-0000-0000-0000-000000000000")
+    .replace(/\{ticketId\}/g, "00000000-0000-0000-0000-000000000000")
     .replace(/\{number\}/g, "999999")
     .replace(
       /\{id\}/g,
@@ -404,6 +406,17 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       })
       .expect(201);
 
+    const supportProdBRes = await api()
+      .post("/projects/proj-b-tenant/support-product")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send({
+        product_slug: "prod-b-tenant",
+        display_name: "Prod B Tenant",
+      })
+      .expect(201);
+    supportProdBId = supportProdBRes.body.id;
+
     // Record snapshot of Org B DB state
     initialOrgBStats = await getOrgStats(orgBId);
   });
@@ -465,6 +478,10 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       workerSlug: "worker-b-tenant",
     });
     await check404("get", "/projects/proj-b-tenant/tasks/1/runs");
+
+    // Support ticket admin routes
+    await check404("get", `/support/products/${supportProdBId}/tickets`);
+    await check404("get", `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000`);
   });
 
   it("admin_a list endpoints never leak Org B resources", async () => {

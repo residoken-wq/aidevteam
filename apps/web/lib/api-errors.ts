@@ -54,6 +54,14 @@ const CONFLICTS: Record<string, string> = {
   fix_loop_exhausted: "Đã hết số lần sửa tự động, cần người xử lý.",
   review_not_fixable: "Review chưa hoàn tất hoặc không ở trạng thái yêu cầu sửa (CHANGES_REQUIRED).",
   review_already_fixed: "Review này đã có lượt sửa hoàn thành, vui lòng chờ review mới.",
+  support_product_archived: "Sản phẩm hỗ trợ đã lưu trữ, không thể thay đổi.",
+  kb_document_superseded: "Không thể duyệt: đã có phiên bản (revision) mới hơn của tài liệu này được duyệt.",
+  kb_document_already_approved: "Tài liệu KB này đã được duyệt trước đó.",
+  kb_document_archived: "Tài liệu KB này đã được lưu trữ.",
+  kb_document_already_archived: "Tài liệu KB này đã được lưu trữ trước đó.",
+  kb_document_not_approved: "Chỉ có thể lưu trữ tài liệu KB đang ở trạng thái đã duyệt.",
+  kb_document_archive_conflict: "Trạng thái tài liệu KB vừa thay đổi, vui lòng tải lại trang.",
+  kb_document_already_reviewed: "Tài liệu KB này vừa được xử lý ở nơi khác, vui lòng tải lại trang.",
 };
 
 const UPSTREAM_502: Record<string, string> = {
@@ -74,6 +82,7 @@ const SPECIFIC_422: Record<string, string> = {
   agent_not_assignable: "Agent đã bị vô hiệu hóa hoặc đã lưu trữ, không thể nhận việc.",
   agent_capability_mismatch: "Agent không có đủ năng lực (capability) yêu cầu cho task.",
   path_forbidden: "Đường dẫn không được phép hoặc thuộc danh sách cấm (denylist).",
+  kb_content_contains_sensitive_data: "Nội dung hoặc tiêu đề chứa dữ liệu nhạy cảm (token, secret, email, SĐT hoặc CCCD). Vui lòng xoá thông tin nhạy cảm trước khi lưu.",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
