@@ -1,0 +1,50 @@
+import type { SupportAdminTicket, SupportAdminTicketListResponse } from "@aidevteam/contracts";
+import { Controller, Get, Param, Query, Req } from "@nestjs/common";
+import type { Request } from "express";
+import { getAuth, getOrg } from "../../rbac/auth-context";
+import { RequirePermission } from "../../rbac/decorators";
+import { SupportTicketsService } from "./support-tickets.service";
+
+/**
+ * Operator endpoints for viewing support tickets (P8-04A).
+ * Restricted to support_product:write (org_admin only) while maintainer access awaits Owner approval.
+ * Org scope comes strictly from session (getOrg); cross-org products/tickets return 404.
+ */
+@Controller("support/products/:id/tickets")
+export class SupportTicketsController {
+  constructor(private readonly ticketsService: SupportTicketsService) {}
+
+  @RequirePermission("support_product:write")
+  @Get()
+  async listTickets(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Query() query: unknown,
+  ): Promise<SupportAdminTicketListResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.listAdminTickets(
+      org.orgId,
+      { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      query,
+    );
+  }
+
+  @RequirePermission("support_product:write")
+  @Get(":ticketId")
+  async getTicket(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportAdminTicket> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.getAdminTicket(
+      org.orgId,
+      { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      ticketId,
+    );
+  }
+}
