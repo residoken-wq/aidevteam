@@ -44,3 +44,4 @@ export * from "./agy";
 export * from "./error";
 export * from "./openapi";
 export * from "./support-registry";
+export * from "./support-gateway";
