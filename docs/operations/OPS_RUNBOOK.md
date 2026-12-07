@@ -200,3 +200,21 @@
   4. Ghi nhận thời gian chờ vào báo cáo sự cố / nhật ký vận hành để Owner xử lý ngay khi quay lại.
 - **Bằng chứng cần giữ:** Thời điểm mở yêu cầu/hotfix, log gửi thông báo (nếu có), trạng thái `hotfixes` / `release_trains` giữ nguyên, log các bước bảo vệ đọc/thu thập bằng chứng đã thực hiện.
 - **Liên kết chi tiết:** [RELEASE_POLICY.md](./RELEASE_POLICY.md) §3–§4, §7, §9, `policies/approval-policy.yaml` (`owner_absence`), [NOTIFICATIONS.md](./NOTIFICATIONS.md).
+
+---
+
+## 3. Header bảo mật của API & Reverse Proxy (FIX-03)
+
+Để phòng thủ nhiều lớp, `apps/api` tự gắn bộ header bảo mật cơ bản (`apps/api/src/security-headers.ts`, đăng ký **trước** mọi middleware khác trong `apps/api/src/bootstrap.ts`) cho **mọi** response của API (`200`, `3xx`, `4xx`, `5xx`, `404`, lỗi body parser `400`/`413`, `/health/*`, `/webhooks/github`, `/support/embed/*`):
+
+| Header | Giá trị do API gắn | Ghi chú |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Chặn MIME sniffing |
+| `X-Frame-Options` | `DENY` | API chỉ trả JSON/redirect, không nhúng iframe |
+| `Referrer-Policy` | `no-referrer` | Không rò URL/query API qua `Referer` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` | Chặt tối đa cho API không phục vụ HTML |
+| `Cross-Origin-Resource-Policy` | `same-origin` | Chặn nhúng tài nguyên cross-origin |
+| `Cache-Control` | `no-store` *(mặc định)* | Chỉ gắn khi route chưa tự đặt `Cache-Control` (không ghi đè header của route) |
+
+- **Không gắn `Strict-Transport-Security` (HSTS) ở API:** TLS kết thúc tại reverse proxy (Nginx Proxy Manager / NPM), trong khi API lắng nghe HTTP nội bộ. HSTS chỉ được phép phát ra từ tầng reverse proxy trên kết nối HTTPS công khai.
+- **Khi reverse proxy gắn trùng header:** NPM có thể vẫn gắn các header bảo mật ở tầng proxy (ví dụ để bảo vệ cả các trang lỗi `502`/`504` do proxy tự trả hoặc rewrite lỗi). Giá trị cấu hình ở proxy cho các route `/api/*` **phải giống hệt** các giá trị trên của API (hoặc dùng cấu hình proxy thay thế đồng nhất, tránh trả hai giá trị mâu thuẫn nhau khiến trình duyệt áp dụng chính sách sai lệch hoặc bị suy yếu).

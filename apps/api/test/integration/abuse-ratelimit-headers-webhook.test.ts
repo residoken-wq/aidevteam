@@ -238,18 +238,75 @@ describe("Group 6 & Group 7: API security headers & zero info-leak across 200/4x
     assertNoInfoLeak(r500, ["Sup3rS3cretAbusePw", FAKE_GH_TOKEN_2]);
   });
 
-  // Finding P10-01A: NestJS API does not emit baseline defense-in-depth security headers directly
-  it.fails(
-    "P10-01A: API responses (200/404/500) lack X-Content-Type-Options, X-Frame-Options, and CSP directly from NestJS",
+  // Finding P10-01A / FIX-03: NestJS API emits baseline defense-in-depth security headers directly
+  it(
+    "P10-01A: API responses (200/404/500) emit X-Content-Type-Options, X-Frame-Options, and CSP directly from NestJS",
     async () => {
       for (const path of ["/health/live", "/route-does-not-exist", "/__abuse_probe/pg-like-boom"]) {
         const res = await request(app.getHttpServer()).get(path);
         expect(res.headers["x-content-type-options"]).toBe("nosniff");
         expect(res.headers["x-frame-options"]).toBe("DENY");
+        expect(res.headers["referrer-policy"]).toBe("no-referrer");
+        expect(res.headers["content-security-policy"]).toBe(
+          "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        );
         expect(res.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+        expect(res.headers["cross-origin-resource-policy"]).toBe("same-origin");
+        expect(res.headers["cache-control"]).toBe("no-store");
+        expect(res.headers["strict-transport-security"]).toBeUndefined();
       }
     },
   );
+
+  it("attaches baseline security headers on early parser errors (400/413), OAuth redirects (302/303), webhook, and embed routes", async () => {
+    const expectedCsp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    const assertHeaders = (res: request.Response) => {
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
+      expect(res.headers["x-frame-options"]).toBe("DENY");
+      expect(res.headers["referrer-policy"]).toBe("no-referrer");
+      expect(res.headers["content-security-policy"]).toBe(expectedCsp);
+      expect(res.headers["cross-origin-resource-policy"]).toBe("same-origin");
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.headers["strict-transport-security"]).toBeUndefined();
+    };
+
+    const rBadJson = await request(app.getHttpServer())
+      .post("/projects")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(adminToken))
+      .set("Content-Type", "application/json")
+      .send('{"broken":')
+      .expect(400);
+    assertHeaders(rBadJson);
+
+    const rTooLarge = await request(app.getHttpServer())
+      .post("/projects")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(adminToken))
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ name: "x".repeat(120 * 1024) }))
+      .expect(413);
+    assertHeaders(rTooLarge);
+
+    const rLogin = await request(app.getHttpServer()).get("/auth/github/login").expect(302);
+    assertHeaders(rLogin);
+
+    const rCallback = await request(app.getHttpServer()).get("/auth/github/callback?error=access_denied").expect(303);
+    assertHeaders(rCallback);
+
+    const rEmbed = await request(app.getHttpServer())
+      .get("/support/embed/messages")
+      .set("Authorization", `Bearer ${supportBearer}`)
+      .expect(200);
+    assertHeaders(rEmbed);
+
+    const rWebhook = await request(app.getHttpServer())
+      .post("/webhooks/github")
+      .set("Content-Type", "application/json")
+      .send('{"zen":"headers"}')
+      .expect(400);
+    assertHeaders(rWebhook);
+  });
 });
 
 describe("Group 8: GitHub webhook abuse cases not already in github-webhook.test.ts", () => {
