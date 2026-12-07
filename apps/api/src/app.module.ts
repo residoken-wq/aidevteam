@@ -32,6 +32,8 @@ import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
+import { PortfolioController } from "./portfolio/portfolio.controller";
+import { PortfolioService } from "./portfolio/portfolio.service";
 import { RunMetricsController } from "./run-metrics/run-metrics.controller";
 import { RunMetricsService } from "./run-metrics/run-metrics.service";
 import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
@@ -85,6 +87,7 @@ export const APP_CONTROLLERS: Type[] = [
   RunsController,
   PlatformOrgsController,
   DashboardController,
+  PortfolioController,
   RunMetricsController,
   UsageAnalyticsController,
   ApprovalsController,
@@ -172,6 +175,7 @@ export class AppModule {
         ApprovalQueuesService,
         OwnerInboxService,
         AgentMonitorService,
+        PortfolioService,
         RunMetricsService,
         UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
