@@ -82,8 +82,9 @@ Danh sách các bản phát hành hợp lệ của sản phẩm dùng để đ�
 | `deployed_at` | `timestamptz` | Thời điểm phát hành |
 
 - **Khoá và ràng buộc duy nhất:**
-  - `UNIQUE (product_id, release_version)`;
-  - `FOREIGN KEY (product_id, org_id) REFERENCES support_products (id, org_id)`.
+  - `UNIQUE (product_env_id, release_version)` (gắn theo từng environment của product);
+  - `FOREIGN KEY (product_id, org_id, project_id) REFERENCES support_products (id, org_id, project_id)`;
+  - `FOREIGN KEY (product_env_id, org_id, product_id) REFERENCES support_product_environments (id, org_id, product_id)`.
 - **Quan hệ với `release_manifests` (P6-02):**
   - Khi `release_manifest_digest` khác `NULL`, tham chiếu logic theo `(project_id, release_manifest_digest)` tới bảng `release_manifests (project_id, digest)` để truy ngược `target_sha` và `release_version` đã được duyệt. (Không bắt buộc `NOT NULL` vì một số sản phẩm pilot có thể đồng bộ release trước khi dùng pipeline release của Control Center).
 
@@ -117,11 +118,12 @@ Tuân thủ `CLAUDE.md §9`:
 
 Chi tiết lựa chọn kiến trúc xem tại [ADR-006-support-widget-identity.md](ADR-006-support-widget-identity.md).
 
-### 3.1 Publishable Key
-- Là mã công khai định danh một `(product, environment)` (ví dụ `pk_prd_demoerp_0001`).
+### 3.1 Publishable Key và xác thực origin của host app (mô hình iframe)
+- Là mã công khai định danh một `(product, environment)` (ví dụ `pk_prd_demoerp_0001`), do server sinh ngẫu nhiên (`pk_stg_…` / `pk_prd_…`).
 - **Không** cấp quyền đọc dữ liệu ticket, hội thoại hay tài liệu nội bộ.
-- Mọi request dùng publishable key bắt buộc vượt qua 3 chốt:
-  1. `Origin` (hoặc `Referer` nếu browser không gửi `Origin` trên một số GET — nhưng mọi POST/iframe handshake phải có `Origin`) khớp **chính xác** một phần tử trong `allowed_origins` qua `isOriginAllowed(origin, allowed_origins)` (không dùng `startsWith`, không wildcard, không userinfo, không path).
+- Widget chạy trong `<iframe>` trên origin của Control Center, nên request HTTP từ iframe tới API (`/support/embed/*`) là cùng origin với Control Center. Origin của host app (trang nhúng) được trình duyệt xác thực qua `event.origin` của `postMessage` trong iframe và được iframe gửi lên dưới dạng trường `host_origin`.
+- Mọi request handshake bắt buộc vượt qua các chốt:
+  1. `isOriginAllowed(host_origin, allowed_origins)` (không dùng `startsWith`, không wildcard, không userinfo, không path). **Lưu ý giới hạn:** kiểm tra `host_origin` phía API là **lớp phòng thủ bổ sung** vì client có thể khai man trường này; chốt thực sự chặn nhúng trái phép trên trình duyệt là header CSP `frame-ancestors` động của trang `/embed` (P8-02B).
   2. `support_products.status === "active"`.
   3. **Rate limit** theo cả `publishable_key_id` và IP thực (sau proxy tin cậy) để chống spam/flood.
 
@@ -160,9 +162,9 @@ Hàm thuần `verifyIdentityToken(token, { secret, now, expectedProduct, expecte
 
 ### 3.5 Phiên hội thoại, cô lập bằng iframe và `postMessage`
 - **Cô lập giao diện:** Widget **bắt buộc** render bên trong một `<iframe>` trỏ về domain riêng của Control Center (ví dụ `https://support.example.com/embed`), không chèn trực tiếp DOM/script chạy chung origin với host app để tránh XSS từ một bên làm lộ token/session của bên kia.
-- **Phiên hội thoại:** Sau khi handshake thành công (`Origin` + `publishable_key_id` + Identity Token nếu có), server Control Center sinh `conversation_session_id` ngẫu nhiên (tối thiểu 32 byte entropy) và lưu trạng thái phiên phía server.
-  - Nếu lưu cookie gắn với origin của iframe: đặt thuộc tính `HttpOnly; Secure; SameSite=None; Path=/embed` (do iframe là cross-site với host app; nếu cùng site có thể dùng `SameSite=Lax`).
-  - Hoặc trả token phiên ngắn hạn giữ trong bộ nhớ JS của iframe (không lưu `localStorage`/`sessionStorage` của host app).
+- **Phiên hội thoại (không dùng cookie):** Sau khi handshake thành công (`host_origin` + `publishable_key_id` + Identity Token nếu có), server Control Center sinh `conversation_token` ngẫu nhiên (32 byte entropy, `base64url`). DB chỉ lưu SHA-256 (`token_hash`) với TTL 2 giờ. Iframe giữ `conversation_token` trong bộ nhớ JS (không đặt cookie `SameSite=None`, không dùng cookie session người vận hành, không lưu `localStorage`/`sessionStorage`) và gửi qua header `Authorization: Bearer <conversation_token>`.
+  - Người dùng có Identity Token hợp lệ: handshake trả về hội thoại `open` gần nhất của đúng `(product, environment, tenant_hash, sub)` kèm tối đa 50 tin nhắn gần nhất.
+  - Người dùng ẩn danh: luôn tạo hội thoại mới và **không** xem được lịch sử.
 - **Giao tiếp `postMessage`:**
   - Host app gửi lên iframe: chỉ định chính xác `targetOrigin` là origin của Control Center (cấm `"*"`).
   - Cả host app và iframe khi nhận sự kiện `message` phải kiểm tra `event.origin` bằng so khớp chính xác (`isOriginAllowed` phía iframe, origin Control Center phía host) và kiểm tra `event.source`, bỏ qua mọi thông điệp không đúng schema.
@@ -261,9 +263,10 @@ Các hạng mục sau nằm **ngoài phạm vi tự quyết định** của P8-0
 
 | Task | Mục tiêu | File dự kiến | Migration dự kiến | Test bắt buộc |
 |---|---|---|---|---|
-| **P8-02** | Embedded chat UI & channel gateway (Product Registry CRUD + handshake iframe + nonce store) | `packages/contracts/src/support-gateway.ts`, `apps/api/src/support/*`, `apps/web/app/embed/*`, package SDK mỏng | `0035_support_registry.up/down.sql` (`support_products`, `support_product_environments`, `support_product_releases`, `support_tenants`, `support_token_nonces`, `support_conversations`) | Unit + integration test: `Origin` sai bị chặn, token hết hạn/replay/sai chữ ký bị chặn, cross-org/cross-tenant 404, rate limit, CSP `frame-ancestors`, rollback migration 2 chiều |
-| **P8-03** | Product/version-scoped Knowledge Base RAG | `apps/api/src/support/kb/*`, `packages/contracts/src/support-kb.ts` | `0036_support_kb_documents.up/down.sql` | Test lọc bắt buộc theo `(org_id, project_id, release_version)`, `release_version_unverified` không truy cập tài liệu giới hạn phiên bản, âm bản cross-tenant retrieval = 0 kết quả |
-| **P8-04** | Bug intake evidence, consent & PII masking | `packages/contracts/src/support-ticket.ts`, `apps/api/src/support/tickets/*` | `0037_support_tickets.up/down.sql` | Test bắt buộc consent trước khi nhận evidence, `redactDeep` loại bỏ token/email/SĐT/CCCD trước khi lưu DB và log, giới hạn kích thước payload |
+| **P8-02A** | Support gateway phía server (Product Registry CRUD + handshake + nonce store + hội thoại) | `packages/contracts/src/support-gateway.ts`, `apps/api/src/support/*`, `docs/operations/SUPPORT_GATEWAY.md` | `0039_support_registry.up/down.sql` (`support_products`, `support_product_environments`, `support_product_releases`, `support_tenants`, `support_token_nonces`, `support_conversations`, `support_messages`) | Unit + integration test: `host_origin` sai bị chặn, token hết hạn/replay/sai chữ ký bị chặn, cross-org/cross-tenant 404, continuity vs ẩn danh, redact PII, `secret_ref` allowlist fail closed, rate limit, RBAC, rollback migration 2 chiều |
+| **P8-02B** | Embedded chat UI (`/embed`), CSP `frame-ancestors`, SDK mỏng, E2E | `apps/web/app/embed/*`, package SDK mỏng | — | Kiểm thử CSP `frame-ancestors`, `postMessage` origin check, E2E trình duyệt |
+| **P8-03** | Product/version-scoped Knowledge Base RAG | `apps/api/src/support/kb/*`, `packages/contracts/src/support-kb.ts` | `0040_support_kb_documents.up/down.sql` | Test lọc bắt buộc theo `(org_id, project_id, release_version)`, `release_version_unverified` không truy cập tài liệu giới hạn phiên bản, âm bản cross-tenant retrieval = 0 kết quả |
+| **P8-04** | Bug intake evidence, consent & PII masking | `packages/contracts/src/support-ticket.ts`, `apps/api/src/support/tickets/*` | `0041_support_tickets.up/down.sql` | Test bắt buộc consent trước khi nhận evidence, `redactDeep` loại bỏ token/email/SĐT/CCCD trước khi lưu DB và log, giới hạn kích thước payload |
 | **P8-05** | CSKH triage (FAQ / user-error / bug / feature / security) | `apps/api/src/support/triage/*`, `packages/contracts/src/support-triage.ts` | Bảng `support_triage_runs` (hoặc cột trạng thái có kiểm soát chuyển trạng thái) | Test tách prompt/dữ liệu không tin cậy, fail-closed khi confidence thấp, định tuyến riêng `security` |
 | **P8-06..P8-07** | Optional Sentry/PostHog connectors & duplicate detection | `apps/api/src/support/connectors/*`, `apps/api/src/support/dedupe/*` | Bảng/chỉ mục `support_ticket_links` | Test masking replay/trace, chỉ đọc theo scope product/tenant, giữ nguyên ticket gốc khi link trùng |
 | **P8-08..P8-10** | Authorized ticket → task bridge, severity/hotfix escalation & close-loop | `apps/api/src/support/bridge/*`, `apps/web/app/support/*` | Liên kết `tasks` có kiểm soát (`org_id`, `project_id`), audit append-only | Test không ghi trực tiếp repo từ nội dung ticket, SEV1/SEV2 đi qua luồng phê duyệt hotfix riêng, không báo "fixed" trước khi deploy & verify |
