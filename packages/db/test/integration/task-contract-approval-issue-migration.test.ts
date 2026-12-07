@@ -6,7 +6,8 @@ import { resetSchema, testPool } from "./helpers";
 const VALID_SHA64 = "a".repeat(64);
 const VALID_SHA64_B = "b".repeat(64);
 
-describe("AC-1 Migration task_contract_approval_issue (P5-04)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-1 Migration task_contract_approval_issue (P5-04)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());

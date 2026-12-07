@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-4 & AC-7 Migration worktree_leases & constraints", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-4 & AC-7 Migration worktree_leases & constraints", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -35,7 +36,7 @@ describe("AC-4 & AC-7 Migration worktree_leases & constraints", { timeout: 30_00
     // Re-apply worktree_leases and everything after it
     const reApplied = await migrateUp(pool);
     expect(reApplied).toEqual(all.slice(idx));
-  }, 30000);
+  }, 120_000);
 
   async function setupFixtures() {
     await migrateUp(pool);

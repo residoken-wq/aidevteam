@@ -302,9 +302,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await appMax1.close();
-  await appMax2.close();
-  await pool.end();
+  await appMax1?.close();
+  await appMax2?.close();
+  await pool?.end();
 });
 
 beforeEach(async () => {

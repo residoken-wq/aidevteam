@@ -223,8 +223,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   vi.restoreAllMocks();
-  await app.close();
-  await pool.end();
+  await app?.close();
+  await pool?.end();
 });
 
 describe("RBAC & Auth (P7-05)", () => {

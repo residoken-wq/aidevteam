@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-6 Migration 0015 & tasks.contract CHECK constraint", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-6 Migration 0015 & tasks.contract CHECK constraint", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -33,7 +34,7 @@ describe("AC-6 Migration 0015 & tasks.contract CHECK constraint", { timeout: 30_
     // Re-apply 0015 and everything after it
     const reApplied = await migrateUp(pool);
     expect(reApplied).toEqual(all.slice(idx));
-  }, 30000);
+  }, 120_000);
 
   it("DB CHECK blocks contract that is not an object (array, number, string, boolean)", async () => {
     await migrateUp(pool);

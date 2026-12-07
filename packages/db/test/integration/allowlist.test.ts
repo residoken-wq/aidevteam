@@ -10,7 +10,7 @@ beforeAll(async () => {
   await resetSchema(pool);
   await migrateUp(pool);
 });
-afterAll(() => pool.end());
+afterAll(() => pool?.end());
 
 describe("allowlist management", () => {
   it("adds once, audits once", async () => {

@@ -122,13 +122,14 @@ afterEach(() => {
   }
 });
 
-describe("hotfixes migration up -> down -> up (P6-04)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("hotfixes migration up -> down -> up (P6-04)", { timeout: 120_000 }, () => {
   let pool: Pool;
   beforeAll(async () => {
     pool = testPool();
     await resetSchema(pool);
   });
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("supports up -> down -> up for 0034_hotfixes", async () => {
     const all = loadMigrations();
@@ -174,7 +175,8 @@ describe("hotfixes migration up -> down -> up (P6-04)", { timeout: 30_000 }, () 
   });
 });
 
-describe("hotfixes CLI, workflow, and DB constraints (P6-04)", { timeout: 30_000 }, () => {
+// CLI + DB workflow tests can exceed 30s on local Windows/WSL2 PostgreSQL.
+describe("hotfixes CLI, workflow, and DB constraints (P6-04)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgAId: string;
   let orgBId: string;
@@ -248,7 +250,7 @@ describe("hotfixes CLI, workflow, and DB constraints (P6-04)", { timeout: 30_000
     expect(projBId).toBeTruthy();
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("1. exits 3 when policy fails to load, refuses SEV3, and walks open -> AWAITING_SEPARATE_OWNER_APPROVAL with events + audits", async () => {
     policyPath = writeTempPolicy("policy-valid.yaml");

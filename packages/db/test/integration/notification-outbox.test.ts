@@ -51,7 +51,8 @@ afterEach(() => {
   }
 });
 
-describe("0035_notification_outbox migration, triggers & hotfix enqueue (P6-10)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("0035_notification_outbox migration, triggers & hotfix enqueue (P6-10)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {
