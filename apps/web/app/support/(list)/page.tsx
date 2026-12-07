@@ -2,8 +2,8 @@ import type {
   SupportProductEnvironmentListResponse,
   SupportProductListResponse,
 } from "@aidevteam/contracts";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { SupportListView, type SupportProductWithEnvCount } from "./support-views";
+import { apiGet, can, type Me } from "../../../lib/server-api";
+import { SupportListView, type SupportProductWithEnvCount } from "../support-views";
 
 export const dynamic = "force-dynamic";
 
