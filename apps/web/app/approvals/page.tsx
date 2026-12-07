@@ -5,7 +5,7 @@ import type {
   PendingReleasesResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
 import { TableWrap } from "../components/ui";
 import { ApprovalQueuesSections } from "./approval-queues";
 import { CopyCommandButton } from "./copy-command-button";
@@ -30,8 +30,12 @@ export default async function ApprovalsPage() {
 
   return (
     <div className="stack">
-      <p>
+      <p className="cluster">
         <Link href="/">← Trang chủ</Link>
+        <Link href="/releases/calendar">Lịch release &amp; approval →</Link>
+        {can(me, "audit:read") ? (
+          <Link href="/audit">Trình duyệt audit &amp; xuất biên nhận →</Link>
+        ) : null}
       </p>
       <h1>Duyệt release {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
 

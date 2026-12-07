@@ -1239,3 +1239,35 @@ dialog {
     animation: none;
   }
 }
+
+/* P7-04/P7-05 pages (portfolio, audit, release calendar) */
+.label-block {
+  display: block;
+  font-weight: 700;
+}
+
+.mr-2 { margin-right: var(--space-2); }
+
+.table-fixed {
+  table-layout: fixed;
+}
+
+.calendar-cell {
+  vertical-align: top;
+  min-width: 7rem;
+  height: 6rem;
+}
+
+.calendar-cell-empty {
+  background-color: var(--header-bg);
+}
+
+.grid-end {
+  align-items: end;
+}
+
+.calendar-list {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  font-size: 0.875rem;
+}

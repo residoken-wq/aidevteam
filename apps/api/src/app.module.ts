@@ -32,6 +32,8 @@ import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
+import { PortfolioController } from "./portfolio/portfolio.controller";
+import { PortfolioService } from "./portfolio/portfolio.service";
 import { RunMetricsController } from "./run-metrics/run-metrics.controller";
 import { RunMetricsService } from "./run-metrics/run-metrics.service";
 import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
@@ -39,6 +41,9 @@ import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
+import { ApprovalReceiptsExportController } from "./release-calendar/approval-receipts-export.controller";
+import { ReleaseCalendarController } from "./release-calendar/release-calendar.controller";
+import { ReleaseCalendarService } from "./release-calendar/release-calendar.service";
 import { OwnerInboxController } from "./owner-inbox/owner-inbox.controller";
 import { OwnerInboxService } from "./owner-inbox/owner-inbox.service";
 import { EpicsController, MilestonesController, SprintsController } from "./planning";
@@ -85,9 +90,12 @@ export const APP_CONTROLLERS: Type[] = [
   RunsController,
   PlatformOrgsController,
   DashboardController,
+  PortfolioController,
   RunMetricsController,
   UsageAnalyticsController,
   ApprovalsController,
+  ApprovalReceiptsExportController,
+  ReleaseCalendarController,
   OwnerInboxController,
   EpicsController,
   MilestonesController,
@@ -170,8 +178,10 @@ export class AppModule {
         RunWorker,
         PendingReleasesService,
         ApprovalQueuesService,
+        ReleaseCalendarService,
         OwnerInboxService,
         AgentMonitorService,
+        PortfolioService,
         RunMetricsService,
         UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
