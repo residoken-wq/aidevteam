@@ -11,10 +11,17 @@ import {
 } from "./notifications/email-sender";
 import { NotificationOutboxLoop } from "./notifications/notification-outbox-loop";
 import { NotificationOutboxService } from "./notifications/notification-outbox.service";
+import { NotificationRulesLoop } from "./notifications/rules/notification-rules-loop";
+import { NotificationRulesService } from "./notifications/rules/notification-rules.service";
 
 const DEFAULT_IDLE_KEEPALIVE_MS = 3_600_000;
 
 export interface OutboxLoopHandle {
+  start(): boolean;
+  stop(): Promise<{ drained: boolean }>;
+}
+
+export interface RulesLoopHandle {
   start(): boolean;
   stop(): Promise<{ drained: boolean }>;
 }
@@ -30,6 +37,7 @@ export interface NotifierRuntimeDeps {
   readSmtpPasswordFn?: (config: NotifierConfig) => string | null;
   createTransportFn?: (options: SmtpTransportOptions) => EmailTransport;
   createOutboxLoopFn?: (service: NotificationOutboxService) => OutboxLoopHandle;
+  createRulesLoopFn?: (service: NotificationRulesService, config: NotifierConfig) => RulesLoopHandle;
   keepAliveIntervalMs?: number;
 }
 
@@ -57,6 +65,13 @@ export async function startNotifierRuntime(
   const createOutboxLoopFn =
     deps.createOutboxLoopFn ??
     ((service: NotificationOutboxService) => new NotificationOutboxLoop(service, { enabled: true }));
+  const createRulesLoopFn =
+    deps.createRulesLoopFn ??
+    ((service: NotificationRulesService, cfg: NotifierConfig) =>
+      new NotificationRulesLoop(service, {
+        enabled: true,
+        intervalMs: cfg.notificationRules.intervalMs,
+      }));
 
   const config = loadNotifierConfig(env);
   if (!config.notificationEmail.enabled) {
@@ -89,6 +104,7 @@ export async function startNotifierRuntime(
   const pool = createPoolFn(config.databaseUrl);
   let emailTransport: EmailTransport | null = null;
   let outboxLoop: OutboxLoopHandle | null = null;
+  let rulesLoop: RulesLoopHandle | null = null;
   try {
     emailTransport = createTransportFn({
       host: email.host,
@@ -107,7 +123,23 @@ export async function startNotifierRuntime(
     outboxLoop = createOutboxLoopFn(outboxService);
     outboxLoop.start();
     log("notifier started: notification outbox loop active (interval=5000ms)");
+
+    if (config.notificationRules.enabled) {
+      const rulesService = new NotificationRulesService(pool, {
+        thresholds: config.notificationRules.runAlerts,
+        digestTimeLocal: config.notificationRules.digestTimeLocal,
+        staleMs: config.notificationRules.agentMonitorStaleMs,
+        logError: (msg) => logger.error(msg),
+      });
+      rulesLoop = createRulesLoopFn(rulesService, config);
+      rulesLoop.start();
+      log(
+        `notifier started: notification rules loop active (interval=${config.notificationRules.intervalMs}ms, digest=${config.notificationRules.digestTimeLocal ?? "disabled"})`,
+      );
+    }
   } catch (err) {
+    await rulesLoop?.stop().catch(() => undefined);
+    await outboxLoop?.stop().catch(() => undefined);
     emailTransport?.close?.();
     await pool.end().catch(() => undefined);
     throw err;
@@ -122,6 +154,9 @@ export async function startNotifierRuntime(
       }
       stopPromise = (async () => {
         try {
+          if (rulesLoop) {
+            await rulesLoop.stop();
+          }
           if (outboxLoop) {
             await outboxLoop.stop();
           }

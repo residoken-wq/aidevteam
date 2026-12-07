@@ -83,3 +83,30 @@ Tất cả biến đều tắt mặc định (`NOTIFICATION_EMAIL_ENABLED=false`
      Kỳ vọng thấy `notifier started: notification outbox loop active`. Nếu thiếu biến hoặc `/etc/aidevteam/smtp-password` rỗng/không đọc được, `notifier` fail closed và chỉ in tên biến lỗi.
    - Kiểm tra kết nối & xác thực SMTP (hoặc gửi một email kiểm thử không ghi dữ liệu vào bảng nghiệp vụ) từ trong container `notifier` bằng `nodemailer` với các biến đã nạp sẵn trong container và `/run/secrets/smtp_password` (không truyền mật khẩu trên dòng lệnh).
    - Khi có sự kiện thật (`release_approval_recorded`, `release_approval_rejected`, `hotfix_opened`), xác nhận email đến hộp thư `NOTIFICATION_EMAIL_TO` và đối chiếu `audit_events` (`action = 'notification.email_sent'`).
+
+
+## Luật cảnh báo run và bản tin hằng ngày (P7-06)
+
+- **Chỉ để báo tin:** Mọi thông báo từ luật và bản tin hằng ngày **chỉ dùng để báo tin** (`chat_or_notification_is_approval: false`). Email không chứa link/nút duyệt hay URL hành động, chỉ ghi tên trang Control Center (ví dụ trang *Số liệu thực thi run*) và câu cố định `"Email này chỉ để báo tin. Không trả lời email để duyệt. Duyệt chỉ qua comment \`/approve-*\` trên PR."`.
+- **Microsoft Teams:** `NOT IN SCOPE` (Teams là tuỳ chọn và chưa được cấu hình; kênh duy nhất là email qua `notification_outbox`).
+- **Cô lập tiến trình:** Loop đánh giá luật (`NotificationRulesLoop`) chỉ chạy trong service `notifier` khi `NOTIFICATION_EMAIL_ENABLED=true` và `NOTIFICATION_RULES_ENABLED=true`. Không chạy trong `api` hay `worker`.
+- **Biến cấu hình (tắt mặc định):**
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `NOTIFICATION_RULES_ENABLED` | `false` | `true` hoặc `false`. Mặc định tắt. |
+| `NOTIFICATION_RULES_INTERVAL_MS` | `300000` | Chu kỳ đánh giá (ms), khoảng hợp lệ `60000..3600000`. |
+| `NOTIFICATION_DIGEST_TIME_LOCAL` | trống (tắt) | Giờ gửi bản tin hằng ngày theo múi giờ `Asia/Ho_Chi_Minh` (`HH:MM`, ví dụ `08:00`). Sai định dạng khiến `notifier` từ chối khởi động (chỉ in tên biến). |
+| `RUN_ALERT_*` | `null` | Dùng chung parser P7-02 (`RUN_ALERT_FAILURE_RATE`, `RUN_ALERT_QUEUE_WAIT_P95_MS`, `RUN_ALERT_QUEUED_MAX_AGE_MS`, `RUN_ALERT_RUNNING_UNCONFIRMED`). Không đặt ngưỡng mặc định; ngưỡng `null` (`not_configured`) không sinh email. |
+
+- **Luật cảnh báo run (`run_alert_firing`):**
+  - Mỗi chu kỳ, với từng org chưa lưu trữ (`archived_at IS NULL`), đánh giá metrics cửa sổ `24h` bằng logic `computeRunMetrics` (P7-02). Chỉ luật ở trạng thái `firing` mới enqueue `run_alert_firing`; `ok`, `no_data`, `not_configured` không gửi.
+  - **Dedupe (`0037_notification_rules`):** `dedupe_key = "run_alert:<org_id>:<rule>:<YYYY-MM-DD theo Asia/Ho_Chi_Minh>"` được ràng buộc bằng `UNIQUE INDEX` trên `notification_outbox (dedupe_key) WHERE dedupe_key IS NOT NULL` và `ON CONFLICT ... DO NOTHING`. Tối đa **1 email/luật/org/ngày**. Không có cơ chế gửi lại cùng ngày; đây là lựa chọn có chủ đích để tránh spam.
+  - **Payload strict:** chỉ chứa `{ org_slug, rule, value, threshold, window: "24h", evaluated_at }`; không chứa `error_code`, tiêu đề task, prompt, log, email hay tên người.
+- **Bản tin hằng ngày (`daily_digest`):**
+  - Khi giờ địa phương `Asia/Ho_Chi_Minh` đã tới hoặc vượt qua `NOTIFICATION_DIGEST_TIME_LOCAL` trong ngày, enqueue 1 bản tin cho mỗi org chưa lưu trữ với `dedupe_key = "digest:<org_id>:<YYYY-MM-DD>"`.
+  - Nếu `notifier` khởi động lại trong ngày, ràng buộc DB chặn gửi trùng. Nếu `notifier` tắt qua giờ cấu hình rồi bật lại trong cùng ngày, bản tin được gửi bù **1 lần** cho ngày đó và **không** gửi bù các ngày trước.
+  - **Payload strict (cửa sổ 24h):** `{ org_slug, date, runs: { succeeded, failed, cancelled }, approvals: { uat, production, rejected }, hotfixes_opened, trains: { open, manifest_attached }, alerts_firing }` — chỉ số đếm và tên luật, không nội dung tự do.
+- **Audit và cô lập lỗi:**
+  - Mỗi lần enqueue thành công ghi `audit_events` với `action = 'notification.rule_enqueued'` (`event_kind`, `rule`/`digest`, `org_id`, **không** ghi địa chỉ email). Khi dedupe chặn, không ghi audit để tránh nhiễu.
+  - Lỗi đánh giá ở một org được redact log và không làm dừng đánh giá các org khác.

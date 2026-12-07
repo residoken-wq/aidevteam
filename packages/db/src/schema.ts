@@ -1183,9 +1183,16 @@ export const notificationOutbox = pgTable(
     orgId: uuid("org_id").references(() => orgs.id),
     channel: text("channel", { enum: ["email"] }).notNull(),
     eventKind: text("event_kind", {
-      enum: ["release_approval_recorded", "release_approval_rejected", "hotfix_opened"],
+      enum: [
+        "release_approval_recorded",
+        "release_approval_rejected",
+        "hotfix_opened",
+        "run_alert_firing",
+        "daily_digest",
+      ],
     }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    dedupeKey: text("dedupe_key"),
     state: text("state", { enum: ["pending", "sending", "sent", "failed"] })
       .notNull()
       .default("pending"),
@@ -1200,15 +1207,22 @@ export const notificationOutbox = pgTable(
     check("notification_outbox_channel_check", sql`${t.channel} IN ('email')`),
     check(
       "notification_outbox_event_kind_check",
-      sql`${t.eventKind} IN ('release_approval_recorded', 'release_approval_rejected', 'hotfix_opened')`,
+      sql`${t.eventKind} IN ('release_approval_recorded', 'release_approval_rejected', 'hotfix_opened', 'run_alert_firing', 'daily_digest')`,
     ),
     check("notification_outbox_payload_object_check", sql`jsonb_typeof(${t.payload}) = 'object'`),
+    check(
+      "notification_outbox_dedupe_key_len_check",
+      sql`${t.dedupeKey} IS NULL OR char_length(${t.dedupeKey}) <= 200`,
+    ),
     check("notification_outbox_state_check", sql`${t.state} IN ('pending', 'sending', 'sent', 'failed')`),
     check("notification_outbox_attempts_check", sql`${t.attempts} >= 0`),
     check(
       "notification_outbox_last_error_code_len_check",
       sql`${t.lastErrorCode} IS NULL OR char_length(${t.lastErrorCode}) <= 64`,
     ),
+    uniqueIndex("notification_outbox_dedupe_key_uniq")
+      .on(t.dedupeKey)
+      .where(sql`${t.dedupeKey} IS NOT NULL`),
     index("notification_outbox_pending_idx").on(t.state, t.nextAttemptAt, t.createdAt, t.id),
     index("notification_outbox_lease_idx").on(t.state, t.leaseUntil),
     index("notification_outbox_org_created_idx").on(t.orgId, t.createdAt, t.id),
