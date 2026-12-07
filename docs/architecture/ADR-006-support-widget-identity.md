@@ -1,6 +1,6 @@
 # ADR-006: Cơ chế định danh người dùng cuối cho Support Widget SDK
 
-- **Trạng thái:** `PROPOSED` (cần Owner duyệt trước khi triển khai P8-02)
+- **Trạng thái:** `ACCEPTED` (Owner duyệt 07/12/2026, D-2026-12-07-04)
 - **Ngày:** 07/12/2026
 - **Liên quan:** P8-01 (Master Plan Phase 8), [SUPPORT_SDK_SPEC.md](SUPPORT_SDK_SPEC.md), [THREAT_MODEL.md](../operations/THREAT_MODEL.md), [ADR-005](ADR-005-github-oauth.md), `CLAUDE.md §9`
 
