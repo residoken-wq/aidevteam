@@ -359,6 +359,15 @@ async function assertBasicA11y(page, path) {
       );
       assert.equal(activeHref, "#main-content", "First Tab must focus skip link");
     });
+
+    await step("unknown ticket and unknown product return a real HTTP 404 (no streaming 200)", async () => {
+      const missingTicket = await adminPage.goto(
+        `${BASE}/support/${PROJECT_SLUG}/tickets/00000000-0000-4000-8000-000000000000`,
+      );
+      assert.equal(missingTicket.status(), 404);
+      const missingKb = await adminPage.goto(`${BASE}/support/no-such-product-e2e/kb`);
+      assert.equal(missingKb.status(), 404);
+    });
   } finally {
     await browser.close();
   }
