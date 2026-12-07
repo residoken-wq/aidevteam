@@ -53,10 +53,16 @@ function createOtherOrgUserSession() {
     VALUES (${githubUserId}, 'e2e cross-org user')
     ON CONFLICT (github_user_id) DO NOTHING;
 
-    INSERT INTO org_memberships (org_id, user_id, role_key)
-    SELECT o.id, u.id, 'org_admin'
-      FROM orgs o, users u
-     WHERE o.slug = 'org-test-b' AND u.github_user_id = ${githubUserId}
+    INSERT INTO roles (org_id, key, name)
+    SELECT o.id, 'org_admin', 'org_admin' FROM orgs o WHERE o.slug = 'org-test-b'
+    ON CONFLICT (org_id, key) DO NOTHING;
+
+    INSERT INTO role_bindings (org_id, user_id, role_id)
+    SELECT o.id, u.id, r.id
+      FROM orgs o
+      JOIN roles r ON r.org_id = o.id AND r.key = 'org_admin'
+      JOIN users u ON u.github_user_id = ${githubUserId}
+     WHERE o.slug = 'org-test-b'
     ON CONFLICT DO NOTHING;
 
     INSERT INTO sessions (user_id, token_hash, expires_at)
