@@ -72,7 +72,7 @@ Luật mặc định (`DEFAULT_SUPPORT_TRIAGE_RULES`, phiên bản `2026-12-08.1
 ## 5. Câu hỏi cho Owner
 
 1. **Ngưỡng phân định (`minScoreMargin = 0.75`, `minConfidence = 0.5`):** anh/chị có muốn giữ mức thận trọng này (ưu tiên đẩy về `unknown` + `escalate` khi có dấu hiệu trộn nhiều loại) hay nới/siết ngưỡng?
-2. **Escalate tự động với `bug` thiếu `hasEvidence`:** hiện tại `bug` bình thường (không có từ khoá khẩn) không tự bật `escalate` kể cả khi `hasEvidence: false`. Anh/chị có muốn mọi `bug` chưa có evidence vẫn giữ `escalate: false` để CSKH xin thêm thông tin trước, hay muốn bật escalate?
+2. **Escalate tự động với `bug` thiếu `hasEvidence`:** **Owner quyết định 08/12/2026: có.** `bug` với `hasEvidence: false` luôn `escalate: true`, lý do `bug_missing_evidence`. Ngưỡng `minScoreMargin = 0.75`, `minConfidence = 0.5` giữ nguyên theo đề xuất.
 3. **Từ khoá đặc thù sản phẩm (ví dụ HULA ERP):** có thuật ngữ nghiệp vụ nào (hóa đơn điện tử, chốt sổ, tồn kho âm, phân quyền chi nhánh…) cần bổ sung vào nhóm `urgentRules` hoặc `security` trước khi dùng thử nghiệm cho sản phẩm cụ thể không?
 4. **Lộ trình chuyển tiếp sang P8-03B/P8-05B:** khi LLM triage được duyệt, bộ luật P8-05A sẽ đóng vai trò lớp tiền xử lý / guardrail (`security` + `urgent` override) trước/sau LLM hay chỉ làm fallback khi LLM tắt?
 

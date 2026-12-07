@@ -633,6 +633,11 @@ export function triageSupportReport(
     });
   }
 
+  // Owner decision 08/12/2026 (#169 Q2): a bug report without evidence is escalated to a human.
+  if (topCategory === "bug" && !parsedInput.hasEvidence) {
+    addReason(escalationReasons, "bug_missing_evidence");
+  }
+
   return SupportTriageOutputSchema.parse({
     category: topCategory,
     confidence: computedConfidence,

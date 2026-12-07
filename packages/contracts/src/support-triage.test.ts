@@ -490,6 +490,33 @@ describe("support-triage rule classifier (P8-05A)", () => {
       expect(withEvidence.requiresHuman).toBe(true);
     });
 
+    it("escalates a bug without evidence (Owner decision 08/12/2026) but not the same bug with evidence", () => {
+      const base = {
+        text: "Nút không bấm được và gặp lỗi hệ thống",
+        product: "product-alpha",
+        locale: "vi" as const,
+      };
+      const withoutEvidence = triageSupportReport({ ...base, hasEvidence: false });
+      const withEvidence = triageSupportReport({ ...base, hasEvidence: true });
+      expect(withoutEvidence.category).toBe("bug");
+      expect(withoutEvidence.escalate).toBe(true);
+      expect(withoutEvidence.escalationReasons).toEqual(["bug_missing_evidence"]);
+      expect(withEvidence.category).toBe("bug");
+      expect(withEvidence.escalate).toBe(false);
+      expect(withEvidence.escalationReasons).toEqual([]);
+    });
+
+    it("does not add bug_missing_evidence to non-bug categories", () => {
+      const result = triageSupportReport({
+        text: "Lam sao de doi mat khau va xem tai lieu huong dan o dau?",
+        hasEvidence: false,
+        product: "product-alpha",
+        locale: "vi",
+      });
+      expect(result.category).toBe("faq");
+      expect(result.escalationReasons).not.toContain("bug_missing_evidence");
+    });
+
     it("stays deterministic and never mutates caller input or rules", () => {
       const input = Object.freeze({
         text: "How to reset password for Test User 01?",
