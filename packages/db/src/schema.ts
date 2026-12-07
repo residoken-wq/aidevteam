@@ -13,6 +13,12 @@ const bytea = customType<{ data: Buffer }>({
   },
 });
 
+const tsvector = customType<{ data: string }>({
+  dataType() {
+    return "tsvector";
+  },
+});
+
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
 export const orgs = pgTable("orgs", {
@@ -1431,6 +1437,42 @@ export const supportMessages = pgTable(
   ],
 );
 
+export const supportKbDocuments = pgTable(
+  "support_kb_documents",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    docKey: text("doc_key").notNull(),
+    revision: integer("revision").notNull(),
+    title: text("title").notNull(),
+    bodyMarkdown: text("body_markdown").notNull(),
+    contentSha256: text("content_sha256").notNull(),
+    status: text("status", { enum: ["draft", "approved", "archived"] })
+      .notNull()
+      .default("draft"),
+    minReleaseVersion: text("min_release_version"),
+    maxReleaseVersion: text("max_release_version"),
+    createdBy: bigint("created_by", { mode: "number" }).notNull(),
+    approvedBy: bigint("approved_by", { mode: "number" }),
+    approvedAt: ts("approved_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    searchTsv: tsvector("search_tsv"),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_kb_documents_product_same_org_fk",
+      columns: [t.productId, t.orgId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId],
+    }),
+    unique("support_kb_documents_product_key_rev_unique").on(t.productId, t.docKey, t.revision),
+    index("support_kb_documents_org_product_status_idx").on(t.orgId, t.productId, t.status),
+    index("support_kb_documents_org_product_key_rev_idx").on(t.orgId, t.productId, t.docKey, t.revision),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1466,6 +1508,7 @@ export const allTables = {
   sessions,
   sprints,
   support_conversations: supportConversations,
+  support_kb_documents: supportKbDocuments,
   support_messages: supportMessages,
   support_product_environments: supportProductEnvironments,
   support_product_releases: supportProductReleases,
