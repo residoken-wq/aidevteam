@@ -1,0 +1,183 @@
+/**
+ * UX-01 — Browser E2E for responsive desktop (1440x900) and mobile (390x844).
+ * Checks all main authenticated routes for:
+ * - No horizontal overflow (scrollWidth <= innerWidth + 1)
+ * - Mobile: ☰ toggle button visible, drawer opens with nav links, focus trap, Esc closes & restores aria-expanded/focus
+ * - Desktop: sidebar visible, ☰ toggle button hidden
+ * - Every <table> is wrapped inside .table-wrap with tabindex="0", role="region", aria-label
+ * Fake data only. See tests/e2e/README.md.
+ */
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+
+const BASE = process.env.BASE_URL;
+const COOKIE = "__Host-cc_session";
+
+const ROUTES = [
+  "/dashboard",
+  "/projects",
+  "/tasks",
+  "/runs",
+  "/approvals",
+  "/agents/monitor",
+  "/metrics",
+  "/usage",
+  "/members",
+  "/provider-accounts",
+  "/workers",
+];
+
+async function contextFor(browser, token) {
+  const ctx = await browser.newContext();
+  await ctx.addCookies([
+    {
+      name: COOKIE,
+      value: token,
+      domain: new URL(BASE).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  return ctx;
+}
+
+async function assertRouteLayout(page, route) {
+  await page.goto(`${BASE}${route}`);
+  await page.locator("h1").waitFor();
+
+  const check = await page.evaluate(() => {
+    const doc = globalThis.document;
+    const win = globalThis.window;
+    const overflow = doc.documentElement.scrollWidth > win.innerWidth + 1;
+
+    // React streaming parks out-of-order table rows in <table hidden> placeholders; they are not rendered tables.
+    const tables = Array.from(doc.querySelectorAll("table:not([hidden])"));
+    const unwrappedTables = [];
+    for (const t of tables) {
+      const wrap = t.closest(".table-wrap");
+      if (
+        !wrap ||
+        wrap.getAttribute("tabindex") !== "0" ||
+        wrap.getAttribute("role") !== "region" ||
+        !wrap.getAttribute("aria-label")?.trim()
+      ) {
+        unwrappedTables.push(t.outerHTML.slice(0, 120));
+      }
+    }
+
+    return {
+      scrollWidth: doc.documentElement.scrollWidth,
+      innerWidth: win.innerWidth,
+      overflow,
+      tableCount: tables.length,
+      unwrappedTables,
+    };
+  });
+
+  assert.equal(
+    check.overflow,
+    false,
+    `Horizontal overflow on ${route} at ${check.innerWidth}px: scrollWidth=${check.scrollWidth}`,
+  );
+  assert.equal(
+    check.unwrappedTables.length,
+    0,
+    `Tables missing valid .table-wrap on ${route}: ${JSON.stringify(check.unwrappedTables)}`,
+  );
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const results = [];
+  const step = async (name, fn) => {
+    try {
+      await fn();
+      results.push(`PASS  ${name}`);
+    } catch (e) {
+      results.push(`FAIL  ${name}: ${e.message.split("\n")[0]}`);
+    }
+  };
+
+  try {
+    const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+    const page = await adminCtx.newPage();
+    page.on("dialog", (d) => d.accept());
+
+    await step("desktop 1440x900: sidebar visible, hamburger hidden, all routes no overflow & tables wrapped", async () => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${BASE}/dashboard`);
+      await page.locator("h1").waitFor();
+
+      const sidebar = page.locator("#app-sidebar-nav");
+      assert.equal(await sidebar.isVisible(), true, "Desktop sidebar must be visible");
+
+      const toggleBtn = page.getByTestId("mobile-nav-toggle");
+      assert.equal(await toggleBtn.isVisible(), false, "Desktop hamburger button must be hidden");
+
+      for (const route of ROUTES) {
+        await assertRouteLayout(page, route);
+      }
+    });
+
+    await step("mobile 390x844: drawer toggle, nav links, focus trap, Esc close, body scroll lock", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${BASE}/dashboard`);
+      await page.locator("h1").waitFor();
+
+      const toggleBtn = page.getByTestId("mobile-nav-toggle");
+      assert.equal(await toggleBtn.isVisible(), true, "Mobile hamburger button must be visible");
+      assert.equal(await toggleBtn.getAttribute("aria-expanded"), "false");
+      assert.equal(await toggleBtn.getAttribute("aria-controls"), "app-sidebar-nav");
+
+      // Open drawer
+      await toggleBtn.click();
+      assert.equal(await toggleBtn.getAttribute("aria-expanded"), "true");
+
+      const navMain = page.getByRole("navigation", { name: "Điều hướng chính" });
+      await navMain.getByRole("link", { name: "Dự án" }).waitFor({ state: "visible" });
+
+      const bodyOverflow = await page.evaluate(() => globalThis.getComputedStyle(globalThis.document.body).overflow);
+      assert.equal(bodyOverflow, "hidden", "Body scroll must be locked when mobile drawer is open");
+
+      // Focus trap: Tab multiple times and verify active element remains inside #app-sidebar-nav
+      for (let i = 0; i < 15; i++) {
+        await page.keyboard.press("Tab");
+        const insideDrawer = await page.evaluate(() => {
+          const sidebar = globalThis.document.getElementById("app-sidebar-nav");
+          return Boolean(sidebar && sidebar.contains(globalThis.document.activeElement));
+        });
+        assert.equal(insideDrawer, true, `Tab ${i + 1} escaped mobile drawer focus trap`);
+      }
+
+      // Esc closes drawer and returns focus to toggle button
+      await page.keyboard.press("Escape");
+      assert.equal(await toggleBtn.getAttribute("aria-expanded"), "false");
+      assert.equal(
+        await navMain.getByRole("link", { name: "Dự án" }).isVisible(),
+        false,
+        "Nav link must be hidden after closing drawer",
+      );
+
+      const focusedToggle = await page.evaluate(() => {
+        return globalThis.document.activeElement?.getAttribute("data-testid") === "mobile-nav-toggle";
+      });
+      assert.equal(focusedToggle, true, "Focus must return to hamburger button on Esc");
+    });
+
+    await step("mobile 390x844: all main routes no horizontal overflow and tables wrapped", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const route of ROUTES) {
+        await assertRouteLayout(page, route);
+      }
+    });
+  } finally {
+    await browser.close();
+  }
+
+  console.log(results.join("\n"));
+  const failed = results.filter((r) => r.startsWith("FAIL")).length;
+  console.log(`---\npassed=${results.length - failed} failed=${failed}`);
+  process.exit(failed ? 1 : 0);
+})();

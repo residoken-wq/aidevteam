@@ -3,9 +3,10 @@
 import type { Run, RunsResponse, RunStatus } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
 import { ConfirmDialog } from "../../lib/confirm-dialog";
+import { TableWrap } from "../components/ui";
 
 const STATUS_LABELS: Record<RunStatus, string> = {
   QUEUED: "Chờ chạy (QUEUED)",
@@ -30,6 +31,7 @@ export function RunsList({
   };
 }) {
   const router = useRouter();
+  const errorId = useId();
   const [status, setStatus] = useState(initialFilters.status);
   const [project, setProject] = useState(initialFilters.project);
   const [worker, setWorker] = useState(initialFilters.worker);
@@ -103,25 +105,20 @@ export function RunsList({
   }
 
   return (
-    <div>
+    <div className="stack">
       <form
         onSubmit={handleFilterSubmit}
         aria-label="Bộ lọc lượt chạy"
-        style={{
-          display: "flex",
-          gap: "0.5rem",
-          alignItems: "center",
-          flexWrap: "wrap",
-          marginBottom: "1rem",
-        }}
+        className="form-inline"
       >
-        <label>
+        <label className="field">
           Trạng thái:{" "}
           <select
             name="status"
             value={status}
             onChange={(e) => setStatus(e.target.value)}
             aria-label="Lọc theo trạng thái"
+            aria-describedby={error ? errorId : undefined}
           >
             <option value="">(Tất cả)</option>
             <option value="QUEUED">QUEUED — Chờ chạy</option>
@@ -133,7 +130,7 @@ export function RunsList({
           </select>
         </label>
 
-        <label>
+        <label className="field">
           Dự án:{" "}
           <input
             type="text"
@@ -145,7 +142,7 @@ export function RunsList({
           />
         </label>
 
-        <label>
+        <label className="field">
           Worker:{" "}
           <input
             type="text"
@@ -157,19 +154,19 @@ export function RunsList({
           />
         </label>
 
-        <button type="submit">Lọc</button>
-        <button type="button" onClick={handleClearFilter}>
+        <button type="submit" className="btn-primary">Lọc</button>
+        <button type="button" onClick={handleClearFilter} className="btn-secondary">
           Xóa lọc
         </button>
       </form>
 
       {error ? (
-        <p role="alert" style={{ color: "#c00" }}>
+        <p id={errorId} role="alert" className="alert-error">
           {error}
         </p>
       ) : null}
 
-      <p aria-live="polite">
+      <p aria-live="polite" className="tabular-nums">
         Tổng số: <strong>{total}</strong> lượt chạy
         {total > 0
           ? ` (Hiển thị ${offset + 1}–${Math.min(offset + limit, total)})`
@@ -179,77 +176,80 @@ export function RunsList({
       {items.length === 0 ? (
         <p>Không có lượt chạy nào phù hợp.</p>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse", marginTop: "0.5rem" }}>
-          <thead>
-            <tr style={{ borderBottom: "2px solid #ccc", textAlign: "left" }}>
-              <th style={{ padding: "0.5rem" }}>Task</th>
-              <th style={{ padding: "0.5rem" }}>Dự án</th>
-              <th style={{ padding: "0.5rem" }}>Worker</th>
-              <th style={{ padding: "0.5rem" }}>Trạng thái</th>
-              <th style={{ padding: "0.5rem" }}>Lần thử</th>
-              <th style={{ padding: "0.5rem" }}>Xếp hàng</th>
-              <th style={{ padding: "0.5rem" }}>Bắt đầu</th>
-              <th style={{ padding: "0.5rem" }}>Kết thúc</th>
-              <th style={{ padding: "0.5rem" }}>Chi tiết</th>
-              {canCancel ? <th style={{ padding: "0.5rem" }}>Thao tác</th> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((r) => {
-              const isCancellable = canCancel && (r.status === "QUEUED" || r.status === "RUNNING");
-              return (
-                <tr
-                  key={r.id}
-                  data-testid={`run-row-${r.id}`}
-                  style={{ borderBottom: "1px solid #eee" }}
-                >
-                  <td style={{ padding: "0.5rem" }}>
-                    <Link href={`/projects/${encodeURIComponent(r.projectSlug)}/tasks/${r.taskNumber}`}>
-                      Task #{r.taskNumber}
-                    </Link>
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>
-                    <Link href={`/projects/${encodeURIComponent(r.projectSlug)}/tasks`}>
-                      {r.projectSlug}
-                    </Link>
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>{r.workerSlug}</td>
-                  <td style={{ padding: "0.5rem" }}>
-                    <strong>{STATUS_LABELS[r.status] ?? r.status}</strong>
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>#{r.attempt}</td>
-                  <td style={{ padding: "0.5rem" }}>{r.queuedAt}</td>
-                  <td style={{ padding: "0.5rem" }}>{r.startedAt ?? "—"}</td>
-                  <td style={{ padding: "0.5rem" }}>{r.finishedAt ?? "—"}</td>
-                  <td style={{ padding: "0.5rem" }}>
-                    <Link href={`/runs/${r.id}`}>Chi tiết</Link>
-                  </td>
-                  {canCancel ? (
-                    <td style={{ padding: "0.5rem" }}>
-                      {isCancellable ? (
-                        <button
-                          type="button"
-                          onClick={() => setRunToCancel(r)}
-                          data-testid={`cancel-run-${r.id}`}
-                        >
-                          Hủy
-                        </button>
-                      ) : null}
+        <TableWrap label="Danh sách lượt chạy">
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Dự án</th>
+                <th>Worker</th>
+                <th>Trạng thái</th>
+                <th>Lần thử</th>
+                <th>Xếp hàng</th>
+                <th>Bắt đầu</th>
+                <th>Kết thúc</th>
+                <th>Chi tiết</th>
+                {canCancel ? <th>Thao tác</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((r) => {
+                const isCancellable = canCancel && (r.status === "QUEUED" || r.status === "RUNNING");
+                return (
+                  <tr
+                    key={r.id}
+                    data-testid={`run-row-${r.id}`}
+                  >
+                    <td>
+                      <Link href={`/projects/${encodeURIComponent(r.projectSlug)}/tasks/${r.taskNumber}`}>
+                        Task #{r.taskNumber}
+                      </Link>
                     </td>
-                  ) : null}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                    <td>
+                      <Link href={`/projects/${encodeURIComponent(r.projectSlug)}/tasks`}>
+                        {r.projectSlug}
+                      </Link>
+                    </td>
+                    <td>{r.workerSlug}</td>
+                    <td>
+                      <strong>{STATUS_LABELS[r.status] ?? r.status}</strong>
+                    </td>
+                    <td>#{r.attempt}</td>
+                    <td>{r.queuedAt}</td>
+                    <td>{r.startedAt ?? "—"}</td>
+                    <td>{r.finishedAt ?? "—"}</td>
+                    <td>
+                      <Link href={`/runs/${r.id}`}>Chi tiết</Link>
+                    </td>
+                    {canCancel ? (
+                      <td>
+                        {isCancellable ? (
+                          <button
+                            type="button"
+                            onClick={() => setRunToCancel(r)}
+                            data-testid={`cancel-run-${r.id}`}
+                            className="btn-secondary"
+                          >
+                            Hủy
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
 
       {total > limit ? (
-        <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem" }}>
+        <div className="pagination-nav">
           <button
             type="button"
             disabled={offset === 0}
             onClick={() => handlePageChange(Math.max(0, offset - limit))}
+            className="btn-secondary"
           >
             ← Trang trước
           </button>
@@ -257,6 +257,7 @@ export function RunsList({
             type="button"
             disabled={offset + limit >= total}
             onClick={() => handlePageChange(offset + limit)}
+            className="btn-secondary"
           >
             Trang sau →
           </button>

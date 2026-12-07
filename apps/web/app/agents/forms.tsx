@@ -1,12 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
 
 function Select({ name, label, options, empty, defaultValue = "" }: { name: string; label: string; options: string[]; empty: string; defaultValue?: string }) {
   return (
-    <label>
+    <label className="field">
       {label}{" "}
       <select name={name} defaultValue={defaultValue}>
         <option value="">{empty}</option>
@@ -22,6 +22,7 @@ function Select({ name, label, options, empty, defaultValue = "" }: { name: stri
 
 export function CreateAgentForm({ accounts, managers }: { accounts: string[]; managers: string[] }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -58,38 +59,39 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo agent">
-      <label>
-        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Tạo agent" className="form-inline card">
+      <label className="field">
+        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Tên <input name="name" required maxLength={120} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Chức danh <input name="title" maxLength={120} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Model <input name="model" maxLength={100} spellCheck={false} />
-      </label>{" "}
-      <Select name="providerAccountSlug" label="Tài khoản provider" options={accounts} empty="(chưa gắn)" />{" "}
-      <Select name="reportsToSlug" label="Báo cáo cho" options={managers} empty="(không có)" />{" "}
-      <label>
+      </label>
+      <Select name="providerAccountSlug" label="Tài khoản provider" options={accounts} empty="(chưa gắn)" />
+      <Select name="reportsToSlug" label="Báo cáo cho" options={managers} empty="(không có)" />
+      <label className="field">
         Năng lực (cách nhau bởi dấu phẩy) <input name="capabilities" placeholder="backend, nodejs" />
-      </label>{" "}
-      <label>
-        Số việc tối đa <input name="maxActiveTasks" type="number" min={1} max={50} defaultValue={3} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
+        Số việc tối đa <input name="maxActiveTasks" type="number" min={1} max={50} defaultValue={3} className="input-sm" />
+      </label>
+      <label className="field">
         Mô tả <input name="description" maxLength={2000} />
-      </label>{" "}
-      <button type="submit">Tạo agent</button>
-      {error ? <p role="alert">{error}</p> : null}
+      </label>
+      <button type="submit" className="btn-primary">Tạo agent</button>
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function AgentRowActions({ slug, name, enabled, reportsTo, managers }: { slug: string; name: string; enabled: boolean; reportsTo: string | null; managers: string[] }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function patch(body: Record<string, unknown>) {
@@ -114,17 +116,18 @@ export function AgentRowActions({ slug, name, enabled, reportsTo, managers }: { 
   }
 
   return (
-    <span>
-      <form onSubmit={onManager} aria-label={`Đổi cấp trên ${slug}`} style={{ display: "inline" }}>
-        <Select name="reportsToSlug" label="Cấp trên" options={managers} empty="(không có)" defaultValue={reportsTo ?? ""} /> <button type="submit">Lưu cấp trên</button>
-      </form>{" "}
-      <button type="button" onClick={() => patch({ enabled: !enabled })}>
+    <span className="cluster-sm">
+      <form onSubmit={onManager} aria-label={`Đổi cấp trên ${slug}`} className="form-inline-compact">
+        <Select name="reportsToSlug" label="Cấp trên" options={managers} empty="(không có)" defaultValue={reportsTo ?? ""} />
+        <button type="submit" className="btn-secondary">Lưu cấp trên</button>
+      </form>
+      <button type="button" className="btn-secondary" onClick={() => patch({ enabled: !enabled })} aria-describedby={error ? errorId : undefined}>
         {enabled ? "Tắt" : "Bật"}
-      </button>{" "}
-      <button type="button" onClick={archive}>
+      </button>
+      <button type="button" className="btn-secondary" onClick={archive}>
         Lưu trữ
       </button>
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }

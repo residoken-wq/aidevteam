@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import type { Milestone, Sprint } from "@aidevteam/contracts";
 import { sendJson } from "../../../../lib/api-errors";
 
@@ -9,6 +9,7 @@ import { sendJson } from "../../../../lib/api-errors";
 
 export function CreateSprintForm({ slug }: { slug: string }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -34,26 +35,27 @@ export function CreateSprintForm({ slug }: { slug: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo sprint" style={{ marginBottom: "1rem" }}>
-      <label>
-        Tên sprint <input name="name" required maxLength={120} />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Tạo sprint" className="form-inline card">
+      <label className="field">
+        Tên sprint <input name="name" required maxLength={120} aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Ngày bắt đầu <input name="startDate" type="date" required />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Ngày kết thúc <input name="endDate" type="date" required />
-      </label>{" "}
-      <button type="submit" disabled={busy}>
+      </label>
+      <button type="submit" disabled={busy} className="btn-primary">
         Tạo sprint
       </button>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function SprintRowActions({ slug, sprint }: { slug: string; sprint: Sprint }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -72,32 +74,36 @@ export function SprintRowActions({ slug, sprint }: { slug: string; sprint: Sprin
 
   if (sprint.status === "PLANNED") {
     return (
-      <span>
+      <span className="cluster-sm">
         <button
           type="button"
           disabled={busy}
           data-testid={`start-sprint-${sprint.number}`}
           onClick={() => void transition("ACTIVE")}
+          className="btn-secondary"
+          aria-describedby={error ? errorId : undefined}
         >
           Bắt đầu sprint
         </button>
-        {error ? <span role="alert"> {error}</span> : null}
+        {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
       </span>
     );
   }
 
   if (sprint.status === "ACTIVE") {
     return (
-      <span>
+      <span className="cluster-sm">
         <button
           type="button"
           disabled={busy}
           data-testid={`close-sprint-${sprint.number}`}
           onClick={() => void transition("CLOSED")}
+          className="btn-secondary"
+          aria-describedby={error ? errorId : undefined}
         >
           Đóng sprint
         </button>
-        {error ? <span role="alert"> {error}</span> : null}
+        {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
       </span>
     );
   }
@@ -109,6 +115,7 @@ export function SprintRowActions({ slug, sprint }: { slug: string; sprint: Sprin
 
 export function CreateEpicForm({ slug, milestones }: { slug: string; milestones: Milestone[] }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -136,17 +143,17 @@ export function CreateEpicForm({ slug, milestones }: { slug: string; milestones:
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo epic" style={{ marginBottom: "1rem" }}>
-      <label>
-        Mã epic (slug) <input name="slug" required pattern="^[a-z0-9][a-z0-9-]{1,62}$" />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Tạo epic" className="form-inline card">
+      <label className="field">
+        Mã epic (slug) <input name="slug" required pattern="^[a-z0-9][a-z0-9-]{1,62}$" aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Tiêu đề <input name="title" required maxLength={200} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Mô tả <input name="description" maxLength={10000} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Milestone{" "}
         <select name="milestoneSlug" defaultValue="">
           <option value="">Không gắn milestone</option>
@@ -156,17 +163,18 @@ export function CreateEpicForm({ slug, milestones }: { slug: string; milestones:
             </option>
           ))}
         </select>
-      </label>{" "}
-      <button type="submit" disabled={busy}>
+      </label>
+      <button type="submit" disabled={busy} className="btn-primary">
         Tạo epic
       </button>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function EpicRowActions({ slug, epicSlug, archived }: { slug: string; epicSlug: string; archived: boolean }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -183,16 +191,18 @@ export function EpicRowActions({ slug, epicSlug, archived }: { slug: string; epi
   if (archived) return <span>Đã lưu trữ</span>;
 
   return (
-    <span>
+    <span className="cluster-sm">
       <button
         type="button"
         disabled={busy}
         data-testid={`archive-epic-${epicSlug}`}
         onClick={() => void archive()}
+        className="btn-secondary"
+        aria-describedby={error ? errorId : undefined}
       >
         Lưu trữ
       </button>
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }
@@ -201,6 +211,7 @@ export function EpicRowActions({ slug, epicSlug, archived }: { slug: string; epi
 
 export function CreateMilestoneForm({ slug }: { slug: string }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -226,26 +237,27 @@ export function CreateMilestoneForm({ slug }: { slug: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo milestone" style={{ marginBottom: "1rem" }}>
-      <label>
-        Mã milestone (slug) <input name="slug" required pattern="^[a-z0-9][a-z0-9-]{1,62}$" />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Tạo milestone" className="form-inline card">
+      <label className="field">
+        Mã milestone (slug) <input name="slug" required pattern="^[a-z0-9][a-z0-9-]{1,62}$" aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Tiêu đề <input name="title" required maxLength={200} />
-      </label>{" "}
-      <label>
+      </label>
+      <label className="field">
         Hạn chót <input name="dueDate" type="date" />
-      </label>{" "}
-      <button type="submit" disabled={busy}>
+      </label>
+      <button type="submit" disabled={busy} className="btn-primary">
         Tạo milestone
       </button>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function MilestoneRowActions({ slug, milestoneSlug, archived }: { slug: string; milestoneSlug: string; archived: boolean }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -262,16 +274,18 @@ export function MilestoneRowActions({ slug, milestoneSlug, archived }: { slug: s
   if (archived) return <span>Đã lưu trữ</span>;
 
   return (
-    <span>
+    <span className="cluster-sm">
       <button
         type="button"
         disabled={busy}
         data-testid={`archive-milestone-${milestoneSlug}`}
         onClick={() => void archive()}
+        className="btn-secondary"
+        aria-describedby={error ? errorId : undefined}
       >
         Lưu trữ
       </button>
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }

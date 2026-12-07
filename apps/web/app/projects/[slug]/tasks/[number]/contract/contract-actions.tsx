@@ -123,7 +123,7 @@ export function ContractActions({
     githubIssue?.url && githubIssue.url.startsWith("https://github.com/") ? githubIssue.url : null;
 
   return (
-    <section aria-labelledby="contract-approval-heading" style={{ marginBottom: "1.5rem" }}>
+    <section aria-labelledby="contract-approval-heading" className="card mb-6 stack-sm">
       <h2 id="contract-approval-heading">Phê duyệt hợp đồng &amp; GitHub Issue</h2>
       <p data-testid="contract-task-title">
         <strong>Task #{taskNumber}:</strong> {taskTitle}
@@ -133,12 +133,13 @@ export function ContractActions({
       </p>
 
       {canApproveOrCreateIssue ? (
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginBottom: "0.75rem" }}>
+        <div className="cluster mb-3">
           <button
             type="button"
             data-testid="approve-contract-btn"
             onClick={handleApprove}
             disabled={!hasContract || approval.matchesCurrentContract || busy}
+            className="btn-primary"
           >
             Duyệt contract
           </button>
@@ -148,6 +149,7 @@ export function ContractActions({
               data-testid="revoke-approval-btn"
               onClick={handleRevoke}
               disabled={busy}
+              className="btn-secondary"
             >
               Huỷ duyệt
             </button>
@@ -156,7 +158,7 @@ export function ContractActions({
       ) : null}
 
       {githubIssue ? (
-        <div data-testid="github-issue-info" style={{ marginTop: "0.5rem" }}>
+        <div data-testid="github-issue-info" className="mt-2">
           <strong>Issue trên GitHub:</strong> {githubIssue.repoFullName}#{githubIssue.number}{" "}
           {safeIssueUrl ? (
             <a
@@ -170,13 +172,13 @@ export function ContractActions({
           ) : null}
         </div>
       ) : canApproveOrCreateIssue && githubIssuesEnabled ? (
-        <div data-testid="github-issue-create-box" style={{ marginTop: "0.75rem" }}>
+        <div data-testid="github-issue-create-box" className="mt-3">
           {linkedRepos.length === 0 ? (
             <p data-testid="no-linked-repos">Dự án chưa liên kết repository GitHub nào.</p>
           ) : (
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <div className="cluster">
               {linkedRepos.length > 1 ? (
-                <label>
+                <label className="cluster-sm">
                   Repository:{" "}
                   <select
                     aria-label="Chọn repository GitHub"
@@ -202,6 +204,7 @@ export function ContractActions({
                 data-testid="create-github-issue-btn"
                 onClick={() => setConfirmOpen(true)}
                 disabled={!approval.matchesCurrentContract || typeof selectedRepoId !== "number" || busy}
+                className="btn-secondary"
               >
                 Tạo issue trên GitHub
               </button>
@@ -227,12 +230,12 @@ export function ContractActions({
       ) : null}
 
       {statusMessage ? (
-        <p role="status" style={{ color: "green", marginTop: "0.5rem" }}>
+        <p role="status" className="alert-success mt-2">
           {statusMessage}
         </p>
       ) : null}
       {error ? (
-        <p role="alert" style={{ color: "red", marginTop: "0.5rem" }}>
+        <p role="alert" className="alert-error mt-2">
           {error}
         </p>
       ) : null}

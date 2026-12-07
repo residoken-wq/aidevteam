@@ -152,6 +152,46 @@ describe("notifier-main runtime lifecycle (OPS-06 Unit 1)", () => {
     expect(poolEnd).toHaveBeenCalledTimes(1);
     expect(exitCalls).toEqual([0]);
   });
+
+  it("does not start rules loop when NOTIFICATION_RULES_ENABLED=false, and starts/stops it when true", async () => {
+    const fakePassword = ["pw", "_test_"].join("") + "x".repeat(8);
+    const rulesStart = vi.fn(() => true);
+    const rulesStop = vi.fn(async () => ({ drained: true }));
+    const createRulesLoopFn = vi.fn(() => ({ start: rulesStart, stop: rulesStop }));
+
+    const handleDisabled = await startNotifierRuntime(FULL_EMAIL_ENV, {
+      log: () => undefined,
+      createPoolFn: () => ({ end: vi.fn(async () => undefined) }) as never,
+      readSmtpPasswordFn: () => fakePassword,
+      createTransportFn: () => ({ sendMail: vi.fn(), close: vi.fn() }),
+      createOutboxLoopFn: () => ({ start: vi.fn(() => true), stop: vi.fn(async () => ({ drained: true })) }),
+      createRulesLoopFn,
+    });
+    expect(createRulesLoopFn).not.toHaveBeenCalled();
+    expect(rulesStart).not.toHaveBeenCalled();
+    await handleDisabled.stop();
+
+    const handleEnabled = await startNotifierRuntime(
+      {
+        ...FULL_EMAIL_ENV,
+        NOTIFICATION_RULES_ENABLED: "true",
+        NOTIFICATION_RULES_INTERVAL_MS: "120000",
+        NOTIFICATION_DIGEST_TIME_LOCAL: "08:00",
+      },
+      {
+        log: () => undefined,
+        createPoolFn: () => ({ end: vi.fn(async () => undefined) }) as never,
+        readSmtpPasswordFn: () => fakePassword,
+        createTransportFn: () => ({ sendMail: vi.fn(), close: vi.fn() }),
+        createOutboxLoopFn: () => ({ start: vi.fn(() => true), stop: vi.fn(async () => ({ drained: true })) }),
+        createRulesLoopFn,
+      },
+    );
+    expect(createRulesLoopFn).toHaveBeenCalledTimes(1);
+    expect(rulesStart).toHaveBeenCalledTimes(1);
+    await handleEnabled.stop();
+    expect(rulesStop).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("notifier-main isolation: no worker/sync/reconcile/review/approval-verify imports (OPS-06 Unit 2)", () => {

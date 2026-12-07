@@ -41,6 +41,9 @@ import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
+import { ApprovalReceiptsExportController } from "./release-calendar/approval-receipts-export.controller";
+import { ReleaseCalendarController } from "./release-calendar/release-calendar.controller";
+import { ReleaseCalendarService } from "./release-calendar/release-calendar.service";
 import { OwnerInboxController } from "./owner-inbox/owner-inbox.controller";
 import { OwnerInboxService } from "./owner-inbox/owner-inbox.service";
 import { EpicsController, MilestonesController, SprintsController } from "./planning";
@@ -91,6 +94,8 @@ export const APP_CONTROLLERS: Type[] = [
   RunMetricsController,
   UsageAnalyticsController,
   ApprovalsController,
+  ApprovalReceiptsExportController,
+  ReleaseCalendarController,
   OwnerInboxController,
   EpicsController,
   MilestonesController,
@@ -173,6 +178,7 @@ export class AppModule {
         RunWorker,
         PendingReleasesService,
         ApprovalQueuesService,
+        ReleaseCalendarService,
         OwnerInboxService,
         AgentMonitorService,
         PortfolioService,

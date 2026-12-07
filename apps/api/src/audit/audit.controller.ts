@@ -1,9 +1,17 @@
-import { Controller, Get, Inject, NotFoundException, Param, Query, Req } from "@nestjs/common";
+import { Controller, Get, Inject, NotFoundException, Param, Query, Req, UnprocessableEntityException } from "@nestjs/common";
+import {
+  AUDIT_SEARCH_MAX_DAYS,
+  AuditSearchQuerySchema,
+  escapeLikePrefix,
+  resolveTimeRange,
+  type AuditSearchResponse,
+} from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request } from "express";
 import { getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { DB_POOL } from "../tokens";
+import { parseOr422 } from "../validation";
 
 interface AuditRow {
   id: string;
@@ -38,6 +46,80 @@ export class AuditController {
       [getOrg(req).orgId, limit],
     );
     return r.rows.map(toDto);
+  }
+
+  @RequirePermission("audit:read")
+  @Get("search")
+  async search(@Req() req: Request, @Query() query: unknown): Promise<AuditSearchResponse> {
+    const q = parseOr422(AuditSearchQuerySchema, query);
+    const range = resolveTimeRange({
+      from: q.from,
+      to: q.to,
+      maxDays: AUDIT_SEARCH_MAX_DAYS,
+    });
+    if (!range.ok) {
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: [{ path: range.path, message: range.message }],
+      });
+    }
+
+    const params: unknown[] = [getOrg(req).orgId];
+    const where: string[] = ["org_id = $1"];
+
+    if (q.action) {
+      params.push(escapeLikePrefix(q.action));
+      where.push(`action LIKE $${params.length} || '%' ESCAPE '\\'`);
+    }
+
+    if (q.actor) {
+      params.push(q.actor);
+      where.push(`actor_github_user_id = $${params.length}::bigint`);
+    }
+
+    if (q.target_type) {
+      params.push(q.target_type);
+      where.push(`target_type = $${params.length}`);
+    }
+
+    if (range.from) {
+      params.push(range.from.queryIso);
+      where.push(`occurred_at >= $${params.length}::timestamptz`);
+    }
+
+    if (range.to) {
+      params.push(range.to.queryIso);
+      where.push(
+        range.to.exclusiveEnd
+          ? `occurred_at < $${params.length}::timestamptz`
+          : `occurred_at <= $${params.length}::timestamptz`,
+      );
+    }
+
+    if (q.before_id) {
+      params.push(q.before_id);
+      where.push(`id < $${params.length}::bigint`);
+    }
+
+    params.push(q.limit + 1);
+    const r = await this.pool.query<AuditRow>(
+      `SELECT id, action, actor_github_user_id, target_type, target_id, occurred_at
+         FROM audit_events
+        WHERE ${where.join(" AND ")}
+        ORDER BY id DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+
+    const hasMore = r.rows.length > q.limit;
+    const slice = hasMore ? r.rows.slice(0, q.limit) : r.rows;
+    const next_before_id = hasMore && slice.length > 0 ? Number(slice[slice.length - 1]!.id) : null;
+
+    return {
+      items: slice.map(toDto),
+      next_before_id,
+    };
   }
 
   @RequirePermission("audit:read")

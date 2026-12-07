@@ -159,27 +159,10 @@ export function TaskDrawer({
       }}
       onKeyDown={handleKeyDown}
       data-testid="task-drawer"
-      style={{
-        position: "fixed",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        width: "480px",
-        maxWidth: "92vw",
-        height: "100vh",
-        maxHeight: "100vh",
-        margin: "0 0 0 auto",
-        padding: "1.5rem",
-        border: "none",
-        borderLeft: "1px solid #ccc",
-        background: "#fff",
-        boxShadow: "-4px 0 20px rgba(0, 0, 0, 0.15)",
-        overflowY: "auto",
-        zIndex: 1000,
-      }}
+      className="task-drawer"
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1rem" }}>
-        <h2 id="drawer-task-title" data-testid="drawer-task-title" style={{ margin: 0, fontSize: "1.25rem" }}>
+      <div className="task-drawer-header">
+        <h2 id="drawer-task-title" data-testid="drawer-task-title" className="task-drawer-title">
           #{task.number} {task.title}
         </h2>
         <button
@@ -188,36 +171,17 @@ export function TaskDrawer({
           onClick={onClose}
           aria-label="Đóng ngăn chi tiết"
           data-testid="drawer-close-btn"
-          style={{
-            cursor: "pointer",
-            background: "#eee",
-            border: "1px solid #ccc",
-            borderRadius: "4px",
-            padding: "0.25rem 0.5rem",
-            fontSize: "0.85rem",
-          }}
+          className="btn-secondary"
         >
           Đóng (Esc)
         </button>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", fontSize: "0.95rem" }}>
-        <div data-testid="drawer-task-status">
+      <div className="stack-sm">
+        <div data-testid="drawer-task-status" className="cluster-sm">
           <strong>Trạng thái:</strong> {STATUS_LABELS[task.status]}
           {isBlocked ? (
-            <span
-              data-testid="drawer-blocked-badge"
-              style={{
-                marginLeft: "0.5rem",
-                padding: "0.1rem 0.35rem",
-                backgroundColor: "#fee",
-                color: "#c00",
-                border: "1px solid #c00",
-                borderRadius: "3px",
-                fontSize: "0.75rem",
-                fontWeight: "bold",
-              }}
-            >
+            <span data-testid="drawer-blocked-badge" className="badge badge-danger">
               Bị chặn
             </span>
           ) : null}
@@ -251,18 +215,7 @@ export function TaskDrawer({
 
         <div>
           <strong>Mô tả:</strong>
-          <p
-            data-testid="drawer-task-description"
-            style={{
-              margin: "0.25rem 0 0",
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-              backgroundColor: "#f9f9f9",
-              padding: "0.5rem",
-              borderRadius: "4px",
-              border: "1px solid #eee",
-            }}
-          >
+          <p data-testid="drawer-task-description" className="code-block mt-1">
             {task.description ? task.description : "(không có mô tả)"}
           </p>
         </div>
@@ -276,7 +229,7 @@ export function TaskDrawer({
         <div data-testid="drawer-task-deps">
           <strong>Phụ thuộc (đang chặn):</strong>
           {isBlocked ? (
-            <ul data-testid="drawer-blocked-by-list" style={{ color: "#c00", margin: "0.25rem 0", paddingLeft: "1.2rem" }}>
+            <ul data-testid="drawer-blocked-by-list" className="list-compact alert-error">
               {deps?.blockedBy.map((b) => (
                 <li key={b.number}>
                   #{b.number} {b.title} ({STATUS_LABELS[b.status]})
@@ -288,11 +241,11 @@ export function TaskDrawer({
           )}
 
           {deps?.dependsOn && deps.dependsOn.length > 0 ? (
-            <div style={{ marginTop: "0.35rem" }}>
+            <div className="mt-1">
               <small>
                 <strong>Tất cả phụ thuộc ({deps.dependsOn.length}):</strong>
               </small>
-              <ul style={{ margin: "0.25rem 0", paddingLeft: "1.2rem", fontSize: "0.85rem" }}>
+              <ul className="list-compact">
                 {deps.dependsOn.map((d) => (
                   <li key={d.number}>
                     #{d.number} {d.title} ({STATUS_LABELS[d.status]})
@@ -303,18 +256,18 @@ export function TaskDrawer({
           ) : null}
         </div>
 
-        <section aria-label="Hoạt động gần nhất" data-testid="drawer-task-activity" style={{ marginTop: "0.5rem" }}>
-          <h3 style={{ fontSize: "1rem", margin: "0 0 0.5rem" }}>5 hoạt động gần nhất</h3>
+        <section aria-label="Hoạt động gần nhất" data-testid="drawer-task-activity" className="mt-2">
+          <h3>5 hoạt động gần nhất</h3>
           {activityLoading ? (
-            <p style={{ fontSize: "0.85rem", color: "#666" }}>Đang tải hoạt động...</p>
+            <p className="text-sm muted">Đang tải hoạt động...</p>
           ) : activityError ? (
-            <p role="alert" style={{ color: "#c00", fontSize: "0.85rem" }}>
+            <p role="alert" className="alert-error text-sm">
               {activityError}
             </p>
           ) : activities.length === 0 ? (
-            <p style={{ fontSize: "0.85rem", color: "#666" }}>(Chưa có hoạt động)</p>
+            <p className="text-sm muted">(Chưa có hoạt động)</p>
           ) : (
-            <ul style={{ listStyle: "none", paddingLeft: 0, margin: 0 }}>
+            <ul className="list-plain">
               {activities.map((item, idx) => {
                 const author = item.actorLogin
                   ? `@${item.actorLogin}`
@@ -326,22 +279,15 @@ export function TaskDrawer({
                   <li
                     key={`${item.kind}-${item.at}-${idx}`}
                     data-testid={`drawer-activity-item-${idx}`}
-                    style={{
-                      marginBottom: "0.5rem",
-                      padding: "0.5rem",
-                      border: "1px solid #ddd",
-                      borderRadius: "4px",
-                      backgroundColor: item.kind === "comment" ? "#fbfbfb" : "#f5f5f5",
-                      fontSize: "0.85rem",
-                    }}
+                    className={item.kind === "comment" ? "activity-item activity-item-comment text-sm" : "activity-item text-sm"}
                   >
-                    <div style={{ color: "#666", marginBottom: "0.2rem" }}>
+                    <div className="muted mb-2">
                       <strong>{author}</strong>{" "}
                       {item.kind === "comment" ? "đã bình luận" : formatAction(item.action)}{" "}
                       vào <time dateTime={item.at}>{dateStr}</time>
                     </div>
                     {item.kind === "comment" ? (
-                      <p style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{item.body}</p>
+                      <p className="pre-wrap">{item.body}</p>
                     ) : item.details && Object.keys(item.details).length > 0 ? (
                       <div>{formatDetails(item.details)}</div>
                     ) : null}
@@ -355,15 +301,7 @@ export function TaskDrawer({
         <nav
           aria-label="Liên kết nhanh của task"
           data-testid="drawer-task-links"
-          style={{
-            marginTop: "1rem",
-            paddingTop: "1rem",
-            borderTop: "1px solid #eee",
-            display: "flex",
-            gap: "1rem",
-            flexWrap: "wrap",
-            fontSize: "0.9rem",
-          }}
+          className="task-drawer-links"
         >
           <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}`}>
             Mở trang chi tiết

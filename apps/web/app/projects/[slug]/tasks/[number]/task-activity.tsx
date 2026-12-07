@@ -2,7 +2,7 @@
 
 import type { TaskActivityResponse } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
 
 const ACTION_LABELS: Record<string, string> = {
@@ -49,6 +49,7 @@ export function TaskActivityView({
   canWrite: boolean;
 }) {
   const router = useRouter();
+  const errorId = useId();
   const [activity, setActivity] = useState<TaskActivityResponse>(initialActivity);
   const [commentBody, setCommentBody] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -98,13 +99,13 @@ export function TaskActivityView({
   const items = activity.items ?? [];
 
   return (
-    <section aria-label="Dòng thời gian hoạt động và bình luận" data-testid="task-activity-section">
+    <section aria-label="Dòng thời gian hoạt động và bình luận" data-testid="task-activity-section" className="stack">
       <h2>Hoạt động ({items.length})</h2>
 
       {items.length === 0 ? (
         <p>(Chưa có hoạt động)</p>
       ) : (
-        <ul style={{ listStyle: "none", paddingLeft: 0 }}>
+        <ul className="list-plain">
           {items.map((item, idx) => {
             const author = item.actorLogin
               ? `@${item.actorLogin}`
@@ -117,35 +118,22 @@ export function TaskActivityView({
               <li
                 key={`${item.kind}-${item.at}-${idx}`}
                 data-testid={`activity-item-${idx}`}
-                style={{
-                  marginBottom: "1rem",
-                  padding: "0.75rem",
-                  border: "1px solid #ddd",
-                  borderRadius: "4px",
-                  backgroundColor: item.kind === "comment" ? "#fbfbfb" : "#f5f5f5",
-                }}
+                className={item.kind === "comment" ? "activity-item activity-item-comment" : "activity-item"}
               >
-                <div style={{ fontSize: "0.85rem", color: "#666", marginBottom: "0.25rem" }}>
+                <div className="text-sm muted mb-2">
                   <strong>{author}</strong>{" "}
                   {item.kind === "comment" ? "đã bình luận" : formatAction(item.action)}{" "}
                   vào <time dateTime={item.at}>{dateStr}</time>
                 </div>
 
                 {item.kind === "comment" ? (
-                  <p
-                    data-testid="comment-body"
-                    style={{
-                      margin: 0,
-                      whiteSpace: "pre-wrap",
-                      wordBreak: "break-word",
-                    }}
-                  >
+                  <p data-testid="comment-body" className="pre-wrap">
                     {item.body}
                   </p>
                 ) : (
                   <div>
                     {item.details && Object.keys(item.details).length > 0 ? (
-                      <span style={{ fontSize: "0.9rem", color: "#444" }}>
+                      <span className="text-sm muted">
                         {formatDetails(item.details)}
                       </span>
                     ) : null}
@@ -161,7 +149,7 @@ export function TaskActivityView({
         <form
           onSubmit={onSubmitComment}
           aria-label="Thêm bình luận"
-          style={{ marginTop: "1.5rem" }}
+          className="stack-sm mt-4"
         >
           <h3>Thêm bình luận</h3>
           <div>
@@ -174,14 +162,17 @@ export function TaskActivityView({
               maxLength={5000}
               required
               aria-label="Nội dung bình luận"
-              style={{ width: "100%", maxWidth: "600px", display: "block", marginBottom: "0.5rem" }}
+              aria-describedby={error ? errorId : undefined}
+              className="input-md"
             />
           </div>
-          <button type="submit" disabled={submitting}>
-            {submitting ? "Đang gửi..." : "Gửi bình luận"}
-          </button>
+          <div>
+            <button type="submit" disabled={submitting} className="btn-primary">
+              {submitting ? "Đang gửi..." : "Gửi bình luận"}
+            </button>
+          </div>
           {error ? (
-            <p role="alert" style={{ color: "#c00", marginTop: "0.5rem" }}>
+            <p id={errorId} role="alert" className="alert-error mt-1">
               {error}
             </p>
           ) : null}

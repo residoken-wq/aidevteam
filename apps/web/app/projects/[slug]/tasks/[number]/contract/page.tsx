@@ -26,7 +26,7 @@ export default async function TaskContractPage({
   const me = await apiGet<Me>("/auth/me");
   if (!can(me, "task:read")) {
     return (
-      <div>
+      <div className="stack">
         <p>
           <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
         </p>
@@ -60,7 +60,7 @@ export default async function TaskContractPage({
   const taskTitle = taskData?.title ?? `Task #${numberStr}`;
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
       </p>
@@ -80,7 +80,7 @@ export default async function TaskContractPage({
         canApproveOrCreateIssue={canApproveOrCreateIssue}
       />
 
-      <section aria-labelledby="contract-details-heading">
+      <section aria-labelledby="contract-details-heading" className="card stack-sm">
         <h2 id="contract-details-heading">Chi tiết hợp đồng</h2>
         {contractData.contract ? (
           <div>
@@ -167,7 +167,7 @@ export default async function TaskContractPage({
 
       <section aria-labelledby="prompt-preview-heading">
         <h2 id="prompt-preview-heading">Xem trước Prompt cho Agent</h2>
-        <pre data-testid="prompt-preview" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+        <pre data-testid="prompt-preview" className="code-block">
           {promptData?.prompt ?? "(không có prompt)"}
         </pre>
       </section>
