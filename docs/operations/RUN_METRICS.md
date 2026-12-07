@@ -12,7 +12,7 @@
 - Cửa sổ thời gian là khoảng nửa mở `(now - windowMs, now]`:
   - Mốc đúng bằng `now - windowMs` **không** được tính vào cửa sổ;
   - Mốc lớn hơn `now - windowMs` (ví dụ sau biên 1 ms) và `<= now` được tính.
-- Giới hạn truy vấn: API đọc tối đa `10.000` bản ghi `agent_runs` theo `org_id` từ session (ưu tiên run đang hoạt động trước, sau đó run mới nhất). Nếu vượt giới hạn, response trả `truncated: true` và UI hiển thị cảnh báo; không im lặng.
+- Giới hạn truy vấn & tổng hợp (cập nhật PERF-01): toàn bộ cửa sổ thời gian được tổng hợp trực tiếp trong PostgreSQL (`COUNT(*) FILTER`, `percentile_disc`), không còn giới hạn `10.000` bản ghi. Trường `truncated` vẫn được giữ trong contract API để tương thích ngược và luôn trả `false`.
 
 ## 2. Định nghĩa từng số liệu
 

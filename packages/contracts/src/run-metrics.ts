@@ -164,7 +164,7 @@ export function computeLatencySummary(values: readonly number[]): LatencySummary
   };
 }
 
-function evaluateAlert(rule: RunAlertRule, value: number | null, threshold: number | null): RunAlert {
+export function evaluateAlert(rule: RunAlertRule, value: number | null, threshold: number | null): RunAlert {
   if (threshold === null) {
     return { rule, state: "not_configured", value: null, threshold: null };
   }

@@ -364,8 +364,8 @@ describe("Cross-org isolation, windowing & no secret/log leaks", () => {
   });
 });
 
-describe("Configured thresholds & LIMIT truncation", () => {
-  it("evaluates configured alert thresholds and marks truncated=true when exceeding row limit", async () => {
+describe("Configured thresholds & full-window SQL aggregation", () => {
+  it("evaluates configured alert thresholds and marks truncated=false across all runs in window", async () => {
     const limitedApp = await createApp({
       config: testConfig({
         agentMonitorStaleMs: 30_000,
@@ -402,7 +402,9 @@ describe("Configured thresholds & LIMIT truncation", () => {
         .set("Cookie", as("viewerA"))
         .expect(200);
 
-      expect(res.body.truncated).toBe(true);
+      expect(res.body.truncated).toBe(false);
+      expect(res.body.counts.SUCCEEDED).toBe(3);
+      expect(res.body.counts.FAILED).toBe(1);
       expect(res.body.thresholds).toEqual({
         failure_rate_above: 0.2,
         queue_wait_p95_above_ms: 2_000,
