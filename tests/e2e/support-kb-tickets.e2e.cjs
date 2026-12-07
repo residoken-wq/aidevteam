@@ -1,0 +1,370 @@
+/**
+ * P8-UI-01 — Browser E2E for Support Knowledge Base & Tickets Admin UI:
+ * - org_admin creates KB draft, inspects content (XSS rendered as plain text), approves (ConfirmDialog),
+ *   sees citation in search preview (snippet `**` rendered as plain text), archives (ConfirmDialog),
+ *   and verifies archived doc disappears from search preview;
+ * - viewer reads KB without write forms/buttons and cannot access tickets page (nor see Ticket link);
+ * - org_admin views tickets list and detail (ticket seeded via POST /api/support/embed/tickets after
+ *   signed-identity handshake);
+ * - full tenant_hash and end_user_ref never appear in rendered HTML; no XSS execution;
+ * - basic a11y checks (html[lang="vi"], single h1, accessible form labels, skip link).
+ * Fake data only. See tests/e2e/README.md.
+ */
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const { createHmac, randomBytes } = require("node:crypto");
+
+const BASE = process.env.BASE_URL;
+const COOKIE = "__Host-cc_session";
+const FAKE_SECRET = process.env.AIDEV_SECRET_SUPPORT_E2E;
+const PROJECT_SLUG = `kb-tk-e2e-${Date.now().toString(36)}`;
+const PRODUCT_SLUG = `kb-tk-app-${Date.now().toString(36)}`;
+const HOST_ORIGIN = "https://support-host.example.com";
+const FULL_TENANT_HASH = "a1b2c3d4" + "e".repeat(56);
+const FULL_END_USER_REF = "usr_e2e_support_900000001";
+
+function signIdentityToken(payload, secret) {
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sigB64 = createHmac("sha256", secret).update(payloadB64, "utf8").digest("base64url");
+  return `${payloadB64}.${sigB64}`;
+}
+
+async function contextFor(browser, token) {
+  assert.ok(token, "session token env var is missing");
+  const ctx = await browser.newContext();
+  await ctx.addCookies([
+    {
+      name: COOKIE,
+      value: token,
+      domain: new URL(BASE).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  return ctx;
+}
+
+async function assertBasicA11y(page, path) {
+  await page.locator("h1").waitFor();
+  const lang = await page.evaluate(() => globalThis.document.documentElement.getAttribute("lang"));
+  assert.equal(lang, "vi", `html lang must be 'vi' on ${path}`);
+
+  const h1Count = await page.locator("h1").count();
+  assert.equal(h1Count, 1, `Expected 1 h1 on ${path}, found ${h1Count}`);
+
+  const missingLabels = await page.evaluate(() => {
+    const controls = Array.from(
+      globalThis.document.querySelectorAll('input:not([type="hidden"]), select, textarea'),
+    );
+    const unlabelled = [];
+    for (const el of controls) {
+      if (el.offsetParent === null && el.type !== "file") continue;
+      const hasLabel =
+        el.labels &&
+        el.labels.length > 0 &&
+        Array.from(el.labels).some((l) => l.textContent.trim().length > 0);
+      const hasAriaLabel = Boolean(el.getAttribute("aria-label")?.trim());
+      const ariaLabelledBy = el.getAttribute("aria-labelledby");
+      const hasAriaLabelledBy = Boolean(
+        ariaLabelledBy && globalThis.document.getElementById(ariaLabelledBy)?.textContent?.trim(),
+      );
+      if (!hasLabel && !hasAriaLabel && !hasAriaLabelledBy) {
+        unlabelled.push({ tag: el.tagName, name: el.getAttribute("name") });
+      }
+    }
+    return unlabelled;
+  });
+  assert.equal(
+    missingLabels.length,
+    0,
+    `Controls without accessible names on ${path}: ${JSON.stringify(missingLabels)}`,
+  );
+}
+
+(async () => {
+  assert.ok(BASE, "BASE_URL is required");
+  assert.ok(FAKE_SECRET, "AIDEV_SECRET_SUPPORT_E2E is required");
+
+  const browser = await chromium.launch();
+  const results = [];
+  const step = async (name, fn) => {
+    try {
+      await fn();
+      results.push(`PASS  ${name}`);
+    } catch (e) {
+      results.push(
+        `FAIL  ${name}: ${e.message.split("\n").filter(Boolean).slice(0, 4).join(" | ")}`,
+      );
+    }
+  };
+
+  let publishableKeyId = "";
+  let createdTicketId = "";
+
+  try {
+    const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+    const adminPage = await adminCtx.newPage();
+    let xssAlerted = false;
+    adminPage.on("dialog", async (d) => {
+      xssAlerted = true;
+      await d.dismiss();
+    });
+
+    await step("seed fake project, support product, staging env, and release via API", async () => {
+      const headers = {
+        "content-type": "application/json",
+        origin: BASE,
+        cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}`,
+      };
+
+      const projRes = await fetch(`${BASE}/api/projects`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ slug: PROJECT_SLUG, name: "KB Tickets E2E Project" }),
+      });
+      assert.equal(projRes.status, 201, `create project: ${projRes.status}`);
+
+      const prodRes = await fetch(`${BASE}/api/projects/${PROJECT_SLUG}/support-product`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          product_slug: PRODUCT_SLUG,
+          display_name: "KB Tickets E2E Product",
+          status: "active",
+        }),
+      });
+      assert.equal(prodRes.status, 201, `create support product: ${prodRes.status}`);
+
+      const envRes = await fetch(
+        `${BASE}/api/projects/${PROJECT_SLUG}/support-product/environments`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            environment: "staging",
+            allowed_origins: [HOST_ORIGIN],
+            identity_verification_secret_ref: "env:AIDEV_SECRET_SUPPORT_E2E",
+          }),
+        },
+      );
+      assert.equal(envRes.status, 201, `create env: ${envRes.status}`);
+      const envData = await envRes.json();
+      publishableKeyId = envData.publishable_key_id;
+      assert.match(publishableKeyId, /^pk_stg_/);
+
+      const relRes = await fetch(
+        `${BASE}/api/projects/${PROJECT_SLUG}/support-product/environments/staging/releases`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            release_version: "1.0.0",
+            target_sha: "2".repeat(40),
+            release_manifest_digest: `sha256:${"b".repeat(64)}`,
+            deployed_at: "2026-12-07T01:00:00.000Z",
+          }),
+        },
+      );
+      assert.equal(relRes.status, 201, `create release: ${relRes.status}`);
+    });
+
+    await step("seed support ticket via signed handshake + POST /api/support/embed/tickets", async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const identityToken = signIdentityToken(
+        {
+          v: 1,
+          product: PRODUCT_SLUG,
+          env: "staging",
+          sub: FULL_END_USER_REF,
+          tenant: FULL_TENANT_HASH,
+          iat: now - 10,
+          exp: now + 300,
+          nonce: `e2e_tk_${randomBytes(12).toString("hex")}`,
+        },
+        FAKE_SECRET,
+      );
+
+      const hsRes = await fetch(`${BASE}/api/support/embed/handshake`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          publishable_key_id: publishableKeyId,
+          host_origin: HOST_ORIGIN,
+          sdk_version: "1.0.0",
+          release_version: "1.0.0",
+          identity_token: identityToken,
+        }),
+      });
+      assert.equal(hsRes.status, 200, `handshake: ${hsRes.status}`);
+      const hsData = await hsRes.json();
+      assert.equal(hsData.anonymous, false);
+
+      const tkRes = await fetch(`${BASE}/api/support/embed/tickets`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${hsData.conversation_token}`,
+        },
+        body: JSON.stringify({
+          kind: "bug",
+          title: "Lỗi màn hình <script>alert(1)</script>",
+          description: "Test User 01 gặp lỗi <script>alert(2)</script> khi mở báo cáo.",
+          evidence: {
+            page: "/reports",
+            payload: "<img src=x onerror=alert(1)>",
+          },
+          evidence_consent: true,
+        }),
+      });
+      assert.equal(tkRes.status, 201, `create ticket: ${tkRes.status}`);
+      const tkData = await tkRes.json();
+      createdTicketId = tkData.id;
+    });
+
+    await step("org_admin creates KB draft, verifies XSS plain text, approves, sees search preview, archives, and disappears from search", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}`);
+      await adminPage.getByTestId("support-nav-kb").waitFor();
+      await adminPage.getByTestId("support-nav-tickets").waitFor();
+      await adminPage.getByTestId("support-nav-kb").click();
+
+      await adminPage.waitForURL(`${BASE}/support/${PROJECT_SLUG}/kb`);
+      await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/kb`);
+
+      const createForm = adminPage.getByTestId("kb-create-form");
+      await createForm.getByLabel(/Mã tài liệu/).fill("xss-guide");
+      await createForm.getByLabel(/Tiêu đề/).fill("Hướng dẫn <script>alert(1)</script>");
+      await createForm
+        .getByLabel(/Nội dung/)
+        .fill("Vui lòng kiểm tra từ khoá tracuue2e với **Test User 01** và <script>alert(1)</script>.");
+      await adminPage.getByTestId("kb-create-submit").click();
+
+      await adminPage.getByTestId("kb-create-success").waitFor();
+      const row = adminPage.getByTestId("kb-doc-row-xss-guide-r1");
+      await row.waitFor();
+      assert.match(await row.innerText(), /Bản nháp/);
+
+      // View content as plain text
+      await row.getByRole("link", { name: "Xem nội dung" }).click();
+      const bodyEl = adminPage.getByTestId("kb-doc-body");
+      await bodyEl.waitFor();
+      const bodyText = await bodyEl.innerText();
+      assert.ok(bodyText.includes("<script>alert(1)</script>"));
+      assert.ok(bodyText.includes("**Test User 01**"));
+      assert.equal(await bodyEl.locator("script").count(), 0);
+      assert.equal(await bodyEl.locator("strong").count(), 0);
+
+      // Approve via ConfirmDialog
+      await adminPage.locator('[data-testid^="kb-approve-"]').first().click();
+      const approveDialog = adminPage.getByRole("dialog");
+      await approveDialog.waitFor();
+      await approveDialog.getByRole("button", { name: "Xác nhận duyệt" }).click();
+
+      await adminPage.waitForFunction(() => {
+        const el = globalThis.document.querySelector('[data-testid="kb-doc-row-xss-guide-r1"]');
+        return Boolean(el && el.textContent && el.textContent.includes("Đã duyệt"));
+      });
+      assert.match(await row.innerText(), /900000001/);
+
+      // Search preview finds approved doc and keeps ** and <script> as plain text
+      const searchForm = adminPage.getByTestId("kb-search-form");
+      await searchForm.getByLabel(/Câu hỏi/).fill("tracuue2e");
+      await searchForm.getByLabel(/Phiên bản phát hành/).fill("1.0.0");
+      await searchForm.getByRole("button", { name: "Tra cứu" }).click();
+
+      const citationRow = adminPage.getByTestId("kb-citation-xss-guide");
+      await citationRow.waitFor();
+      const snippetCell = citationRow.locator('[data-testid^="kb-snippet-"]');
+      const snippetText = await snippetCell.innerText();
+      assert.ok(snippetText.includes("**tracuue2e**"), `Expected **tracuue2e** in snippet: ${snippetText}`);
+      assert.equal(await snippetCell.locator("strong").count(), 0);
+      assert.equal(await snippetCell.locator("script").count(), 0);
+
+      // Archive via ConfirmDialog
+      await adminPage.locator('[data-testid^="kb-archive-"]').first().click();
+      const archiveDialog = adminPage.getByRole("dialog");
+      await archiveDialog.waitFor();
+      await archiveDialog.getByRole("button", { name: "Xác nhận lưu trữ" }).click();
+
+      await adminPage.waitForFunction(() => {
+        const el = globalThis.document.querySelector('[data-testid="kb-doc-row-xss-guide-r1"]');
+        return Boolean(el && el.textContent && el.textContent.includes("Đã lưu trữ"));
+      });
+
+      // Archived doc disappears from search preview
+      await adminPage.getByTestId("kb-search-empty").waitFor();
+      assert.equal(await adminPage.getByTestId("kb-citation-xss-guide").count(), 0);
+      assert.equal(xssAlerted, false, "No XSS alert should have fired on KB page");
+    });
+
+    await step("viewer can read KB without write controls and cannot access tickets page", async () => {
+      const viewerCtx = await contextFor(browser, process.env.VIEWER_TOKEN);
+      const vpage = await viewerCtx.newPage();
+
+      await vpage.goto(`${BASE}/support/${PROJECT_SLUG}`);
+      await vpage.getByTestId("support-nav-kb").waitFor();
+      assert.equal(await vpage.getByTestId("support-nav-tickets").count(), 0);
+
+      await vpage.goto(`${BASE}/support/${PROJECT_SLUG}/kb`);
+      await vpage.getByTestId("kb-doc-row-xss-guide-r1").waitFor();
+      assert.equal(await vpage.getByTestId("kb-create-form").count(), 0);
+      assert.equal(await vpage.locator('[data-testid^="kb-approve-"]').count(), 0);
+      assert.equal(await vpage.locator('[data-testid^="kb-archive-"]').count(), 0);
+
+      await vpage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets`);
+      await vpage.getByTestId("tickets-forbidden-message").waitFor();
+      assert.equal(await vpage.locator("main table").count(), 0);
+    });
+
+    await step("org_admin views ticket list & detail with truncated identity refs and plain-text evidence", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets`);
+      await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/tickets`);
+
+      const ticketRow = adminPage.getByTestId(`ticket-row-${createdTicketId}`);
+      await ticketRow.waitFor();
+      assert.match(await ticketRow.innerText(), /Lỗi \(bug\)/);
+      assert.match(await ticketRow.innerText(), /1\.0\.0/);
+
+      const listHtml = await adminPage.content();
+      assert.equal(listHtml.includes(FULL_TENANT_HASH), false, "list HTML must not expose full tenant_hash");
+      assert.equal(listHtml.includes(FULL_END_USER_REF), false, "list HTML must not expose full end_user_ref");
+
+      await adminPage.getByTestId(`ticket-link-${createdTicketId}`).click();
+      await adminPage.waitForURL(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+
+      await adminPage.getByTestId("ticket-pii-note").waitFor();
+      assert.equal((await adminPage.getByTestId("ticket-tenant-short").innerText()).trim(), "a1b2c3d4…");
+      assert.equal((await adminPage.getByTestId("ticket-end-user-short").innerText()).trim(), "usr_e2e_…");
+
+      const descText = await adminPage.getByTestId("ticket-description").innerText();
+      assert.ok(descText.includes("<script>alert(2)</script>"));
+      const evidenceText = await adminPage.getByTestId("ticket-evidence").innerText();
+      assert.ok(evidenceText.includes("<img src=x onerror=alert(1)>"));
+      assert.equal(await adminPage.getByTestId("ticket-evidence").locator("img").count(), 0);
+
+      const detailHtml = await adminPage.content();
+      assert.equal(detailHtml.includes(FULL_TENANT_HASH), false, "detail HTML must not expose full tenant_hash");
+      assert.equal(detailHtml.includes(FULL_END_USER_REF), false, "detail HTML must not expose full end_user_ref");
+      assert.equal(xssAlerted, false, "No XSS alert should have fired on tickets pages");
+    });
+
+    await step("first Tab on KB page focuses skip link", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/kb`);
+      await adminPage.locator("h1").waitFor();
+      await adminPage.keyboard.press("Tab");
+      const activeHref = await adminPage.evaluate(() =>
+        globalThis.document.activeElement?.getAttribute("href"),
+      );
+      assert.equal(activeHref, "#main-content", "First Tab must focus skip link");
+    });
+  } finally {
+    await browser.close();
+  }
+
+  console.log(results.join("\n"));
+  const failed = results.filter((r) => r.startsWith("FAIL")).length;
+  console.log(`---\npassed=${results.length - failed} failed=${failed}`);
+  process.exit(failed ? 1 : 0);
+})();
