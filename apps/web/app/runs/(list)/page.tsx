@@ -1,6 +1,6 @@
 import type { RunsResponse } from "@aidevteam/contracts";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { RunsList } from "./runs-list";
+import { apiGet, can, type Me } from "../../../lib/server-api";
+import { RunsList } from "../runs-list";
 
 export const dynamic = "force-dynamic";
 

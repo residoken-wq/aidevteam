@@ -1,8 +1,8 @@
 import type { Project } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
-import { CreateProjectForm, ProjectRowActions } from "./project-forms";
+import { apiGet, can, type Me } from "../../../lib/server-api";
+import { TableWrap } from "../../components/ui";
+import { CreateProjectForm, ProjectRowActions } from "../project-forms";
 
 export const dynamic = "force-dynamic";
 

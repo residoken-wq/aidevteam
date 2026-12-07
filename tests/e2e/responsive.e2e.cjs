@@ -52,7 +52,8 @@ async function assertRouteLayout(page, route) {
     const win = globalThis.window;
     const overflow = doc.documentElement.scrollWidth > win.innerWidth + 1;
 
-    const tables = Array.from(doc.querySelectorAll("table"));
+    // React streaming parks out-of-order table rows in <table hidden> placeholders; they are not rendered tables.
+    const tables = Array.from(doc.querySelectorAll("table:not([hidden])"));
     const unwrappedTables = [];
     for (const t of tables) {
       const wrap = t.closest(".table-wrap");

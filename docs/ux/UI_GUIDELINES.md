@@ -85,3 +85,9 @@ Tất cả cặp màu chữ/nền chính được kiểm tra tự động bằng
 ### 4.3 Kanban & Tải trang mượt
 - Trên `< 768px`, `.kanban-board` hiển thị các cột rộng `82vw` cuộn ngang với `scroll-snap-type: x mandatory` và `scroll-snap-align: start`. Trên desktop giữ nguyên kéo thả (`draggable` / `onDrop`) và `MoveControl`.
 - Các route nhóm chính (`dashboard`, `projects`, `tasks`, `projects/[slug]/tasks`, `runs`, `approvals`, `agents`, `metrics`, `usage`) có `loading.tsx` dùng `PageSkeleton` thuần CSS để phản hồi chuyển trang tức thì mà không gây layout shift.
+
+## Quy tắc `loading.tsx` và mã 404
+
+- **Không** đặt `loading.tsx` bọc lên route có gọi `notFound()`. Khi có loading boundary, Next.js stream phản hồi với status 200 trước khi trang gọi `notFound()`, nên mã 404 bị mất. Các E2E chống lộ sự tồn tại tài nguyên (`project-github`, `run-control`) sẽ FAIL.
+- Trang danh sách cần skeleton mà có route con động thì đặt trang danh sách vào route group: `app/projects/(list)/page.tsx` + `app/projects/(list)/loading.tsx`, tương tự `app/runs/(list)/`. URL không đổi.
+- Trong E2E, bỏ qua `<table hidden>`: đó là khung React dùng khi streaming, không phải bảng thật.
