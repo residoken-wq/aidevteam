@@ -24,6 +24,7 @@
 | S-15 | Danh mục dự án (Portfolio, chỉ đọc) | `/portfolio` | `dashboard:read` | **Đã có** (P7-04; lọc cửa sổ/dự án bằng GET form, drilldown tới bằng chứng) |
 | S-16 | Lịch release & approval (chỉ hiển thị) | `/releases/calendar` | `approval:read` | **Đã có** (P7-05; lưới tháng `Asia/Ho_Chi_Minh`, không có nút duyệt theo O-07) |
 | S-17 | Trình duyệt audit & xuất biên nhận bất biến | `/audit` | `audit:read` | **Đã có** (P7-05; lọc theo action/actor/target/thời gian, phân trang `before_id`, link tải JSON/CSV biên nhận) |
+| S-18 | Hỗ trợ khách hàng — Support Product Registry (chỉ đọc) | `/support`, `/support/:slug` | `support_product:read` | **Đã có** (P8-02C; danh sách product, chi tiết product/environment/release; không hiển thị giá trị `identity_verification_secret_ref`, không có form/nút ghi; kèm ghi chú tĩnh `SUPPORT_GATEWAY_ENABLED` tắt mặc định) |
 
 ## 2. Luồng chính
 
@@ -40,6 +41,8 @@
 **F-07 Quản trị tổ chức** (platform admin, cấp bằng CLI) — S-02 → S-12 tạo org → (gán role bằng CLI) → đổi tên / lưu trữ (xác nhận; thành viên mất truy cập, dữ liệu giữ nguyên) / khôi phục.
 
 **F-06 Kiểm tra audit & xuất biên nhận** (org_admin) — S-11 / S-17: lọc sự kiện của org (`action`, `actor`, `target_type`, `from`/`to` tối đa 92 ngày, phân trang `before_id`; không lộ `metadata`); xuất bản sao biên nhận approval (JSON có `sha256`, hoặc CSV chống formula injection) qua link GET chỉ hiện khi có `audit:read`. Từ S-10 (`/approvals`) cũng có thể mở S-16 (`/releases/calendar`) để xem lịch release/manifest/approval/hotfix theo tháng `Asia/Ho_Chi_Minh` (chỉ hiển thị, O-07).
+
+**F-08 Xem Support Product Registry (chỉ đọc)** (viewer trở lên, có `support_product:read`) — Menu "Hỗ trợ khách hàng" → S-18 (`/support`) xem danh sách product của org đang chọn (project, tên, trạng thái, số environment, tuỳ chọn xem mục đã lưu trữ qua GET link) → `/support/:slug` xem thông tin product, bảng environment (`environment`, `allowed_origins`, `publishable_key_id`, trạng thái bật/tắt theo product, và trạng thái `secret_ref` chỉ hiển thị "Đã cấu hình"/"Chưa cấu hình", không bao giờ lộ giá trị) và bảng release theo từng environment (`release_version`, `release_manifest_digest` rút gọn, ngày tạo). Không có form hoặc nút ghi; luôn hiển thị ghi chú tĩnh gateway tắt mặc định (`SUPPORT_GATEWAY_ENABLED`).
 
 ## 3. Nguyên tắc giao diện
 - Không hiển thị số liệu giả; org rỗng → trạng thái rỗng.
