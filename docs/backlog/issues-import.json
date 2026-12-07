@@ -1402,8 +1402,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#141; GET /agents/monitor (agent:read, chỉ đọc); deriveLiveStatus thuần phân biệt unknown/offline/queued/running/stale theo heartbeat và lease (AGENT_MONITOR_STALE_MS mặc định = lease worker 30s); trang /agents/monitor tự tải lại 15s khi tab hiển thị",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-04,P4-07",
@@ -1419,8 +1419,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#142; GET /metrics/runs?window=24h|7d (dashboard:read): tỉ lệ lỗi, p50/p95 thời gian chờ/chạy (nearest-rank), backlog, run kẹt, top mã lỗi; LIMIT 10000 kèm cờ truncated; ngưỡng RUN_ALERT_* mặc định null, cảnh báo chỉ hiển thị (chưa gửi thông báo); migration 0036 thêm 3 partial index (chỉ index); trang /metrics",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-07",
@@ -1436,8 +1436,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#143; GET /usage?month=YYYY-MM (provider_account:read), tháng theo Asia/Ho_Chi_Minh như reserveProviderBudget; basis=estimate_from_code_pricing_table, invoice.status=not_imported (không nhập hoá đơn, không gọi API nhà cung cấp); trần tháng là trần chung mọi org nên không tính 'còn lại' theo org; trang /usage có banner ước tính. viewer vẫn xem được (READ_ONLY có provider_account:read) — chờ Owner quyết định có thêm usage:read",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01",
