@@ -51,8 +51,11 @@ env PGHOST=<db-host> PGUSER=<admin-user> /opt/aidevteam/restore.sh --file /var/b
 2. Ghi thời gian thực hiện làm số đo RTO ban đầu.
 3. Xóa DB diễn tập.
 
-## 6. Bằng chứng test
+## 6. Bằng chứng test & tài liệu liên quan
 `tests/backup/test_backup_restore.sh` (17 kiểm tra, chạy trong CI): seed dữ liệu giả → backup → restore vào DB rỗng → số dòng 11 bảng khớp, phiên bản schema khớp, trigger append-only của audit vẫn hoạt động sau restore; từ chối target không rỗng / archive bị sửa / thiếu `--yes` / tên target có ký tự lạ / `PGPASSWORD`; retention đúng.
+
+- Runbook vận hành sự cố & khôi phục tổng hợp: [OPS_RUNBOOK.md](./OPS_RUNBOOK.md)
+- Diễn tập DR tự động: `tests/dr/test_dr_drill.sh` · Báo cáo kết quả diễn tập: [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md)
 
 ## Owner cần kiểm tra
 - [ ] Đặt RPO/RTO, tần suất, nơi lưu off-site và mã hóa.
