@@ -1,5 +1,5 @@
 import { Inject, Module, type DynamicModule, type OnApplicationShutdown, type Type } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { createPool, type Pool } from "@aidevteam/db";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
@@ -54,6 +54,7 @@ import { GithubCheckRunService } from "./github/check-run.service";
 import { GithubIssueService } from "./github/issue.service";
 import { RateLimitService } from "./rate-limit";
 import { PolicyModule } from "./policy/policy.module";
+import { PoolTimeoutExceptionFilter } from "./pool-timeout.filter";
 import { RbacGuard } from "./rbac/rbac.guard";
 import { RbacService } from "./rbac/rbac.service";
 import {
@@ -186,6 +187,8 @@ export class AppModule {
         UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
+        // Map pg-pool checkout timeout errors to HTTP 503 + Retry-After: 5; all other errors preserve BaseExceptionFilter behavior.
+        { provide: APP_FILTER, useClass: PoolTimeoutExceptionFilter },
         ...(ownsPool ? [PoolCloser] : []),
       ],
     };
