@@ -247,3 +247,61 @@ Mục đích: kiểm chứng số đo ở mục 3 là thật và tái lập đư
 - Lỗi 500 ở `/portfolio?window=7d` `c=50` tái lập: log api có đúng `23` dòng `timeout exceeded when trying to connect`, khớp `23` phản hồi 500.
 - Log api và file JSON kết quả không chứa cookie session (`grep` đếm `0`).
 
+---
+
+## 9. Sau PERF-01
+
+Đo trên cùng máy dev (`Windows 10`, `Intel(R) Core(TM) i5-7200U @ 2.50GHz`, `8,089 MB` RAM, Node `v24.22.3`, PostgreSQL `16.16` tại `127.0.0.1:55432`) trong cùng phiên làm việc với DB riêng `aidevteam_perf01_test` seed bởi `scripts/loadtest/seed-volume.mjs` (100,000 `agent_runs`, 30,000 `tasks`, 3 org, 60 project; `N = 200`, `warmup = 20`, `c = 1, 10, 50`).
+
+- **Tiến trình chạy nền trên máy khi đo:** PostgreSQL / `vmmem`, `agy`, `Antigravity IDE`, `claude`, `firefox`, `msedge`, Windows Defender (`MsMpEng`); RAM trống còn ~`1,407 MB`.
+- **Thời gian đo:**
+  - **Trước** (code `main` tại `7617f36`): `2026-12-07T09:23:55Z` – `2026-12-07T09:38:34Z`.
+  - **Sau** (branch `ai/PERF-01-perf-fixes` với migration `0038`, tổng hợp SQL cho `/portfolio` + `/metrics/runs`, và `PoolTimeoutExceptionFilter` 503): `2026-12-07T09:50:11Z` – `2026-12-07T09:52:46Z`.
+
+### 9.1 Bảng So Sánh Trước / Sau PERF-01
+
+| Endpoint | c | Trước: Lỗi | Trước: req/s | Trước: p50 (ms) | Trước: p95 (ms) | Sau: Lỗi | Sau: req/s | Sau: p50 (ms) | Sau: p95 (ms) |
+|---|---:|---|---:|---:|---:|---|---:|---:|---:|
+| `GET /dashboard` | 1 | 0 | 6.85 | 146.18 | 226.87 | 0 | 45.11 | 19.85 | 36.63 |
+| `GET /dashboard` | 10 | 0 | 11.06 | 883.54 | 1427.61 | 0 | 60.88 | 150.71 | 263.41 |
+| `GET /dashboard` | 50 | 0 | 11.44 | 3657.80 | 6058.33 | 0 | 64.63 | 681.07 | 1022.98 |
+| `GET /portfolio?window=7d` | 1 | 0 | 3.82 | 229.61 | 464.22 | 0 | 21.22 | 36.91 | 90.97 |
+| `GET /portfolio?window=7d` | 10 | 0 | 3.49 | 2390.67 | 5371.94 | 0 | 25.46 | 390.12 | 586.55 |
+| `GET /portfolio?window=7d` | 50 | 500:111 | 6.97 | 6588.09 | 9059.81 | 0 | 38.30 | 1222.84 | 1771.51 |
+| `GET /portfolio?window=30d` | 1 | 0 | 0.89 | 996.24 | 2113.39 | 0 | 9.54 | 90.42 | 199.55 |
+| `GET /portfolio?window=30d` | 10 | TypeError:7 | 1.07 | 8838.30 | 14532.60 | 0 | 13.61 | 633.55 | 1433.97 |
+| `GET /portfolio?window=30d` | 50 | 500:149 | 5.36 | 8160.99 | 10401.50 | 0 | 12.85 | 3572.38 | 5111.46 |
+| `GET /metrics/runs?window=24h` | 1 | 0 | 24.34 | 36.37 | 64.60 | 0 | 47.08 | 16.96 | 44.71 |
+| `GET /metrics/runs?window=24h` | 10 | 0 | 31.17 | 295.91 | 513.24 | 0 | 57.10 | 176.68 | 274.60 |
+| `GET /metrics/runs?window=24h` | 50 | 0 | 30.70 | 1461.99 | 2088.93 | 0 | 62.36 | 748.27 | 1080.67 |
+| `GET /metrics/runs?window=7d` | 1 | 0 | 4.87 | 178.79 | 359.38 | 0 | 10.32 | 79.69 | 209.84 |
+| `GET /metrics/runs?window=7d` | 10 | 0 | 7.14 | 1372.94 | 2198.76 | 0 | 17.65 | 469.75 | 988.01 |
+| `GET /metrics/runs?window=7d` | 50 | 500:3 | 5.17 | 8463.47 | 13141.63 | 0 | 22.33 | 1834.04 | 3437.03 |
+
+- Ở `c=50` sau tối ưu: **0 lỗi** trên cả 5 endpoint (không còn HTTP `500` hay lỗi mạng `TypeError`).
+- `GET /metrics/runs?window=7d` (và `24h`) sau PERF-01 trả `truncated: false` ở mọi mức đồng thời vì toàn bộ cửa sổ được tổng hợp trực tiếp bằng SQL.
+
+### 9.2 `EXPLAIN (ANALYZE, BUFFERS)` Sau Migration 0038 (`/dashboard`)
+
+**`runs7d` (warm cache; lần chạy cold ngay sau `CREATE INDEX` mất `126.120 ms` với `shared hit=339 read=88`):**
+
+```text
+HashAggregate  (cost=8204.92..8204.99 rows=6 width=13) (actual time=5.354..5.358 rows=6 loops=1)
+  Group Key: status
+  Batches: 1  Memory Usage: 24kB
+  Buffers: shared hit=427
+  ->  Bitmap Heap Scan on agent_runs  (cost=465.82..8145.70 rows=11844 width=9) (actual time=0.883..3.415 rows=11859 loops=1)
+        Recheck Cond: ((org_id = 'ad9bb88a-1e0f-4a23-9e0f-6b7d95a33a0b'::uuid) AND (queued_at >= (now() - '7 days'::interval)))
+        Heap Blocks: exact=339
+        Buffers: shared hit=427
+        ->  Bitmap Index Scan on agent_runs_org_queued_at_idx  (cost=0.00..462.86 rows=11844 width=0) (actual time=0.841..0.841 rows=11859 loops=1)
+              Index Cond: ((org_id = 'ad9bb88a-1e0f-4a23-9e0f-6b7d95a33a0b'::uuid) AND (queued_at >= (now() - '7 days'::interval)))
+              Buffers: shared hit=88
+Planning Time: 0.847 ms
+Execution Time: 5.414 ms
+```
+
+- **Không còn `Seq Scan` trên `agent_runs`:** `runs7d` chuyển từ `Parallel Seq Scan` (`7,175+` buffer, `2,040.968 ms` ở mục 4.2) sang `Bitmap Index Scan on agent_runs_org_queued_at_idx` (`427` buffer, `5.414 ms` warm).
+- **`recentRuns`:** sử dụng `Index Scan using agent_runs_org_queued_at_idx` (chỉ đọc `8` buffer trên `agent_runs`, tổng `32` buffer, `Execution Time: 2.079 ms` so với `46.143 ms` trước đó).
+
+

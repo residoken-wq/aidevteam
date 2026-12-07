@@ -1,13 +1,12 @@
 import {
-  computeRunMetrics,
   redact,
   RUN_METRICS_WINDOW_MS,
   type RunAlertRule,
   type RunAlertThresholds,
-  type RunMetricRow,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../../audit";
+import { queryRunMetrics } from "../../run-metrics/run-metrics.sql";
 import { enqueueNotificationOutbox } from "../outbox";
 import {
   buildDailyDigestDedupeKey,
@@ -39,18 +38,6 @@ interface OrgRow {
   slug: string;
 }
 
-interface RunMetricsDbRow {
-  status: string;
-  queued_at: Date;
-  started_at: Date | null;
-  finished_at: Date | null;
-  available_at: Date;
-  error_code: string | null;
-  lease_expires_at: Date | null;
-  last_heartbeat_at: Date | null;
-  stopped_at: Date | null;
-}
-
 interface ApprovalsCountRow {
   uat: number;
   production: number;
@@ -73,7 +60,6 @@ interface TrainsCountRow {
  */
 export class NotificationRulesService {
   private readonly staleMs: number;
-  private readonly rowLimit: number;
   private readonly logError: (message: string) => void;
 
   constructor(
@@ -81,7 +67,6 @@ export class NotificationRulesService {
     private readonly options: NotificationRulesOptions,
   ) {
     this.staleMs = options.staleMs ?? DEFAULT_RULES_STALE_MS;
-    this.rowLimit = options.rowLimit ?? DEFAULT_RULES_RUN_METRICS_ROW_LIMIT;
     this.logError = options.logError ?? (() => undefined);
   }
 
@@ -148,49 +133,8 @@ export class NotificationRulesService {
     now: Date,
   ): Promise<{ alertsEnqueued: number; digestsEnqueued: number }> {
     const windowMs = RUN_METRICS_WINDOW_MS["24h"];
-    const rowsRes = await client.query<RunMetricsDbRow>(
-      `SELECT ar.status,
-              ar.queued_at,
-              ar.started_at,
-              ar.finished_at,
-              ar.available_at,
-              ar.error_code,
-              ar.lease_expires_at,
-              wi.last_heartbeat_at,
-              wi.stopped_at
-         FROM agent_runs ar
-         LEFT JOIN worker_instances wi ON wi.id = ar.lease_owner
-        WHERE ar.org_id = $1
-          AND (
-            ar.status IN ('QUEUED', 'RUNNING')
-            OR ar.finished_at > $2::timestamptz - ($3::bigint * interval '1 millisecond')
-            OR ar.started_at > $2::timestamptz - ($3::bigint * interval '1 millisecond')
-          )
-        ORDER BY CASE WHEN ar.status IN ('QUEUED', 'RUNNING') THEN 0 ELSE 1 END,
-                 COALESCE(ar.finished_at, ar.started_at, ar.queued_at) DESC,
-                 ar.id DESC
-        LIMIT $4`,
-      [org.id, now, windowMs, this.rowLimit],
-    );
-
-    const mappedRows: RunMetricRow[] = rowsRes.rows.map((r) => ({
-      status: r.status,
-      queued_at: r.queued_at,
-      started_at: r.started_at,
-      finished_at: r.finished_at,
-      available_at: r.available_at,
-      error_code: r.error_code,
-      lease_expires_at: r.lease_expires_at,
-      instance:
-        r.last_heartbeat_at !== null
-          ? {
-              last_heartbeat_at: r.last_heartbeat_at,
-              stopped_at: r.stopped_at,
-            }
-          : null,
-    }));
-
-    const metrics = computeRunMetrics(mappedRows, {
+    const metrics = await queryRunMetrics(client, {
+      orgId: org.id,
       now,
       windowMs,
       staleMs: this.staleMs,
