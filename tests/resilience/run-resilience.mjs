@@ -60,7 +60,7 @@ function parseDatabaseConfig() {
       throw new Error(`Refusing non-local host: ${parsed.hostname}`);
     }
     const dbName = parsed.pathname.replace(/^\/+/, "");
-    if (!/^.+_test$/.test(dbName)) {
+    if (!/^[a-z0-9_]+_test$/.test(dbName)) {
       throw new Error(`Database name '${dbName}' must end with _test`);
     }
     const adminUrl = new URL(override);
