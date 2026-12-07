@@ -72,6 +72,7 @@ import {
   OrgUpdateSchema,
 } from "./org";
 import { DashboardSchema } from "./dashboard";
+import { PortfolioQuerySchema, PortfolioResponseSchema } from "./portfolio";
 import { UsageAnalyticsResponseSchema, UsageQuerySchema } from "./usage-analytics";
 import {
   ApprovalListQuerySchema,
@@ -80,6 +81,17 @@ import {
   ApprovalSchema,
   PendingReleasesResponseSchema,
 } from "./approval";
+import {
+  ApprovalReceiptsExportJsonSchema,
+  ApprovalReceiptsExportQuerySchema,
+  AuditEventDtoSchema,
+  AuditSearchQuerySchema,
+  AuditSearchResponseSchema,
+} from "./audit-explorer";
+import {
+  ReleaseCalendarQuerySchema,
+  ReleaseCalendarResponseSchema,
+} from "./release-calendar";
 import { OwnerInboxResponseSchema } from "./owner-inbox";
 import {
   MemberRoleChangeResultSchema,
@@ -183,14 +195,7 @@ export const OrgCurrentResponseSchema = z.object({
   name: z.string(),
 });
 
-export const AuditEventSchema = z.object({
-  id: z.number().int(),
-  action: z.string(),
-  actorGithubUserId: z.number().int().nullable(),
-  targetType: z.string().nullable(),
-  targetId: z.string().nullable(),
-  occurredAt: z.string(),
-});
+export const AuditEventSchema = AuditEventDtoSchema;
 
 const makeListResponseSchema = <T extends z.ZodTypeAny>(itemSchema: T) =>
   z.object({
@@ -379,6 +384,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/audit/search",
+    summary: "Search audit log events in organization with cursor pagination",
+    permission: "audit:read",
+    query: AuditSearchQuerySchema,
+    responses: {
+      200: AuditSearchResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 
@@ -1474,6 +1492,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // PortfolioController (/portfolio)
+  {
+    method: "GET",
+    path: "/portfolio",
+    summary: "Get read-only executive portfolio overview per project with drilldown links",
+    permission: "dashboard:read",
+    query: PortfolioQuerySchema,
+    responses: {
+      200: PortfolioResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+
   // RunMetricsController (/metrics/runs)
   {
     method: "GET",
@@ -1550,6 +1583,32 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/approvals/receipts/export",
+    summary: "Export immutable release approval receipts as JSON or CSV for archival",
+    permission: "audit:read",
+    query: ApprovalReceiptsExportQuerySchema,
+    responses: {
+      200: ApprovalReceiptsExportJsonSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/releases/calendar",
+    summary: "Get read-only monthly release and approval calendar in Asia/Ho_Chi_Minh",
+    permission: "approval:read",
+    query: ReleaseCalendarQuerySchema,
+    responses: {
+      200: ReleaseCalendarResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 
