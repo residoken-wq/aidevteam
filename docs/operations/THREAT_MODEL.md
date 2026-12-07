@@ -49,3 +49,16 @@ Worker thật/AGY, approval service xác minh comment, webhook, CSKH, multi-regi
 - [ ] T-10, T-12, T-14, T-17: các biện pháp vận hành chưa làm.
 - [ ] T-11: nâng GitHub Pro + bật branch protection trước 04/12.
 - [ ] T-16: có cần SCA/secret scan trước 05/12 không (đề xuất: có).
+
+## Support widget (P8)
+
+> Đặc tả chi tiết: [SUPPORT_SDK_SPEC.md](../architecture/SUPPORT_SDK_SPEC.md) · Quyết định định danh: [ADR-006](../architecture/ADR-006-support-widget-identity.md) · Contracts: [support-registry.ts](../../packages/contracts/src/support-registry.ts), [support-identity.ts](../../packages/contracts/src/support-identity.ts) (server-only).
+
+| ID | Mối đe doạ | Biện pháp | Trạng thái | Còn lại |
+|---|---|---|---|---|
+| T-P8-01 | **Giả mạo Identity Token** (leo thang thành người dùng/tenant khác) | HMAC-SHA256 dùng secret riêng theo environment qua `secret_ref`, so sánh độ dài + `timingSafeEqual`, `exp - iat <= 900s`, `nonce` chống replay, đối khớp `product`/`env` | `ENFORCEMENT_VERIFIED` ở contracts (`support-registry.test.ts`); lưu nonce runtime chờ P8-02 | Store nonce TTL & xoay vòng secret ở P8-02 |
+| T-P8-02 | **Đánh cắp / lạm dụng Publishable Key** | Publishable key không cấp quyền đọc dữ liệu; kiểm tra `Origin` khớp chính xác `allowed_origins` (`isOriginAllowed`); rate limit theo key + IP | `ENFORCEMENT_VERIFIED` ở contracts (`isOriginAllowed`); gateway/rate limit `IMPLEMENTATION_PENDING` (P8-02) | Cài đặt rate limit tại gateway P8-02 |
+| T-P8-03 | **Clickjacking / XSS nhúng widget** | Chạy widget trong `iframe` riêng domain Control Center, CSP `frame-ancestors` động theo `allowed_origins`, cấm `unsafe-inline`, kiểm tra `origin` chặt trên `postMessage` | `IMPLEMENTATION_PENDING` (P8-02) | Kiểm thử CSP & `postMessage` ở P8-02 |
+| T-P8-04 | **Prompt injection từ nội dung người dùng** | Coi toàn bộ chat/metadata/tên lỗi từ widget là dữ liệu không tin cậy (CLAUDE.md §2-9); tách chỉ dẫn hệ thống, không cho LLM ghi repo trực tiếp từ ticket | `IMPLEMENTATION_PENDING` (P8-03/P8-05/P8-08) | Test tách prompt và tool boundary ở P8-05/P8-08 |
+| T-P8-05 | **Lộ dữ liệu giữa các tenant / product hoặc lộ PII** | `org_id`/`project_id` lấy phía server từ `publishable_key_id`, `tenant` là hash trong token đã ký, cấm `email`/`name`/`phone` trong claims, `redactDeep()` trước khi lưu | `ENFORCEMENT_VERIFIED` ở contracts (`IdentityTokenClaimsSchema`, `redact.ts`); truy vấn DB/RAG `IMPLEMENTATION_PENDING` | Test cross-tenant isolation tại P8-02..P8-04, P10-02 |
+| T-P8-06 | **Lạm dụng gửi spam / DoS qua widget** | Giới hạn kích thước payload, rate limit theo key/IP/`sub`/`tenant_hash`, chặn người dùng ẩn danh xem ticket | `IMPLEMENTATION_PENDING` (P8-02/P8-04) | Quyết định Owner về quyền gửi bug của người dùng ẩn danh (`REQUIRES_OWNER_APPROVAL`) |
