@@ -1,18 +1,17 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   buildPortfolioLinks,
-  computePortfolioRunSummary,
   PORTFOLIO_WINDOW_MS,
   PortfolioResponseSchema,
   type PortfolioItem,
   type PortfolioResponse,
   type PortfolioWindow,
   type ReleaseTrainState,
-  type RunMetricRow,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
-import { DEFAULT_WORKER_LEASE_MS, type AppConfig } from "../config";
+import { type AppConfig } from "../config";
 import { hasOrgWideAccess } from "../rbac/project-scope";
+import { EMPTY_PORTFOLIO_RUNS, queryPortfolioRunSummaries } from "../run-metrics/run-metrics.sql";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 
 interface ProjectRow {
@@ -30,19 +29,6 @@ interface TaskCountsRow {
   done_count: number;
   cancelled_count: number;
   total: number;
-}
-
-interface RunDbRow {
-  project_id: string;
-  status: string;
-  queued_at: Date;
-  started_at: Date | null;
-  finished_at: Date | null;
-  available_at: Date;
-  error_code: string | null;
-  lease_expires_at: Date | null;
-  last_heartbeat_at: Date | null;
-  stopped_at: Date | null;
 }
 
 interface LastTrainRow {
@@ -91,7 +77,6 @@ export class PortfolioService {
 
   async getPortfolio(params: GetPortfolioParams): Promise<PortfolioResponse> {
     const windowMs = PORTFOLIO_WINDOW_MS[params.window];
-    const staleMs = this.config.agentMonitorStaleMs ?? DEFAULT_WORKER_LEASE_MS;
 
     const nowRes = await this.pool.query<{ now: Date }>("SELECT now() AS now");
     const now = nowRes.rows[0]!.now;
@@ -141,7 +126,7 @@ export class PortfolioService {
 
     const projectIds = projectsRes.rows.map((p) => p.id);
 
-    const [tasksRes, runsRes, trainsRes, manifestsRes, hotfixesRes, approvalsRes] = await Promise.all([
+    const [tasksRes, runsByProject, trainsRes, manifestsRes, hotfixesRes, approvalsRes] = await Promise.all([
       this.pool.query<TaskCountsRow>(
         `SELECT t.project_id,
                 COUNT(*) FILTER (WHERE t.status = 'BACKLOG')::int AS backlog_count,
@@ -157,35 +142,12 @@ export class PortfolioService {
           GROUP BY t.project_id`,
         [params.orgId, projectIds],
       ),
-      this.pool.query<RunDbRow>(
-        `SELECT t.project_id,
-                ar.status,
-                ar.queued_at,
-                ar.started_at,
-                ar.finished_at,
-                ar.available_at,
-                ar.error_code,
-                ar.lease_expires_at,
-                wi.last_heartbeat_at,
-                wi.stopped_at
-           FROM agent_runs ar
-           JOIN tasks t
-             ON t.id = ar.task_id
-            AND t.org_id = ar.org_id
-           LEFT JOIN worker_instances wi
-             ON wi.id = ar.lease_owner
-          WHERE ar.org_id = $1
-            AND t.project_id = ANY($2::uuid[])
-            AND (
-              ar.status IN ('QUEUED', 'RUNNING')
-              OR (
-                ar.finished_at > $3::timestamptz - ($4::bigint * interval '1 millisecond')
-                AND ar.finished_at <= $3::timestamptz
-              )
-            )
-          ORDER BY ar.queued_at DESC, ar.id DESC`,
-        [params.orgId, projectIds, now, windowMs],
-      ),
+      queryPortfolioRunSummaries(this.pool, {
+        orgId: params.orgId,
+        projectIds,
+        now,
+        windowMs,
+      }),
       this.pool.query<LastTrainRow>(
         `SELECT DISTINCT ON (rt.project_id)
                 rt.project_id,
@@ -235,24 +197,6 @@ export class PortfolioService {
     ]);
 
     const tasksByProject = new Map(tasksRes.rows.map((r) => [r.project_id, r]));
-    const runsByProject = new Map<string, RunMetricRow[]>();
-    for (const r of runsRes.rows) {
-      const list = runsByProject.get(r.project_id) ?? [];
-      list.push({
-        status: r.status,
-        queued_at: r.queued_at,
-        started_at: r.started_at,
-        finished_at: r.finished_at,
-        available_at: r.available_at,
-        error_code: r.error_code,
-        lease_expires_at: r.lease_expires_at,
-        instance:
-          r.last_heartbeat_at !== null
-            ? { last_heartbeat_at: r.last_heartbeat_at, stopped_at: r.stopped_at }
-            : null,
-      });
-      runsByProject.set(r.project_id, list);
-    }
     const trainByProject = new Map(trainsRes.rows.map((r) => [r.project_id, r]));
     const manifestByProject = new Map(manifestsRes.rows.map((r) => [r.project_id, r]));
     const hotfixesByProject = new Map(hotfixesRes.rows.map((r) => [r.project_id, r.open_count]));
@@ -278,11 +222,7 @@ export class PortfolioService {
           CANCELLED: t?.cancelled_count ?? 0,
           total: t?.total ?? 0,
         },
-        runs: computePortfolioRunSummary(runsByProject.get(p.id) ?? [], {
-          now,
-          windowMs,
-          staleMs,
-        }),
+        runs: runsByProject.get(p.id) ?? EMPTY_PORTFOLIO_RUNS,
         releases: {
           last_train: train
             ? {
