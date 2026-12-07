@@ -317,7 +317,7 @@ export class SupportKbController {
         docKey: updated.doc_key,
         revision: updated.revision,
         contentSha256: updated.content_sha256,
-        supersededDocumentIds: supersededIds,
+        supersededDocumentIds: supersededIds.join(","),
       },
     });
     return toDocDto(updated);

@@ -701,12 +701,12 @@ describe("Support Knowledge Base (P8-03A)", { timeout: 30_000 }, () => {
     });
     expect(hitsAfter.map((h) => h.revision)).toEqual([3]);
 
-    const audit = await pool.query<{ metadata: { supersededDocumentIds?: string[] } }>(
+    const audit = await pool.query<{ metadata: { supersededDocumentIds?: string } }>(
       `SELECT metadata FROM audit_events
         WHERE target_type = 'support_kb_document' AND target_id = $1
           AND action = 'support_kb_document.approved'`,
       [rev3Draft.id],
     );
-    expect(audit.rows[0]!.metadata.supersededDocumentIds).toEqual([rev1.id]);
+    expect(audit.rows[0]!.metadata.supersededDocumentIds).toBe(rev1.id);
   });
 });
