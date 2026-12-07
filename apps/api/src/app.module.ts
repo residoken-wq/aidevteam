@@ -34,6 +34,8 @@ import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
 import { RunMetricsController } from "./run-metrics/run-metrics.controller";
 import { RunMetricsService } from "./run-metrics/run-metrics.service";
+import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
+import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
@@ -84,6 +86,7 @@ export const APP_CONTROLLERS: Type[] = [
   PlatformOrgsController,
   DashboardController,
   RunMetricsController,
+  UsageAnalyticsController,
   ApprovalsController,
   OwnerInboxController,
   EpicsController,
@@ -170,6 +173,7 @@ export class AppModule {
         OwnerInboxService,
         AgentMonitorService,
         RunMetricsService,
+        UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         ...(ownsPool ? [PoolCloser] : []),

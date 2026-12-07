@@ -1,0 +1,43 @@
+# Phân tích usage, token và chi phí ước tính (P7-03)
+
+> **Chỉ đọc — tách bạch hoàn toàn với hoá đơn nhà cung cấp.**
+> Module `usage-analytics` **không** gọi Anthropic Usage/Cost API hay trang hoá đơn, **không** nhập hoá đơn, và **không** thay thế công tác đối chiếu hoá đơn trên trang quản trị của nhà cung cấp.
+
+## 1. Nguyên tắc dữ liệu và tách bạch hoá đơn
+
+- **Nguồn dữ liệu:** Đọc bảng `provider_usage` (append-only, migration `0022`, `0023`, `0028`).
+- **Cơ sở tính chi phí (`basis`):** Hằng chuỗi `"estimate_from_code_pricing_table"`. Giá trị `cost_usd_micros` được tính khi ghi log theo `DEFAULT_PRICING_TABLE` trong `apps/api/src/manager/pricing.ts` — đây là **ước tính**, không phải số tiền thực tế trên hoá đơn của nhà cung cấp.
+- **Trạng thái hoá đơn (`invoice`):** Luôn trả `{ "status": "not_imported", "note": "..." }` và **không** có trường số tiền hoá đơn. Trên UI `/usage`, mục **Hoá đơn nhà cung cấp** luôn hiển thị **Chưa nhập** và có banner cảnh báo cố định ở đầu trang.
+- **Bảo mật dữ liệu:** API **không** chọn và **không** trả trường `request_id`. Mọi truy vấn SQL đều tham số hoá và lọc theo `org_id` lấy từ session.
+
+## 2. API `GET /usage?month=YYYY-MM`
+
+- **Quyền truy cập (RBAC):** Bảo vệ bằng `provider_account:read` (permission đang bảo vệ `GET /provider-accounts`), **không** dùng `dashboard:read` vì số liệu chi phí nhạy cảm hơn số liệu vận hành.
+  - Theo `docs/governance/RBAC_MATRIX.md` hiện tại: `org_admin`, `maintainer`, `viewer` có `provider_account:read`; `project_member` không có (403).
+  - *Ghi chú đối chiếu Owner:* nếu cần tách quyền xem chi phí riêng khỏi `viewer`, cần đề xuất cập nhật `RBAC_MATRIX.md` và `packages/contracts/src/rbac.ts` qua PR riêng có Owner duyệt.
+- **Tham số `month` và cắt tháng theo `Asia/Ho_Chi_Minh`:**
+  - Không truyền `month` → mặc định là tháng hiện tại theo múi giờ `Asia/Ho_Chi_Minh` (UTC+07:00).
+  - Định dạng hợp lệ: `YYYY-MM` trong khoảng **24 tháng gần nhất** (`[tháng hiện tại - 23, tháng hiện tại]` theo `Asia/Ho_Chi_Minh`). Sai định dạng (ví dụ `2026-13`), tháng tương lai, quá 24 tháng, hoặc có query key lạ (như `org_id`) → HTTP `400`.
+  - Mốc cắt tháng dùng `AT TIME ZONE 'Asia/Ho_Chi_Minh'` giống `reserveProviderBudget` trong `apps/api/src/providers/budget.ts` (ví dụ `2026-11-30T17:30:00Z` là `00:30` ngày `01/12` giờ Việt Nam nên thuộc tháng `2026-12`).
+- **Biểu diễn tiền tệ (micro-USD số nguyên):**
+  - Mọi trường tiền (`estimated_cost_usd_micros`, `reserved_open_usd_micros`, `used_estimated_usd_micros`, `remaining_usd_micros`) trả dạng **chuỗi số nguyên thập phân micro-USD** (`1 USD = 1,000,000 micro-USD`), được cộng bằng `BigInt` / PostgreSQL `numeric(38,0)` để không mất chính xác khi giá trị vượt `Number.MAX_SAFE_INTEGER`.
+  - API **không** làm tròn các giá trị micro-USD.
+- **Chi tiết các trường tổng hợp:**
+  - `totals`, `by_purpose[]`, `by_model[]`:
+    - `requests`: `{ total, reserved, completed, failed }`.
+    - `tokens`: tổng `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (chỉ cộng dòng có giá trị), kèm `rows_missing_tokens` (số dòng thiếu `input_tokens` hoặc `output_tokens`).
+    - `estimated_cost_usd_micros`: tổng `cost_usd_micros` của dòng `completed` và `failed` có giá trị.
+    - `reserved_open_usd_micros`: tổng `reserved_usd_micros` của dòng còn trạng thái `reserved`.
+  - `daily[]`: các ngày có phát sinh usage trong tháng theo ngày `Asia/Ho_Chi_Minh` (`date`, `requests`, `estimated_cost_usd_micros`), sắp xếp tăng dần theo ngày.
+  - `budget`:
+    - `monthly_usd`: đọc từ `CLAUDE_MANAGER_MONTHLY_BUDGET_USD`; chưa cấu hình thì là `null` (không đoán).
+    - `scope: "all_orgs"`: trần do `reserveProviderBudget` áp dụng trên **tổng chi tiêu của mọi org** (truy vấn chỉ lọc theo `provider`), trong khi `used_estimated_usd_micros` và `reserved_open_usd_micros` chỉ là phần của org trong session.
+    - `remaining_usd_micros` **luôn là `null`**: lấy trần trừ phần của một org sẽ cho số còn lại cao hơn thực tế khi có nhiều org, còn dùng tổng của mọi org thì lộ chi tiêu của org khác. Xem phần còn lại của trần chung là việc của platform admin (chưa có màn hình).
+
+## 3. Giao diện `/usage`
+
+- Truy cập từ link trên `/dashboard` (hiển thị khi user có `provider_account:read`).
+- Banner cố định đầu trang luôn hiển thị lời nhắc số tiền là **ước tính** và không phải hoá đơn nhà cung cấp.
+- Chọn tháng bằng link `Tháng trước` / `Tháng sau` (`GET /usage?month=...`), **không** dùng `<form>`.
+- Hiển thị USD làm tròn 2–4 chữ số thập phân (tính bằng `BigInt` trên UI để không mất chính xác) kèm chú thích làm tròn hiển thị.
+- Mục **Hoá đơn nhà cung cấp** luôn hiển thị **Chưa nhập**, không hiển thị bất kỳ số tiền hoá đơn nào.
