@@ -347,6 +347,11 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
           .set("Authorization", "Bearer any-token")
           .expect(404);
 
+        await request(disabledApp.getHttpServer())
+          .get("/support/embed/frame-policy")
+          .query({ publishable_key_id: stgPublishableKey })
+          .expect(404);
+
         const hits = await pool.query("SELECT * FROM rate_limit_hits");
         expect(hits.rows).toHaveLength(0);
       } finally {
@@ -808,6 +813,104 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
             WHERE action = 'support.embed_rejected' AND metadata->>'reason' LIKE '%rate_limited%'`,
         );
         expect(rateAudits.rows[0]!.n).toBe("0");
+      } finally {
+        await limitedApp.close();
+      }
+    });
+  });
+
+  describe("Public frame-policy endpoint (P8-02B)", () => {
+    it("returns only allowed_origins when active, and identical 404 body for invalid/unknown/disabled/archived", async () => {
+      const okRes = await api()
+        .get("/support/embed/frame-policy")
+        .query({ publishable_key_id: stgPublishableKey })
+        .expect(200);
+      expect(okRes.headers["cache-control"]).toBe("no-store");
+      expect(okRes.body).toEqual({
+        allowed_origins: ["https://app.example.com", "http://localhost:3000"],
+      });
+      expect(Object.keys(okRes.body)).toEqual(["allowed_origins"]);
+
+      // Malformed / missing / unknown key -> identical 404 body
+      const malformedRes = await api()
+        .get("/support/embed/frame-policy")
+        .query({ publishable_key_id: "bad-key" })
+        .expect(404);
+      const missingRes = await api().get("/support/embed/frame-policy").expect(404);
+      const unknownRes = await api()
+        .get("/support/embed/frame-policy")
+        .query({ publishable_key_id: "pk_stg_nonexistent99" })
+        .expect(404);
+
+      expect(malformedRes.body).toEqual({ statusCode: 404, message: "not_found" });
+      expect(missingRes.body).toEqual(malformedRes.body);
+      expect(unknownRes.body).toEqual(malformedRes.body);
+
+      // Disabled product -> identical 404
+      await api()
+        .patch("/projects/demo-erp/support-product")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ status: "disabled" })
+        .expect(200);
+      const disabledProdRes = await api()
+        .get("/support/embed/frame-policy")
+        .query({ publishable_key_id: stgPublishableKey })
+        .expect(404);
+      expect(disabledProdRes.body).toEqual(malformedRes.body);
+
+      // Archived product -> identical 404
+      await pool.query("UPDATE support_products SET status = 'archived' WHERE product_slug = 'demo-erp'");
+      const archivedProdRes = await api()
+        .get("/support/embed/frame-policy")
+        .query({ publishable_key_id: stgPublishableKey })
+        .expect(404);
+      expect(archivedProdRes.body).toEqual(malformedRes.body);
+
+      // Active product but archived project -> identical 404
+      await pool.query("UPDATE support_products SET status = 'active' WHERE product_slug = 'demo-erp'");
+      await pool.query("UPDATE projects SET archived_at = now() WHERE slug = 'demo-erp'");
+      try {
+        const archivedProjRes = await api()
+          .get("/support/embed/frame-policy")
+          .query({ publishable_key_id: stgPublishableKey })
+          .expect(404);
+        expect(archivedProjRes.body).toEqual(malformedRes.body);
+      } finally {
+        await pool.query("UPDATE projects SET archived_at = NULL WHERE slug = 'demo-erp'");
+      }
+    });
+
+    it("rate limits frame-policy per publishable key (not per IP) with 429 and Retry-After", async () => {
+      const limitedApp = await createApp({
+        config: testConfig({
+          supportGateway: {
+            enabled: true,
+            rateLimit: {
+              windowSeconds: 60,
+              handshakePerIp: 1,
+              handshakePerKey: 2,
+              messagePerIp: 10,
+              messagePerConversation: 5,
+            },
+          },
+        }),
+        pool,
+        githubClient: noGithub,
+      });
+      await limitedApp.init();
+      try {
+        await pool.query("DELETE FROM rate_limit_hits WHERE scope = 'support.frame_policy.key'");
+        const get = (key: string) =>
+          request(limitedApp.getHttpServer()).get("/support/embed/frame-policy").query({ publishable_key_id: key });
+        // Same client IP (the web proxy in production) above handshakePerIp is still served.
+        await get(stgPublishableKey).expect(200);
+        await get(stgPublishableKey).expect(200);
+        const res429 = await get(stgPublishableKey).expect(429);
+        expect(res429.headers["retry-after"]).toBeDefined();
+        expect(res429.body.message).toBe("rate_limited");
+        // Another key from the same IP is not affected by the first key's bucket.
+        await get(prdPublishableKey).expect(200);
       } finally {
         await limitedApp.close();
       }

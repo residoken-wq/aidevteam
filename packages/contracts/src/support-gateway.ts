@@ -20,6 +20,7 @@ import {
 export const SUPPORT_MESSAGE_MAX_CHARS = 4000;
 export const SUPPORT_CONVERSATION_TTL_SECONDS = 2 * 60 * 60;
 export const SUPPORT_CONVERSATION_HISTORY_LIMIT = 50;
+export const SUPPORT_SDK_VERSION = "1.0.0";
 
 const SUPPORT_ENV_SECRET_REF_RE = /^env:AIDEV_SECRET_SUPPORT_[A-Z0-9_]{1,56}$/;
 const SUPPORT_FILE_SECRET_REF_RE = /^file:\/run\/secrets\/support-[a-z0-9][a-z0-9._-]{0,55}$/;
@@ -245,6 +246,46 @@ export const SupportEmbedMessageListResponseSchema = z
   })
   .strict();
 
+export const SupportEmbedFramePolicyQuerySchema = z
+  .object({
+    publishable_key_id: PublishableKeyIdSchema,
+  })
+  .strict();
+
+export const SupportEmbedFramePolicyResponseSchema = z
+  .object({
+    allowed_origins: SupportAllowedOriginsSchema,
+  })
+  .strict();
+
+export const SupportEmbedInitMessageSchema = z
+  .object({
+    type: z.literal("aidev-support:init"),
+    publishable_key_id: PublishableKeyIdSchema,
+    identity_token: z.string().min(1).max(IDENTITY_TOKEN_MAX_BYTES).optional(),
+    release_version: z.string().min(1).max(128).nullable().optional(),
+  })
+  .strict();
+
+export const SupportEmbedReadyEventSchema = z
+  .object({
+    type: z.literal("aidev-support:ready"),
+    code: z.string().min(1).max(64),
+  })
+  .strict();
+
+export const SupportEmbedErrorEventSchema = z
+  .object({
+    type: z.literal("aidev-support:error"),
+    code: z.string().min(1).max(64),
+  })
+  .strict();
+
+export const SupportEmbedHostEventSchema = z.discriminatedUnion("type", [
+  SupportEmbedReadyEventSchema,
+  SupportEmbedErrorEventSchema,
+]);
+
 export type SupportProductCreate = z.infer<typeof SupportProductCreateSchema>;
 export type SupportProductUpdate = z.infer<typeof SupportProductUpdateSchema>;
 export type SupportProduct = z.infer<typeof SupportProductSchema>;
@@ -267,3 +308,7 @@ export type SupportEmbedMessageCreate = z.infer<typeof SupportEmbedMessageCreate
 export type SupportEmbedMessageCreateResponse = z.infer<typeof SupportEmbedMessageCreateResponseSchema>;
 export type SupportEmbedMessageListQuery = z.infer<typeof SupportEmbedMessageListQuerySchema>;
 export type SupportEmbedMessageListResponse = z.infer<typeof SupportEmbedMessageListResponseSchema>;
+export type SupportEmbedFramePolicyQuery = z.infer<typeof SupportEmbedFramePolicyQuerySchema>;
+export type SupportEmbedFramePolicyResponse = z.infer<typeof SupportEmbedFramePolicyResponseSchema>;
+export type SupportEmbedInitMessage = z.infer<typeof SupportEmbedInitMessageSchema>;
+export type SupportEmbedHostEvent = z.infer<typeof SupportEmbedHostEventSchema>;
