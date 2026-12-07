@@ -120,6 +120,14 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
     category: "public_embed",
     reason: "Public widget message list authenticated by short-lived conversation bearer token.",
   },
+  "POST /support/embed/tickets": {
+    category: "public_embed",
+    reason: "Public widget ticket intake authenticated by short-lived conversation bearer token; scoped to the token's product (P8-04A).",
+  },
+  "GET /support/embed/tickets": {
+    category: "public_embed",
+    reason: "Public widget ticket list authenticated by conversation bearer token; filtered by tenant_hash + end_user_ref (P8-04A).",
+  },
   "GET /platform/orgs": {
     category: "platform",
     reason: "Platform-admin-only org registry; org_admin gets 403 (explicitly asserted separately).",
@@ -846,6 +854,17 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/support/products/${b.supportProductId}/kb/search`,
     query: () => ({ q: "secret" }),
+  },
+  "GET /support/products/{id}/tickets": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/support/products/${b.supportProductId}/tickets`,
+  },
+  "GET /support/products/{id}/tickets/{ticketId}": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    // Org B product id is real; the ticket id is a fixed UUID because the widget gateway (ticket intake) is disabled in testConfig().
+    resolvePath: (b) => `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001`,
   },
 };
 
