@@ -65,6 +65,17 @@ Mỗi chốt bảo vệ được tạm thời gỡ khỏi mã nguồn, build l�
 
 ---
 
+## 4.4. Kiểm chứng lại của Claude (QA, máy 1, 08/12/2026)
+
+| Lần | Lệnh | Kết quả |
+|---|---|---|
+| 1 | `node tests/resilience/run-resilience.mjs` (ngay sau khi PostgreSQL test được khởi động lại vì sập lúc 01:32) | `exit 1`: S1–S7 PASS, **S8 FAIL** — `Timed out waiting for worker-main 1 registration after 25000ms` |
+| 2, 3 | `node tests/resilience/run-resilience.mjs --only 8` | S8 PARTIAL (phần chạy được PASS) cả 2 lần |
+| 4, 5 | `node tests/resilience/run-resilience.mjs` | `exit 0` cả 2 lần (136 s, 133 s): S1–S7 PASS, S8 PARTIAL |
+
+- Lần 1 chưa tìm ra nguyên nhân (nghi do PostgreSQL vừa khôi phục sau crash, I/O cao). Không thêm retry, không nới timeout để che.
+- Claude siết kiểm tra tên DB trong `RESILIENCE_DATABASE_URL` thành `^[a-z0-9_]+_test$` vì tên DB được ghép vào `DROP DATABASE`/`CREATE DATABASE`.
+
 ## 5. Owner cần kiểm tra
 
 - [ ] Xác nhận quy tắc nghiệp vụ: một `task` có được phép có nhiều hơn 1 `agent_run` ở trạng thái `QUEUED`/`RUNNING` trên **2 worker khác nhau** cùng lúc hay không (nếu không, phê duyệt mở task thêm partial unique index migration cho `agent_runs(task_id)`).
