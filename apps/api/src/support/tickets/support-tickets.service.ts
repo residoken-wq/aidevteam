@@ -1,0 +1,482 @@
+import {
+  redactDeep,
+  resolveReleaseVersion,
+  SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
+  SUPPORT_TICKET_EVIDENCE_MAX_BYTES,
+  SUPPORT_TICKET_TITLE_MAX_CHARS,
+  SupportAdminTicketListQuerySchema,
+  SupportEmbedTicketListQuerySchema,
+  SupportTicketCreateSchema,
+  type SupportAdminTicket,
+  type SupportAdminTicketListResponse,
+  type SupportEmbedTicket,
+  type SupportEmbedTicketListResponse,
+  type SupportEnvironment,
+  type SupportTicketKind,
+  type SupportTicketStatus,
+} from "@aidevteam/contracts";
+import type { Pool } from "@aidevteam/db";
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
+import { z } from "zod";
+import { writeAudit } from "../../audit";
+import type { AppConfig } from "../../config";
+import { RateLimitService } from "../../rate-limit";
+import { APP_CONFIG, DB_POOL } from "../../tokens";
+import { parseOr422 } from "../../validation";
+import {
+  authenticateSupportConversation,
+  getSupportRateLimitSettings,
+  recordSupportEmbedRejection,
+} from "../embed-auth";
+
+const UuidSchema = z.string().uuid();
+
+interface TicketRow {
+  id: string;
+  product_id: string;
+  product_env_id: string;
+  environment: SupportEnvironment;
+  conversation_id: string;
+  tenant_hash: string;
+  end_user_ref: string;
+  release_version: string | null;
+  release_version_unverified: boolean;
+  kind: SupportTicketKind;
+  title: string;
+  description: string;
+  evidence: Record<string, unknown> | null;
+  evidence_consent: boolean;
+  consent_at: Date | null;
+  status: SupportTicketStatus;
+  created_at: Date;
+}
+
+export type CreateEmbedTicketResult =
+  | { kind: "rate_limited"; retryAfterSeconds: number }
+  | { kind: "ok"; body: SupportEmbedTicket };
+
+export type ListEmbedTicketsResult =
+  | { kind: "rate_limited"; retryAfterSeconds: number }
+  | { kind: "ok"; body: SupportEmbedTicketListResponse };
+
+const toEmbedTicketDto = (r: TicketRow): SupportEmbedTicket => ({
+  id: r.id,
+  conversation_id: r.conversation_id,
+  environment: r.environment,
+  release_version: r.release_version,
+  release_version_unverified: r.release_version_unverified,
+  kind: r.kind,
+  title: r.title,
+  description: r.description,
+  evidence: r.evidence,
+  evidence_consent: r.evidence_consent,
+  consent_at: r.consent_at ? r.consent_at.toISOString() : null,
+  status: r.status,
+  created_at: r.created_at.toISOString(),
+});
+
+const toAdminTicketDto = (r: TicketRow): SupportAdminTicket => ({
+  id: r.id,
+  product_id: r.product_id,
+  product_env_id: r.product_env_id,
+  environment: r.environment,
+  conversation_id: r.conversation_id,
+  tenant_hash: r.tenant_hash,
+  end_user_ref: r.end_user_ref,
+  release_version: r.release_version,
+  release_version_unverified: r.release_version_unverified,
+  kind: r.kind,
+  title: r.title,
+  description: r.description,
+  evidence: r.evidence,
+  evidence_consent: r.evidence_consent,
+  consent_at: r.consent_at ? r.consent_at.toISOString() : null,
+  status: r.status,
+  created_at: r.created_at.toISOString(),
+});
+
+@Injectable()
+export class SupportTicketsService {
+  private readonly logger = new Logger(SupportTicketsService.name);
+
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly rateLimit: RateLimitService,
+  ) {}
+
+  async createEmbedTicket(
+    authorizationHeader: string | undefined,
+    rawBody: unknown,
+    clientIp: string,
+  ): Promise<CreateEmbedTicketResult> {
+    const rl = getSupportRateLimitSettings(this.config);
+
+    const ipLimit = await this.rateLimit.hit(
+      { scope: "support.ticket.ip", limit: rl.messagePerIp, windowSeconds: rl.windowSeconds },
+      clientIp,
+    );
+    if (!ipLimit.allowed) {
+      await recordSupportEmbedRejection(this.pool, this.logger, null, "ticket_rate_limited_ip", null);
+      return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
+    }
+
+    const conv = await authenticateSupportConversation(this.pool, authorizationHeader);
+
+    if (conv.anonymous || conv.tenant_hash === null || conv.subject_ref === null) {
+      await recordSupportEmbedRejection(
+        this.pool,
+        this.logger,
+        conv.org_id,
+        "anonymous_ticket_not_allowed",
+        conv.id,
+      );
+      throw new ForbiddenException({
+        statusCode: 403,
+        message: "anonymous_ticket_not_allowed",
+      });
+    }
+
+    const convLimit = await this.rateLimit.hit(
+      {
+        scope: "support.ticket.conv",
+        limit: rl.messagePerConversation,
+        windowSeconds: rl.windowSeconds,
+      },
+      conv.id,
+    );
+    if (!convLimit.allowed) {
+      await recordSupportEmbedRejection(
+        this.pool,
+        this.logger,
+        conv.org_id,
+        "ticket_rate_limited_conv",
+        conv.id,
+      );
+      return { kind: "rate_limited", retryAfterSeconds: convLimit.retryAfterSeconds };
+    }
+
+    const parsed = SupportTicketCreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const consentIssue = parsed.error.issues.find(
+        (i) => (i as { params?: { problem?: unknown } }).params?.problem === "evidence_consent_required",
+      );
+      if (consentIssue && parsed.error.issues.length === 1) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "evidence_consent_required",
+          issues: [
+            {
+              path: "evidence_consent",
+              message: consentIssue.message,
+              problem: "evidence_consent_required",
+            },
+          ],
+        });
+      }
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: parsed.error.issues.map((i) => {
+          const problem = (i as { params?: { problem?: unknown } }).params?.problem;
+          return {
+            path: i.path.map(String).join("."),
+            message: i.message,
+            ...(typeof problem === "string" ? { problem } : {}),
+          };
+        }),
+      });
+    }
+
+    const input = parsed.data;
+    const redactedTitle = String(redactDeep(input.title)).slice(0, SUPPORT_TICKET_TITLE_MAX_CHARS);
+    const redactedDescription = String(redactDeep(input.description)).slice(
+      0,
+      SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
+    );
+    const redactedEvidence =
+      input.evidence !== undefined ? (redactDeep(input.evidence) as Record<string, unknown>) : null;
+
+    if (
+      redactedEvidence !== null &&
+      Buffer.byteLength(JSON.stringify(redactedEvidence), "utf8") > SUPPORT_TICKET_EVIDENCE_MAX_BYTES
+    ) {
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: [
+          {
+            path: "evidence",
+            message: `evidence: at most ${SUPPORT_TICKET_EVIDENCE_MAX_BYTES} bytes`,
+          },
+        ],
+      });
+    }
+
+    let releaseVersion = conv.release_version;
+    let releaseVersionUnverified = conv.release_version_unverified;
+    if (input.release_version !== undefined) {
+      const releasesRes = await this.pool.query<{ release_version: string }>(
+        `SELECT release_version
+           FROM support_product_releases
+          WHERE org_id = $1 AND product_env_id = $2`,
+        [conv.org_id, conv.product_env_id],
+      );
+      const resolved = resolveReleaseVersion(input.release_version, releasesRes.rows);
+      releaseVersion =
+        resolved.release_version === null
+          ? null
+          : resolved.verified
+            ? resolved.release_version
+            : String(redactDeep(resolved.release_version)).slice(0, 128);
+      releaseVersionUnverified = !resolved.verified;
+    }
+
+    const evidenceConsent = input.evidence !== undefined || input.evidence_consent === true;
+    const consentAt = evidenceConsent ? new Date() : null;
+
+    let row: TicketRow;
+    try {
+      const insertRes = await this.pool.query<TicketRow>(
+        `INSERT INTO support_tickets (
+           org_id, project_id, product_id, product_env_id, conversation_id,
+           tenant_hash, end_user_ref, release_version, release_version_unverified,
+           kind, title, description, evidence, evidence_consent, consent_at, status
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, 'open')
+         RETURNING id, product_id, product_env_id, $16::text AS environment, conversation_id,
+                   tenant_hash, end_user_ref, release_version, release_version_unverified,
+                   kind, title, description, evidence, evidence_consent, consent_at, status, created_at`,
+        [
+          conv.org_id,
+          conv.project_id,
+          conv.product_id,
+          conv.product_env_id,
+          conv.id,
+          conv.tenant_hash,
+          conv.subject_ref,
+          releaseVersion,
+          releaseVersionUnverified,
+          input.kind,
+          redactedTitle,
+          redactedDescription,
+          redactedEvidence === null ? null : JSON.stringify(redactedEvidence),
+          evidenceConsent,
+          consentAt,
+          conv.environment,
+        ],
+      );
+      row = insertRes.rows[0]!;
+    } catch (err) {
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        (err as { code?: string; constraint?: string }).code === "23514" &&
+        (err as { constraint?: string }).constraint === "support_tickets_evidence_size_check"
+      ) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "validation_failed",
+          issues: [
+            {
+              path: "evidence",
+              message: `evidence: at most ${SUPPORT_TICKET_EVIDENCE_MAX_BYTES} bytes`,
+            },
+          ],
+        });
+      }
+      throw err;
+    }
+
+    this.logger.log(
+      `support_ticket_created id=${row.id} kind=${row.kind} has_evidence=${row.evidence !== null}`,
+    );
+
+    return { kind: "ok", body: toEmbedTicketDto(row) };
+  }
+
+  async listEmbedTickets(
+    authorizationHeader: string | undefined,
+    rawQuery: unknown,
+    clientIp: string,
+  ): Promise<ListEmbedTicketsResult> {
+    const rl = getSupportRateLimitSettings(this.config);
+
+    const ipLimit = await this.rateLimit.hit(
+      { scope: "support.ticket.ip", limit: rl.messagePerIp, windowSeconds: rl.windowSeconds },
+      clientIp,
+    );
+    if (!ipLimit.allowed) {
+      await recordSupportEmbedRejection(
+        this.pool,
+        this.logger,
+        null,
+        "ticket_list_rate_limited_ip",
+        null,
+      );
+      return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
+    }
+
+    const conv = await authenticateSupportConversation(this.pool, authorizationHeader);
+
+    if (conv.anonymous || conv.tenant_hash === null || conv.subject_ref === null) {
+      await recordSupportEmbedRejection(
+        this.pool,
+        this.logger,
+        conv.org_id,
+        "anonymous_ticket_not_allowed",
+        conv.id,
+      );
+      throw new ForbiddenException({
+        statusCode: 403,
+        message: "anonymous_ticket_not_allowed",
+      });
+    }
+
+    const q = parseOr422(SupportEmbedTicketListQuerySchema, rawQuery);
+
+    const r = await this.pool.query<TicketRow>(
+      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+              t.status, t.created_at
+         FROM support_tickets t
+         JOIN support_product_environments e
+           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+        WHERE t.org_id = $1
+          AND t.product_env_id = $2
+          AND t.tenant_hash = $3
+          AND t.end_user_ref = $4
+        ORDER BY t.created_at DESC, t.id DESC
+        LIMIT $5 OFFSET $6`,
+      [conv.org_id, conv.product_env_id, conv.tenant_hash, conv.subject_ref, q.limit, q.offset],
+    );
+
+    return {
+      kind: "ok",
+      body: {
+        items: r.rows.map(toEmbedTicketDto),
+        limit: q.limit,
+        offset: q.offset,
+      },
+    };
+  }
+
+  async listAdminTickets(
+    orgId: string,
+    actor: { userId: string; githubUserId: number },
+    productId: string,
+    rawQuery: unknown,
+  ): Promise<SupportAdminTicketListResponse> {
+    const q = parseOr422(SupportAdminTicketListQuerySchema, rawQuery);
+    const verifiedProductId = await this.requireProductId(orgId, productId);
+
+    const r = await this.pool.query<TicketRow>(
+      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+              t.status, t.created_at
+         FROM support_tickets t
+         JOIN support_product_environments e
+           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+        WHERE t.org_id = $1
+          AND t.product_id = $2
+          AND ($3::text IS NULL OR t.status = $3)
+        ORDER BY t.created_at DESC, t.id DESC
+        LIMIT $4 OFFSET $5`,
+      [orgId, verifiedProductId, q.status ?? null, q.limit, q.offset],
+    );
+
+    await writeAudit(this.pool, {
+      action: "support_ticket.read",
+      orgId,
+      actorUserId: actor.userId,
+      actorGithubUserId: actor.githubUserId,
+      targetType: "support_product",
+      targetId: verifiedProductId,
+      metadata: {
+        mode: "list",
+        productId: verifiedProductId,
+        status: q.status ?? null,
+        count: r.rows.length,
+        limit: q.limit,
+        offset: q.offset,
+      },
+    });
+
+    return {
+      items: r.rows.map(toAdminTicketDto),
+      limit: q.limit,
+      offset: q.offset,
+    };
+  }
+
+  async getAdminTicket(
+    orgId: string,
+    actor: { userId: string; githubUserId: number },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportAdminTicket> {
+    const verifiedProductId = await this.requireProductId(orgId, productId);
+    if (!UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const r = await this.pool.query<TicketRow>(
+      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+              t.status, t.created_at
+         FROM support_tickets t
+         JOIN support_product_environments e
+           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+        WHERE t.org_id = $1
+          AND t.product_id = $2
+          AND t.id = $3`,
+      [orgId, verifiedProductId, ticketId],
+    );
+    const row = r.rows[0];
+    if (!row) {
+      throw new NotFoundException();
+    }
+
+    await writeAudit(this.pool, {
+      action: "support_ticket.read",
+      orgId,
+      actorUserId: actor.userId,
+      actorGithubUserId: actor.githubUserId,
+      targetType: "support_ticket",
+      targetId: row.id,
+      metadata: {
+        mode: "detail",
+        productId: verifiedProductId,
+        ticketId: row.id,
+        kind: row.kind,
+        status: row.status,
+      },
+    });
+
+    return toAdminTicketDto(row);
+  }
+
+  private async requireProductId(orgId: string, productId: string): Promise<string> {
+    if (!UuidSchema.safeParse(productId).success) {
+      throw new NotFoundException();
+    }
+    const r = await this.pool.query<{ id: string }>(
+      "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+      [orgId, productId],
+    );
+    if (!r.rows[0]) {
+      throw new NotFoundException();
+    }
+    return r.rows[0].id;
+  }
+}

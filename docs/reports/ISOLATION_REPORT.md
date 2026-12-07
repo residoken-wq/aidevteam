@@ -71,6 +71,19 @@
 
 ---
 
+## 6. Cập nhật 08/12/2026 sau khi merge P8-04A (#163)
+
+Meta-test đã chặn CI `main` đúng như thiết kế: #163 thêm 4 operation chưa có ca cách ly. Bổ sung:
+
+| Operation | Loại | Mong đợi |
+|---|---|---|
+| `GET /support/products/{id}/tickets` | `direct_param` (id product thật của Org B) | `404` |
+| `GET /support/products/{id}/tickets/{ticketId}` | `direct_param` (id product thật của Org B; `ticketId` là UUID cố định vì gateway tắt trong `testConfig()`) | `404` |
+| `POST /support/embed/tickets` | miễn trừ `public_embed` | xác thực bằng token hội thoại ngắn hạn |
+| `GET /support/embed/tickets` | miễn trừ `public_embed` | lọc theo `tenant_hash` + `end_user_ref` |
+
+Số đếm mới: 127 operation, 20 miễn trừ, 78 `direct_param`; `isolation-regression.test.ts` 174/174 pass (máy 1, DB mới). Cách ly của luồng ticket qua widget được kiểm ở `support-tickets` test của P8-04A.
+
 ## Owner cần kiểm tra
 
 - Xác nhận danh sách **18 operation miễn trừ** ở mục 2 (`health`, `auth`, `webhook`, `public_embed`, `platform`) là đúng chủ đích thiết kế bảo mật trước khi đóng P10-02A.

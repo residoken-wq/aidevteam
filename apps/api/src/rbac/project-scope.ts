@@ -1,3 +1,4 @@
+import { SlugSchema } from "@aidevteam/contracts";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
 import type { Pool, PoolClient } from "@aidevteam/db";
 
@@ -50,7 +51,10 @@ export async function verifyProjectScope(opts: VerifyProjectScopeOptions): Promi
       [orgId, projectId],
     );
     projectRow = r.rows[0];
-  } else if (projectSlug) {
+  } else if (projectSlug !== undefined) {
+    if (!SlugSchema.safeParse(projectSlug).success) {
+      throw new NotFoundException();
+    }
     const r = await pool.query<{ id: string; slug: string; archived_at: Date | null }>(
       "SELECT id, slug, archived_at FROM projects WHERE org_id = $1 AND slug = $2",
       [orgId, projectSlug],

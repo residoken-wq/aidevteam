@@ -148,4 +148,33 @@ describe("SupportDetailView (P8-02C)", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
+
+  it("shows KB link always and hides Ticket link when canWrite is false", () => {
+    const readOnlyHtml = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: [],
+        releasesByEnv: {},
+        canWrite: false,
+      }),
+    );
+
+    expect(readOnlyHtml).toContain('href="/support/demo-project/kb"');
+    expect(readOnlyHtml).toContain("Tài liệu KB");
+    expect(readOnlyHtml).not.toContain('href="/support/demo-project/tickets"');
+    expect(readOnlyHtml).not.toContain('data-testid="support-nav-tickets"');
+
+    const writeHtml = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: [],
+        releasesByEnv: {},
+        canWrite: true,
+      }),
+    );
+
+    expect(writeHtml).toContain('href="/support/demo-project/kb"');
+    expect(writeHtml).toContain('href="/support/demo-project/tickets"');
+    expect(writeHtml).toContain("Ticket");
+  });
 });
