@@ -40,6 +40,7 @@ describe("navItems (AC-1)", () => {
       "Worker",
       "Lượt chạy",
       "Duyệt release",
+      "Hỗ trợ khách hàng",
       "Thành viên",
     ]);
     expect(items.every((i) => i.section === "main")).toBe(true);
@@ -59,11 +60,12 @@ describe("navItems (AC-1)", () => {
       "Worker",
       "Lượt chạy",
       "Duyệt release",
+      "Hỗ trợ khách hàng",
     ]);
     expect(items.map((i) => i.href)).not.toContain("/members");
   });
 
-  it("returns 7 main links for viewer (excludes Thành viên and Quản trị tổ chức)", () => {
+  it("returns main links for viewer including Hỗ trợ khách hàng (excludes Thành viên and Quản trị tổ chức)", () => {
     const perms = Array.from(ROLE_PERMISSIONS.viewer);
     const me = fakeMe({ roles: ["viewer"], permissions: perms });
     const items = navItems(me);
@@ -77,6 +79,7 @@ describe("navItems (AC-1)", () => {
       "Worker",
       "Lượt chạy",
       "Duyệt release",
+      "Hỗ trợ khách hàng",
     ]);
     expect(items.map((i) => i.href)).not.toContain("/members");
     expect(items.map((i) => i.href)).not.toContain("/platform/orgs");
@@ -117,6 +120,7 @@ describe("navItems (AC-1)", () => {
       "Worker",
       "Lượt chạy",
       "Duyệt release",
+      "Hỗ trợ khách hàng",
       "Quản trị tổ chức",
     ]);
     expect(items.find((i) => i.href === "/platform/orgs")?.section).toBe("platform");
@@ -131,7 +135,19 @@ describe("navItems (AC-1)", () => {
     expect(items.map((i) => i.href)).not.toContain("/dashboard");
     expect(items.map((i) => i.href)).not.toContain("/provider-accounts");
     expect(items.map((i) => i.href)).not.toContain("/approvals");
+    expect(items.map((i) => i.href)).not.toContain("/support");
     expect(items.map((i) => i.href)).not.toContain("/members");
+  });
+
+  it("hides Hỗ trợ khách hàng link when support_product:read permission is missing", () => {
+    const permsWithoutSupport = Array.from(ROLE_PERMISSIONS.viewer).filter(
+      (p) => p !== "support_product:read",
+    );
+    const me = fakeMe({ roles: ["viewer"], permissions: permsWithoutSupport });
+    const items = navItems(me);
+
+    expect(items.map((i) => i.href)).not.toContain("/support");
+    expect(items.map((i) => i.label)).not.toContain("Hỗ trợ khách hàng");
   });
 
   it("default deny: unknown or strange permissions do not add any links", () => {
@@ -166,6 +182,7 @@ describe("navSections", () => {
       "Worker",
       "Lượt chạy",
       "Duyệt release",
+      "Hỗ trợ khách hàng",
     ]);
     expect(sections.platform.map((i) => i.label)).toEqual(["Quản trị tổ chức"]);
   });

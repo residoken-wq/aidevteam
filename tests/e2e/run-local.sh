@@ -49,7 +49,9 @@ session() { # create a fake session row for a seeded fake user, print the raw to
 ADMIN_TOKEN="$(session 900000001)"; MAINT_TOKEN="$(session 900000003)"; VIEWER_TOKEN="$(session 900000002)"; PLATFORM_TOKEN="$(session 900000005)"; PM_TOKEN="$(session 900000006)"
 export ADMIN_TOKEN MAINT_TOKEN VIEWER_TOKEN PLATFORM_TOKEN PM_TOKEN
 
-(cd "$ROOT/apps/api" && PORT=$API_PORT PUBLIC_BASE_URL="$BASE_URL" GITHUB_OAUTH_CLIENT_ID=Iv1.e2efakeclient GITHUB_OAUTH_CLIENT_SECRET=fake-secret-e2e-only-0000000 TRUSTED_PROXY_IPS=127.0.0.1 node dist/main.js >/tmp/e2e-api.log 2>&1) & pids+=($!)
+export AIDEV_SECRET_SUPPORT_E2E="fake-support-e2e-hmac-secret-01"
+
+(cd "$ROOT/apps/api" && PORT=$API_PORT PUBLIC_BASE_URL="$BASE_URL" GITHUB_OAUTH_CLIENT_ID=Iv1.e2efakeclient GITHUB_OAUTH_CLIENT_SECRET=fake-secret-e2e-only-0000000 TRUSTED_PROXY_IPS=127.0.0.1 SUPPORT_GATEWAY_ENABLED=true node dist/main.js >/tmp/e2e-api.log 2>&1) & pids+=($!)
 (cd "$ROOT/apps/web/.next/standalone" && PORT=$WEB_PORT HOSTNAME=127.0.0.1 API_INTERNAL_URL="http://127.0.0.1:$API_PORT" node apps/web/server.js >/tmp/e2e-web.log 2>&1) & pids+=($!)
 for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$API_PORT/health/ready" >/dev/null && curl -fs "http://127.0.0.1:$WEB_PORT/health" >/dev/null && break; sleep 1; done
 

@@ -79,6 +79,7 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 
 | Method & Path | Xác thực | Ghi chú |
 |---|---|---|
+| `GET /support/embed/frame-policy?publishable_key_id=…` | `publishable_key_id` | Công khai; rate limit **theo `publishable_key_id`** (`SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY`/cửa sổ), không theo IP vì route này được `apps/web/proxy.ts` gọi phía server nên IP luôn là IP của web, mọi người dùng sẽ dùng chung một bucket; quá hạn mức thì `/embed` của product đó trả 404 tới hết cửa sổ; chỉ trả `{ allowed_origins }` khi product active, project chưa archive và gateway bật (key sai/tắt/không tồn tại trả `404` giống nhau) |
 | `POST /support/embed/handshake` | `publishable_key_id` + `host_origin` (+ `identity_token` tuỳ chọn) | Trả `conversation_token` (32 byte random, TTL 2 giờ, lưu SHA-256 trong DB) |
 | `POST /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Redact PII/secret trước khi lưu, tối đa 4000 ký tự, trả phản hồi `system` cố định (chưa bật AI) |
 | `GET /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Trả tin nhắn của đúng hội thoại gắn với token đó |
@@ -95,11 +96,22 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 
 ---
 
-## 6. Knowledge Base theo product/version (P8-03A)
+## 6. Nhúng UI `/embed`, CSP động và SDK mỏng (P8-02B)
+
+- **Trang nhúng `apps/web/app/embed/page.tsx`:** Render động phía server mỗi request (`force-dynamic`, không cache), bỏ qua `AppShell` quản trị để không truyền session người vận hành vào iframe.
+- **Tách header toàn cục (`apps/web/next.config.ts` & `apps/web/proxy.ts`):**
+  - Mọi path khác `/embed` và `/embed/*` giữ nguyên `X-Frame-Options: DENY` và `Content-Security-Policy: frame-ancestors 'none'; ...`.
+  - Riêng `/embed` và `/embed/*` không gửi `X-Frame-Options`; `apps/web/proxy.ts` gọi `GET /support/embed/frame-policy` qua `apiInternalUrl()` mỗi request và phát sinh nonce ngẫu nhiên:
+    - Hợp lệ → HTTP 200, `Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-<random>'; style-src 'self'; frame-ancestors <allowed_origins>; object-src 'none'; base-uri 'none'; form-action 'self'`, `Cache-Control: no-store`.
+    - Key sai/không tồn tại hoặc `SUPPORT_GATEWAY_ENABLED` tắt → HTTP 404 với `frame-ancestors 'none'`.
+- **Cô lập phiên trong iframe:** `conversation_token` chỉ giữ trong `useRef` bộ nhớ JS (không `localStorage`/`sessionStorage`/cookie), gửi qua `Authorization: Bearer`, giao tiếp `postMessage` kiểm tra chính xác `event.source === window.parent` và `isOriginAllowed(event.origin, allowed_origins)`.
+- **SDK mỏng (`packages/support-sdk`):** ESM không dependency, cung cấp `mountSupportWidget()` tạo `<iframe sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer">`, gửi init và nhận sự kiện `ready`/`error` với `targetOrigin = new URL(baseUrl).origin` (không bao giờ `"*"`). Identity token phải do **backend** của sản phẩm ký.
+
+## 7. Knowledge Base theo product/version (P8-03A)
 
 > Áp dụng cho bảng `support_kb_documents` (migration `0040_support_kb_documents`) và `apps/api/src/support/kb/*`.
 
-### 6.1 Quy trình duyệt tài liệu và tính bất biến
+### 7.1 Quy trình duyệt tài liệu và tính bất biến
 
 1. **Tạo bản nháp (`draft`):** Người có quyền `support_product:write` gửi `POST /support/products/:id/kb/documents`. Hệ thống chạy `redact()` trên `title` và `body_markdown` — nếu có token/secret/email/SĐT/CCCD làm nội dung thay đổi, trả `422 kb_content_contains_sensitive_data` và không lưu DB. Revision tự tăng theo `(product_id, doc_key)`.
 2. **Duyệt (`draft → approved`):** `POST .../documents/:docId/approve` ghi nhận `approved_by` (GitHub user ID số từ session), `approved_at` và ghi `audit_events`. Không cho duyệt lại bản đã duyệt (`409`). Duyệt revision N sẽ tự lưu trữ (`archived`) các revision cũ hơn đang `approved` của cùng `doc_key` trong cùng transaction (audit ghi `supersededDocumentIds`), nên tra cứu không bao giờ trích dẫn nội dung cũ. Duyệt một bản nháp cũ hơn khi đã có revision mới hơn được duyệt bị từ chối `409 kb_document_superseded`. Tài liệu riêng cho từng khoảng phiên bản phải dùng `doc_key` khác nhau.
@@ -107,7 +119,7 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 4. **Lưu trữ (`approved → archived`):** `POST .../documents/:docId/archive` chuyển `approved → archived` và ghi `audit_events`. Bản `draft` và `archived` không bao giờ xuất hiện trong kết quả tra cứu.
 5. **Phạm vi tra cứu:** Luôn lọc chặt `(org_id, product_id, status = 'approved')`. Khi `release_version` chưa được xác minh (`verified = false` hoặc `null`), chỉ trả về tài liệu không giới hạn phiên bản (`min_release_version IS NULL AND max_release_version IS NULL`). P8-03A chỉ phục vụ tra cứu nội bộ (`KbRetrievalService`) và xem trước cho admin — chưa mở cho `/support/embed/*`.
 
-### 6.2 Giới hạn tra cứu tiếng Việt với cấu hình `simple`
+### 7.2 Giới hạn tra cứu tiếng Việt với cấu hình `simple`
 
 - `search_tsv` dùng `to_tsvector('simple', title || ' ' || body_markdown)` và truy vấn dùng `websearch_to_tsquery('simple', $q)` (không thêm extension Postgres như `unaccent` hay `pgvector`).
 - **Không bỏ dấu:** Từ có dấu và không dấu là hai token khác nhau (ví dụ `"đăng nhập"` không khớp `"dang nhap"`).
