@@ -225,10 +225,12 @@ describe("verifyIdentityToken", () => {
       }),
     ).toEqual({ ok: false, reason: "invalid_signature" });
 
-    // Same-length flipped char
-    const flippedLast = sigB64.endsWith("A") ? `${sigB64.slice(0, -1)}B` : `${sigB64.slice(0, -1)}A`;
+    // Same-length flipped first char (always changes byte 0 of the 32-byte HMAC)
+    const flippedFirst = sigB64.startsWith("A")
+      ? `B${sigB64.slice(1)}`
+      : `A${sigB64.slice(1)}`;
     expect(
-      verifyIdentityToken(`${payloadB64}.${flippedLast}`, {
+      verifyIdentityToken(`${payloadB64}.${flippedFirst}`, {
         secret,
         now,
         expectedProduct: "demo-erp",
