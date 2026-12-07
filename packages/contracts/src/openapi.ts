@@ -72,6 +72,7 @@ import {
   OrgUpdateSchema,
 } from "./org";
 import { DashboardSchema } from "./dashboard";
+import { PortfolioQuerySchema, PortfolioResponseSchema } from "./portfolio";
 import { UsageAnalyticsResponseSchema, UsageQuerySchema } from "./usage-analytics";
 import {
   ApprovalListQuerySchema,
@@ -1471,6 +1472,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       200: DashboardSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
+    },
+  },
+
+  // PortfolioController (/portfolio)
+  {
+    method: "GET",
+    path: "/portfolio",
+    summary: "Get read-only executive portfolio overview per project with drilldown links",
+    permission: "dashboard:read",
+    query: PortfolioQuerySchema,
+    responses: {
+      200: PortfolioResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 
