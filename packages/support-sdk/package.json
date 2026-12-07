@@ -1,0 +1,23 @@
+{
+  "name": "@aidevteam/support-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency thin ESM SDK to mount the AI Dev Team Control Center support widget iframe",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.build.json && node --test src/index.test.mjs"
+  }
+}

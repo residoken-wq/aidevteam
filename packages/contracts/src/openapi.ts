@@ -119,6 +119,8 @@ import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-
 import { TaskPullRequestsResponseSchema } from "./task-branch";
 import { PrReviewSchema, TaskPrReviewsResponseSchema } from "./pr-review";
 import {
+  SupportEmbedFramePolicyQuerySchema,
+  SupportEmbedFramePolicyResponseSchema,
   SupportEmbedHandshakeRequestSchema,
   SupportEmbedHandshakeResponseSchema,
   SupportEmbedMessageCreateResponseSchema,
@@ -140,6 +142,14 @@ import {
   SupportProductSchema,
   SupportProductUpdateSchema,
 } from "./support-gateway";
+import {
+  SupportKbDocumentCreateSchema,
+  SupportKbDocumentListQuerySchema,
+  SupportKbDocumentListResponseSchema,
+  SupportKbDocumentSchema,
+  SupportKbSearchQuerySchema,
+  SupportKbSearchResponseSchema,
+} from "./support-kb";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1837,7 +1847,90 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // SupportKbController (/support/products/:id/kb)
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/documents",
+    summary: "List Knowledge Base documents for a support product",
+    permission: "support_product:read",
+    query: SupportKbDocumentListQuerySchema,
+    responses: {
+      200: SupportKbDocumentListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/documents",
+    summary: "Create a draft Knowledge Base document revision for a support product",
+    permission: "support_product:write",
+    request: SupportKbDocumentCreateSchema,
+    responses: {
+      201: SupportKbDocumentSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/documents/{docId}/approve",
+    summary: "Approve a draft Knowledge Base document revision",
+    permission: "support_product:write",
+    responses: {
+      200: SupportKbDocumentSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/documents/{docId}/archive",
+    summary: "Archive an approved Knowledge Base document revision",
+    permission: "support_product:write",
+    responses: {
+      200: SupportKbDocumentSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/search",
+    summary: "Preview Knowledge Base search results for an operator",
+    permission: "support_product:read",
+    query: SupportKbSearchQuerySchema,
+    responses: {
+      200: SupportKbSearchResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+
   // SupportEmbedController (/support/embed)
+  {
+    method: "GET",
+    path: "/support/embed/frame-policy",
+    summary: "Get allowed frame-ancestors origins for an active support product environment",
+    permission: "public",
+    query: SupportEmbedFramePolicyQuerySchema,
+    responses: {
+      200: SupportEmbedFramePolicyResponseSchema,
+      404: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
   {
     method: "POST",
     path: "/support/embed/handshake",

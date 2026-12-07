@@ -73,6 +73,7 @@ function resolvePath(pathTemplate: string): string {
     .replace(/\{epicSlug\}/g, "does-not-exist")
     .replace(/\{milestoneSlug\}/g, "does-not-exist")
     .replace(/\{env\}/g, "staging")
+    .replace(/\{docId\}/g, "00000000-0000-0000-0000-000000000000")
     .replace(/\{number\}/g, "999999")
     .replace(
       /\{id\}/g,
@@ -740,6 +741,17 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
         release_version: "1.0.0",
         target_sha: "0".repeat(40),
         deployed_at: "2026-12-07T09:00:00Z",
+      },
+    },
+    {
+      name: "POST /support/products/{id}/kb/documents",
+      method: "post",
+      path: "/support/products/00000000-0000-0000-0000-000000000000/kb/documents",
+      actor: "admin_a",
+      validBody: {
+        doc_key: "faq-strict-test",
+        title: "Strict KB Doc",
+        body_markdown: "Valid body content.",
       },
     },
   ];
