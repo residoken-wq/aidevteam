@@ -232,36 +232,51 @@ describe("Group 3: Malicious inputs across >= 12 routes (4xx controlled, never 5
     }
   });
 
-  // Finding P10-01A: verifyProjectScope queries PostgreSQL with unvalidated projectSlug before SlugSchema check -> 500 (22021)
-  it.fails("P10-01A: GET /projects/foo%00bar returns 500 instead of 4xx due to unvalidated projectSlug in verifyProjectScope", async () => {
-    const res = await request(app.getHttpServer())
-      .get("/projects/foo%00bar")
-      .set("Cookie", sessionCookieHeader(adminToken));
+  // Fixed in FIX-01 (F-01): verifyProjectScope validates projectSlug with SlugSchema before querying PostgreSQL -> 404 matching unknown slug
+  it("FIX-01 (F-01): GET /projects/foo%00bar returns 404 matching unknown slug without hitting DB", async () => {
+    const [res, unknownRes] = await Promise.all([
+      request(app.getHttpServer()).get("/projects/foo%00bar").set("Cookie", sessionCookieHeader(adminToken)),
+      request(app.getHttpServer())
+        .get("/projects/nonexistent-project-slug")
+        .set("Cookie", sessionCookieHeader(adminToken)),
+    ]);
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
+    expect(res.status).toBe(unknownRes.status);
+    expect(res.body).toEqual(unknownRes.body);
     assertNoInfoLeak(res);
   });
 
-  // Finding P10-01A: TaskSearchQuerySchema.q permits \u0000 -> PostgreSQL 22021 -> 500
-  it.fails("P10-01A: GET /tasks/search?q=foo%00bar returns 500 instead of 4xx due to null byte reaching PostgreSQL", async () => {
+  // Fixed in FIX-01 (F-02): TaskSearchQuerySchema.q rejects \u0000 with 422 before PostgreSQL ILIKE
+  it("FIX-01 (F-02): GET /tasks/search?q=foo%00bar returns 422 without hitting PostgreSQL", async () => {
     const res = await request(app.getHttpServer())
       .get("/tasks/search?q=foo%00bar")
       .set("Cookie", sessionCookieHeader(adminToken));
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
+    expect(res.status).toBe(422);
     assertNoInfoLeak(res);
   });
 
-  // Finding P10-01A: NameSchema / DescriptionSchema permit \u0000 -> PostgreSQL 22021 -> 500
-  it.fails("P10-01A: POST /projects with null byte in name returns 500 instead of 422 due to null byte reaching PostgreSQL", async () => {
-    const res = await request(app.getHttpServer())
+  // Fixed in FIX-01 (F-03): NameSchema / DescriptionSchema reject \u0000 with 422 before PostgreSQL INSERT
+  it("FIX-01 (F-03): POST /projects with null byte in name or description returns 422 without hitting PostgreSQL", async () => {
+    const resName = await request(app.getHttpServer())
       .post("/projects")
       .set("Origin", ABUSE_ORIGIN)
       .set("Cookie", sessionCookieHeader(adminToken))
       .send({ slug: "null-byte-proj", name: "proj\u0000name" });
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.status).toBeLessThan(500);
-    assertNoInfoLeak(res);
+    expect(resName.status).toBeGreaterThanOrEqual(400);
+    expect(resName.status).toBeLessThan(500);
+    expect(resName.status).toBe(422);
+    assertNoInfoLeak(resName);
+
+    const resDesc = await request(app.getHttpServer())
+      .post("/projects")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(adminToken))
+      .send({ slug: "null-byte-proj", name: "Valid Name", description: "desc\u0000text" });
+    expect(resDesc.status).toBe(422);
+    assertNoInfoLeak(resDesc);
   });
 
   it("rejects null byte in GET /audit/search?action=foo%00bar with 4xx without hitting PostgreSQL 22021 (P10-01A)", async () => {

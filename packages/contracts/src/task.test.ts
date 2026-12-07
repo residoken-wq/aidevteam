@@ -185,6 +185,28 @@ describe("task contracts", () => {
       expect(TaskSearchQuerySchema.safeParse({ q: "a".repeat(101) }).success).toBe(false);
       expect(TaskSearchQuerySchema.safeParse({ q: "a".repeat(100) }).success).toBe(true);
     });
+
+    it("FIX-01: rejects null bytes in q and task text fields while accepting valid Unicode", () => {
+      expect(TaskSearchQuerySchema.safeParse({ q: "foo\u0000bar" }).success).toBe(false);
+      expect(TaskSearchQuerySchema.safeParse({ q: "Tìm kiếm tiếng Việt 🔍" }).success).toBe(true);
+
+      expect(TaskCreateSchema.safeParse({ title: "Tiêu đề\u0000lỗi" }).success).toBe(false);
+      expect(TaskCreateSchema.safeParse({ title: "Tác vụ tiếng Việt ✅", description: "Mô tả\u0000" }).success).toBe(false);
+      expect(TaskCreateSchema.safeParse({ title: "Tác vụ tiếng Việt ✅", description: "Mô tả hợp lệ 🎯" }).success).toBe(true);
+
+      expect(TaskUpdateSchema.safeParse({ title: "Sửa\u0000tiêu đề" }).success).toBe(false);
+      expect(TaskUpdateSchema.safeParse({ description: "Sửa\u0000mô tả" }).success).toBe(false);
+
+      expect(
+        TaskTransitionSchema.safeParse({ expectedFrom: "TODO", to: "CANCELLED", reason: "Lý do\u0000hủy" }).success,
+      ).toBe(false);
+      expect(
+        TaskTransitionSchema.safeParse({ expectedFrom: "TODO", to: "CANCELLED", reason: "Không cần nữa 🗑️" }).success,
+      ).toBe(true);
+
+      expect(TaskCommentCreateSchema.safeParse({ body: "Bình luận\u0000" }).success).toBe(false);
+      expect(TaskCommentCreateSchema.safeParse({ body: "Bình luận tiếng Việt 👍" }).success).toBe(true);
+    });
   });
 
   describe("TaskSearchResponseSchema", () => {
