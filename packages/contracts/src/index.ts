@@ -25,6 +25,8 @@ export * from "./dashboard";
 export * from "./portfolio";
 export * from "./usage-analytics";
 export * from "./approval";
+export * from "./release-calendar";
+export * from "./audit-explorer";
 export * from "./owner-inbox";
 export * from "./release-policy";
 export * from "./release-policy.fixture";
