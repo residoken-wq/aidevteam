@@ -1453,8 +1453,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#146; GET /portfolio?window=7d|30d&project= (dashboard:read; org từ session, bộ lọc org = đổi org đang hoạt động); đếm task, run (computeRunMetrics), train/manifest gần nhất, hotfix mở, approval trong cửa sổ; gom truy vấn không N+1; lọc project_assignments trong service (lớp bảo vệ thêm); trang /portfolio có drilldown, chú thích không phải SLA",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P3-08,P7-02",
@@ -1470,8 +1470,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#147; GET /releases/calendar (approval:read, tháng Asia/Ho_Chi_Minh), GET /audit/search (audit:read, không trả metadata, escape LIKE), GET /approvals/receipts/export JSON (sha256 rows chuẩn hoá)/CSV (chống CSV injection) chỉ audit:read (D-2026-12-07-02), ghi audit approval.receipts_exported; bản xuất không phải nguồn approval (O-07)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-06,P1-08",
@@ -1487,8 +1487,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#148; migration 0037 (event_kind run_alert_firing/daily_digest, dedupe_key UNIQUE partial); luật cảnh báo run (ngưỡng RUN_ALERT_* mặc định null) và bản tin hằng ngày (NOTIFICATION_DIGEST_TIME_LOCAL) chỉ chạy trong notifier, tắt mặc định; email chỉ báo tin, không link; Teams NOT IN SCOPE",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P7-02",
@@ -1504,14 +1504,31 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#150; OPS_RUNBOOK.md (8 tình huống, thang SEV1–SEV4); tests/dr/test_dr_drill.sh 18/18 với client PG 16 (container tạm), 2 mutation FAIL đúng; escalation-drill.test.ts; DR_DRILL_REPORT.md. RPO/RTO CHƯA CẤU HÌNH; VPS UNVERIFIED; drill chưa vào CI (cần Owner duyệt sửa .github)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P1-10,P7-02",
         "output": "OPS_RUNBOOK.md",
         "acceptance": "Recovery simulated, alert escalation tested",
         "responsible": "SRE"
+      }
+    },
+    {
+      "id": "UX-01",
+      "title": "[UX-01] Responsive UI/UX for desktop and mobile",
+      "labels": [
+        "post-0.1",
+        "phase:7"
+      ],
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#149; yêu cầu Owner 07/12/2026 (ngoài Master Plan); design tokens CSS thuần, dark mode AA, reduced-motion; shell 3 breakpoint + drawer mobile (aria-expanded, Esc, focus trap); inline style 317 → 0; mọi bảng trong TableWrap; loading.tsx chỉ cho trang danh sách (giữ mã 404); responsive.e2e.cjs 390/1440",
+      "source": "Owner request 07/12/2026",
+      "master_plan": {
+        "depends_on": "",
+        "output": "Responsive web UI",
+        "acceptance": "No horizontal overflow at 390px; accessible mobile drawer; existing E2E pass",
+        "responsible": "Frontend Dev"
       }
     },
     {
