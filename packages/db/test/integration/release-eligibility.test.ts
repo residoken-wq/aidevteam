@@ -87,7 +87,8 @@ afterEach(() => {
   }
 });
 
-describe("release approval eligibility CLI & DB integration (P6-09)", { timeout: 30_000 }, () => {
+// CLI + DB suite can exceed 30s on local Windows/WSL2 PostgreSQL under concurrent load.
+describe("release approval eligibility CLI & DB integration (P6-09)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgAId: string;
   let orgBId: string;
@@ -153,7 +154,7 @@ describe("release approval eligibility CLI & DB integration (P6-09)", { timeout:
     expect(projBId).toBeTruthy();
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("1. CLI eligible: exits 0, prints single line, and writes release.eligibility_checked audit", async () => {
     const policyPath = writeTempPolicy("policy-valid.yaml");

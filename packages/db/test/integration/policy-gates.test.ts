@@ -118,7 +118,8 @@ afterEach(() => {
   }
 });
 
-describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 45_000 }, () => {
+// CLI + DB policy gate suite can exceed 45s on local Windows/WSL2 PostgreSQL under concurrent load.
+describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgId: string;
   let projApprovedId: string;
@@ -348,7 +349,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 45_000 }, () =>
     expect(projUnapprovedId).toBeTruthy();
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("[G1] CLI release gate exits 1 with pipeline_run_not_in_manifest when pipelineRunId is not in manifest", () => {
     const policyPath = writeTempPolicy("g1.yaml");

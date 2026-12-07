@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("0037_notification_rules migration, dedupe_key constraint & down guard (P7-06)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("0037_notification_rules migration, dedupe_key constraint & down guard (P7-06)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {

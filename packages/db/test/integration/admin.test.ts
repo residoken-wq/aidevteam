@@ -24,7 +24,7 @@ beforeAll(async () => {
   await createOrg(pool, "org-admin-test", "Org Admin Test");
   await addToAllowlist(pool, 900000020, "fake");
 });
-afterAll(() => pool.end());
+afterAll(() => pool?.end());
 
 describe("operator administration", () => {
   it("grants a known role once, audited", async () => {

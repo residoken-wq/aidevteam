@@ -7,7 +7,8 @@ import { resetSchema, testPool } from "./helpers";
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 
-describe("AC-2 Migration task_pull_requests (P5-05)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-2 Migration task_pull_requests (P5-05)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());

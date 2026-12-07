@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -59,7 +60,7 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 30_00
     // Re-apply 0018
     const reApplied = await migrateUp(pool);
     expect(reApplied).toEqual(all.slice(idx0018));
-  }, 30000);
+  }, 120_000);
 
   it("DB CHECK enforces idempotency_key format ^[A-Za-z0-9_-]{8,100}$", async () => {
     await migrateUp(pool);

@@ -175,16 +175,25 @@ describe("Worker leases, heartbeat, concurrency limits, and orphaned job recover
     const claimed = await queue.claim(inst, 200);
     expect(claimed).not.toBeNull();
 
-    // Heartbeat renews lease
-    const renewResult = await queue.renewLease(inst, runId, claimed!.claimToken, 500);
-    expect(renewResult).toBe(true);
-
-    // Verify lease_expires_at is extended
-    const checkLease = await pool.query<{ lease_expires_at: Date }>(
+    const beforeLease = await pool.query<{ lease_expires_at: Date }>(
       "SELECT lease_expires_at FROM agent_runs WHERE id = $1",
       [runId],
     );
-    expect(new Date(checkLease.rows[0]!.lease_expires_at).getTime()).toBeGreaterThan(Date.now() + 100);
+    const beforeMs = new Date(beforeLease.rows[0]!.lease_expires_at).getTime();
+
+    // Heartbeat renews lease (2000 ms avoids host/WSL2 round-trip latency shrinking a 500 ms margin; compared in DB clock)
+    const renewResult = await queue.renewLease(inst, runId, claimed!.claimToken, 2000);
+    expect(renewResult).toBe(true);
+
+    // Verify lease_expires_at is extended
+    const checkLease = await pool.query<{ lease_expires_at: Date; db_now: Date }>(
+      "SELECT lease_expires_at, now() AS db_now FROM agent_runs WHERE id = $1",
+      [runId],
+    );
+    const afterMs = new Date(checkLease.rows[0]!.lease_expires_at).getTime();
+    const dbNowMs = new Date(checkLease.rows[0]!.db_now).getTime();
+    expect(afterMs).toBeGreaterThan(beforeMs);
+    expect(afterMs).toBeGreaterThan(dbNowMs + 100);
 
     // Now test cancellation midway:
     const runId2 = await createQueuedRun(21);

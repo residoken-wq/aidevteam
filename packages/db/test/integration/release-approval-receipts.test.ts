@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { COMMENT_URL, DIGEST, SHA40, resetSchema, testPool } from "./helpers";
 
-describe("0032_release_approval_receipts migration (P6-05)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("0032_release_approval_receipts migration (P6-05)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeEach(async () => {

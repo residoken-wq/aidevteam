@@ -11,7 +11,7 @@ beforeAll(async () => {
   await resetSchema(pool);
   await migrateUp(pool);
 });
-afterAll(() => pool.end());
+afterAll(() => pool?.end());
 
 describe("Drizzle schema matches the migrated database", () => {
   it("covers exactly the migrated tables", async () => {

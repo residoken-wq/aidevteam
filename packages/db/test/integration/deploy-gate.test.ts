@@ -106,7 +106,8 @@ afterEach(() => {
   }
 });
 
-describe("deploy gate CLI & DB integration (P6-08)", { timeout: 30_000 }, () => {
+// CLI + DB setup across 39+ migrations can exceed 30s on local Windows/WSL2 PostgreSQL.
+describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgAId: string;
   let orgBId: string;
@@ -294,7 +295,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 30_000 }, () => 
     expect(projBId).toBeTruthy();
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("1. CLI pass (release_train): exits 0, prints single line, writes release.deploy_gate_checked audit", async () => {
     const policyPath = writeTempPolicy("policy-valid.yaml");

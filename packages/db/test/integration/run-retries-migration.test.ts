@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("AC-1 Migration run_retries (P4-08)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());
@@ -63,7 +64,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 30_000 }, () => {
           AND column_name IN ('retry_of', 'retry_count', 'dead_lettered_at', 'dead_letter_reason')`,
     );
     expect(colsRe.rows.length).toBe(4);
-  }, 30000);
+  }, 120_000);
 
   it("enforces CHECK retry_count BETWEEN 0 AND 3", async () => {
     await migrateUp(pool);
