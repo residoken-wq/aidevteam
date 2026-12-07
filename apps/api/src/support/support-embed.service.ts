@@ -584,12 +584,19 @@ export class SupportEmbedService {
     return r.rows[0]!;
   }
 
+  /**
+   * Public, unauthenticated endpoint: an attacker controls how often this runs. The audit table is
+   * append-only, so only org-attributable security rejections (origin, token, replay, tenant, inactive
+   * product) are audited. Rate-limited requests and requests not tied to any org are logged only, so
+   * hammering the endpoint cannot grow the audit log without bound.
+   */
   private async recordRejection(
     orgId: string | null,
     reason: string,
     targetId: string | null,
   ): Promise<void> {
     this.logger.warn(`support_embed_rejected reason=${reason}`);
+    if (orgId === null || reason.includes("rate_limited")) return;
     await writeAudit(this.pool, {
       action: "support.embed_rejected",
       orgId,

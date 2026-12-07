@@ -424,6 +424,12 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
           .expect(403);
         expect(res.body.message).toBe("unauthorized");
       }
+      // Org-attributable security rejections are audited (with org_id from the registry, not the client).
+      const audited = await pool.query<{ n: string }>(
+        `SELECT count(*)::text AS n FROM audit_events
+          WHERE action = 'support.embed_rejected' AND metadata->>'reason' = 'origin_not_allowed' AND org_id IS NOT NULL`,
+      );
+      expect(Number(audited.rows[0]!.n)).toBeGreaterThanOrEqual(5);
     });
 
     it("rejects invalid signature, expired token, wrong product/env, and replayed nonce", async () => {
@@ -788,6 +794,20 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
           .expect(429);
         expect(hs429.headers["retry-after"]).toBeDefined();
         expect(hs429.body.message).toBe("rate_limited");
+
+        // Hammering a public endpoint must not grow the append-only audit log: rate-limited
+        // rejections are logged only, never audited.
+        for (let i = 0; i < 5; i++) {
+          await request(limitedApp.getHttpServer())
+            .post("/support/embed/handshake")
+            .send({ publishable_key_id: stgPublishableKey, host_origin: "https://app.example.com", sdk_version: "1.0.0" })
+            .expect(429);
+        }
+        const rateAudits = await pool.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM audit_events
+            WHERE action = 'support.embed_rejected' AND metadata->>'reason' LIKE '%rate_limited%'`,
+        );
+        expect(rateAudits.rows[0]!.n).toBe("0");
       } finally {
         await limitedApp.close();
       }
