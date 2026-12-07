@@ -1539,7 +1539,7 @@
         "phase:7"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#153; scripts/loadtest (seed-volume.mjs: 3 org, 30000 task, 100000 agent_runs giả; run.mjs chỉ http://127.0.0.1|localhost, DB phải _test, token session chỉ trong bộ nhớ); PERFORMANCE_REPORT.md số đo thật trên máy dev Windows, Claude đo lại độc lập (§8); lỗi 500 do hết pool ở c=50 (/portfolio, /metrics/runs 7d); ngân sách p95 REQUIRES_OWNER_APPROVAL, không SLA; VPS UNVERIFIED",
+      "notes": "residoken-wq/aidevteam#153; scripts/loadtest (seed-volume.mjs: 3 org, 30000 task, 100000 agent_runs giả; run.mjs chỉ http://127.0.0.1|localhost, DB phải _test, token session chỉ trong bộ nhớ); PERFORMANCE_REPORT.md số đo thật trên máy dev Windows, Claude đo lại độc lập (§8); lỗi 500 do hết pool ở c=50 (/portfolio, /metrics/runs 7d); ngân sách p95 REQUIRES_OWNER_APPROVAL, không SLA; VPS UNVERIFIED; PERF-01 MERGED residoken-wq/aidevteam#157 (index 0038, pool timeout → 503 + Retry-After, chỉ số run tính bằng SQL; c=50 không còn 500, /dashboard runs7d 2040ms→5.4ms trên máy dev)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P7-04",
@@ -1572,8 +1572,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "Tách A/B/C. P8-02A MERGED residoken-wq/aidevteam#158: migration 0039_support_registry, /support/embed/* (handshake publishable_key + host_origin + identity token HMAC + nonce chống replay), conversation_token Bearer chỉ lưu SHA-256 TTL 2h, RBAC support_product:read/write (Owner đồng ý 07/12), secret_ref allowlist env:AIDEV_SECRET_SUPPORT_*|file:/run/secrets/support-*, mặc định tắt SUPPORT_GATEWAY_ENABLED; 5 mutation FAIL đúng. P8-02B (iframe /embed, CSP frame-ancestors, SDK mỏng, E2E) agy2 IN_PROGRESS. P8-02C (UI chỉ đọc registry) agy1 IN_PROGRESS",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-01",
