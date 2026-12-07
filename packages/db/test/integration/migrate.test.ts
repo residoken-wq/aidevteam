@@ -42,6 +42,7 @@ const EXPECTED_TABLES = [
   "sessions",
   "sprints",
   "support_conversations",
+  "support_kb_documents",
   "support_messages",
   "support_product_environments",
   "support_product_releases",

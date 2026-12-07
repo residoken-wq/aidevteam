@@ -55,6 +55,8 @@ import { GithubIssueService } from "./github/issue.service";
 import { SupportEmbedController } from "./support/support-embed.controller";
 import { SupportEmbedService } from "./support/support-embed.service";
 import { SupportProductsController } from "./support/support-products.controller";
+import { KbRetrievalService } from "./support/kb/kb-retrieval.service";
+import { SupportKbController } from "./support/kb/support-kb.controller";
 import { resolveSupportSecret, type SupportSecretResolverFn } from "./support/secret-resolver";
 import { RateLimitService } from "./rate-limit";
 import { PolicyModule } from "./policy/policy.module";
@@ -109,6 +111,7 @@ export const APP_CONTROLLERS: Type[] = [
   ProjectGithubController,
   WebhookController,
   SupportProductsController,
+  SupportKbController,
   SupportEmbedController,
 ];
 
@@ -199,6 +202,7 @@ export class AppModule {
         RunMetricsService,
         UsageAnalyticsService,
         SupportEmbedService,
+        KbRetrievalService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         // Map pg-pool checkout timeout errors to HTTP 503 + Retry-After: 5; all other errors preserve BaseExceptionFilter behavior.
