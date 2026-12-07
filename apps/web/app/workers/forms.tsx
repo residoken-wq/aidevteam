@@ -1,11 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
 
 export function CreateWorkerForm({ projects }: { projects: string[] }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -29,41 +30,44 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo worker">
-      <label>
-        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" />
-      </label>{" "}
-      <label>
-        Tên <input name="name" required maxLength={120} />
-      </label>{" "}
-      <label>
-        Thư mục làm việc <input name="workspacePath" required maxLength={255} spellCheck={false} placeholder="/srv/workspaces/<tên>" />
-      </label>{" "}
-      <label>
-        Dự án{" "}
-        <select name="projectSlug" defaultValue="">
-          <option value="">(không gắn)</option>
-          {projects.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <label>
-        Mô tả <input name="description" maxLength={2000} />
-      </label>{" "}
-      <button type="submit">Tạo worker</button>
+    <form onSubmit={onSubmit} aria-label="Tạo worker" className="card stack">
+      <div className="form-inline">
+        <label className="field">
+          Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" aria-describedby={error ? errorId : undefined} />
+        </label>
+        <label className="field">
+          Tên <input name="name" required maxLength={120} />
+        </label>
+        <label className="field">
+          Thư mục làm việc <input name="workspacePath" required maxLength={255} spellCheck={false} placeholder="/srv/workspaces/<tên>" />
+        </label>
+        <label className="field">
+          Dự án{" "}
+          <select name="projectSlug" defaultValue="">
+            <option value="">(không gắn)</option>
+            {projects.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Mô tả <input name="description" maxLength={2000} />
+        </label>
+        <button type="submit" className="btn-primary">Tạo worker</button>
+      </div>
       <p>
-        <small>Đường dẫn tuyệt đối, tối thiểu 2 cấp, không trùng/lồng với worker đang hoạt động, không nằm trong thư mục hệ thống.</small>
+        <small className="muted">Đường dẫn tuyệt đối, tối thiểu 2 cấp, không trùng/lồng với worker đang hoạt động, không nằm trong thư mục hệ thống.</small>
       </p>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function WorkerRowActions({ slug, name, enabled }: { slug: string; name: string; enabled: boolean }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function toggle() {
@@ -81,14 +85,14 @@ export function WorkerRowActions({ slug, name, enabled }: { slug: string; name: 
   }
 
   return (
-    <span>
-      <button type="button" onClick={toggle}>
+    <span className="cluster-sm">
+      <button type="button" className="btn-secondary" onClick={toggle} aria-describedby={error ? errorId : undefined}>
         {enabled ? "Tắt" : "Bật"}
-      </button>{" "}
-      <button type="button" onClick={archive}>
+      </button>
+      <button type="button" className="btn-secondary" onClick={archive}>
         Lưu trữ
       </button>
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }

@@ -12,7 +12,7 @@ import {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { apiErrorMessage, sendJson } from "../../../../lib/api-errors";
 import { ConfirmDialog } from "../../../../lib/confirm-dialog";
 import {
@@ -380,80 +380,80 @@ export function Board({
   const activeDrawerTask = tasks.find((t) => t.number === selectedTaskNumber) ?? null;
 
   return (
-    <>
+    <div className="stack">
       <form
         method="get"
         aria-label="Bộ lọc task"
         onSubmit={onFilterSubmit}
-        style={{ marginBottom: "1rem", display: "flex", gap: "1rem", alignItems: "center", flexWrap: "wrap" }}
+        className="form-inline"
       >
-        <label htmlFor="kanban-filter-epic">
+        <label htmlFor="kanban-filter-epic" className="field">
           Epic:{" "}
+          <select id="kanban-filter-epic" name="epic" defaultValue={currentEpic ?? ""}>
+            <option value="">Tất cả epic</option>
+            {epics.map((e) => (
+              <option key={e.slug} value={e.slug}>
+                {e.title}
+              </option>
+            ))}
+          </select>
         </label>
-        <select id="kanban-filter-epic" name="epic" defaultValue={currentEpic ?? ""}>
-          <option value="">Tất cả epic</option>
-          {epics.map((e) => (
-            <option key={e.slug} value={e.slug}>
-              {e.title}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="kanban-filter-sprint">
+        <label htmlFor="kanban-filter-sprint" className="field">
           Sprint:{" "}
+          <select id="kanban-filter-sprint" name="sprint" defaultValue={currentSprint ?? ""}>
+            <option value="">Tất cả sprint</option>
+            {sprints.map((s) => (
+              <option key={s.number} value={String(s.number)}>
+                Sprint #{s.number} — {s.name}
+              </option>
+            ))}
+          </select>
         </label>
-        <select id="kanban-filter-sprint" name="sprint" defaultValue={currentSprint ?? ""}>
-          <option value="">Tất cả sprint</option>
-          {sprints.map((s) => (
-            <option key={s.number} value={String(s.number)}>
-              Sprint #{s.number} — {s.name}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="kanban-filter-priority">
+        <label htmlFor="kanban-filter-priority" className="field">
           Ưu tiên:{" "}
+          <select
+            id="kanban-filter-priority"
+            name="priority"
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+          >
+            <option value="">Tất cả ưu tiên</option>
+            <option value="low">Thấp</option>
+            <option value="medium">Trung bình</option>
+            <option value="high">Cao</option>
+          </select>
         </label>
-        <select
-          id="kanban-filter-priority"
-          name="priority"
-          value={priorityFilter}
-          onChange={(e) => setPriorityFilter(e.target.value)}
-        >
-          <option value="">Tất cả ưu tiên</option>
-          <option value="low">Thấp</option>
-          <option value="medium">Trung bình</option>
-          <option value="high">Cao</option>
-        </select>
-        <label htmlFor="kanban-filter-agent">
+        <label htmlFor="kanban-filter-agent" className="field">
           Agent:{" "}
+          <select
+            id="kanban-filter-agent"
+            name="agent"
+            value={agentFilter}
+            onChange={(e) => setAgentFilter(e.target.value)}
+          >
+            <option value="">Tất cả agent</option>
+            <option value="unassigned">Chưa gán</option>
+            {allAgentOptions.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
         </label>
-        <select
-          id="kanban-filter-agent"
-          name="agent"
-          value={agentFilter}
-          onChange={(e) => setAgentFilter(e.target.value)}
-        >
-          <option value="">Tất cả agent</option>
-          <option value="unassigned">Chưa gán</option>
-          {allAgentOptions.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="kanban-filter-q">
+        <label htmlFor="kanban-filter-q" className="field">
           Tìm:{" "}
+          <input
+            id="kanban-filter-q"
+            type="text"
+            name="q"
+            value={qFilter}
+            onChange={(e) => setQFilter(e.target.value)}
+            placeholder="Tìm theo tiêu đề..."
+          />
         </label>
-        <input
-          id="kanban-filter-q"
-          type="text"
-          name="q"
-          value={qFilter}
-          onChange={(e) => setQFilter(e.target.value)}
-          placeholder="Tìm theo tiêu đề..."
-        />
-        <button type="submit">Lọc</button>
+        <button type="submit" className="btn-primary">Lọc</button>
         {isFiltered ? (
-          <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks`} scroll={false}>
+          <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks`} scroll={false} className="btn btn-secondary">
             Xóa lọc
           </Link>
         ) : null}
@@ -468,17 +468,12 @@ export function Board({
           onBeforeRefresh={recordScrollForRefresh}
         />
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p role="alert" className="alert-error">{error}</p> : null}
 
       <div
         ref={boardRef}
         data-testid="kanban-board-container"
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${TASK_STATUSES.length}, minmax(10rem, 1fr))`,
-          gap: "0.5rem",
-          overflowX: "auto",
-        }}
+        className="kanban-board"
       >
         {TASK_STATUSES.map((status) => {
           const items = displayedTasks.filter((t) => t.status === status);
@@ -490,9 +485,9 @@ export function Board({
               data-testid={`col-${status}`}
               onDragOver={droppable ? (e) => e.preventDefault() : undefined}
               onDrop={droppable ? (e) => onDrop(e, status) : undefined}
-              style={{ border: "1px solid #ccc", padding: "0.5rem", minHeight: "8rem" }}
+              className="kanban-col"
             >
-              <h2 style={{ fontSize: "1rem" }}>
+              <h2 className="kanban-col-title">
                 {LABELS[status]} ({items.length})
               </h2>
               {items.map((t) => {
@@ -504,100 +499,59 @@ export function Board({
                     data-testid={`task-${t.number}`}
                     draggable={canWrite && TASK_TRANSITIONS[t.status].length > 0}
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", String(t.number))}
-                    style={{ border: "1px solid #999", padding: "0.25rem", marginBottom: "0.5rem", background: "#fff" }}
+                    className="kanban-card stack-sm"
                   >
-                    <strong>
-                      <button
-                        type="button"
-                        data-testid={`task-${t.number}-title-btn`}
-                        onClick={() => openDrawer(t.number)}
-                        aria-haspopup="dialog"
-                        aria-label={`Chi tiết task #${t.number}: ${t.title}`}
-                        ref={(el) => {
-                          taskButtonRefs.current[t.number] = el;
-                        }}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          padding: 0,
-                          font: "inherit",
-                          fontWeight: "bold",
-                          textAlign: "left",
-                          cursor: "pointer",
-                          textDecoration: "underline",
-                          color: "inherit",
-                          display: "inline",
-                        }}
-                      >
-                        #{t.number} {t.title}
-                      </button>
-                    </strong>
-                    {isBlocked ? (
-                      <span
-                        data-testid={`task-${t.number}-blocked`}
-                        style={{
-                          marginLeft: "0.5rem",
-                          padding: "0.1rem 0.35rem",
-                          backgroundColor: "#fee",
-                          color: "#c00",
-                          border: "1px solid #c00",
-                          borderRadius: "3px",
-                          fontSize: "0.75rem",
-                          fontWeight: "bold",
-                        }}
-                      >
-                        Bị chặn
-                      </span>
-                    ) : null}
+                    <div className="cluster-sm">
+                      <strong>
+                        <button
+                          type="button"
+                          data-testid={`task-${t.number}-title-btn`}
+                          onClick={() => openDrawer(t.number)}
+                          aria-haspopup="dialog"
+                          aria-label={`Chi tiết task #${t.number}: ${t.title}`}
+                          ref={(el) => {
+                            taskButtonRefs.current[t.number] = el;
+                          }}
+                          className="btn-link"
+                        >
+                          #{t.number} {t.title}
+                        </button>
+                      </strong>
+                      {isBlocked ? (
+                        <span data-testid={`task-${t.number}-blocked`} className="badge badge-danger">
+                          Bị chặn
+                        </span>
+                      ) : null}
+                    </div>
                     {t.epicSlug || (t.sprintNumber !== null && t.sprintNumber !== undefined) ? (
-                      <div style={{ marginTop: "0.25rem", display: "flex", gap: "0.25rem", flexWrap: "wrap" }}>
+                      <div className="cluster-sm">
                         {t.epicSlug ? (
-                          <span
-                            data-testid={`badge-epic-${t.number}`}
-                            style={{
-                              fontSize: "0.75rem",
-                              padding: "0.1rem 0.35rem",
-                              borderRadius: "3px",
-                              background: "#e0f2fe",
-                              color: "#0369a1",
-                              border: "1px solid #bae6fd",
-                            }}
-                          >
+                          <span data-testid={`badge-epic-${t.number}`} className="badge badge-info">
                             Epic: {epics.find((e) => e.slug === t.epicSlug)?.title ?? t.epicSlug}
                           </span>
                         ) : null}
                         {t.sprintNumber !== null && t.sprintNumber !== undefined ? (
-                          <span
-                            data-testid={`badge-sprint-${t.number}`}
-                            style={{
-                              fontSize: "0.75rem",
-                              padding: "0.1rem 0.35rem",
-                              borderRadius: "3px",
-                              background: "#fef3c7",
-                              color: "#b45309",
-                              border: "1px solid #fde68a",
-                            }}
-                          >
+                          <span data-testid={`badge-sprint-${t.number}`} className="badge badge-warning">
                             Sprint #{t.sprintNumber}
                           </span>
                         ) : null}
                       </div>
                     ) : null}
                     <div>
-                      <small>
+                      <small className="muted">
                         Ưu tiên: {PRIORITY[t.priority]}
                         {t.agentSlug ? ` · Agent: ${t.agentSlug}` : ""}
                       </small>
                     </div>
                     {t.requiredCapabilities && t.requiredCapabilities.length > 0 ? (
                       <div>
-                        <small>Yêu cầu: {t.requiredCapabilities.join(", ")}</small>
+                        <small className="muted">Yêu cầu: {t.requiredCapabilities.join(", ")}</small>
                       </div>
                     ) : null}
                     {t.description ? (
                       <details>
                         <summary>Mô tả</summary>
-                        <p style={{ whiteSpace: "pre-wrap" }}>{t.description}</p>
+                        <p className="pre-wrap">{t.description}</p>
                       </details>
                     ) : null}
                     {t.cancelReason ? (
@@ -605,22 +559,22 @@ export function Board({
                         <small>Lý do hủy: {t.cancelReason}</small>
                       </div>
                     ) : null}
-                    <details style={{ marginTop: "0.25rem", marginBottom: "0.25rem" }} data-testid={`task-${t.number}-deps`}>
+                    <details data-testid={`task-${t.number}-deps`}>
                       <summary>Phụ thuộc ({taskDeps?.dependsOn?.length ?? 0})</summary>
-                      <div style={{ padding: "0.25rem", backgroundColor: "#f9f9f9", marginTop: "0.25rem", border: "1px solid #eee" }}>
+                      <div className="card-subtle mt-1">
                         <div>
                           <small><strong>Phụ thuộc vào:</strong></small>
                           {(!taskDeps?.dependsOn || taskDeps.dependsOn.length === 0) ? (
                             <div><small>(Không có)</small></div>
                           ) : (
-                            <ul style={{ margin: "0.25rem 0", paddingLeft: "1.2rem", fontSize: "0.85rem" }}>
+                            <ul className="list-compact">
                               {taskDeps.dependsOn.map((dep) => (
                                 <li key={dep.number}>
                                   #{dep.number} {dep.title} ({LABELS[dep.status]})
                                   {canWrite ? (
                                     <button
                                       type="button"
-                                      style={{ marginLeft: "0.5rem", fontSize: "0.75rem" }}
+                                      className="btn-secondary btn-sm"
                                       onClick={() => removeDep(t.number, dep.number)}
                                       aria-label={`Gỡ phụ thuộc #${dep.number}`}
                                     >
@@ -634,8 +588,8 @@ export function Board({
                         </div>
 
                         {isBlocked ? (
-                          <div style={{ marginTop: "0.25rem" }}>
-                            <small style={{ color: "#c00" }}>
+                          <div className="mt-1">
+                            <small className="alert-error">
                               <strong>Bị chặn bởi:</strong>{" "}
                               {(taskDeps?.blockedBy ?? []).map((b) => `#${b.number} (${LABELS[b.status]})`).join(", ")}
                             </small>
@@ -643,9 +597,9 @@ export function Board({
                         ) : null}
 
                         {taskDeps?.dependents && taskDeps.dependents.length > 0 ? (
-                          <div style={{ marginTop: "0.25rem" }}>
+                          <div className="mt-1">
                             <small><strong>Task phụ thuộc vào task này:</strong></small>
-                            <ul style={{ margin: "0.25rem 0", paddingLeft: "1.2rem", fontSize: "0.85rem" }}>
+                            <ul className="list-compact">
                               {taskDeps.dependents.map((dep) => (
                                 <li key={dep.number}>
                                   #{dep.number} {dep.title} ({LABELS[dep.status]})
@@ -694,7 +648,7 @@ export function Board({
         sprints={sprints}
         onClose={closeDrawer}
       />
-    </>
+    </div>
   );
 }
 
@@ -706,7 +660,7 @@ function MoveControl({ task, onMove }: { task: Task; onMove: (t: Task, to: TaskS
     if (to) void onMove(task, to);
   }
   return (
-    <form onSubmit={submit} aria-label={`Chuyển task #${task.number}`}>
+    <form onSubmit={submit} aria-label={`Chuyển task #${task.number}`} className="form-inline-compact">
       <select name="to" defaultValue="" aria-label="Chuyển sang">
         <option value="" disabled>
           Chuyển sang…
@@ -716,8 +670,8 @@ function MoveControl({ task, onMove }: { task: Task; onMove: (t: Task, to: TaskS
             {LABELS[s]}
           </option>
         ))}
-      </select>{" "}
-      <button type="submit">Chuyển</button>
+      </select>
+      <button type="submit" className="btn-secondary">Chuyển</button>
     </form>
   );
 }
@@ -736,6 +690,7 @@ function CreateTaskForm({
   onBeforeRefresh?: () => void;
 }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -769,66 +724,69 @@ function CreateTaskForm({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo task">
-      <label>
-        Tiêu đề <input name="title" required maxLength={200} />
-      </label>{" "}
-      <label>
-        Ưu tiên{" "}
-        <select name="priority" defaultValue="medium">
-          {Object.entries(PRIORITY).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <label>
-        Agent{" "}
-        <select name="agentSlug" defaultValue="">
-          <option value="">(chưa giao)</option>
-          {agents.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <label>
-        Epic{" "}
-        <select name="epicSlug" defaultValue="">
-          <option value="">(không có)</option>
-          {epics
-            .filter((e) => !e.archivedAt)
-            .map((e) => (
-              <option key={e.slug} value={e.slug}>
-                {e.title}
+    <form onSubmit={onSubmit} aria-label="Tạo task" className="card stack">
+      <div className="form-inline">
+        <label className="field">
+          Tiêu đề <input name="title" required maxLength={200} aria-describedby={error ? errorId : undefined} />
+        </label>
+        <label className="field">
+          Ưu tiên{" "}
+          <select name="priority" defaultValue="medium">
+            {Object.entries(PRIORITY).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
               </option>
             ))}
-        </select>
-      </label>{" "}
-      <label>
-        Sprint{" "}
-        <select name="sprintNumber" defaultValue="">
-          <option value="">(không có)</option>
-          {sprints
-            .filter((s) => s.status !== "CLOSED")
-            .map((s) => (
-              <option key={s.number} value={s.number}>
-                Sprint #{s.number} — {s.name}
+          </select>
+        </label>
+        <label className="field">
+          Agent{" "}
+          <select name="agentSlug" defaultValue="">
+            <option value="">(chưa giao)</option>
+            {agents.map((a) => (
+              <option key={a} value={a}>
+                {a}
               </option>
             ))}
-        </select>
-      </label>{" "}
-      <label>
-        Năng lực yêu cầu (cách nhau bởi dấu phẩy) <input name="requiredCapabilities" placeholder="backend, nodejs" />
-      </label>
-      <br />
-      <label>
-        Mô tả <textarea name="description" maxLength={10000} rows={3} cols={60} />
-      </label>{" "}
-      <button type="submit">Tạo task</button>
-      {error ? <p role="alert">{error}</p> : null}
+          </select>
+        </label>
+        <label className="field">
+          Epic{" "}
+          <select name="epicSlug" defaultValue="">
+            <option value="">(không có)</option>
+            {epics
+              .filter((e) => !e.archivedAt)
+              .map((e) => (
+                <option key={e.slug} value={e.slug}>
+                  {e.title}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="field">
+          Sprint{" "}
+          <select name="sprintNumber" defaultValue="">
+            <option value="">(không có)</option>
+            {sprints
+              .filter((s) => s.status !== "CLOSED")
+              .map((s) => (
+                <option key={s.number} value={s.number}>
+                  Sprint #{s.number} — {s.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="field">
+          Năng lực yêu cầu (cách nhau bởi dấu phẩy) <input name="requiredCapabilities" placeholder="backend, nodejs" />
+        </label>
+      </div>
+      <div className="cluster">
+        <label className="field input-md">
+          Mô tả <textarea name="description" maxLength={10000} rows={3} />
+        </label>
+        <button type="submit" className="btn-primary">Tạo task</button>
+      </div>
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
@@ -843,6 +801,7 @@ function DispatchMockForm({
   workers: Array<{ slug: string; name: string }>;
 }) {
   const router = useRouter();
+  const errorId = useId();
   const [selectedWorkerSlug, setSelectedWorkerSlug] = useState(workers[0]?.slug ?? "");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState("");
@@ -894,12 +853,13 @@ function DispatchMockForm({
 
   return (
     <>
-      <form onSubmit={onSubmit} aria-label={`Chạy mock task #${taskNumber}`} style={{ marginTop: "0.25rem" }}>
+      <form onSubmit={onSubmit} aria-label={`Chạy mock task #${taskNumber}`} className="form-inline-compact mt-1">
         <select
           name="workerSlug"
           value={selectedWorkerSlug}
           onChange={(e) => setSelectedWorkerSlug(e.target.value)}
           aria-label="Worker"
+          aria-describedby={error ? errorId : undefined}
           required
         >
           {workers.length === 0 ? (
@@ -913,12 +873,12 @@ function DispatchMockForm({
               </option>
             ))
           )}
-        </select>{" "}
-        <button type="submit" disabled={loading || workers.length === 0}>
+        </select>
+        <button type="submit" disabled={loading || workers.length === 0} className="btn-secondary">
           Chạy mock
         </button>
         {error ? (
-          <p role="alert" style={{ color: "#c00", margin: "0.25rem 0" }}>
+          <p id={errorId} role="alert" className="alert-error mt-1">
             {error}
           </p>
         ) : null}
@@ -949,6 +909,7 @@ function AddDependencyForm({
   onAdded: () => Promise<void>;
   onBeforeRefresh?: () => void;
 }) {
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -980,8 +941,8 @@ function AddDependencyForm({
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label={`Thêm phụ thuộc cho task #${taskNumber}`} style={{ marginTop: "0.5rem" }}>
-      <label>
+    <form onSubmit={onSubmit} aria-label={`Thêm phụ thuộc cho task #${taskNumber}`} className="form-inline-compact mt-2">
+      <label className="cluster-sm">
         Số task phụ thuộc:{" "}
         <input
           type="number"
@@ -989,14 +950,15 @@ function AddDependencyForm({
           min={1}
           required
           aria-label="Số task phụ thuộc"
-          style={{ width: "4rem" }}
+          aria-describedby={error ? errorId : undefined}
+          className="input-sm"
         />
-      </label>{" "}
-      <button type="submit" disabled={loading}>
+      </label>
+      <button type="submit" disabled={loading} className="btn-secondary">
         Thêm phụ thuộc
       </button>
       {error ? (
-        <p role="alert" style={{ color: "#c00", margin: "0.25rem 0", fontSize: "0.85rem" }}>
+        <p id={errorId} role="alert" className="alert-error text-sm mt-1">
           {error}
         </p>
       ) : null}

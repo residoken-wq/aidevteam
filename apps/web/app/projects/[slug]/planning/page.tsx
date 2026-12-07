@@ -2,6 +2,7 @@ import type { Epic, Milestone, Project, Sprint } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { TableWrap } from "../../../components/ui";
 import {
   CreateEpicForm,
   CreateMilestoneForm,
@@ -42,17 +43,17 @@ export default async function PlanningPage({ params }: { params: Promise<{ slug:
   const sprints = sprintsData?.items ?? [];
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/projects">← Dự án</Link>
       </p>
       <h1>Kế hoạch — {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" style={{ marginBottom: "1rem" }}>
-        <Link href={`/projects/${slug}/tasks`} style={{ marginRight: "1rem" }}>
+      <nav aria-label="Project tabs" className="tabs-nav">
+        <Link href={`/projects/${slug}/tasks`}>
           Task
         </Link>
-        <strong style={{ marginRight: "1rem" }}>Kế hoạch</strong>
-        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+        <strong>Kế hoạch</strong>
+        <Link href={`/projects/${slug}/github`}>
           GitHub
         </Link>
         {can(me, "project:assign") ? (
@@ -63,116 +64,122 @@ export default async function PlanningPage({ params }: { params: Promise<{ slug:
       {project.archivedAt ? <p role="status">Dự án đã lưu trữ: chỉ xem, không sửa được.</p> : null}
 
       {/* Sprints Section */}
-      <section style={{ marginBottom: "2rem" }}>
+      <section className="section-block">
         <h2>Sprint</h2>
         {canWrite ? <CreateSprintForm slug={slug} /> : null}
         {sprints.length === 0 ? (
           <p>Chưa có sprint nào.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Số</th>
-                <th>Tên sprint</th>
-                <th>Ngày bắt đầu</th>
-                <th>Ngày kết thúc</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sprints.map((s) => (
-                <tr key={s.number} data-testid={`sprint-row-${s.number}`}>
-                  <td>#{s.number}</td>
-                  <td>{s.name}</td>
-                  <td>{s.startDate}</td>
-                  <td>{s.endDate}</td>
-                  <td>{SPRINT_STATUS_LABEL[s.status]}</td>
-                  <td>
-                    {canWrite ? <SprintRowActions slug={slug} sprint={s} /> : "—"}
-                  </td>
+          <TableWrap label="Danh sách sprint">
+            <table>
+              <thead>
+                <tr>
+                  <th>Số</th>
+                  <th>Tên sprint</th>
+                  <th>Ngày bắt đầu</th>
+                  <th>Ngày kết thúc</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sprints.map((s) => (
+                  <tr key={s.number} data-testid={`sprint-row-${s.number}`}>
+                    <td>#{s.number}</td>
+                    <td>{s.name}</td>
+                    <td>{s.startDate}</td>
+                    <td>{s.endDate}</td>
+                    <td>{SPRINT_STATUS_LABEL[s.status]}</td>
+                    <td>
+                      {canWrite ? <SprintRowActions slug={slug} sprint={s} /> : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
 
       {/* Epics Section */}
-      <section style={{ marginBottom: "2rem" }}>
+      <section className="section-block">
         <h2>Epic</h2>
         {canWrite ? <CreateEpicForm slug={slug} milestones={milestones} /> : null}
         {epics.length === 0 ? (
           <p>Chưa có epic nào.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Mã (slug)</th>
-                <th>Tiêu đề</th>
-                <th>Mô tả</th>
-                <th>Milestone</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {epics.map((e) => (
-                <tr key={e.slug} data-testid={`epic-row-${e.slug}`}>
-                  <td>{e.slug}</td>
-                  <td>{e.title}</td>
-                  <td>{e.description ?? "—"}</td>
-                  <td>{e.milestoneSlug ?? "—"}</td>
-                  <td>{e.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
-                  <td>
-                    {canWrite ? (
-                      <EpicRowActions slug={slug} epicSlug={e.slug} archived={Boolean(e.archivedAt)} />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
+          <TableWrap label="Danh sách epic">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã (slug)</th>
+                  <th>Tiêu đề</th>
+                  <th>Mô tả</th>
+                  <th>Milestone</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {epics.map((e) => (
+                  <tr key={e.slug} data-testid={`epic-row-${e.slug}`}>
+                    <td>{e.slug}</td>
+                    <td>{e.title}</td>
+                    <td>{e.description ?? "—"}</td>
+                    <td>{e.milestoneSlug ?? "—"}</td>
+                    <td>{e.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
+                    <td>
+                      {canWrite ? (
+                        <EpicRowActions slug={slug} epicSlug={e.slug} archived={Boolean(e.archivedAt)} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
 
       {/* Milestones Section */}
-      <section style={{ marginBottom: "2rem" }}>
+      <section className="section-block">
         <h2>Milestone</h2>
         {canWrite ? <CreateMilestoneForm slug={slug} /> : null}
         {milestones.length === 0 ? (
           <p>Chưa có milestone nào.</p>
         ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Mã (slug)</th>
-                <th>Tiêu đề</th>
-                <th>Hạn chót</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {milestones.map((m) => (
-                <tr key={m.slug} data-testid={`milestone-row-${m.slug}`}>
-                  <td>{m.slug}</td>
-                  <td>{m.title}</td>
-                  <td>{m.dueDate ?? "—"}</td>
-                  <td>{m.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
-                  <td>
-                    {canWrite ? (
-                      <MilestoneRowActions slug={slug} milestoneSlug={m.slug} archived={Boolean(m.archivedAt)} />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
+          <TableWrap label="Danh sách milestone">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã (slug)</th>
+                  <th>Tiêu đề</th>
+                  <th>Hạn chót</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {milestones.map((m) => (
+                  <tr key={m.slug} data-testid={`milestone-row-${m.slug}`}>
+                    <td>{m.slug}</td>
+                    <td>{m.title}</td>
+                    <td>{m.dueDate ?? "—"}</td>
+                    <td>{m.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
+                    <td>
+                      {canWrite ? (
+                        <MilestoneRowActions slug={slug} milestoneSlug={m.slug} archived={Boolean(m.archivedAt)} />
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
     </div>

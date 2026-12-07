@@ -2,7 +2,7 @@
 
 import type { TaskContract } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../../lib/api-errors";
 
 interface ContractEditFormProps {
@@ -24,6 +24,7 @@ const DEFAULT_SKELETON: TaskContract = {
 
 export function ContractEditForm({ slug, taskNumber, initialContract }: ContractEditFormProps) {
   const router = useRouter();
+  const errorId = useId();
   const [jsonText, setJsonText] = useState(() =>
     JSON.stringify(initialContract ?? DEFAULT_SKELETON, null, 2),
   );
@@ -67,8 +68,8 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Biểu mẫu hợp đồng task">
-      <div>
+    <form onSubmit={onSubmit} aria-label="Biểu mẫu hợp đồng task" className="stack-sm">
+      <div className="field">
         <label htmlFor="contract-json">Nội dung JSON hợp đồng (TaskContract):</label>
         <textarea
           id="contract-json"
@@ -78,20 +79,21 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
           value={jsonText}
           onChange={(e) => setJsonText(e.target.value)}
           disabled={busy}
-          style={{ width: "100%", fontFamily: "monospace", fontSize: "0.9rem" }}
+          aria-describedby={error ? errorId : undefined}
+          className="input-mono"
         />
       </div>
 
-      <div style={{ marginTop: "0.5rem" }}>
-        <button type="submit" disabled={busy}>
+      <div className="mt-2">
+        <button type="submit" disabled={busy} className="btn-primary">
           {busy ? "Đang lưu..." : "Lưu hợp đồng"}
         </button>
       </div>
 
-      {success ? <p role="status" style={{ color: "green" }}>Lưu hợp đồng thành công.</p> : null}
+      {success ? <p role="status" className="alert-success">Lưu hợp đồng thành công.</p> : null}
 
       {error ? (
-        <div role="alert" style={{ color: "red", marginTop: "0.5rem" }}>
+        <div id={errorId} role="alert" className="alert-error mt-2">
           <p>{error}</p>
           {issues ? (
             <ul>

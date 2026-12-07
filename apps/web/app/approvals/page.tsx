@@ -6,6 +6,7 @@ import type {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, type Me } from "../../lib/server-api";
+import { TableWrap } from "../components/ui";
 import { ApprovalQueuesSections } from "./approval-queues";
 import { CopyCommandButton } from "./copy-command-button";
 
@@ -28,13 +29,13 @@ export default async function ApprovalsPage() {
   const nowMs = Date.now();
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/">← Trang chủ</Link>
       </p>
       <h1>Duyệt release {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
 
-      <p role="status">
+      <p role="status" className="banner-info">
         <strong>Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.</strong>
       </p>
 
@@ -42,49 +43,45 @@ export default async function ApprovalsPage() {
         <p role="status">Bạn chưa có quyền xem duyệt release trong tổ chức này.</p>
       ) : (
         <>
-          <section style={{ marginBottom: "2rem" }} data-testid="pending-releases-section">
+          <section className="section-block" data-testid="pending-releases-section">
             <h2>Release chờ duyệt</h2>
             {pending.items.length === 0 ? (
               <p>Chưa có release manifest</p>
             ) : (
-              <div style={{ display: "grid", gap: "1rem" }}>
+              <div className="stack">
                 {pending.items.map((rel) => (
                   <article
                     key={rel.id}
                     data-testid={`release-card-${rel.digest}`}
-                    style={{
-                      border: "1px solid #d0d7de",
-                      borderRadius: "6px",
-                      padding: "1rem",
-                    }}
+                    className="card stack-sm"
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <div className="cluster-between">
                       <strong>
                         {rel.projectSlug} · v{rel.releaseVersion} ({rel.kind})
                       </strong>
-                      <span data-testid={`release-status-${rel.digest}`}>
+                      <span data-testid={`release-status-${rel.digest}`} className="badge badge-neutral">
                         {STATUS_LABELS[rel.status]} ({rel.status})
                       </span>
                     </div>
 
-                    <p style={{ margin: "0.5rem 0" }}>
+                    <p>
                       SHA: <code title={rel.targetSha}>{rel.targetSha.slice(0, 7)}</code> · Digest:{" "}
                       <code>{rel.digest}</code> · Tạo lúc: {rel.createdAt}
                     </p>
 
                     {rel.invalid ? (
-                      <p role="status">
+                      <p role="status" className="banner-danger">
                         <strong>Manifest không hợp lệ (lỗi đọc canonical_json).</strong>
                       </p>
                     ) : (
-                      <div>
-                        <p style={{ margin: "0.25rem 0" }}>
+                      <div className="stack-sm">
+                        <p>
                           <strong>Images:</strong>{" "}
                           {rel.images.length === 0
                             ? "—"
                             : rel.images.map((img) => `${img.name}: ${img.ref}`).join("; ")}
                         </p>
-                        <p style={{ margin: "0.25rem 0" }}>
+                        <p>
                           <strong>CI runs:</strong>{" "}
                           {rel.pipelineRuns.length === 0
                             ? "—"
@@ -101,23 +98,23 @@ export default async function ApprovalsPage() {
                                 </span>
                               ))}
                         </p>
-                        <p style={{ margin: "0.25rem 0" }}>
+                        <p>
                           <strong>Migrations:</strong>{" "}
                           {rel.migrations.length === 0 ? "Không có" : rel.migrations.join(", ")}
                         </p>
-                        <p style={{ margin: "0.25rem 0" }}>
+                        <p>
                           <strong>PR trong lô:</strong>{" "}
                           {rel.pullRequests.length === 0
                             ? "Không có"
                             : rel.pullRequests.map((n) => `#${n}`).join(", ")}
                         </p>
-                        <p style={{ margin: "0.25rem 0" }}>
+                        <p>
                           <strong>Rollback:</strong> {rel.rollbackPlan ?? "—"}
                         </p>
                       </div>
                     )}
 
-                    <div style={{ margin: "0.5rem 0" }}>
+                    <div>
                       <strong>Biên nhận:</strong>{" "}
                       {rel.approvals.length === 0 ? (
                         <span>Chưa có biên nhận</span>
@@ -141,7 +138,7 @@ export default async function ApprovalsPage() {
                     </div>
 
                     {rel.approveLink ? (
-                      <div style={{ marginTop: "0.75rem", display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+                      <div className="cluster mt-2">
                         <span>Lệnh duyệt:</span>
                         <code>{rel.approveLink.command}</code>
                         <CopyCommandButton command={rel.approveLink.command} />
@@ -163,48 +160,50 @@ export default async function ApprovalsPage() {
             {data.items.length === 0 ? (
               <p>Chưa có bản ghi duyệt</p>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Môi trường</th>
-                    <th>Quyết định</th>
-                    <th>Commit (target_sha)</th>
-                    <th>Digest</th>
-                    <th>Pipeline run</th>
-                    <th>Người duyệt (GitHub ID số)</th>
-                    <th>Thời điểm quyết định</th>
-                    <th>Thời điểm ghi</th>
-                    <th>Nguồn</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((item) => (
-                    <tr key={item.id} data-testid={`approval-${item.id}`}>
-                      <td>{item.environment}</td>
-                      <td>{item.decision}</td>
-                      <td>
-                        <code>{item.targetSha}</code>
-                      </td>
-                      <td>
-                        <code>{item.releaseManifestDigest}</code>
-                      </td>
-                      <td>{item.pipelineRunId}</td>
-                      <td>{item.approverGithubUserId}</td>
-                      <td>{item.decidedAt}</td>
-                      <td>{item.recordedAt}</td>
-                      <td>
-                        {item.sourceCommentUrl ? (
-                          <a href={item.sourceCommentUrl} rel="noopener noreferrer" target="_blank">
-                            Comment trên PR
-                          </a>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
+              <TableWrap label="Lịch sử biên nhận duyệt">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Môi trường</th>
+                      <th>Quyết định</th>
+                      <th>Commit (target_sha)</th>
+                      <th>Digest</th>
+                      <th>Pipeline run</th>
+                      <th>Người duyệt (GitHub ID số)</th>
+                      <th>Thời điểm quyết định</th>
+                      <th>Thời điểm ghi</th>
+                      <th>Nguồn</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.items.map((item) => (
+                      <tr key={item.id} data-testid={`approval-${item.id}`}>
+                        <td>{item.environment}</td>
+                        <td>{item.decision}</td>
+                        <td>
+                          <code>{item.targetSha}</code>
+                        </td>
+                        <td>
+                          <code>{item.releaseManifestDigest}</code>
+                        </td>
+                        <td>{item.pipelineRunId}</td>
+                        <td>{item.approverGithubUserId}</td>
+                        <td>{item.decidedAt}</td>
+                        <td>{item.recordedAt}</td>
+                        <td>
+                          {item.sourceCommentUrl ? (
+                            <a href={item.sourceCommentUrl} rel="noopener noreferrer" target="_blank">
+                              Comment trên PR
+                            </a>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
             )}
           </section>
 

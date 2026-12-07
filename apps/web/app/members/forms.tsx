@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { roleLabel } from "../../lib/roles";
 import { sendJson } from "../../lib/api-errors";
 
 export function AssignRoleForm() {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -27,11 +28,11 @@ export function AssignRoleForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Gán vai trò">
-      <label>
-        GitHub ID <input name="githubUserId" type="number" required min="1" step="1" />
-      </label>{" "}
-      <label>
+    <form onSubmit={onSubmit} aria-label="Gán vai trò" className="form-inline card">
+      <label className="field">
+        GitHub ID <input name="githubUserId" type="number" required min="1" step="1" aria-describedby={error ? errorId : undefined} />
+      </label>
+      <label className="field">
         Vai trò{" "}
         <select name="role" required defaultValue="viewer">
           <option value="viewer">Chỉ xem (viewer)</option>
@@ -39,15 +40,16 @@ export function AssignRoleForm() {
           <option value="org_admin">Quản trị tổ chức (org_admin)</option>
           <option value="project_member">Thành viên dự án (project_member)</option>
         </select>
-      </label>{" "}
-      <button type="submit">Gán vai trò</button>
-      {error ? <p role="alert">{error}</p> : null}
+      </label>
+      <button type="submit" className="btn-primary">Gán vai trò</button>
+      {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
   );
 }
 
 export function MemberRowActions({ githubUserId, roles }: { githubUserId: number; roles: string[] }) {
   const router = useRouter();
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   async function revoke(role: string) {
@@ -61,19 +63,20 @@ export function MemberRowActions({ githubUserId, roles }: { githubUserId: number
   }
 
   return (
-    <span>
+    <span className="cluster-sm">
       {roles.map((r) => (
         <button
           key={r}
           type="button"
           data-testid={`revoke-${githubUserId}-${r}`}
           onClick={() => revoke(r)}
-          style={{ marginRight: "0.5rem" }}
+          className="btn-secondary"
+          aria-describedby={error ? errorId : undefined}
         >
           Gỡ {roleLabel(r)}
         </button>
       ))}
-      {error ? <span role="alert"> {error}</span> : null}
+      {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
   );
 }
