@@ -52,7 +52,7 @@ Worker thật/AGY, approval service xác minh comment, webhook, CSKH, multi-regi
 
 ## Support widget (P8)
 
-> Đặc tả chi tiết: [SUPPORT_SDK_SPEC.md](../architecture/SUPPORT_SDK_SPEC.md) · Quyết định định danh: [ADR-006](../architecture/ADR-006-support-widget-identity.md) · Contracts: [support-registry.ts](../../packages/contracts/src/support-registry.ts).
+> Đặc tả chi tiết: [SUPPORT_SDK_SPEC.md](../architecture/SUPPORT_SDK_SPEC.md) · Quyết định định danh: [ADR-006](../architecture/ADR-006-support-widget-identity.md) · Contracts: [support-registry.ts](../../packages/contracts/src/support-registry.ts), [support-identity.ts](../../packages/contracts/src/support-identity.ts) (server-only).
 
 | ID | Mối đe doạ | Biện pháp | Trạng thái | Còn lại |
 |---|---|---|---|---|

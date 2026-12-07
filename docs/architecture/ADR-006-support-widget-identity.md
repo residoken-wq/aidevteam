@@ -2,7 +2,7 @@
 
 - **Trạng thái:** `PROPOSED` (cần Owner duyệt trước khi triển khai P8-02)
 - **Ngày:** 07/12/2026
-- **Liên quan:** [P8-01](file:///C:/aidevteam/repo/.agent/tasks/P8-01.md), [SUPPORT_SDK_SPEC.md](file:///C:/aidevteam/repo/docs/architecture/SUPPORT_SDK_SPEC.md), [THREAT_MODEL.md](file:///C:/aidevteam/repo/docs/operations/THREAT_MODEL.md), [ADR-005](file:///C:/aidevteam/repo/docs/architecture/ADR-005-github-oauth.md), `CLAUDE.md §9`
+- **Liên quan:** P8-01 (Master Plan Phase 8), [SUPPORT_SDK_SPEC.md](SUPPORT_SDK_SPEC.md), [THREAT_MODEL.md](../operations/THREAT_MODEL.md), [ADR-005](ADR-005-github-oauth.md), `CLAUDE.md §9`
 
 ---
 

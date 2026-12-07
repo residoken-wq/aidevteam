@@ -2,9 +2,9 @@
 
 - **Trạng thái:** Đặc tả thiết kế (`PROPOSED`, phục vụ triển khai từ P8-02 trở đi)
 - **Ngày:** 07/12/2026
-- **Contracts liên quan:** [support-registry.ts](file:///C:/aidevteam/repo/packages/contracts/src/support-registry.ts), [redact.ts](file:///C:/aidevteam/repo/packages/contracts/src/redact.ts), [secret-ref.ts](file:///C:/aidevteam/repo/packages/contracts/src/secret-ref.ts)
-- **ADR liên quan:** [ADR-006-support-widget-identity.md](file:///C:/aidevteam/repo/docs/architecture/ADR-006-support-widget-identity.md)
-- **Threat Model:** [THREAT_MODEL.md](file:///C:/aidevteam/repo/docs/operations/THREAT_MODEL.md)
+- **Contracts liên quan:** [support-registry.ts](../../packages/contracts/src/support-registry.ts), [support-identity.ts](../../packages/contracts/src/support-identity.ts) (chỉ phía server, không export qua barrel vì dùng `node:crypto`), [redact.ts](../../packages/contracts/src/redact.ts), [secret-ref.ts](../../packages/contracts/src/secret-ref.ts)
+- **ADR liên quan:** [ADR-006-support-widget-identity.md](ADR-006-support-widget-identity.md)
+- **Threat Model:** [THREAT_MODEL.md](../operations/THREAT_MODEL.md)
 - **Ràng buộc phạm vi P8-01:** Tài liệu này chỉ đặc tả thiết kế và hợp đồng dữ liệu thuần (`@aidevteam/contracts`). Chưa tạo API endpoint, migration DB, UI hay gói widget. Mọi ví dụ trong tài liệu đều dùng dữ liệu giả (`demo-erp`, `demo-lms`, `Học viên Test 01`, `user01@example.com`).
 
 ---
@@ -115,7 +115,7 @@ Tuân thủ `CLAUDE.md §9`:
 
 ## 3. Định danh an toàn (Safe Identity) cho Widget nhúng
 
-Chi tiết lựa chọn kiến trúc xem tại [ADR-006-support-widget-identity.md](file:///C:/aidevteam/repo/docs/architecture/ADR-006-support-widget-identity.md).
+Chi tiết lựa chọn kiến trúc xem tại [ADR-006-support-widget-identity.md](ADR-006-support-widget-identity.md).
 
 ### 3.1 Publishable Key
 - Là mã công khai định danh một `(product, environment)` (ví dụ `pk_prd_demoerp_0001`).

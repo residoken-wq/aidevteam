@@ -1,8 +1,9 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AllowedOriginSchema,
-  IDENTITY_TOKEN_FAILURE_REASONS,
   IdentityTokenClaimsSchema,
   SupportEnvironmentSchema,
   SupportProductRegistryEntrySchema,
@@ -11,8 +12,9 @@ import {
   isOriginAllowed,
   isSdkVersionSupported,
   resolveReleaseVersion,
-  verifyIdentityToken,
 } from "./support-registry";
+import { IDENTITY_TOKEN_FAILURE_REASONS, verifyIdentityToken } from "./support-identity";
+import * as barrel from "./index";
 
 function signTestToken(
   payload: Record<string, unknown>,
@@ -384,5 +386,29 @@ describe("resolveReleaseVersion & SDK compatibility", () => {
     expect(isSdkVersionSupported("1.2.3", [1])).toBe(true);
     expect(isSdkVersionSupported("2.0.0", [1])).toBe(false);
     expect(isSdkVersionSupported("not-semver", [1])).toBe(false);
+  });
+});
+
+describe("bundle safety", () => {
+  it("barrel does not re-export node:crypto-based identity verification", () => {
+    expect("verifyIdentityToken" in barrel).toBe(false);
+    expect("isOriginAllowed" in barrel).toBe(true);
+  });
+});
+
+describe("signature comparison is constant-time (static guard)", () => {
+  // Behavioural tests cannot tell `===` from timingSafeEqual (same result, different timing),
+  // so this guard inspects the source of the server-only verifier.
+  const src = readFileSync(path.join(__dirname, "support-identity.ts"), "utf8");
+  it("compares HMAC bytes with timingSafeEqual after an explicit length check", () => {
+    expect(src).toMatch(/timingSafeEqual\(actualSig, expectedSig\)/);
+    expect(src).toMatch(/actualSig\.length !== expectedSig\.length/);
+  });
+  it("never compares signatures with == / === / != / !==", () => {
+    const sigCompare = /(actualSig|expectedSig|sigB64)[^\n;]*[!=]==?[^\n;]*(actualSig|expectedSig|sigB64)/g;
+    const offending = (src.match(sigCompare) ?? []).filter(
+      (m) => m !== "actualSig.length !== expectedSig",
+    );
+    expect(offending).toEqual([]);
   });
 });
