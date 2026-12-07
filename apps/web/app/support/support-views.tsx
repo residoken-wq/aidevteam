@@ -24,6 +24,7 @@ export interface SupportDetailViewProps {
   product: SupportProduct;
   environments: readonly SupportProductEnvironment[];
   releasesByEnv: Partial<Record<SupportEnvironment, readonly SupportProductRelease[]>>;
+  canWrite?: boolean;
 }
 
 const PRODUCT_STATUS_LABELS: Record<SupportProductStatus, string> = {
@@ -42,11 +43,53 @@ function shortDigest(digest: string): string {
   return digest.length > 19 ? `${digest.slice(0, 19)}…` : digest;
 }
 
-function formatUtcAndVn(iso: string): string {
+export function formatUtcAndVn(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   const vn = d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
   return `${d.toISOString()} (${vn} UTC+7)`;
+}
+
+export function SupportProductNav({
+  slug,
+  activeTab,
+  canWrite,
+}: {
+  slug: string;
+  activeTab: "overview" | "kb" | "tickets";
+  canWrite: boolean;
+}) {
+  const encodedSlug = encodeURIComponent(slug);
+  return (
+    <nav aria-label="Điều hướng sản phẩm hỗ trợ" className="tabs-nav">
+      <Link
+        href={`/support/${encodedSlug}`}
+        className={activeTab === "overview" ? "active-link" : undefined}
+        aria-current={activeTab === "overview" ? "page" : undefined}
+        data-testid="support-nav-overview"
+      >
+        Tổng quan
+      </Link>
+      <Link
+        href={`/support/${encodedSlug}/kb`}
+        className={activeTab === "kb" ? "active-link" : undefined}
+        aria-current={activeTab === "kb" ? "page" : undefined}
+        data-testid="support-nav-kb"
+      >
+        Tài liệu KB
+      </Link>
+      {canWrite ? (
+        <Link
+          href={`/support/${encodedSlug}/tickets`}
+          className={activeTab === "tickets" ? "active-link" : undefined}
+          aria-current={activeTab === "tickets" ? "page" : undefined}
+          data-testid="support-nav-tickets"
+        >
+          Ticket
+        </Link>
+      ) : null}
+    </nav>
+  );
 }
 
 function hasConfiguredSecretRef(secretRef: string | null | undefined): boolean {
@@ -147,6 +190,7 @@ export function SupportDetailView({
   product,
   environments,
   releasesByEnv,
+  canWrite = false,
 }: SupportDetailViewProps) {
   return (
     <div className="stack">
@@ -154,6 +198,8 @@ export function SupportDetailView({
         <Link href="/support">← Hỗ trợ khách hàng</Link>
       </p>
       <h1>Sản phẩm hỗ trợ — {product.display_name}</h1>
+
+      <SupportProductNav slug={product.project_slug} activeTab="overview" canWrite={canWrite} />
 
       <SupportGatewayBanner />
 
