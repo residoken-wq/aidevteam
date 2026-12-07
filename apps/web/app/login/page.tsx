@@ -6,13 +6,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   const error = loginErrorMessage(params.error);
   return (
-    <main id="main-content">
+    <main id="main-content" className="login-shell card stack">
       <h1>AI Dev Team Control Center</h1>
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="banner-danger">
+          {error}
+        </p>
+      ) : null}
       <p>
-        <a href="/auth/github/login">Đăng nhập bằng GitHub</a>
+        <a href="/auth/github/login" className="btn btn-primary">
+          Đăng nhập bằng GitHub
+        </a>
       </p>
-      <p>Chỉ tài khoản có trong danh sách cho phép mới đăng nhập được. Đăng nhập không tự cấp quyền thao tác.</p>
+      <p className="muted text-sm">
+        Chỉ tài khoản có trong danh sách cho phép mới đăng nhập được. Đăng nhập không tự cấp quyền thao tác.
+      </p>
     </main>
   );
 }

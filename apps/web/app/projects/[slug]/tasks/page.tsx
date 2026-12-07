@@ -73,17 +73,17 @@ export default async function TasksPage({
   }
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/projects">← Dự án</Link>
       </p>
       <h1>Task — {project?.name ?? slug}</h1>
-      <nav aria-label="Project tabs" style={{ marginBottom: "1rem" }}>
-        <strong style={{ marginRight: "1rem" }}>Task</strong>
-        <Link href={`/projects/${slug}/planning`} style={{ marginRight: "1rem" }}>
+      <nav aria-label="Project tabs" className="tabs-nav">
+        <strong>Task</strong>
+        <Link href={`/projects/${slug}/planning`}>
           Kế hoạch
         </Link>
-        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+        <Link href={`/projects/${slug}/github`}>
           GitHub
         </Link>
         {can(me, "project:assign") ? (

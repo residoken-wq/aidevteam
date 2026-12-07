@@ -1,6 +1,7 @@
 import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
+import { TableWrap } from "../components/ui";
 import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
   const canLicense = can(me, "provider_account:license");
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/">← Trang chủ</Link>
       </p>
@@ -35,42 +36,43 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
           {data.items.length === 0 ? (
             <p>Chưa có tài khoản provider nào.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>Mã</th>
-                  <th>Tên</th>
-                  <th>Provider</th>
-                  <th>Tham chiếu secret</th>
-                  <th>Giấy phép</th>
-                  <th>Trạng thái</th>
-                  {canWrite ? <th>Thao tác</th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((a) => (
-                  <tr key={a.slug} data-testid={`pa-${a.slug}`}>
-                    <td>{a.slug}</td>
-                    <td>{a.name}</td>
-                    <td>{a.provider}</td>
-                    <td>
-                      <code>{a.secretRef}</code>
-                    </td>
-                    <td>
-                      <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
-                      {canLicense && !a.archivedAt ? (
-                        <>
-                          {" "}
-                          <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} />
-                        </>
-                      ) : null}
-                    </td>
-                    <td>{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
-                    {canWrite ? <td>{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+            <TableWrap label="Danh sách tài khoản provider">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã</th>
+                    <th>Tên</th>
+                    <th>Provider</th>
+                    <th>Tham chiếu secret</th>
+                    <th>Giấy phép</th>
+                    <th>Trạng thái</th>
+                    {canWrite ? <th>Thao tác</th> : null}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {data.items.map((a) => (
+                    <tr key={a.slug} data-testid={`pa-${a.slug}`}>
+                      <td>{a.slug}</td>
+                      <td>{a.name}</td>
+                      <td>{a.provider}</td>
+                      <td>
+                        <code>{a.secretRef}</code>
+                      </td>
+                      <td>
+                        <div className="cluster-sm">
+                          <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
+                          {canLicense && !a.archivedAt ? (
+                            <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} />
+                          ) : null}
+                        </div>
+                      </td>
+                      <td>{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
+                      {canWrite ? <td>{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
           )}
         </>
       )}

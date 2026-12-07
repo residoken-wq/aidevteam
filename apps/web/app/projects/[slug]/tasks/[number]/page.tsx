@@ -29,7 +29,7 @@ export default async function TaskDetailPage({
   const me = await apiGet<Me>("/auth/me");
   if (!can(me, "task:read")) {
     return (
-      <div>
+      <div className="stack">
         <p>
           <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
         </p>
@@ -68,7 +68,7 @@ export default async function TaskDetailPage({
     : [];
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
       </p>
@@ -87,7 +87,7 @@ export default async function TaskDetailPage({
         workers={workers}
         canWrite={canWrite}
       />
-      <hr style={{ margin: "1rem 0" }} />
+      <hr className="mt-4 mb-4" />
       <TaskActivityView
         projectSlug={slug}
         taskNumber={task.number}

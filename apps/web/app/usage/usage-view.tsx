@@ -6,6 +6,7 @@ import {
   type UsageTokens,
 } from "@aidevteam/contracts";
 import Link from "next/link";
+import { TableWrap } from "../components/ui";
 
 /**
  * Format integer micro-USD string to USD with 2-4 decimal places using exact BigInt arithmetic.
@@ -55,46 +56,48 @@ function UsageBucketTable({
   testId: string;
 }) {
   return (
-    <section data-testid={testId} style={{ marginTop: "1.5rem" }}>
+    <section data-testid={testId} className="section-top">
       <h2>{title}</h2>
       {rows.length === 0 ? (
         <p>Chưa có dữ liệu sử dụng trong tháng này</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>{keyHeader}</th>
-              <th>Lượt gọi (Hoàn tất / Lỗi / Tạm giữ)</th>
-              <th>Input tokens</th>
-              <th>Output tokens</th>
-              <th>Cache read</th>
-              <th>Cache write</th>
-              <th>Dòng thiếu token</th>
-              <th>Đang tạm giữ (ước tính)</th>
-              <th>Chi phí ước tính</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>
-                  <code>{r.key}</code>
-                </td>
-                <td>
-                  {r.requests.total} ({r.requests.completed} / {r.requests.failed} /{" "}
-                  {r.requests.reserved})
-                </td>
-                <td>{r.tokens.input_tokens.toLocaleString("en-US")}</td>
-                <td>{r.tokens.output_tokens.toLocaleString("en-US")}</td>
-                <td>{r.tokens.cache_read_tokens.toLocaleString("en-US")}</td>
-                <td>{r.tokens.cache_write_tokens.toLocaleString("en-US")}</td>
-                <td>{r.tokens.rows_missing_tokens}</td>
-                <td>{formatMicroUsdToUsd(r.reserved_open_usd_micros)}</td>
-                <td>{formatMicroUsdToUsd(r.estimated_cost_usd_micros)}</td>
+        <TableWrap label={title}>
+          <table>
+            <thead>
+              <tr>
+                <th>{keyHeader}</th>
+                <th>Lượt gọi (Hoàn tất / Lỗi / Tạm giữ)</th>
+                <th>Input tokens</th>
+                <th>Output tokens</th>
+                <th>Cache read</th>
+                <th>Cache write</th>
+                <th>Dòng thiếu token</th>
+                <th>Đang tạm giữ (ước tính)</th>
+                <th>Chi phí ước tính</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.key}>
+                  <td>
+                    <code>{r.key}</code>
+                  </td>
+                  <td>
+                    {r.requests.total} ({r.requests.completed} / {r.requests.failed} /{" "}
+                    {r.requests.reserved})
+                  </td>
+                  <td>{r.tokens.input_tokens.toLocaleString("en-US")}</td>
+                  <td>{r.tokens.output_tokens.toLocaleString("en-US")}</td>
+                  <td>{r.tokens.cache_read_tokens.toLocaleString("en-US")}</td>
+                  <td>{r.tokens.cache_write_tokens.toLocaleString("en-US")}</td>
+                  <td>{r.tokens.rows_missing_tokens}</td>
+                  <td>{formatMicroUsdToUsd(r.reserved_open_usd_micros)}</td>
+                  <td>{formatMicroUsdToUsd(r.estimated_cost_usd_micros)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
       )}
     </section>
   );
@@ -129,7 +132,7 @@ export function UsageView({
   const canGoNext = selectedIdx + 1 <= currentIdx && currentIdx - (selectedIdx + 1) < USAGE_MONTH_WINDOW;
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/dashboard">← Tổng quan</Link>
       </p>
@@ -137,13 +140,7 @@ export function UsageView({
       <div
         role="status"
         data-testid="usage-estimate-banner"
-        style={{
-          border: "1px solid #d4a72c",
-          backgroundColor: "#fff8c5",
-          borderRadius: "6px",
-          padding: "0.75rem 1rem",
-          marginBottom: "1rem",
-        }}
+        className="banner-warning"
       >
         Số tiền là <strong>ước tính</strong> theo bảng giá trong code. Không phải hoá đơn của nhà
         cung cấp. Đối chiếu hoá đơn trên trang quản trị của nhà cung cấp.
@@ -153,12 +150,7 @@ export function UsageView({
 
       <section
         data-testid="provider-invoice-section"
-        style={{
-          border: "1px solid #d0d7de",
-          borderRadius: "6px",
-          padding: "0.75rem 1rem",
-          marginBottom: "1rem",
-        }}
+        className="card-compact mb-4"
       >
         <h2>Hoá đơn nhà cung cấp</h2>
         <p data-testid="provider-invoice-status">
@@ -183,20 +175,14 @@ export function UsageView({
         <>
           <nav
             aria-label="Chọn tháng"
-            style={{
-              display: "flex",
-              gap: "1rem",
-              alignItems: "center",
-              flexWrap: "wrap",
-              marginBottom: "1rem",
-            }}
+            className="cluster mb-4"
           >
             {canGoPrev ? (
               <Link href={`/usage?month=${prevMonth}`} data-testid="usage-prev-month">
                 ← Tháng trước ({prevMonth})
               </Link>
             ) : (
-              <span aria-disabled="true">← Tháng trước (ngoài phạm vi 24 tháng)</span>
+              <span aria-disabled="true" className="muted">← Tháng trước (ngoài phạm vi 24 tháng)</span>
             )}
             <strong>
               Tháng {data.month} ({data.timezone})
@@ -206,12 +192,12 @@ export function UsageView({
                 Tháng sau ({nextMonth}) →
               </Link>
             ) : (
-              <span aria-disabled="true">Tháng sau →</span>
+              <span aria-disabled="true" className="muted">Tháng sau →</span>
             )}
           </nav>
 
           <p>
-            <small>
+            <small className="muted">
               Khoảng UTC: <code>{data.range_utc.from}</code> → <code>{data.range_utc.to}</code> ·
               Cơ sở tính: <code>{data.basis}</code>
             </small>
@@ -219,62 +205,49 @@ export function UsageView({
 
           <section
             data-testid="usage-summary-cards"
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-              gap: "1rem",
-              marginTop: "1rem",
-            }}
+            className="grid mt-4"
           >
-            <article
-              style={{ border: "1px solid #d0d7de", borderRadius: "6px", padding: "0.75rem" }}
-            >
+            <article className="card-compact">
               <h3>Chi phí ước tính</h3>
               <p data-testid="summary-estimated-cost">
-                <strong>{formatMicroUsdToUsd(data.totals.estimated_cost_usd_micros)}</strong>
+                <strong className="tabular-nums">{formatMicroUsdToUsd(data.totals.estimated_cost_usd_micros)}</strong>
               </p>
               <p>
-                <small>Từ các lượt đã hoàn tất và lỗi có ghi nhận chi phí</small>
+                <small className="muted">Từ các lượt đã hoàn tất và lỗi có ghi nhận chi phí</small>
               </p>
             </article>
 
-            <article
-              style={{ border: "1px solid #d0d7de", borderRadius: "6px", padding: "0.75rem" }}
-            >
+            <article className="card-compact">
               <h3>Đang tạm giữ (ước tính)</h3>
               <p data-testid="summary-reserved-open">
-                <strong>{formatMicroUsdToUsd(data.totals.reserved_open_usd_micros)}</strong>
+                <strong className="tabular-nums">{formatMicroUsdToUsd(data.totals.reserved_open_usd_micros)}</strong>
               </p>
               <p>
-                <small>Từ {data.totals.requests.reserved} lượt trạng thái reserved</small>
+                <small className="muted">Từ {data.totals.requests.reserved} lượt trạng thái reserved</small>
               </p>
             </article>
 
-            <article
-              style={{ border: "1px solid #d0d7de", borderRadius: "6px", padding: "0.75rem" }}
-            >
+            <article className="card-compact">
               <h3>Tổng lượt gọi</h3>
               <p data-testid="summary-total-requests">
-                <strong>{data.totals.requests.total}</strong>
+                <strong className="tabular-nums">{data.totals.requests.total}</strong>
               </p>
               <p>
-                <small>
+                <small className="muted">
                   Hoàn tất: {data.totals.requests.completed} · Lỗi: {data.totals.requests.failed} ·
                   Tạm giữ: {data.totals.requests.reserved}
                 </small>
               </p>
             </article>
 
-            <article
-              style={{ border: "1px solid #d0d7de", borderRadius: "6px", padding: "0.75rem" }}
-            >
+            <article className="card-compact">
               <h3>Token đã ghi nhận</h3>
               <p data-testid="summary-tokens">
-                Input: <strong>{data.totals.tokens.input_tokens.toLocaleString("en-US")}</strong> ·
-                Output: <strong>{data.totals.tokens.output_tokens.toLocaleString("en-US")}</strong>
+                Input: <strong className="tabular-nums">{data.totals.tokens.input_tokens.toLocaleString("en-US")}</strong> ·
+                Output: <strong className="tabular-nums">{data.totals.tokens.output_tokens.toLocaleString("en-US")}</strong>
               </p>
               <p>
-                <small>
+                <small className="muted">
                   Cache read: {data.totals.tokens.cache_read_tokens.toLocaleString("en-US")} · Cache
                   write: {data.totals.tokens.cache_write_tokens.toLocaleString("en-US")} · Dòng
                   thiếu token: {data.totals.tokens.rows_missing_tokens}
@@ -283,8 +256,8 @@ export function UsageView({
             </article>
           </section>
 
-          <p style={{ marginTop: "0.75rem" }}>
-            <small>
+          <p className="mt-3">
+            <small className="muted">
               Chú thích làm tròn hiển thị: số tiền USD hiển thị được làm tròn 2–4 chữ số thập phân
               từ giá trị micro-USD (1 USD = 1,000,000 micro-USD); API trả số nguyên micro-USD không
               làm tròn.
@@ -293,12 +266,7 @@ export function UsageView({
 
           <section
             data-testid="usage-budget-section"
-            style={{
-              border: "1px solid #d0d7de",
-              borderRadius: "6px",
-              padding: "0.75rem 1rem",
-              marginTop: "1rem",
-            }}
+            className="card-compact mt-4"
           >
             <h2>Trần chi tiêu tháng</h2>
             {data.budget.monthly_usd === null ? (
@@ -306,7 +274,7 @@ export function UsageView({
                 <p data-testid="budget-uncapped">
                   <strong>Chưa cấu hình trần</strong>
                 </p>
-                <p>
+                <p className="tabular-nums">
                   Đã dùng ước tính: {formatMicroUsdToUsd(data.budget.used_estimated_usd_micros)} ·
                   Đang tạm giữ: {formatMicroUsdToUsd(data.budget.reserved_open_usd_micros)}
                 </p>
@@ -346,34 +314,36 @@ export function UsageView({
             }))}
           />
 
-          <section data-testid="usage-daily" style={{ marginTop: "1.5rem" }}>
+          <section data-testid="usage-daily" className="section-top">
             <h2>Theo ngày ({data.timezone})</h2>
             {data.daily.length === 0 ? (
               <p>Chưa có dữ liệu theo ngày trong tháng này</p>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>Ngày</th>
-                    <th>Lượt gọi (Hoàn tất / Lỗi / Tạm giữ)</th>
-                    <th>Chi phí ước tính</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.daily.map((d) => (
-                    <tr key={d.date}>
-                      <td>
-                        <code>{d.date}</code>
-                      </td>
-                      <td>
-                        {d.requests.total} ({d.requests.completed} / {d.requests.failed} /{" "}
-                        {d.requests.reserved})
-                      </td>
-                      <td>{formatMicroUsdToUsd(d.estimated_cost_usd_micros)}</td>
+              <TableWrap label={`Usage theo ngày (${data.timezone})`}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th>Lượt gọi (Hoàn tất / Lỗi / Tạm giữ)</th>
+                      <th>Chi phí ước tính</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.daily.map((d) => (
+                      <tr key={d.date}>
+                        <td>
+                          <code>{d.date}</code>
+                        </td>
+                        <td>
+                          {d.requests.total} ({d.requests.completed} / {d.requests.failed} /{" "}
+                          {d.requests.reserved})
+                        </td>
+                        <td>{formatMicroUsdToUsd(d.estimated_cost_usd_micros)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
             )}
           </section>
         </>
@@ -395,14 +365,14 @@ function SharedBudgetSummary({
   return (
     <div data-testid="budget-shared">
       <p>
-        Trần cấu hình (chung cho mọi tổ chức): <strong>{formatMicroUsdToUsd(capMicros.toString())}</strong>
+        Trần cấu hình (chung cho mọi tổ chức): <strong className="tabular-nums">{formatMicroUsdToUsd(capMicros.toString())}</strong>
       </p>
       <p>
-        Tổ chức này đã dùng ước tính: <strong>{formatMicroUsdToUsd(usedMicros)}</strong> · Đang tạm giữ:{" "}
-        <strong>{formatMicroUsdToUsd(reservedMicros)}</strong>
+        Tổ chức này đã dùng ước tính: <strong className="tabular-nums">{formatMicroUsdToUsd(usedMicros)}</strong> · Đang tạm giữ:{" "}
+        <strong className="tabular-nums">{formatMicroUsdToUsd(reservedMicros)}</strong>
       </p>
       <p>
-        <small>
+        <small className="muted">
           Trần được tính trên tổng chi tiêu của mọi tổ chức, nên trang này không hiển thị phần trần còn lại.
         </small>
       </p>

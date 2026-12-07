@@ -2,6 +2,7 @@ import type { Project, ProjectMember } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { TableWrap } from "../../../components/ui";
 import { AssignProjectMemberForm, ProjectMemberRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -20,19 +21,19 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
   const members = canAssign ? await apiGet<ProjectMember[]>(`/projects/${slug}/members`) : null;
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/projects">← Dự án</Link>
       </p>
       <h1>Dự án: {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" style={{ marginBottom: "1rem" }}>
-        <Link href={`/projects/${slug}/tasks`} style={{ marginRight: "1rem" }}>
+      <nav aria-label="Project tabs" className="tabs-nav">
+        <Link href={`/projects/${slug}/tasks`}>
           Task
         </Link>
-        <Link href={`/projects/${slug}/planning`} style={{ marginRight: "1rem" }}>
+        <Link href={`/projects/${slug}/planning`}>
           Kế hoạch
         </Link>
-        <Link href={`/projects/${slug}/github`} style={{ marginRight: "1rem" }}>
+        <Link href={`/projects/${slug}/github`}>
           GitHub
         </Link>
         <strong>Thành viên dự án</strong>
@@ -46,30 +47,32 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
           {members === null || members.length === 0 ? (
             <p>Chưa có thành viên nào được giao dự án này.</p>
           ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th>GitHub ID</th>
-                  <th>Login</th>
-                  <th>Quyền truy cập</th>
-                  <th>Ngày giao</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((m) => (
-                  <tr key={m.githubUserId} data-testid={`project-member-${m.githubUserId}`}>
-                    <td>{m.githubUserId}</td>
-                    <td>{m.githubLogin ?? "—"}</td>
-                    <td>{m.access === "write" ? "Chỉnh sửa / Dispatch (write)" : "Chỉ xem (read)"}</td>
-                    <td>{m.createdAt}</td>
-                    <td>
-                      <ProjectMemberRowActions slug={slug} githubUserId={m.githubUserId} />
-                    </td>
+            <TableWrap label="Danh sách thành viên dự án">
+              <table>
+                <thead>
+                  <tr>
+                    <th>GitHub ID</th>
+                    <th>Login</th>
+                    <th>Quyền truy cập</th>
+                    <th>Ngày giao</th>
+                    <th>Thao tác</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {members.map((m) => (
+                    <tr key={m.githubUserId} data-testid={`project-member-${m.githubUserId}`}>
+                      <td>{m.githubUserId}</td>
+                      <td>{m.githubLogin ?? "—"}</td>
+                      <td>{m.access === "write" ? "Chỉnh sửa / Dispatch (write)" : "Chỉ xem (read)"}</td>
+                      <td>{m.createdAt}</td>
+                      <td>
+                        <ProjectMemberRowActions slug={slug} githubUserId={m.githubUserId} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
           )}
         </>
       )}

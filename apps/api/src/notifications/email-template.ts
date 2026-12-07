@@ -2,12 +2,17 @@ import { redact } from "@aidevteam/contracts";
 import {
   ApprovalRecordedPayloadSchema,
   ApprovalRejectedPayloadSchema,
+  DailyDigestPayloadSchema,
   HotfixOpenedPayloadSchema,
+  RunAlertFiringPayloadSchema,
   type NotificationEventKind,
 } from "./types";
 
 export const NOTICE_NO_REPLY_APPROVAL =
   "Email này chỉ để thông báo. Không trả lời email để duyệt; duyệt chỉ bằng comment trên PR.";
+
+export const NOTICE_INFO_ONLY_NO_APPROVAL =
+  "Email này chỉ để báo tin. Không trả lời email để duyệt. Duyệt chỉ qua comment `/approve-*` trên PR.";
 
 export const NOTICE_SECURITY_INCIDENT =
   "Nếu bạn không thực hiện lệnh này, hãy coi là sự cố bảo mật.";
@@ -87,6 +92,45 @@ export function renderNotificationEmail(eventKind: NotificationEventKind, rawPay
       "",
       NOTICE_OWNER_ABSENT_PAUSE,
       NOTICE_NO_REPLY_APPROVAL,
+    ].join("\n");
+    return { subject, text };
+  }
+
+  if (eventKind === "run_alert_firing") {
+    const payload = RunAlertFiringPayloadSchema.parse(rawPayload);
+    const orgSlug = sanitizeLineValue(payload.org_slug);
+    const subject = `[Control Center] run_alert_firing (${orgSlug} / ${payload.rule})`;
+    const text = [
+      "Event: run_alert_firing",
+      `Org: ${orgSlug}`,
+      `Rule: ${payload.rule}`,
+      `Value: ${payload.value}`,
+      `Threshold: ${payload.threshold}`,
+      `Window: ${payload.window}`,
+      `Evaluated At (UTC): ${formatUtcTimestamp(payload.evaluated_at)}`,
+      "Xem trang Số liệu thực thi run trong Control Center.",
+      "",
+      NOTICE_INFO_ONLY_NO_APPROVAL,
+    ].join("\n");
+    return { subject, text };
+  }
+
+  if (eventKind === "daily_digest") {
+    const payload = DailyDigestPayloadSchema.parse(rawPayload);
+    const orgSlug = sanitizeLineValue(payload.org_slug);
+    const subject = `[Control Center] daily_digest (${orgSlug} ${payload.date})`;
+    const text = [
+      "Event: daily_digest",
+      `Org: ${orgSlug}`,
+      `Date (Asia/Ho_Chi_Minh): ${payload.date}`,
+      `Runs (24h): succeeded=${payload.runs.succeeded}, failed=${payload.runs.failed}, cancelled=${payload.runs.cancelled}`,
+      `Approvals (24h): uat=${payload.approvals.uat}, production=${payload.approvals.production}, rejected=${payload.approvals.rejected}`,
+      `Hotfix Opened (24h): ${payload.hotfixes_opened}`,
+      `Release Trains (24h): open=${payload.trains.open}, manifest_attached=${payload.trains.manifest_attached}`,
+      `Alerts Firing: ${payload.alerts_firing.length > 0 ? payload.alerts_firing.join(", ") : "none"}`,
+      "Xem trang Số liệu thực thi run trong Control Center.",
+      "",
+      NOTICE_INFO_ONLY_NO_APPROVAL,
     ].join("\n");
     return { subject, text };
   }

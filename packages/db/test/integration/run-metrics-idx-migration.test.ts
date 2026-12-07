@@ -15,8 +15,10 @@ describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 30_000 
   afterAll(() => pool.end());
 
   it("applies migration 0036 up -> down -> up and serves EXPLAIN with metrics indexes", async () => {
-    const all = loadMigrations().map((m) => m.version);
-    expect(all[all.length - 1]).toBe("0036");
+    const migrations = loadMigrations();
+    const all = migrations.map((m) => m.version);
+    const targetIdx = migrations.findIndex((m) => m.name === "agent_runs_metrics_idx");
+    expect(targetIdx).toBeGreaterThan(0);
     expect(await migrateUp(pool)).toEqual(all);
 
     const checkUp = await pool.query<{ indexname: string }>(
@@ -58,8 +60,10 @@ describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 30_000 
     expect(plan).toContain("agent_runs_org_finished_at_idx");
     expect(plan).toContain("agent_runs_org_started_at_idx");
 
-    // Down 1
-    expect(await migrateDown(pool, 1)).toEqual(["0036"]);
+    // Down to 0036
+    const stepsDown = migrations.length - targetIdx;
+    const reverted = await migrateDown(pool, stepsDown);
+    expect(reverted[reverted.length - 1]).toBe(migrations[targetIdx]!.version);
     const checkDown = await pool.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'agent_runs' AND indexname = ANY($1::text[])`,
       [INDEX_NAMES],
@@ -67,7 +71,7 @@ describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 30_000 
     expect(checkDown.rows).toEqual([]);
 
     // Re-up
-    expect(await migrateUp(pool)).toEqual(["0036"]);
+    expect(await migrateUp(pool)).toEqual(all.slice(targetIdx));
     const checkReUp = await pool.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'agent_runs' AND indexname = ANY($1::text[]) ORDER BY indexname`,
       [INDEX_NAMES],

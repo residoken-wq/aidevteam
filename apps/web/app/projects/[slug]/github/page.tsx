@@ -34,19 +34,19 @@ export default async function ProjectGithubPage({
   const githubData = await apiGet<ProjectGithubResponse>(`/projects/${slug}/github?state=${state}`);
 
   return (
-    <div>
+    <div className="stack">
       <p>
         <Link href="/projects">← Dự án</Link>
       </p>
       <h1>GitHub — {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" style={{ marginBottom: "1rem" }}>
-        <Link href={`/projects/${slug}/tasks`} style={{ marginRight: "1rem" }}>
+      <nav aria-label="Project tabs" className="tabs-nav">
+        <Link href={`/projects/${slug}/tasks`}>
           Task
         </Link>
-        <Link href={`/projects/${slug}/planning`} style={{ marginRight: "1rem" }}>
+        <Link href={`/projects/${slug}/planning`}>
           Kế hoạch
         </Link>
-        <strong style={{ marginRight: "1rem" }}>GitHub</strong>
+        <strong>GitHub</strong>
         {can(me, "project:assign") ? (
           <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
         ) : null}
