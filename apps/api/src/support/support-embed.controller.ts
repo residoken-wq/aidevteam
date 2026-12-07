@@ -16,12 +16,15 @@ import type {
   SupportEmbedHandshakeResponse,
   SupportEmbedMessageCreateResponse,
   SupportEmbedMessageListResponse,
+  SupportEmbedTicket,
+  SupportEmbedTicketListResponse,
 } from "@aidevteam/contracts";
 import type { Request, Response } from "express";
 import type { AppConfig } from "../config";
 import { Public } from "../rbac/decorators";
 import { APP_CONFIG } from "../tokens";
 import { SupportEmbedService } from "./support-embed.service";
+import { SupportTicketsService } from "./tickets/support-tickets.service";
 
 function singleHeader(req: Request, name: string): string | undefined {
   const val = req.headers[name];
@@ -36,6 +39,7 @@ function singleHeader(req: Request, name: string): string | undefined {
 export class SupportEmbedController {
   constructor(
     private readonly embedService: SupportEmbedService,
+    private readonly ticketsService: SupportTicketsService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -95,6 +99,49 @@ export class SupportEmbedController {
     this.ensureEnabled();
     res.setHeader("Cache-Control", "no-store");
     const result = await this.embedService.listMessages(
+      singleHeader(req, "authorization"),
+      query,
+      req.ip ?? "unknown",
+    );
+    if (result.kind === "rate_limited") {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      throw new HttpException({ statusCode: 429, message: "rate_limited" }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return result.body;
+  }
+
+  @Public()
+  @Post("tickets")
+  @HttpCode(201)
+  async createTicket(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: unknown,
+  ): Promise<SupportEmbedTicket> {
+    this.ensureEnabled();
+    res.setHeader("Cache-Control", "no-store");
+    const result = await this.ticketsService.createEmbedTicket(
+      singleHeader(req, "authorization"),
+      body,
+      req.ip ?? "unknown",
+    );
+    if (result.kind === "rate_limited") {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      throw new HttpException({ statusCode: 429, message: "rate_limited" }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return result.body;
+  }
+
+  @Public()
+  @Get("tickets")
+  async listTickets(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Query() query: unknown,
+  ): Promise<SupportEmbedTicketListResponse> {
+    this.ensureEnabled();
+    res.setHeader("Cache-Control", "no-store");
+    const result = await this.ticketsService.listEmbedTickets(
       singleHeader(req, "authorization"),
       query,
       req.ip ?? "unknown",

@@ -28,18 +28,15 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
-import { writeAudit } from "../audit";
-import {
-  DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
-  DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
-  DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
-  DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
-  DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
-  type AppConfig,
-} from "../config";
+import { type AppConfig } from "../config";
 import { randomToken, sha256 } from "../crypto";
 import { RateLimitService } from "../rate-limit";
 import { APP_CONFIG, DB_POOL, SUPPORT_SECRET_RESOLVER } from "../tokens";
+import {
+  authenticateSupportConversation,
+  getSupportRateLimitSettings,
+  recordSupportEmbedRejection,
+} from "./embed-auth";
 import type { SupportSecretResolverFn } from "./secret-resolver";
 
 export const SUPPORT_FIXED_SYSTEM_REPLY =
@@ -57,13 +54,6 @@ interface RegistryEnvLookupRow {
   environment: SupportEnvironment;
   allowed_origins: string[];
   identity_verification_secret_ref: string;
-}
-
-interface ConversationAuthRow {
-  id: string;
-  org_id: string;
-  project_id: string;
-  product_env_id: string;
 }
 
 interface MessageRow {
@@ -92,15 +82,6 @@ const toMessageDto = (r: MessageRow): SupportEmbedMessage => ({
   created_at: r.created_at.toISOString(),
 });
 
-function extractBearerToken(authorizationHeader: string | undefined): string | null {
-  if (typeof authorizationHeader !== "string") return null;
-  const m = /^Bearer\s+(\S+)$/i.exec(authorizationHeader.trim());
-  if (!m) return null;
-  const token = m[1]!;
-  if (token.length === 0 || token.length > 256) return null;
-  return token;
-}
-
 @Injectable()
 export class SupportEmbedService {
   private readonly logger = new Logger(SupportEmbedService.name);
@@ -113,15 +94,7 @@ export class SupportEmbedService {
   ) {}
 
   private rateLimitSettings() {
-    return (
-      this.config.supportGateway?.rateLimit ?? {
-        windowSeconds: DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
-        handshakePerIp: DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
-        handshakePerKey: DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
-        messagePerIp: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
-        messagePerConversation: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
-      }
-    );
+    return getSupportRateLimitSettings(this.config);
   }
 
   async handshake(rawBody: unknown, clientIp: string): Promise<HandshakeResult> {
@@ -431,7 +404,7 @@ export class SupportEmbedService {
       return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
     }
 
-    const conv = await this.authenticateConversation(authorizationHeader);
+    const conv = await authenticateSupportConversation(this.pool, authorizationHeader);
 
     const convLimit = await this.rateLimit.hit(
       {
@@ -508,7 +481,7 @@ export class SupportEmbedService {
       return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
     }
 
-    const conv = await this.authenticateConversation(authorizationHeader);
+    const conv = await authenticateSupportConversation(this.pool, authorizationHeader);
     const parsedQuery = SupportEmbedMessageListQuerySchema.safeParse(rawQuery);
     if (!parsedQuery.success) {
       throw new BadRequestException({ statusCode: 400, message: "invalid_request" });
@@ -536,30 +509,6 @@ export class SupportEmbedService {
     };
   }
 
-  private async authenticateConversation(authorizationHeader: string | undefined): Promise<ConversationAuthRow> {
-    const token = extractBearerToken(authorizationHeader);
-    if (!token) {
-      throw new UnauthorizedException({ statusCode: 401, message: "unauthorized" });
-    }
-
-    const tokenHash = sha256(token);
-    const r = await this.pool.query<ConversationAuthRow>(
-      `SELECT c.id, c.org_id, c.project_id, c.product_env_id
-         FROM support_conversations c
-         JOIN support_product_environments e ON e.id = c.product_env_id AND e.org_id = c.org_id
-         JOIN support_products p ON p.id = e.product_id AND p.org_id = e.org_id
-        WHERE c.token_hash = $1
-          AND c.token_expires_at > now()
-          AND c.status = 'open'
-          AND p.status = 'active'`,
-      [tokenHash],
-    );
-    if (!r.rows[0]) {
-      throw new UnauthorizedException({ statusCode: 401, message: "unauthorized" });
-    }
-    return r.rows[0];
-  }
-
   private async insertMessage(
     client: PoolClient,
     orgId: string,
@@ -584,25 +533,11 @@ export class SupportEmbedService {
     return r.rows[0]!;
   }
 
-  /**
-   * Public, unauthenticated endpoint: an attacker controls how often this runs. The audit table is
-   * append-only, so only org-attributable security rejections (origin, token, replay, tenant, inactive
-   * product) are audited. Rate-limited requests and requests not tied to any org are logged only, so
-   * hammering the endpoint cannot grow the audit log without bound.
-   */
   private async recordRejection(
     orgId: string | null,
     reason: string,
     targetId: string | null,
   ): Promise<void> {
-    this.logger.warn(`support_embed_rejected reason=${reason}`);
-    if (orgId === null || reason.includes("rate_limited")) return;
-    await writeAudit(this.pool, {
-      action: "support.embed_rejected",
-      orgId,
-      targetType: "support_embed",
-      targetId: targetId ? targetId.slice(0, 128) : null,
-      metadata: { reason },
-    });
+    await recordSupportEmbedRejection(this.pool, this.logger, orgId, reason, targetId);
   }
 }
