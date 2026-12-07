@@ -6,9 +6,11 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
-    // Integration suites recreate the schema and run every migration in beforeAll; with 17+ migrations that takes
-    // more than the 10s default on slower local PostgreSQL (CI is faster). Test bodies keep the default timeout.
-    hookTimeout: 30_000,
+    // Integration suites recreate the schema, run 39+ migrations, seed data, and boot one or more NestJS apps in
+    // beforeAll; on Windows/WSL2 PostgreSQL (and under concurrent cluster runs) that exceeds 30s. Keep tests resilient
+    // to local DB latency jitter as well (several concurrent-claim tests take >4s against the 5s default).
+    hookTimeout: 120_000,
+    testTimeout: 30_000,
   },
   plugins: [swc.vite({ module: { type: "es6" } })],
 });

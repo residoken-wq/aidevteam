@@ -5,7 +5,8 @@ import { resetSchema, testPool } from "./helpers";
 
 const INDEX_NAME = "agent_runs_org_queued_at_idx";
 
-describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());

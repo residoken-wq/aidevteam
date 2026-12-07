@@ -205,6 +205,10 @@ async function contextFor(browser, token) {
       await page.waitForFunction(() => {
         return globalThis.document.activeElement?.getAttribute("data-testid") === "task-1-title-btn";
       });
+      // Board.closeDrawer() schedules rAF + setTimeout(returnFocus, 50) to restore focus to task-1-title-btn.
+      // Let those close timers finish before moving focus to task-2-title-btn so they do not steal focus back
+      // right before Enter is pressed.
+      await page.waitForTimeout(100);
       const isFocused = await page.evaluate(() => {
         return globalThis.document.activeElement?.getAttribute("data-testid") === "task-1-title-btn";
       });
@@ -212,11 +216,17 @@ async function contextFor(browser, token) {
     });
 
     await step("AC-2: open drawer via keyboard (Enter on title button) and close with button", async () => {
-      await page.getByTestId("task-2-title-btn").focus();
+      const task2Btn = page.getByTestId("task-2-title-btn");
+      await task2Btn.waitFor({ state: "visible" });
+      await task2Btn.focus();
+      await page.waitForFunction(() => {
+        return globalThis.document.activeElement?.getAttribute("data-testid") === "task-2-title-btn";
+      });
       await page.keyboard.press("Enter");
-      const drawer = page.getByTestId("task-drawer");
-      await drawer.waitFor();
-      await page.waitForURL(/task=2/);
+      const drawer = page.getByRole("dialog");
+      await drawer.waitFor({ state: "visible" });
+      await drawer.getByTestId("drawer-task-title").filter({ hasText: "#2 Beta Frontend UI" }).waitFor();
+      await page.waitForURL((url) => url.searchParams.get("task") === "2");
       assert.ok(page.url().includes("task=2"), "URL must have ?task=2");
 
       await drawer.getByTestId("drawer-close-btn").click();

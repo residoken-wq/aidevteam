@@ -62,13 +62,14 @@ afterEach(() => {
   }
 });
 
-describe("release_manifests migration up -> down -> up (P6-02)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("release_manifests migration up -> down -> up (P6-02)", { timeout: 120_000 }, () => {
   let pool: Pool;
   beforeAll(async () => {
     pool = testPool();
     await resetSchema(pool);
   });
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("supports up -> down -> up for 0031_release_manifests", async () => {
     const all = loadMigrations();
@@ -105,7 +106,8 @@ describe("release_manifests migration up -> down -> up (P6-02)", { timeout: 30_0
   });
 });
 
-describe("release manifests admin CLI and immutability (P6-02)", { timeout: 30_000 }, () => {
+// CLI + DB suite can exceed 30s on local Windows/WSL2 PostgreSQL under concurrent load.
+describe("release manifests admin CLI and immutability (P6-02)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgAId: string;
   let orgBId: string;
@@ -138,7 +140,7 @@ describe("release manifests admin CLI and immutability (P6-02)", { timeout: 30_0
     await addToAllowlist(pool, allowlistedUserId, "fake-release-admin");
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("creates once, audits, and is idempotent on repeat", async () => {
     const file1 = writeTempJson("manifest-1.json", makeManifest());

@@ -13,7 +13,8 @@ const SUPPORT_TABLES = [
   "support_token_nonces",
 ];
 
-describe("0039_support_registry migration up/down and constraints (P8-02A)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("0039_support_registry migration up/down and constraints (P8-02A)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {

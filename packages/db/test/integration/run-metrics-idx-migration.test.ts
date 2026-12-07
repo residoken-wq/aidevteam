@@ -9,7 +9,8 @@ const INDEX_NAMES = [
   "agent_runs_org_started_at_idx",
 ];
 
-describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   beforeEach(() => resetSchema(pool));
   afterAll(() => pool.end());

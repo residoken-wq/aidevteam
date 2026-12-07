@@ -100,13 +100,14 @@ afterEach(() => {
   }
 });
 
-describe("release_trains migration up -> down -> up (P6-03)", { timeout: 30_000 }, () => {
+// Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
+describe("release_trains migration up -> down -> up (P6-03)", { timeout: 120_000 }, () => {
   let pool: Pool;
   beforeAll(async () => {
     pool = testPool();
     await resetSchema(pool);
   });
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("supports up -> down -> up for 0033_release_trains", async () => {
     const all = loadMigrations();
@@ -143,7 +144,8 @@ describe("release_trains migration up -> down -> up (P6-03)", { timeout: 30_000 
   });
 });
 
-describe("release trains CLI & DB constraints (P6-03)", { timeout: 30_000 }, () => {
+// CLI + DB suite can exceed 30s on local Windows/WSL2 PostgreSQL under concurrent load.
+describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, () => {
   let pool: Pool;
   let orgAId: string;
   let orgBId: string;
@@ -222,7 +224,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 30_000 }, () 
     expect(projBId).toBeTruthy();
   });
 
-  afterAll(() => pool.end());
+  afterAll(() => pool?.end());
 
   it("1. refuses open when execution_time_local is null, inserts no train row, and records refusal audit", async () => {
     const nullPolicyPath = writeTempPolicy("policy-null-time.yaml", (draft) => {

@@ -36,7 +36,7 @@ beforeAll(async () => {
     )
   ).rows[0]!.id;
 });
-afterAll(() => pool.end());
+afterAll(() => pool?.end());
 
 async function insertAudit(): Promise<number> {
   const r = await pool.query<{ id: string }>(
