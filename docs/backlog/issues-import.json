@@ -1607,7 +1607,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-04A PR residoken-wq/aidevteam#163 (chờ Owner): migration 0041 support_tickets, ẩn danh 403, evidence JSON chỉ lưu khi consent, redactDeep, retention CHƯA CẤU HÌNH, admin đọc chỉ org_admin (Q1 maintainer chờ Owner). P8-04B (file/ảnh, retention, ẩn danh) chờ Owner Q2/Q3",
+      "notes": "P8-04A MERGED residoken-wq/aidevteam#163: migration 0041 support_tickets, ẩn danh 403, evidence JSON chỉ lưu khi consent, redactDeep, retention CHƯA CẤU HÌNH, admin đọc chỉ org_admin (Q1 theo đề xuất A). UI quản trị KB/ticket P8-UI-01 MERGED #164. Ca cách ly cho ticket: #174. P8-04B (file/ảnh, retention, ẩn danh) chờ Owner Q2/Q3",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-02",
@@ -1623,8 +1623,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-05A PR residoken-wq/aidevteam#169 (chờ Owner): bộ phân loại triage theo luật, thuần hàm, không AI, security luôn escalate, requiresHuman luôn true; SUPPORT_TRIAGE_POLICY.md PROPOSED. Q1 ngưỡng minScoreMargin/minConfidence, Q2 bug thiếu evidence",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-03,P8-04",
@@ -1759,8 +1759,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P9-02A PR residoken-wq/aidevteam#170 (chờ Owner): pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-01,P6-02",
@@ -1861,8 +1861,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (chờ Owner); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",
@@ -1878,8 +1878,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -1895,8 +1895,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "agy1 đang làm (08/12/2026): 8 kịch bản crash/restart/retry/đồng thời trên tiến trình thật cục bộ, RESILIENCE_REPORT.md",
+      "status": "MERGED",
+      "notes": "P10-03 MERGED residoken-wq/aidevteam#168: tests/resilience/run-resilience.mjs, 8 kịch bản trên tiến trình thật cục bộ; S1–S7 PASS, S8 PARTIAL (dọn tiến trình con/PGID NOT RUN: chưa có subprocess worker thật, máy Windows). Q2 Owner: có giới hạn 1 run đang chạy mỗi task (cần migration)?",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P7-07",
@@ -1912,8 +1912,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-04A PR residoken-wq/aidevteam#171 (chờ Owner): docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-01,P10-02,P10-03",
