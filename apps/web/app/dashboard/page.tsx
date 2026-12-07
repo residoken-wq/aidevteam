@@ -11,7 +11,8 @@ export default async function DashboardPage() {
   return (
     <div>
       <p>
-        <Link href="/">← Trang chủ</Link> · <Link href="/metrics">Số liệu thực thi run</Link>
+        <Link href="/">← Trang chủ</Link> · <Link href="/portfolio" data-testid="link-portfolio">Danh mục dự án</Link> ·{" "}
+        <Link href="/metrics">Số liệu thực thi run</Link>
         {can(me, "provider_account:read") ? (
           <>
             {" · "}
