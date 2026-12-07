@@ -22,6 +22,7 @@ export * from "./task-prompt";
 export * from "./run";
 export * from "./run-metrics";
 export * from "./dashboard";
+export * from "./portfolio";
 export * from "./usage-analytics";
 export * from "./approval";
 export * from "./release-calendar";

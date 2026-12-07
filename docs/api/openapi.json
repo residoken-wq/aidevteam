@@ -5232,6 +5232,393 @@
         ]
       }
     },
+    "/portfolio": {
+      "get": {
+        "summary": "Get read-only executive portfolio overview per project with drilldown links",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "string"
+                    },
+                    "window": {
+                      "type": "string",
+                      "enum": [
+                        "7d",
+                        "30d"
+                      ]
+                    },
+                    "range_utc": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "object",
+                            "properties": {
+                              "slug": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "slug",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "tasks": {
+                            "type": "object",
+                            "properties": {
+                              "BACKLOG": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "TODO": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "IN_PROGRESS": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "IN_REVIEW": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "DONE": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "CANCELLED": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "BACKLOG",
+                              "TODO",
+                              "IN_PROGRESS",
+                              "IN_REVIEW",
+                              "DONE",
+                              "CANCELLED",
+                              "total"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "runs": {
+                            "type": "object",
+                            "properties": {
+                              "finished": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "succeeded": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "failed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cancelled": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "interrupted": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "failure_rate": {
+                                "anyOf": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "active": {
+                                "type": "object",
+                                "properties": {
+                                  "queued": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "running": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "queued",
+                                  "running"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "finished",
+                              "succeeded",
+                              "failed",
+                              "cancelled",
+                              "interrupted",
+                              "failure_rate",
+                              "active"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "releases": {
+                            "type": "object",
+                            "properties": {
+                              "last_train": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "train_date": {
+                                        "type": "string"
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "open",
+                                          "manifest_attached",
+                                          "cancelled"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "train_date",
+                                      "state"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "last_manifest": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "digest": {
+                                        "type": "string"
+                                      },
+                                      "release_version": {
+                                        "type": "string"
+                                      },
+                                      "created_at": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "digest",
+                                      "release_version",
+                                      "created_at"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "open_hotfixes": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "approvals_in_window": {
+                                "type": "object",
+                                "properties": {
+                                  "uat": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "production": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "uat",
+                                  "production"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "last_train",
+                              "last_manifest",
+                              "open_hotfixes",
+                              "approvals_in_window"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "links": {
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^\\/(?!\\/)"
+                              },
+                              "tasks": {
+                                "type": "string",
+                                "pattern": "^\\/(?!\\/)"
+                              },
+                              "metrics": {
+                                "type": "string",
+                                "pattern": "^\\/(?!\\/)"
+                              },
+                              "approvals": {
+                                "type": "string",
+                                "pattern": "^\\/(?!\\/)"
+                              }
+                            },
+                            "required": [
+                              "project",
+                              "tasks",
+                              "metrics",
+                              "approvals"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "project",
+                          "tasks",
+                          "runs",
+                          "releases",
+                          "links"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "generated_at",
+                    "window",
+                    "range_utc",
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity (validation failure)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "dashboard:read",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": [],
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+              }
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": "7d",
+              "type": "string",
+              "enum": [
+                "7d",
+                "30d"
+              ]
+            }
+          }
+        ]
+      }
+    },
     "/projects": {
       "get": {
         "summary": "List projects in organization",
