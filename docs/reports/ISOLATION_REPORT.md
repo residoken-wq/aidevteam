@@ -3,8 +3,8 @@
 - **Branch:** `ai/P10-02A-isolation-regression`
 - **Phạm vi:** Bề mặt API hiện có trên `main` theo danh sách `API_OPERATIONS` trong `@aidevteam/contracts` (Master Plan P10-02 Phần A; Phần B đầy đủ phụ thuộc P8-11/P9-07 chưa làm).
 - **File test:**
-  - [isolation-regression.test.ts](file:///C:/aidevteam/repo/apps/api/test/integration/isolation-regression.test.ts)
-  - [isolation-cases.ts](file:///C:/aidevteam/repo/apps/api/test/isolation-cases.ts)
+  - [isolation-regression.test.ts](../../apps/api/test/integration/isolation-regression.test.ts)
+  - [isolation-cases.ts](../../apps/api/test/isolation-cases.ts)
 
 ---
 
@@ -65,7 +65,7 @@
 ## 5. Giới hạn (Limitations)
 
 1. Chỉ kiểm tra bề mặt API hiện có trên `main` (`123` operations). Các route mới của `P8-11` / `P9-07` chưa có trên `main` nên chưa nằm trong lần kiểm tra này (sẽ bổ sung trong `P10-02B`, và meta-test sẽ tự động FAIL nếu thêm operation vào `API_OPERATIONS` mà chưa thêm ca cách ly).
-2. `supportGateway.enabled` tắt trong `testConfig()` (nên `/support/embed/*` trả `404`); cách ly của widget gateway khi bật được kiểm riêng trong [support-gateway.test.ts](file:///C:/aidevteam/repo/apps/api/test/integration/support-gateway.test.ts).
+2. `supportGateway.enabled` tắt trong `testConfig()` (nên `/support/embed/*` trả `404`); cách ly của widget gateway khi bật được kiểm riêng trong [support-gateway.test.ts](../../apps/api/test/integration/support-gateway.test.ts).
 3. Các tích hợp GitHub outbound (`githubIssues`, `claudePrReview`, `githubChecksPublish`) tắt trong `testConfig()`, nhưng các route tương ứng đều gọi `verifyProjectScope` trước khi kiểm tra cờ bật/tắt nên vẫn được kiểm chứng đầy đủ về cách ly cross-org/cross-project (`404`).
 4. E2E trình duyệt (`tests/e2e/run-local.sh`) không chạy trên môi trường Windows.
 
