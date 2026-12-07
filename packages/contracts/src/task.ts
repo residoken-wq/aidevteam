@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SlugSchema } from "./common";
+import { rejectNullBytes, SlugSchema } from "./common";
 
 /**
  * P3-02/P3-04 tasks. Statuses and transitions mirror docs/architecture/STATE_MACHINES.md §1 (OWNER APPROVED
@@ -24,13 +24,15 @@ export function isAllowedTransition(from: TaskStatus, to: TaskStatus): boolean {
 export const TASK_PRIORITIES = ["low", "medium", "high"] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
-const TitleSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters"));
+const TitleSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters")),
+);
 
 /** Untrusted plain text. Never rendered as HTML and never interpreted as instructions (CLAUDE.md §2 rule 9). */
-export const TaskDescriptionSchema = z.string().max(10_000, "description: at most 10000 characters");
+export const TaskDescriptionSchema = rejectNullBytes(z.string().max(10_000, "description: at most 10000 characters"));
 
 export const TaskRequiredCapabilitiesSchema = z
   .array(SlugSchema)
@@ -65,10 +67,12 @@ export const TaskUpdateSchema = z
   .strict()
   .refine((v) => Object.values(v).some((x) => x !== undefined), "nothing to update");
 
-const ReasonSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "reason is required").max(500, "reason: at most 500 characters"));
+const ReasonSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "reason is required").max(500, "reason: at most 500 characters")),
+);
 
 /**
  * `expectedFrom` makes the update conditional (WHERE status = expectedFrom): a stale board gets 409, not a silent
@@ -168,11 +172,13 @@ export type TaskDependencyResult = z.infer<typeof TaskDependencyResultSchema>;
 
 export const TaskCommentCreateSchema = z
   .object({
-    body: z
-      .string()
-      .min(1, "body is required")
-      .max(5000, "body: at most 5000 characters")
-      .refine((s) => s.trim().length > 0, "body cannot be empty"),
+    body: rejectNullBytes(
+      z
+        .string()
+        .min(1, "body is required")
+        .max(5000, "body: at most 5000 characters")
+        .refine((s) => s.trim().length > 0, "body cannot be empty"),
+    ),
   })
   .strict();
 export type TaskCommentCreate = z.infer<typeof TaskCommentCreateSchema>;
@@ -239,7 +245,7 @@ export function parseTaskSearchStatuses(val: string | string[] | undefined): Tas
 
 export const TaskSearchQuerySchema = z
   .object({
-    q: z.string().min(1, "q: at least 1 character").max(100, "q: at most 100 characters").optional(),
+    q: rejectNullBytes(z.string().min(1, "q: at least 1 character").max(100, "q: at most 100 characters")).optional(),
     project: SlugSchema.optional(),
     agent: z.union([SlugSchema, z.literal("none")]).optional(),
     status: TaskSearchStatusSchema.optional(),
