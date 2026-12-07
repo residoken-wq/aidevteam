@@ -72,7 +72,7 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 
 | Method & Path | Xác thực | Ghi chú |
 |---|---|---|
-| `GET /support/embed/frame-policy?publishable_key_id=…` | `publishable_key_id` | Công khai; rate limit theo IP; chỉ trả `{ allowed_origins }` khi product active, project chưa archive và gateway bật (key sai/tắt/không tồn tại trả `404` giống nhau) |
+| `GET /support/embed/frame-policy?publishable_key_id=…` | `publishable_key_id` | Công khai; rate limit **theo `publishable_key_id`** (`SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY`/cửa sổ), không theo IP vì route này được `apps/web/proxy.ts` gọi phía server nên IP luôn là IP của web, mọi người dùng sẽ dùng chung một bucket; quá hạn mức thì `/embed` của product đó trả 404 tới hết cửa sổ; chỉ trả `{ allowed_origins }` khi product active, project chưa archive và gateway bật (key sai/tắt/không tồn tại trả `404` giống nhau) |
 | `POST /support/embed/handshake` | `publishable_key_id` + `host_origin` (+ `identity_token` tuỳ chọn) | Trả `conversation_token` (32 byte random, TTL 2 giờ, lưu SHA-256 trong DB) |
 | `POST /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Redact PII/secret trước khi lưu, tối đa 4000 ký tự, trả phản hồi `system` cố định (chưa bật AI) |
 | `GET /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Trả tin nhắn của đúng hội thoại gắn với token đó |

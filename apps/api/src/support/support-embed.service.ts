@@ -137,20 +137,25 @@ export class SupportEmbedService {
     );
   }
 
-  async framePolicy(rawQuery: unknown, clientIp: string): Promise<FramePolicyResult> {
-    const rl = this.rateLimitSettings();
-    const ipLimit = await this.rateLimit.hit(
-      { scope: "support.frame_policy.ip", limit: rl.handshakePerIp, windowSeconds: rl.windowSeconds },
-      clientIp,
-    );
-    if (!ipLimit.allowed) {
-      await this.recordRejection(null, "frame_policy_rate_limited_ip", null);
-      return { kind: "rate_limited", retryAfterSeconds: ipLimit.retryAfterSeconds };
-    }
-
+  /**
+   * Public frame policy for the /embed page. Called server-side by the web proxy, so req.ip is the
+   * web server, not the end user: an IP bucket would be shared by every visitor. Rate limit per
+   * publishable key instead (keys are high-entropy; unknown keys get the same 404 as disabled ones).
+   */
+  async framePolicy(rawQuery: unknown): Promise<FramePolicyResult> {
     const parsedQuery = SupportEmbedFramePolicyQuerySchema.safeParse(rawQuery);
     if (!parsedQuery.success) {
       throw new NotFoundException({ statusCode: 404, message: "not_found" });
+    }
+
+    const rl = this.rateLimitSettings();
+    const keyLimit = await this.rateLimit.hit(
+      { scope: "support.frame_policy.key", limit: rl.handshakePerKey, windowSeconds: rl.windowSeconds },
+      parsedQuery.data.publishable_key_id,
+    );
+    if (!keyLimit.allowed) {
+      await this.recordRejection(null, "frame_policy_rate_limited_key", null);
+      return { kind: "rate_limited", retryAfterSeconds: keyLimit.retryAfterSeconds };
     }
 
     const res = await this.pool.query<FramePolicyLookupRow>(

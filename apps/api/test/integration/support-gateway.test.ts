@@ -881,15 +881,15 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
       }
     });
 
-    it("rate limits frame-policy by IP with 429 and Retry-After", async () => {
+    it("rate limits frame-policy per publishable key (not per IP) with 429 and Retry-After", async () => {
       const limitedApp = await createApp({
         config: testConfig({
           supportGateway: {
             enabled: true,
             rateLimit: {
               windowSeconds: 60,
-              handshakePerIp: 2,
-              handshakePerKey: 10,
+              handshakePerIp: 1,
+              handshakePerKey: 2,
               messagePerIp: 10,
               messagePerConversation: 5,
             },
@@ -900,20 +900,17 @@ describe("Support Gateway E2E & Security (P8-02A)", () => {
       });
       await limitedApp.init();
       try {
-        await request(limitedApp.getHttpServer())
-          .get("/support/embed/frame-policy")
-          .query({ publishable_key_id: stgPublishableKey })
-          .expect(200);
-        await request(limitedApp.getHttpServer())
-          .get("/support/embed/frame-policy")
-          .query({ publishable_key_id: stgPublishableKey })
-          .expect(200);
-        const res429 = await request(limitedApp.getHttpServer())
-          .get("/support/embed/frame-policy")
-          .query({ publishable_key_id: stgPublishableKey })
-          .expect(429);
+        await pool.query("DELETE FROM rate_limit_hits WHERE scope = 'support.frame_policy.key'");
+        const get = (key: string) =>
+          request(limitedApp.getHttpServer()).get("/support/embed/frame-policy").query({ publishable_key_id: key });
+        // Same client IP (the web proxy in production) above handshakePerIp is still served.
+        await get(stgPublishableKey).expect(200);
+        await get(stgPublishableKey).expect(200);
+        const res429 = await get(stgPublishableKey).expect(429);
         expect(res429.headers["retry-after"]).toBeDefined();
         expect(res429.body.message).toBe("rate_limited");
+        // Another key from the same IP is not affected by the first key's bucket.
+        await get(prdPublishableKey).expect(200);
       } finally {
         await limitedApp.close();
       }

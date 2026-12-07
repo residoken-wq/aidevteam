@@ -55,7 +55,7 @@ export class SupportEmbedController {
   ): Promise<SupportEmbedFramePolicyResponse> {
     this.ensureEnabled();
     res.setHeader("Cache-Control", "no-store");
-    const result = await this.embedService.framePolicy(query, req.ip ?? "unknown");
+    const result = await this.embedService.framePolicy(query);
     if (result.kind === "rate_limited") {
       res.setHeader("Retry-After", String(result.retryAfterSeconds));
       throw new HttpException({ statusCode: 429, message: "rate_limited" }, HttpStatus.TOO_MANY_REQUESTS);
