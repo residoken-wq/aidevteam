@@ -50,7 +50,9 @@ export function parseRunArgs(argv) {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--help" || arg === "-h") {
+    if (arg === "--") {
+      continue;
+    } else if (arg === "--help" || arg === "-h") {
       return { help: true };
     } else if (arg === "--base-url" && argv[i + 1]) {
       baseUrl = argv[++i];
@@ -290,6 +292,9 @@ export async function runLoadTest(options) {
           concurrency,
           ...stats,
         });
+        console.warn(
+          `[loadtest] GET ${ep.path} c=${concurrency} n=${stats.requests} ok=${stats.ok} err=${stats.errors} rps=${stats.throughputRps} p50=${stats.latencyMs.p50}ms p95=${stats.latencyMs.p95}ms`,
+        );
       }
     }
   } finally {

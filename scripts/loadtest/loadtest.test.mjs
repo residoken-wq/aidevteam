@@ -92,7 +92,7 @@ test("CLI parsers validate concurrency and flags", () => {
   assert.throws(() => parseConcurrencyList("0,10"));
   assert.throws(() => parseConcurrencyList("abc"));
 
-  const runOpts = parseRunArgs(["--base-url", "http://localhost:3001", "-n", "50", "--warmup", "5", "--concurrency", "1,5"]);
+  const runOpts = parseRunArgs(["--", "--base-url", "http://localhost:3001", "-n", "50", "--warmup", "5", "--concurrency", "1,5"]);
   assert.equal(runOpts.baseUrl, "http://localhost:3001");
   assert.equal(runOpts.requests, 50);
   assert.equal(runOpts.warmup, 5);
