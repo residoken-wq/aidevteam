@@ -46,3 +46,4 @@ export * from "./openapi";
 export * from "./support-registry";
 export * from "./support-gateway";
 export * from "./support-kb";
+export * from "./support-triage";
