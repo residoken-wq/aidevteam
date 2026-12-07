@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_WORKER_LEASE_MS,
   loadConfig,
   parsePort,
   readGithubChecksPublishPrivateKey,
@@ -591,6 +592,102 @@ describe("loadConfig", () => {
       const enabledCfg = loadConfig(fullEmailEnv);
       expect(enabledCfg.notificationEmail?.to).toEqual(["owner@example.com", "backup@example.com"]);
       expect(readSmtpPassword(enabledCfg, () => "smtp-pass-value\n")).toBe("smtp-pass-value");
+    });
+  });
+
+  describe("AGENT_MONITOR_STALE_MS config (P7-01)", () => {
+    it("defaults to DEFAULT_WORKER_LEASE_MS when unset or empty and accepts valid range", () => {
+      expect(loadConfig(validEnv).agentMonitorStaleMs).toBe(DEFAULT_WORKER_LEASE_MS);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "" }).agentMonitorStaleMs).toBe(DEFAULT_WORKER_LEASE_MS);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "100" }).agentMonitorStaleMs).toBe(100);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "15000" }).agentMonitorStaleMs).toBe(15000);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "3600000" }).agentMonitorStaleMs).toBe(3600000);
+    });
+
+    it.each(["0", "99", "3600001", "-1", "abc", "12.5", " "])(
+      "throws on invalid AGENT_MONITOR_STALE_MS=%s",
+      (raw) => {
+        expect(() => loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: raw })).toThrow(/AGENT_MONITOR_STALE_MS/);
+      },
+    );
+  });
+
+  describe("Run metrics alert threshold config (P7-02)", () => {
+    it("defaults all alert thresholds to null when unset or empty", () => {
+      const c1 = loadConfig(validEnv);
+      expect(c1.runMetricsAlerts).toEqual({
+        failureRateAbove: null,
+        queueWaitP95AboveMs: null,
+        queuedMaxAgeMs: null,
+        runningUnconfirmedAbove: null,
+      });
+
+      const c2 = loadConfig({
+        ...validEnv,
+        RUN_ALERT_FAILURE_RATE: "",
+        RUN_ALERT_QUEUE_WAIT_P95_MS: "",
+        RUN_ALERT_QUEUED_MAX_AGE_MS: "",
+        RUN_ALERT_RUNNING_UNCONFIRMED: "",
+      });
+      expect(c2.runMetricsAlerts).toEqual({
+        failureRateAbove: null,
+        queueWaitP95AboveMs: null,
+        queuedMaxAgeMs: null,
+        runningUnconfirmedAbove: null,
+      });
+    });
+
+    it("parses valid threshold values", () => {
+      const c = loadConfig({
+        ...validEnv,
+        RUN_ALERT_FAILURE_RATE: "0.15",
+        RUN_ALERT_QUEUE_WAIT_P95_MS: "5000",
+        RUN_ALERT_QUEUED_MAX_AGE_MS: "60000",
+        RUN_ALERT_RUNNING_UNCONFIRMED: "0",
+      });
+      expect(c.runMetricsAlerts).toEqual({
+        failureRateAbove: 0.15,
+        queueWaitP95AboveMs: 5000,
+        queuedMaxAgeMs: 60000,
+        runningUnconfirmedAbove: 0,
+      });
+      expect(loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: "0" }).runMetricsAlerts?.failureRateAbove).toBe(0);
+      expect(loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: "1" }).runMetricsAlerts?.failureRateAbove).toBe(1);
+    });
+
+    it.each(["-0.1", "1.01", "2", "bad_rate_val", " ", "NaN"])(
+      "throws on invalid RUN_ALERT_FAILURE_RATE=%s without echoing value",
+      (raw) => {
+        try {
+          loadConfig({ ...validEnv, RUN_ALERT_FAILURE_RATE: raw });
+          expect.unreachable();
+        } catch (err) {
+          const msg = String(err);
+          expect(msg).toContain("RUN_ALERT_FAILURE_RATE");
+          if (raw.trim() !== "") {
+            expect(msg).not.toContain(raw);
+          }
+        }
+      },
+    );
+
+    it.each([
+      "RUN_ALERT_QUEUE_WAIT_P95_MS",
+      "RUN_ALERT_QUEUED_MAX_AGE_MS",
+      "RUN_ALERT_RUNNING_UNCONFIRMED",
+    ] as const)("throws on invalid %s without echoing value", (envName) => {
+      for (const bad of ["-1", "12.5", "not_a_number_token", " "]) {
+        try {
+          loadConfig({ ...validEnv, [envName]: bad });
+          expect.unreachable();
+        } catch (err) {
+          const msg = String(err);
+          expect(msg).toContain(envName);
+          if (bad.trim() !== "") {
+            expect(msg).not.toContain(bad);
+          }
+        }
+      }
     });
   });
 });

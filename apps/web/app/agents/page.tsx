@@ -20,7 +20,8 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   return (
     <div>
       <p>
-        <Link href="/">← Trang chủ</Link> · <Link href="/agents/chart">Sơ đồ tổ chức</Link>
+        <Link href="/">← Trang chủ</Link> · <Link href="/agents/chart">Sơ đồ tổ chức</Link> ·{" "}
+        <Link href="/agents/monitor">Giám sát trạng thái</Link>
       </p>
       <h1>Agent {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
       {data === null ? (

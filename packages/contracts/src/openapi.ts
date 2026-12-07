@@ -32,6 +32,7 @@ import {
   AgentSchema,
   AgentUpdateSchema,
 } from "./agent";
+import { AgentMonitorResponseSchema } from "./agent-monitor";
 import {
   ProjectTaskDependenciesSchema,
   TaskActivityQuerySchema,
@@ -63,6 +64,7 @@ import {
   RunsQuerySchema,
   RunsResponseSchema,
 } from "./run";
+import { RunMetricsQuerySchema, RunMetricsResponseSchema } from "./run-metrics";
 import {
   OrgCreateSchema,
   OrgListQuerySchema,
@@ -881,6 +883,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // AgentMonitorController (/agents/monitor)
+  {
+    method: "GET",
+    path: "/agents/monitor",
+    summary: "Get live status and heartbeat summary of workers and agents in organization",
+    permission: "agent:read",
+    responses: {
+      200: AgentMonitorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
   // AgentsController (/agents)
   {
     method: "GET",
@@ -1454,6 +1469,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "dashboard:read",
     responses: {
       200: DashboardSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
+  // RunMetricsController (/metrics/runs)
+  {
+    method: "GET",
+    path: "/metrics/runs",
+    summary: "Get run execution latency, failure rate, backlog, stuck runs, and display-only alerts",
+    permission: "dashboard:read",
+    query: RunMetricsQuerySchema,
+    responses: {
+      200: RunMetricsResponseSchema,
+      400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },

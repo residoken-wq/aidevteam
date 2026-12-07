@@ -14,6 +14,8 @@ import { ProjectStatsController } from "./projects/project-stats.controller";
 import { ProjectsController } from "./projects/projects.controller";
 import { ProviderAccountsController } from "./provider-accounts/provider-accounts.controller";
 import { WorkersController } from "./workers/workers.controller";
+import { AgentMonitorController } from "./agent-monitor/agent-monitor.controller";
+import { AgentMonitorService } from "./agent-monitor/agent-monitor.service";
 import { AgentsController } from "./agents/agents.controller";
 import { TaskSearchController } from "./tasks/task-search.controller";
 import { TasksController } from "./tasks/tasks.controller";
@@ -30,6 +32,8 @@ import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
 import { DashboardController } from "./dashboard/dashboard.controller";
+import { RunMetricsController } from "./run-metrics/run-metrics.controller";
+import { RunMetricsService } from "./run-metrics/run-metrics.service";
 import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
 import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service";
 import { ApprovalsController } from "./approvals/approvals.controller";
@@ -68,6 +72,7 @@ export const APP_CONTROLLERS: Type[] = [
   ProjectsController,
   ProviderAccountsController,
   WorkersController,
+  AgentMonitorController,
   AgentsController,
   TaskSearchController,
   TasksController,
@@ -80,6 +85,7 @@ export const APP_CONTROLLERS: Type[] = [
   RunsController,
   PlatformOrgsController,
   DashboardController,
+  RunMetricsController,
   UsageAnalyticsController,
   ApprovalsController,
   OwnerInboxController,
@@ -165,6 +171,8 @@ export class AppModule {
         PendingReleasesService,
         ApprovalQueuesService,
         OwnerInboxService,
+        AgentMonitorService,
+        RunMetricsService,
         UsageAnalyticsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },

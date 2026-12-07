@@ -20,6 +20,23 @@ const httpsOrigin = z
     return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.pathname === "/" && !u.search && !u.hash;
   }, "must be an https origin without path, e.g. https://cc.example.com");
 
+// Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
+export const MAX_TIMING_MS = 3_600_000;
+export const DEFAULT_WORKER_LEASE_MS = 30_000;
+
+export const AgentMonitorStaleMsSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined || v === "") return DEFAULT_WORKER_LEASE_MS;
+    if (!/^\d+$/.test(v)) return NaN;
+    return Number(v);
+  })
+  .refine(
+    (n) => Number.isInteger(n) && n >= 100 && n <= MAX_TIMING_MS,
+    `AGENT_MONITOR_STALE_MS must be an integer between 100 and ${MAX_TIMING_MS} ms`,
+  );
+
 export const FixLoopMaxAttemptsSchema = z
   .string()
   .optional()
@@ -29,6 +46,50 @@ export const FixLoopMaxAttemptsSchema = z
     return Number(v);
   })
   .refine((n) => Number.isInteger(n) && n >= 1 && n <= 3, "FIX_LOOP_MAX_ATTEMPTS must be an integer between 1 and 3");
+
+export const MAX_RUN_ALERT_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_RUN_ALERT_COUNT = 1_000_000;
+
+export const RunAlertFailureRateSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined || v === "") return null;
+    if (!/^\d+(?:\.\d+)?$/.test(v)) return NaN;
+    return Number(v);
+  })
+  .refine(
+    (n) => n === null || (Number.isFinite(n) && n >= 0 && n <= 1),
+    "RUN_ALERT_FAILURE_RATE must be a number between 0 and 1",
+  );
+
+function optionalNonNegativeIntEnvSchema(varName: string, max: number) {
+  return z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v === "") return null;
+      if (!/^\d+$/.test(v)) return NaN;
+      return Number(v);
+    })
+    .refine(
+      (n) => n === null || (Number.isInteger(n) && n >= 0 && n <= max),
+      `${varName} must be a non-negative integer up to ${max}`,
+    );
+}
+
+export const RunAlertQueueWaitP95MsSchema = optionalNonNegativeIntEnvSchema(
+  "RUN_ALERT_QUEUE_WAIT_P95_MS",
+  MAX_RUN_ALERT_MS,
+);
+export const RunAlertQueuedMaxAgeMsSchema = optionalNonNegativeIntEnvSchema(
+  "RUN_ALERT_QUEUED_MAX_AGE_MS",
+  MAX_RUN_ALERT_MS,
+);
+export const RunAlertRunningUnconfirmedSchema = optionalNonNegativeIntEnvSchema(
+  "RUN_ALERT_RUNNING_UNCONFIRMED",
+  MAX_RUN_ALERT_COUNT,
+);
 
 export function parseApproverGithubIds(
   raw: string | null | undefined,
@@ -459,6 +520,11 @@ const EnvSchema = z.object({
       return v.trim();
     }),
   FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
+  AGENT_MONITOR_STALE_MS: AgentMonitorStaleMsSchema,
+  RUN_ALERT_FAILURE_RATE: RunAlertFailureRateSchema,
+  RUN_ALERT_QUEUE_WAIT_P95_MS: RunAlertQueueWaitP95MsSchema,
+  RUN_ALERT_QUEUED_MAX_AGE_MS: RunAlertQueuedMaxAgeMsSchema,
+  RUN_ALERT_RUNNING_UNCONFIRMED: RunAlertRunningUnconfirmedSchema,
   ...notificationEmailEnvShape,
 }).superRefine((data, ctx) => {
   if (data.GITHUB_APP_PRIVATE_KEY !== null) {
@@ -667,6 +733,14 @@ export interface AppConfig {
   notificationEmail?: NotificationEmailConfig;
   trustedReviewAppId?: number | null;
   fixLoopMaxAttempts?: number;
+  agentMonitorStaleMs?: number;
+  runMetricsAlerts?: {
+    failureRateAbove: number | null;
+    queueWaitP95AboveMs: number | null;
+    queuedMaxAgeMs: number | null;
+    runningUnconfirmedAbove: number | null;
+  };
+  runMetricsRowLimit?: number;
 }
 
 /**
@@ -741,6 +815,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     notificationEmail: buildNotificationEmailConfig(e),
     trustedReviewAppId,
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
+    agentMonitorStaleMs: e.AGENT_MONITOR_STALE_MS,
+    runMetricsAlerts: {
+      failureRateAbove: e.RUN_ALERT_FAILURE_RATE,
+      queueWaitP95AboveMs: e.RUN_ALERT_QUEUE_WAIT_P95_MS,
+      queuedMaxAgeMs: e.RUN_ALERT_QUEUED_MAX_AGE_MS,
+      runningUnconfirmedAbove: e.RUN_ALERT_RUNNING_UNCONFIRMED,
+    },
   };
 }
 
