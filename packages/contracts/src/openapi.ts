@@ -148,6 +148,15 @@ import {
   SupportKbSearchQuerySchema,
   SupportKbSearchResponseSchema,
 } from "./support-kb";
+import {
+  SupportAdminTicketListQuerySchema,
+  SupportAdminTicketListResponseSchema,
+  SupportAdminTicketSchema,
+  SupportEmbedTicketListQuerySchema,
+  SupportEmbedTicketListResponseSchema,
+  SupportEmbedTicketSchema,
+  SupportTicketCreateSchema,
+} from "./support-ticket";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1916,6 +1925,34 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // SupportTicketsController (/support/products/:id/tickets)
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets",
+    summary: "List support tickets for a product (org_admin only, audited)",
+    permission: "support_product:write",
+    query: SupportAdminTicketListQuerySchema,
+    responses: {
+      200: SupportAdminTicketListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}",
+    summary: "Get a single support ticket for a product (org_admin only, audited)",
+    permission: "support_product:write",
+    responses: {
+      200: SupportAdminTicketSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+
   // SupportEmbedController (/support/embed)
   {
     method: "POST",
@@ -1963,6 +2000,42 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       404: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/embed/tickets",
+    summary: "Create a support ticket from an authenticated (non-anonymous) widget conversation",
+    permission: "public",
+    headers: [
+      { name: "Authorization", in: "header", required: true, schema: { type: "string" } },
+    ],
+    request: SupportTicketCreateSchema,
+    responses: {
+      201: SupportEmbedTicketSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/embed/tickets",
+    summary: "List support tickets belonging to the authenticated widget user",
+    permission: "public",
+    headers: [
+      { name: "Authorization", in: "header", required: true, schema: { type: "string" } },
+    ],
+    query: SupportEmbedTicketListQuerySchema,
+    responses: {
+      200: SupportEmbedTicketListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
       429: ErrorResponseSchema,
     },
   },
