@@ -85,6 +85,7 @@ Tất cả các phép đo được thực hiện trên `loadtest-org-1` (N = 200
 | `GET /tasks/search?q=task&limit=50` | 10 | 200 | 0 | 16.62 | 587.45 | 813.55 | 1026.31 | 1083.95 | 11196 |
 | `GET /tasks/search?q=task&limit=50` | 50 | 200 | 0 | 14.77 | 3266.91 | 4099.10 | 4176.99 | 4218.10 | 11196 |
 
+- Cách tính: p50/p95/p99/max tính trên **mọi** request đo (kể cả request lỗi HTTP hoặc timeout phía client). Các dòng có lỗi vì vậy phản ánh cả thời gian chờ tới timeout (`30,000 ms`) và không so sánh trực tiếp với dòng không lỗi.
 - Toàn bộ các trường hợp `c=1` và `c=10` đều **không có lỗi HTTP 5xx**.
 - Tại `GET /portfolio?window=30d` (`c=10`), dù không có HTTP 5xx, đã xuất hiện 8 lỗi phía client (`TimeoutError: 1`, `TypeError: 7`) do độ trễ chạm ngưỡng timeout `30,000 ms` và ngắt kết nối keep-alive dưới áp lực tải.
 
@@ -187,7 +188,7 @@ Execution Time: 33.380 ms
 1. **Điểm gãy đồng thời theo nhóm endpoint:**
    - **Nhóm nhẹ** (`/approvals`, `/usage`, `/agents/monitor`, `/approvals/queues`, `/stats/projects`, `/metrics/runs?window=24h`, `/tasks/search`): chịu được đến **50 đồng thời** với **0 lỗi**; `/approvals` đạt đỉnh **131.99 req/s** (`p95 = 479.04 ms`).
    - **`/dashboard`:** Không có lỗi tới `c=50`, nhưng `p95` tăng từ `383.56 ms` (`c=1`) lên `2,192.70 ms` (`c=10`) và `4,643.09 ms` (`c=50`) do thực hiện 6 truy vấn song song mỗi request (trong đó có 2 `Parallel Seq Scan` trên `agent_runs`), nhanh chóng chiếm hết `max: 10` kết nối của `pg.Pool`.
-   - **`/portfolio?window=7d` và `/metrics/runs?window=7d`:** Ổn định không lỗi HTTP ở `c=1` và `c=10` (`p95 = 6.69s` và `6.62s`), nhưng **bắt đầu trả lỗi HTTP 500 ở `c=50`** (`40/200` lỗi ở `/portfolio?window=7d`, `35/200` lỗi ở `/metrics/runs?window=7d`) do `pg.Pool` báo `timeout exceeded when trying to connect` sau `5,000 ms`.
+   - **`/portfolio?window=7d` và `/metrics/runs?window=7d`:** Ổn định không lỗi HTTP ở `c=1` và `c=10` (`p95 = 6.69s` và `6.62s`), nhưng **bắt đầu trả lỗi HTTP 500 ở `c=50`** (`40/200` lỗi ở `/portfolio?window=7d`, `35/200` lỗi ở `/metrics/runs?window=7d`) do `pg.Pool` báo `timeout exceeded when trying to connect` sau `5,000 ms`. Lưu ý: hết kết nối trong pool hiện trả về **HTTP 500** chứ không phải `503`; nên cân nhắc trả `503` kèm `Retry-After` ở task sau (đề xuất, chưa sửa).
    - **`/portfolio?window=30d`:** Là điểm nghẽn lớn nhất. Ngay tại `c=1`, `p95 = 2,235.41 ms` (`0.83 req/s`); tới **`c=10` đã bắt đầu xuất hiện lỗi timeout/ngắt kết nối phía client** (`TimeoutError: 1`, `TypeError: 7`, `p95 = 22,267.29 ms`) và sụp đổ ở `c=50` (`188/200` lỗi).
 
 2. **Ảnh hưởng của `truncated` ở `/metrics/runs`:**
@@ -223,3 +224,26 @@ Execution Time: 33.380 ms
 - **Môi trường VPS production:** `UNVERIFIED` — toàn bộ số đo thực hiện trên Windows 10 (i5-7200U, RAM 8 GB còn ~928 MB trống), không phản ánh I/O đĩa, CPU hay mạng trên VPS Linux.
 - **Độ chính xác khi `truncated: true` trên `/metrics/runs?window=7d`:** Khi org có >10,000 run trong 7 ngày, metric trả về bị cắt ở 10,000 dòng mới nhất.
 - **Endpoint ghi (`POST`/`PATCH`), Web Next.js SSR (`apps/web`), và tải dài hạn (soak test >1 giờ):** `UNVERIFIED` — ngoài phạm vi đọc của benchmark P7-08.
+
+---
+
+## 8. Đo lại khi QA (Claude, 07/12/2026)
+
+Mục đích: kiểm chứng số đo ở mục 3 là thật và tái lập được. Cùng máy, cùng phiên bản Node/PostgreSQL; DB riêng `aidevteam_qa_p708_test` seed lại bằng `seed-volume.mjs` (`COUNT(*)`: `agent_runs=100000`, `tasks=30000`, `audit_events=6000`); api đã build chạy ở `http://127.0.0.1:3011` với biến môi trường giả; N = 100, warmup = 10.
+
+| Endpoint | c | Lỗi | p50 (ms) | p95 (ms) |
+|---|---:|---|---:|---:|
+| `GET /dashboard` | 1 | 0 | 139.62 | 296.56 |
+| `GET /dashboard` | 10 | 0 | 716.90 | 1346.16 |
+| `GET /dashboard` | 50 | 0 | 4604.24 | 6000.51 |
+| `GET /portfolio?window=7d` | 1 | 0 | 465.92 | 716.45 |
+| `GET /portfolio?window=7d` | 10 | 0 | 3255.32 | 5857.37 |
+| `GET /portfolio?window=7d` | 50 | 500:23 | 7578.06 | 8883.91 |
+| `GET /usage` | 1 | 0 | 10.64 | 14.32 |
+| `GET /usage` | 10 | 0 | 60.43 | 81.83 |
+| `GET /usage` | 50 | 0 | 307.93 | 398.83 |
+
+- Cùng bậc độ lớn với mục 3; mức chênh (đến ~2×) cho thấy số đo trên máy dev này dao động đáng kể giữa các lần chạy. Ngân sách ở mục 6 nên được đo lại nhiều lần trên môi trường đích trước khi Owner duyệt.
+- Lỗi 500 ở `/portfolio?window=7d` `c=50` tái lập: log api có đúng `23` dòng `timeout exceeded when trying to connect`, khớp `23` phản hồi 500.
+- Log api và file JSON kết quả không chứa cookie session (`grep` đếm `0`).
+
