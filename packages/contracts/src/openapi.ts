@@ -119,6 +119,8 @@ import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-
 import { TaskPullRequestsResponseSchema } from "./task-branch";
 import { PrReviewSchema, TaskPrReviewsResponseSchema } from "./pr-review";
 import {
+  SupportEmbedFramePolicyQuerySchema,
+  SupportEmbedFramePolicyResponseSchema,
   SupportEmbedHandshakeRequestSchema,
   SupportEmbedHandshakeResponseSchema,
   SupportEmbedMessageCreateResponseSchema,
@@ -1917,6 +1919,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   },
 
   // SupportEmbedController (/support/embed)
+  {
+    method: "GET",
+    path: "/support/embed/frame-policy",
+    summary: "Get allowed frame-ancestors origins for an active support product environment",
+    permission: "public",
+    query: SupportEmbedFramePolicyQuerySchema,
+    responses: {
+      200: SupportEmbedFramePolicyResponseSchema,
+      404: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+    },
+  },
   {
     method: "POST",
     path: "/support/embed/handshake",

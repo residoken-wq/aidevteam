@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   SUPPORT_MESSAGE_MAX_CHARS,
+  SupportEmbedFramePolicyQuerySchema,
+  SupportEmbedFramePolicyResponseSchema,
   SupportEmbedHandshakeRequestSchema,
+  SupportEmbedHostEventSchema,
+  SupportEmbedInitMessageSchema,
   SupportEmbedMessageCreateSchema,
   SupportEmbedMessageListQuerySchema,
   SupportProductCreateSchema,
@@ -138,6 +142,57 @@ describe("support-gateway contracts (P8-02A)", () => {
 
       expect(SupportEmbedMessageListQuerySchema.safeParse({ limit: "100" }).success).toBe(true);
       expect(SupportEmbedMessageListQuerySchema.safeParse({ limit: "101" }).success).toBe(false);
+    });
+
+    it("validates frame-policy and postMessage schemas strictly (P8-02B)", () => {
+      expect(
+        SupportEmbedFramePolicyQuerySchema.safeParse({ publishable_key_id: "pk_stg_demoerp01" }).success,
+      ).toBe(true);
+      expect(SupportEmbedFramePolicyQuerySchema.safeParse({ publishable_key_id: "bad" }).success).toBe(false);
+      expect(
+        SupportEmbedFramePolicyQuerySchema.safeParse({
+          publishable_key_id: "pk_stg_demoerp01",
+          extra: "nope",
+        }).success,
+      ).toBe(false);
+
+      expect(
+        SupportEmbedFramePolicyResponseSchema.safeParse({
+          allowed_origins: ["https://app.example.com"],
+        }).success,
+      ).toBe(true);
+      expect(
+        SupportEmbedFramePolicyResponseSchema.safeParse({
+          allowed_origins: ["https://app.example.com"],
+          org_id: "11111111-1111-4111-8111-111111111111",
+        }).success,
+      ).toBe(false);
+
+      expect(
+        SupportEmbedInitMessageSchema.safeParse({
+          type: "aidev-support:init",
+          publishable_key_id: "pk_stg_demoerp01",
+          release_version: "1.0.0",
+        }).success,
+      ).toBe(true);
+      expect(
+        SupportEmbedInitMessageSchema.safeParse({
+          type: "aidev-support:init",
+          publishable_key_id: "pk_stg_demoerp01",
+          extra: true,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        SupportEmbedHostEventSchema.safeParse({ type: "aidev-support:ready", code: "ok" }).success,
+      ).toBe(true);
+      expect(
+        SupportEmbedHostEventSchema.safeParse({
+          type: "aidev-support:ready",
+          code: "ok",
+          conversation_token: "leak",
+        }).success,
+      ).toBe(false);
     });
   });
 });

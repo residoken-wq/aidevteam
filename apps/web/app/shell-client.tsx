@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NavItem } from "../lib/nav";
 import { roleLabel } from "../lib/roles";
+import { isEmbedPath } from "../lib/security-headers";
 import type { Me } from "../lib/server-api";
 import { NavLink } from "./nav-link";
 
@@ -115,7 +116,7 @@ export function ShellClient({
     };
   }, [drawerOpen, closeDrawer]);
 
-  if (pathname === "/login") {
+  if (pathname === "/login" || isEmbedPath(pathname)) {
     return <>{children}</>;
   }
 
