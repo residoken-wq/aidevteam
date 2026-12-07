@@ -48,6 +48,7 @@ const EXPECTED_TABLES = [
   "support_product_releases",
   "support_products",
   "support_tenants",
+  "support_tickets",
   "support_token_nonces",
   "task_comments",
   "task_dependencies",

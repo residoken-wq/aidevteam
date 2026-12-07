@@ -55,11 +55,14 @@ export default async function SupportProductDetailPage({
     Record<SupportEnvironment, readonly SupportProductRelease[]>
   >;
 
+  const canWrite = can(me, "support_product:write");
+
   return (
     <SupportDetailView
       product={product}
       environments={environments}
       releasesByEnv={releasesByEnv}
+      canWrite={canWrite}
     />
   );
 }

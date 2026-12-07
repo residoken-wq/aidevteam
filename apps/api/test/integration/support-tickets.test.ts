@@ -1,0 +1,771 @@
+import type { INestApplication } from "@nestjs/common";
+import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import request from "supertest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GithubOAuthClient } from "../../src/auth/github-client";
+import { createApp } from "../../src/bootstrap";
+import { SESSION_COOKIE } from "../../src/cookies";
+import { testConfig } from "../helpers";
+
+const ORIGIN = "https://cc.example.com";
+const FAKE_SECRET_STG = ["fake", "support", "ticket", "hmac", "secret", "01"].join("-");
+const FAKE_SECRET_PRD = ["fake", "support", "ticket", "hmac", "secret", "02"].join("-");
+const FAKE_ENV_REF_STG = "env:AIDEV_SECRET_SUPPORT_TICKET_TEST_STG";
+const FAKE_ENV_REF_PRD = "env:AIDEV_SECRET_SUPPORT_TICKET_TEST_PRD";
+const SAMPLE_TENANT_X = "a1".repeat(32);
+const SAMPLE_TENANT_Y = "b2".repeat(32);
+
+const noGithub: GithubOAuthClient = {
+  exchangeCodeForIdentity: async () => {
+    throw new Error("unused in tests");
+  },
+};
+
+function signIdentityToken(payload: Record<string, unknown>, secret: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sigB64 = createHmac("sha256", secret).update(payloadB64, "utf8").digest("base64url");
+  return `${payloadB64}.${sigB64}`;
+}
+
+function testDbPool(): Pool {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url || !/_test$/.test(new URL(url).pathname.slice(1))) {
+    throw new Error("TEST_DATABASE_URL with a *_test database is required");
+  }
+  return createPool(url, { max: 15 });
+}
+
+async function sessionFor(pool: Pool, githubUserId: number): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  await pool.query(
+    `INSERT INTO sessions (user_id, token_hash, expires_at)
+     SELECT id, $2, now() + interval '1 hour' FROM users WHERE github_user_id = $1`,
+    [githubUserId, createHash("sha256").update(token).digest()],
+  );
+  return token;
+}
+
+describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 }, () => {
+  let pool: Pool;
+  let app: INestApplication;
+  const tokens: Record<string, string> = {};
+  let orgAId = "";
+  let orgBId = "";
+  let prodA1Id = "";
+  let prodA2Id = "";
+  let prodBId = "";
+  let stgPkA1 = "";
+  let prdPkA1 = "";
+  let stgPkA2 = "";
+
+  const as = (who: string) => `${SESSION_COOKIE}=${tokens[who]}`;
+  const api = () => request(app.getHttpServer());
+
+  function validClaims(overrides: Record<string, unknown> = {}) {
+    const now = Math.floor(Date.now() / 1000);
+    return {
+      v: 1,
+      product: "demo-erp",
+      env: "staging",
+      sub: "usr_pseudo_001",
+      tenant: SAMPLE_TENANT_X,
+      iat: now - 10,
+      exp: now + 300,
+      nonce: `nonce_${randomBytes(12).toString("hex")}`,
+      ...overrides,
+    };
+  }
+
+  async function handshake(
+    publishableKeyId: string,
+    identityToken?: string,
+    releaseVersion?: string,
+  ): Promise<{ conversation_id: string; conversation_token: string }> {
+    const res = await api()
+      .post("/support/embed/handshake")
+      .send({
+        publishable_key_id: publishableKeyId,
+        host_origin: "https://app.example.com",
+        sdk_version: "1.0.0",
+        ...(releaseVersion !== undefined ? { release_version: releaseVersion } : {}),
+        ...(identityToken !== undefined ? { identity_token: identityToken } : {}),
+      })
+      .expect(200);
+    return res.body as { conversation_id: string; conversation_token: string };
+  }
+
+  beforeAll(async () => {
+    process.env.AIDEV_SECRET_SUPPORT_TICKET_TEST_STG = FAKE_SECRET_STG;
+    process.env.AIDEV_SECRET_SUPPORT_TICKET_TEST_PRD = FAKE_SECRET_PRD;
+
+    pool = testDbPool();
+    await pool.query("DROP SCHEMA public CASCADE");
+    await pool.query("CREATE SCHEMA public");
+    await migrateUp(pool);
+    await seed(pool, { NODE_ENV: "test" });
+
+    const testUsers = [900000031, 900000032, 900000033, 900000034, 900000035];
+    for (const id of testUsers) {
+      await pool.query(
+        "INSERT INTO user_allowlist (github_user_id, note) VALUES ($1, 'fake') ON CONFLICT DO NOTHING",
+        [id],
+      );
+      await pool.query(
+        "INSERT INTO users (github_user_id, github_login) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [id, `test-user-${id}`],
+      );
+    }
+
+    await grantRole(pool, 900000031, "org-test-a", "org_admin");
+    await grantRole(pool, 900000032, "org-test-a", "maintainer");
+    await grantRole(pool, 900000033, "org-test-a", "viewer");
+    await grantRole(pool, 900000034, "org-test-a", "project_member");
+    await grantRole(pool, 900000035, "org-test-b", "org_admin");
+
+    tokens.admin_a = await sessionFor(pool, 900000031);
+    tokens.maintainer_a = await sessionFor(pool, 900000032);
+    tokens.viewer_a = await sessionFor(pool, 900000033);
+    tokens.pm_a = await sessionFor(pool, 900000034);
+    tokens.admin_b = await sessionFor(pool, 900000035);
+
+    orgAId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'")).rows[0]!.id;
+    orgBId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-b'")).rows[0]!.id;
+
+    app = await createApp({
+      config: testConfig({
+        supportGateway: {
+          enabled: true,
+          rateLimit: {
+            windowSeconds: 60,
+            handshakePerIp: 100,
+            handshakePerKey: 200,
+            messagePerIp: 100,
+            messagePerConversation: 20,
+          },
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await app.init();
+
+    await api().post("/projects").set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({ slug: "demo-erp", name: "Demo ERP" }).expect(201);
+    await api().post("/projects").set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({ slug: "demo-crm", name: "Demo CRM" }).expect(201);
+    await api().post("/projects").set("Origin", ORIGIN).set("Cookie", as("admin_b")).send({ slug: "demo-lms", name: "Demo LMS" }).expect(201);
+
+    prodA1Id = (
+      await api()
+        .post("/projects/demo-erp/support-product")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ product_slug: "demo-erp", display_name: "Demo ERP" })
+        .expect(201)
+    ).body.id;
+
+    prodA2Id = (
+      await api()
+        .post("/projects/demo-crm/support-product")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ product_slug: "demo-crm", display_name: "Demo CRM" })
+        .expect(201)
+    ).body.id;
+
+    prodBId = (
+      await api()
+        .post("/projects/demo-lms/support-product")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_b"))
+        .send({ product_slug: "demo-lms", display_name: "Demo LMS" })
+        .expect(201)
+    ).body.id;
+
+    stgPkA1 = (
+      await api()
+        .post("/projects/demo-erp/support-product/environments")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({
+          environment: "staging",
+          allowed_origins: ["https://app.example.com"],
+          identity_verification_secret_ref: FAKE_ENV_REF_STG,
+        })
+        .expect(201)
+    ).body.publishable_key_id;
+
+    prdPkA1 = (
+      await api()
+        .post("/projects/demo-erp/support-product/environments")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({
+          environment: "production",
+          allowed_origins: ["https://app.example.com"],
+          identity_verification_secret_ref: FAKE_ENV_REF_PRD,
+        })
+        .expect(201)
+    ).body.publishable_key_id;
+
+    stgPkA2 = (
+      await api()
+        .post("/projects/demo-crm/support-product/environments")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({
+          environment: "staging",
+          allowed_origins: ["https://app.example.com"],
+          identity_verification_secret_ref: FAKE_ENV_REF_STG,
+        })
+        .expect(201)
+    ).body.publishable_key_id;
+
+    await api()
+      .post("/projects/demo-erp/support-product/environments/staging/releases")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({
+        release_version: "1.4.0",
+        target_sha: "0123456789abcdef0123456789abcdef01234567",
+        deployed_at: "2026-12-07T08:00:00Z",
+      })
+      .expect(201);
+  });
+
+  afterAll(async () => {
+    delete process.env.AIDEV_SECRET_SUPPORT_TICKET_TEST_STG;
+    delete process.env.AIDEV_SECRET_SUPPORT_TICKET_TEST_PRD;
+    if (app) await app.close();
+    if (pool) await pool.end();
+  });
+
+  beforeEach(async () => {
+    await pool.query("DELETE FROM rate_limit_hits");
+    await pool.query("DELETE FROM support_tickets");
+    await pool.query("DELETE FROM support_messages");
+    await pool.query("DELETE FROM support_conversations");
+    await pool.query("DELETE FROM support_token_nonces");
+    await pool.query("DELETE FROM support_tenants");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("blocks anonymous users from creating or listing tickets (403 anonymous_ticket_not_allowed, zero DB rows)", async () => {
+    const anonHs = await handshake(stgPkA1);
+
+    const postRes = await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${anonHs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Anonymous bug",
+        description: "Should be blocked",
+      })
+      .expect(403);
+    expect(postRes.body.message).toBe("anonymous_ticket_not_allowed");
+
+    const getRes = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${anonHs.conversation_token}`)
+      .expect(403);
+    expect(getRes.body.message).toBe("anonymous_ticket_not_allowed");
+
+    const rows = await pool.query<{ n: string }>("SELECT count(*)::text AS n FROM support_tickets");
+    expect(rows.rows[0]!.n).toBe("0");
+  });
+
+  it("enforces explicit evidence consent: rejects missing/false consent (422, 0 rows), sets consent_at when consented, and stores NULL without evidence", async () => {
+    const token = signIdentityToken(validClaims({ sub: "usr_consent_01" }), FAKE_SECRET_STG);
+    const hs = await handshake(stgPkA1, token, "1.4.0");
+
+    // 1. Evidence without evidence_consent -> 422 evidence_consent_required, nothing persisted
+    const noConsentRes = await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Checkout error",
+        description: "Payment modal failed",
+        evidence: { page: "/checkout", code: 500 },
+      })
+      .expect(422);
+    expect(noConsentRes.body.message).toBe("evidence_consent_required");
+
+    // 2. Evidence with evidence_consent: false -> 422 evidence_consent_required, nothing persisted
+    const falseConsentRes = await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Checkout error",
+        description: "Payment modal failed",
+        evidence: { page: "/checkout" },
+        evidence_consent: false,
+      })
+      .expect(422);
+    expect(falseConsentRes.body.message).toBe("evidence_consent_required");
+
+    const countBefore = await pool.query<{ n: string }>("SELECT count(*)::text AS n FROM support_tickets");
+    expect(countBefore.rows[0]!.n).toBe("0");
+
+    // 3. No evidence -> stored with evidence=NULL, evidence_consent=false, consent_at=NULL
+    const withoutEvRes = await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "question",
+        title: "How to export CSV?",
+        description: "Looking for export button.",
+      })
+      .expect(201);
+    expect(withoutEvRes.body.evidence).toBeNull();
+    expect(withoutEvRes.body.evidence_consent).toBe(false);
+    expect(withoutEvRes.body.consent_at).toBeNull();
+    expect(withoutEvRes.body.status).toBe("open");
+    expect(withoutEvRes.body.release_version).toBe("1.4.0");
+    expect(withoutEvRes.body.release_version_unverified).toBe(false);
+
+    // 4. Evidence with evidence_consent: true -> stored with consent_at populated
+    const withEvRes = await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Button disabled",
+        description: "Submit stays disabled.",
+        evidence: { page: "/form", browser: "TestBrowser 1.0" },
+        evidence_consent: true,
+        release_version: "9.9.9-unreleased",
+      })
+      .expect(201);
+    expect(withEvRes.body.evidence).toEqual({ page: "/form", browser: "TestBrowser 1.0" });
+    expect(withEvRes.body.evidence_consent).toBe(true);
+    expect(typeof withEvRes.body.consent_at).toBe("string");
+    expect(Number.isNaN(Date.parse(withEvRes.body.consent_at))).toBe(false);
+    expect(withEvRes.body.release_version).toBe("9.9.9-unreleased");
+    expect(withEvRes.body.release_version_unverified).toBe(true);
+  });
+
+  it("redacts tokens, emails, VN phones, and CCCDs in title, description, evidence (DB + response + logs)", async () => {
+    const token = signIdentityToken(validClaims({ sub: "usr_redact_01" }), FAKE_SECRET_STG);
+    const hs = await handshake(stgPkA1, token);
+
+    const fakeToken = ["gh", "p_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+    const fakeEmail = "x@example.com";
+    const fakePhone = "0901234567";
+    const fakeCccd = "001099012345";
+    const fakePass = ["hunter", "2Secret"].join("");
+
+    let logBuffer = "";
+    const capture = (chunk: unknown) => {
+      logBuffer += String(chunk);
+      return true;
+    };
+    const outSpy = vi.spyOn(process.stdout, "write").mockImplementation(capture as never);
+    const errSpy = vi.spyOn(process.stderr, "write").mockImplementation(capture as never);
+
+    let resBody: Record<string, unknown>;
+    try {
+      const res = await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hs.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: `Error for ${fakeEmail} token ${fakeToken}`,
+          description: `User ${fakeEmail} phone ${fakePhone} CCCD ${fakeCccd} hit error with ${fakeToken}`,
+          evidence_consent: true,
+          evidence: {
+            contact: fakeEmail,
+            phone: fakePhone,
+            cccd: fakeCccd,
+            nested: {
+              header: `Bearer ${fakeToken}`,
+              authorization: `Bearer ${fakeToken}`,
+              password: fakePass,
+            },
+          },
+        })
+        .expect(201);
+      resBody = res.body as Record<string, unknown>;
+    } finally {
+      outSpy.mockRestore();
+      errSpy.mockRestore();
+    }
+
+    const dbRow = (
+      await pool.query<{ title: string; description: string; evidence: Record<string, unknown> }>(
+        "SELECT title, description, evidence FROM support_tickets WHERE id = $1",
+        [resBody.id],
+      )
+    ).rows[0]!;
+
+    const serializedDb = JSON.stringify(dbRow);
+    const serializedResp = JSON.stringify(resBody);
+
+    for (const secret of [fakeToken, fakeEmail, fakePhone, fakeCccd, fakePass]) {
+      expect(serializedDb).not.toContain(secret);
+      expect(serializedResp).not.toContain(secret);
+      expect(logBuffer).not.toContain(secret);
+    }
+    expect(dbRow.title).toContain("[REDACTED]");
+    expect(dbRow.description).toContain("[REDACTED]");
+    expect((dbRow.evidence.nested as Record<string, unknown>).authorization).toBe("[REDACTED]");
+    expect((dbRow.evidence.nested as Record<string, unknown>).password).toBe("[REDACTED]");
+  });
+
+  it("enforces payload limits (evidence > 64 KiB, depth > 5, > 200 keys, description > 8000 -> 422)", async () => {
+    const token = signIdentityToken(validClaims({ sub: "usr_limits_01" }), FAKE_SECRET_STG);
+    const hs = await handshake(stgPkA1, token);
+
+    // Description > 8000 chars -> 422
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Too long desc",
+        description: "d".repeat(8001),
+      })
+      .expect(422);
+
+    // Evidence > 64 KiB -> 422
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Huge evidence",
+        description: "Desc",
+        evidence_consent: true,
+        evidence: { dump: "x".repeat(65536) },
+      })
+      .expect(422);
+
+    // Evidence depth > 5 -> 422
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Deep evidence",
+        description: "Desc",
+        evidence_consent: true,
+        evidence: { l1: { l2: { l3: { l4: { l5: { l6: "too deep" } } } } } },
+      })
+      .expect(422);
+
+    // Evidence > 200 keys -> 422
+    const keys201: Record<string, number> = {};
+    for (let i = 0; i < 201; i++) keys201[`k_${i}`] = i;
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hs.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Many keys",
+        description: "Desc",
+        evidence_consent: true,
+        evidence: keys201,
+      })
+      .expect(422);
+  });
+
+  it("isolates tickets across users in same tenant, across tenants, across envs/products/orgs, and rejects server-context overrides", async () => {
+    const tokUserA = signIdentityToken(validClaims({ sub: "usr_a", tenant: SAMPLE_TENANT_X }), FAKE_SECRET_STG);
+    const tokUserB = signIdentityToken(validClaims({ sub: "usr_b", tenant: SAMPLE_TENANT_X }), FAKE_SECRET_STG);
+    const tokTenantY = signIdentityToken(validClaims({ sub: "usr_a", tenant: SAMPLE_TENANT_Y }), FAKE_SECRET_STG);
+    const tokPrdA = signIdentityToken(
+      validClaims({ env: "production", sub: "usr_a", tenant: SAMPLE_TENANT_X }),
+      FAKE_SECRET_PRD,
+    );
+    const tokProdA2 = signIdentityToken(
+      validClaims({ product: "demo-crm", sub: "usr_a", tenant: SAMPLE_TENANT_X }),
+      FAKE_SECRET_STG,
+    );
+
+    const hsUserA = await handshake(stgPkA1, tokUserA);
+    const hsUserB = await handshake(stgPkA1, tokUserB);
+    const hsTenantY = await handshake(stgPkA1, tokTenantY);
+    const hsPrdA = await handshake(prdPkA1, tokPrdA);
+    const hsProdA2 = await handshake(stgPkA2, tokProdA2);
+
+    // Attempt to inject tenant_hash / org_id / project_id in body -> 422
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsUserA.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Spoof attempt",
+        description: "Attempt override",
+        tenant_hash: SAMPLE_TENANT_Y,
+      })
+      .expect(422);
+
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsUserA.conversation_token}`)
+      .send({
+        kind: "bug",
+        title: "Spoof attempt 2",
+        description: "Attempt override org",
+        org_id: orgBId,
+        project_id: orgBId,
+      })
+      .expect(422);
+
+    // Create tickets for each distinct identity/scope
+    const ticketUserA = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsUserA.conversation_token}`)
+        .send({ kind: "bug", title: "Ticket User A", description: "Only for User A" })
+        .expect(201)
+    ).body;
+
+    // End-user DTO strictly omits tenant_hash / end_user_ref / org_id / project_id
+    expect(ticketUserA).not.toHaveProperty("tenant_hash");
+    expect(ticketUserA).not.toHaveProperty("end_user_ref");
+    expect(ticketUserA).not.toHaveProperty("org_id");
+    expect(ticketUserA).not.toHaveProperty("project_id");
+
+    const ticketUserB = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsUserB.conversation_token}`)
+        .send({ kind: "question", title: "Ticket User B", description: "Only for User B" })
+        .expect(201)
+    ).body;
+
+    const ticketTenantY = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsTenantY.conversation_token}`)
+        .send({ kind: "feature", title: "Ticket Tenant Y", description: "Only for Tenant Y" })
+        .expect(201)
+    ).body;
+
+    await api()
+      .post("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsPrdA.conversation_token}`)
+      .send({ kind: "bug", title: "Ticket Prod Env", description: "Only for Production env" })
+      .expect(201);
+
+    const ticketProdA2 = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsProdA2.conversation_token}`)
+        .send({ kind: "bug", title: "Ticket CRM", description: "Only for CRM product" })
+        .expect(201)
+    ).body;
+
+    // Verify User A only sees User A's ticket in staging demo-erp
+    const listA = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsUserA.conversation_token}`)
+      .expect(200);
+    expect(listA.body.items).toHaveLength(1);
+    expect(listA.body.items[0].id).toBe(ticketUserA.id);
+    expect(listA.body.items[0]).not.toHaveProperty("tenant_hash");
+    expect(listA.body.items[0]).not.toHaveProperty("end_user_ref");
+    expect(listA.body.items[0]).not.toHaveProperty("org_id");
+
+    // Verify User B (same tenant!) only sees User B's ticket
+    const listB = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsUserB.conversation_token}`)
+      .expect(200);
+    expect(listB.body.items).toHaveLength(1);
+    expect(listB.body.items[0].id).toBe(ticketUserB.id);
+
+    // Verify Tenant Y (same sub!) only sees Tenant Y's ticket
+    const listY = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsTenantY.conversation_token}`)
+      .expect(200);
+    expect(listY.body.items).toHaveLength(1);
+    expect(listY.body.items[0].id).toBe(ticketTenantY.id);
+
+    // Verify DB server-derived context for User A's ticket
+    const dbTicketA = (
+      await pool.query<{ org_id: string; product_id: string; tenant_hash: string; end_user_ref: string }>(
+        "SELECT org_id, product_id, tenant_hash, end_user_ref FROM support_tickets WHERE id = $1",
+        [ticketUserA.id],
+      )
+    ).rows[0]!;
+    expect(dbTicketA.org_id).toBe(orgAId);
+    expect(dbTicketA.product_id).toBe(prodA1Id);
+    expect(dbTicketA.tenant_hash).toBe(SAMPLE_TENANT_X);
+    expect(dbTicketA.end_user_ref).toBe("usr_a");
+
+    // Cross-product & cross-org admin isolation (404)
+    await api()
+      .get(`/support/products/${prodA2Id}/tickets/${ticketProdA2.id}`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets/${ticketProdA2.id}`)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets`)
+      .set("Cookie", as("admin_b"))
+      .expect(404);
+
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets/${ticketUserA.id}`)
+      .set("Cookie", as("admin_b"))
+      .expect(404);
+
+    await api()
+      .get(`/support/products/${prodBId}/tickets`)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+  });
+
+  it("enforces admin RBAC (viewer/maintainer/project_member -> 403, org_admin -> 200) and writes support_ticket.read audit without ticket content", async () => {
+    const token = signIdentityToken(validClaims({ sub: "usr_rbac_01" }), FAKE_SECRET_STG);
+    const hs = await handshake(stgPkA1, token);
+
+    const secretMarker = "TicketBodyContentShouldNotEnterAudit";
+    const created = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hs.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: `Title ${secretMarker}`,
+          description: `Description ${secretMarker}`,
+          evidence_consent: true,
+          evidence: { note: secretMarker },
+        })
+        .expect(201)
+    ).body;
+
+    // viewer, maintainer, project_member -> 403 on both list and detail
+    for (const actor of ["viewer_a", "maintainer_a", "pm_a"]) {
+      await api()
+        .get(`/support/products/${prodA1Id}/tickets`)
+        .set("Cookie", as(actor))
+        .expect(403);
+
+      await api()
+        .get(`/support/products/${prodA1Id}/tickets/${created.id}`)
+        .set("Cookie", as(actor))
+        .expect(403);
+    }
+
+    const auditBefore = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM audit_events WHERE org_id = $1 AND action = 'support_ticket.read'",
+          [orgAId],
+        )
+      ).rows[0]!.n,
+    );
+
+    // org_admin can list with status/limit/offset and read detail
+    const listRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets?status=open&limit=10&offset=0`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(listRes.body.items).toHaveLength(1);
+    expect(listRes.body.items[0].id).toBe(created.id);
+
+    const closedListRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets?status=closed`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(closedListRes.body.items).toHaveLength(0);
+
+    const detailRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${created.id}`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(detailRes.body.id).toBe(created.id);
+    expect(detailRes.body.tenant_hash).toBe(SAMPLE_TENANT_X);
+    expect(detailRes.body.end_user_ref).toBe("usr_rbac_01");
+
+    // Audit records exist for support_ticket.read and NEVER copy ticket content
+    const auditRes = await pool.query<{ action: string; target_id: string; metadata: Record<string, unknown> }>(
+      "SELECT action, target_id, metadata FROM audit_events WHERE org_id = $1 AND action = 'support_ticket.read' ORDER BY id ASC",
+      [orgAId],
+    );
+    expect(auditRes.rows.length - auditBefore).toBe(3);
+    const serializedAudit = JSON.stringify(auditRes.rows);
+    expect(serializedAudit).not.toContain(secretMarker);
+  });
+
+  it("returns 404 for /support/embed/tickets when SUPPORT_GATEWAY_ENABLED=false and enforces rate limits when enabled", async () => {
+    const disabledApp = await createApp({
+      config: testConfig({
+        supportGateway: {
+          enabled: false,
+          rateLimit: {
+            windowSeconds: 60,
+            handshakePerIp: 50,
+            handshakePerKey: 100,
+            messagePerIp: 50,
+            messagePerConversation: 20,
+          },
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await disabledApp.init();
+    try {
+      await request(disabledApp.getHttpServer())
+        .post("/support/embed/tickets")
+        .send({ kind: "bug", title: "Flag off", description: "Should 404" })
+        .expect(404);
+
+      await request(disabledApp.getHttpServer())
+        .get("/support/embed/tickets")
+        .expect(404);
+    } finally {
+      await disabledApp.close();
+    }
+
+    const limitedApp = await createApp({
+      config: testConfig({
+        supportGateway: {
+          enabled: true,
+          rateLimit: {
+            windowSeconds: 60,
+            handshakePerIp: 50,
+            handshakePerKey: 100,
+            messagePerIp: 10,
+            messagePerConversation: 1,
+          },
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await limitedApp.init();
+    try {
+      const token = signIdentityToken(validClaims({ sub: "usr_rl_01" }), FAKE_SECRET_STG);
+      const hs = await handshake(stgPkA1, token);
+
+      await request(limitedApp.getHttpServer())
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hs.conversation_token}`)
+        .send({ kind: "bug", title: "First ticket", description: "Within limit" })
+        .expect(201);
+
+      const res429 = await request(limitedApp.getHttpServer())
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hs.conversation_token}`)
+        .send({ kind: "bug", title: "Second ticket", description: "Exceeds limit" })
+        .expect(429);
+      expect(res429.headers["retry-after"]).toBeDefined();
+      expect(res429.body.message).toBe("rate_limited");
+    } finally {
+      await limitedApp.close();
+    }
+  });
+});

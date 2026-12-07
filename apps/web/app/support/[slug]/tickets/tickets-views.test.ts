@@ -1,0 +1,181 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  ROLE_PERMISSIONS,
+  type SupportAdminTicket,
+  type SupportProduct,
+} from "@aidevteam/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Me } from "../../../../lib/server-api";
+
+const { mockApiGet } = vi.hoisted(() => ({
+  mockApiGet: vi.fn(),
+}));
+
+vi.mock("../../../../lib/server-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../../lib/server-api")>();
+  return {
+    ...actual,
+    apiGet: mockApiGet,
+  };
+});
+
+import SupportTicketDetailPage from "./[ticketId]/page";
+import SupportTicketsPage from "./page";
+import {
+  SupportTicketDetailView,
+  SupportTicketsListView,
+  truncateIdentityRef,
+} from "./tickets-views";
+
+function makeMe(role: "org_admin" | "viewer"): Me {
+  return {
+    githubUserId: role === "org_admin" ? 900000001 : 900000002,
+    githubLogin: `test-${role}`,
+    orgs: [{ slug: "org-test-a", roles: [role] }],
+    activeOrg: {
+      slug: "org-test-a",
+      roles: [role],
+      permissions: Array.from(ROLE_PERMISSIONS[role]),
+    },
+    platformPermissions: [],
+  };
+}
+
+const sampleProduct: SupportProduct = {
+  id: "11111111-1111-4111-8111-111111111111",
+  project_slug: "demo-project",
+  product_slug: "demo-erp",
+  display_name: "Demo ERP Support",
+  status: "active",
+  created_at: "2026-12-07T01:00:00.000Z",
+  updated_at: "2026-12-07T02:00:00.000Z",
+};
+
+const FULL_TENANT_HASH = "f1e2d3c4" + "9".repeat(56);
+const FULL_END_USER_REF = "usr_900000001_internal_ref";
+
+const sampleTicket: SupportAdminTicket = {
+  id: "33333333-3333-4333-8333-333333333331",
+  product_id: sampleProduct.id,
+  product_env_id: "44444444-4444-4444-8444-444444444441",
+  environment: "staging",
+  conversation_id: "55555555-5555-4555-8555-555555555551",
+  tenant_hash: FULL_TENANT_HASH,
+  end_user_ref: FULL_END_USER_REF,
+  release_version: "1.0.0-custom",
+  release_version_unverified: true,
+  kind: "bug",
+  title: "Lỗi giao diện <script>alert(1)</script>",
+  description: "Mô tả lỗi chứa <script>alert(2)</script> và <img src=x onerror=alert(1)>",
+  evidence: {
+    route: "/login",
+    htmlPayload: '<script>alert("xss-evidence")</script><img src=x onerror=alert(1)>',
+    nested: { detail: "<b>bold</b>" },
+  },
+  evidence_consent: true,
+  consent_at: "2026-12-07T01:10:00.000Z",
+  status: "open",
+  created_at: "2026-12-07T01:10:00.000Z",
+};
+
+describe("SupportTickets views & permission guards (P8-UI-01)", () => {
+  beforeEach(() => {
+    mockApiGet.mockReset();
+  });
+
+  it("renders ticket description and evidence JSON strictly as escaped plain text", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: sampleTicket,
+      }),
+    );
+
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img ");
+    expect(html).not.toContain("<b>bold</b>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+    expect(html).toContain("&lt;script&gt;alert(\\&quot;xss-evidence\\&quot;)&lt;/script&gt;");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
+    expect(html).toContain("Nội dung đã được che PII tự động");
+  });
+
+  it("truncates tenant_hash and end_user_ref to 8 chars + ellipsis and never exposes full values", () => {
+    expect(truncateIdentityRef(FULL_TENANT_HASH)).toBe("f1e2d3c4…");
+    expect(truncateIdentityRef(FULL_END_USER_REF)).toBe("usr_9000…");
+
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: sampleTicket,
+      }),
+    );
+
+    expect(html).toContain("f1e2d3c4…");
+    expect(html).toContain("usr_9000…");
+    expect(html).not.toContain(FULL_TENANT_HASH);
+    expect(html).not.toContain(FULL_END_USER_REF);
+  });
+
+  it("renders unverified release_version label and never exposes tenant_hash/end_user_ref in ticket list", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketsListView, {
+        product: sampleProduct,
+        tickets: {
+          items: [sampleTicket],
+          limit: 50,
+          offset: 0,
+        },
+        statusFilter: "",
+      }),
+    );
+
+    expect(html).toContain("1.0.0-custom");
+    expect(html).toContain("chưa xác minh");
+    expect(html).not.toContain(FULL_TENANT_HASH);
+    expect(html).not.toContain(FULL_END_USER_REF);
+    expect(html).not.toContain("<script>");
+  });
+
+  it("does not call product or ticket APIs on tickets list page when caller lacks support_product:write", async () => {
+    mockApiGet.mockResolvedValueOnce(makeMe("viewer"));
+
+    const element = await SupportTicketsPage({
+      params: Promise.resolve({ slug: "demo-project" }),
+      searchParams: Promise.resolve({}),
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+    expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
+    expect(html).toContain("Bạn chưa có quyền xem ticket hỗ trợ");
+    expect(html).not.toContain("<table");
+  });
+
+  it("does not call product or ticket APIs on ticket detail page when caller lacks support_product:write", async () => {
+    mockApiGet.mockResolvedValueOnce(makeMe("viewer"));
+
+    const element = await SupportTicketDetailPage({
+      params: Promise.resolve({
+        slug: "demo-project",
+        ticketId: sampleTicket.id,
+      }),
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+    expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
+    expect(html).toContain("Bạn chưa có quyền xem ticket hỗ trợ");
+    expect(html).not.toContain("Evidence");
+  });
+
+  it("never uses dangerouslySetInnerHTML in ticket views", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
+    expect(src).not.toContain("dangerouslySetInnerHTML");
+  });
+});
