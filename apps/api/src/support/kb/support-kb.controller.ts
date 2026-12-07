@@ -253,19 +253,57 @@ export class SupportKbController {
       });
     }
 
-    const r = await this.pool.query<KbDocumentRow>(
-      `UPDATE support_kb_documents
-          SET status = 'approved',
-              approved_by = $4,
-              approved_at = now()
-        WHERE org_id = $1 AND product_id = $2 AND id = $3 AND status = 'draft'
-        RETURNING ${KB_DOC_COLUMNS}`,
-      [org.orgId, product.id, doc.id, actor.githubUserId],
-    );
-    if (!r.rows[0]) {
-      throw new ConflictException({ statusCode: 409, message: "kb_document_already_reviewed" });
+    // Approving revision N supersedes (archives) older approved revisions of the same doc_key,
+    // so retrieval never cites stale content. Approving an older draft while a newer revision
+    // is already approved is rejected. Version-specific variants must use distinct doc_keys.
+    const client = await this.pool.connect();
+    let updated: KbDocumentRow;
+    let supersededIds: string[];
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM support_products WHERE org_id = $1 AND id = $2 FOR UPDATE", [
+        org.orgId,
+        product.id,
+      ]);
+      const newer = await client.query<{ id: string }>(
+        `SELECT id FROM support_kb_documents
+          WHERE org_id = $1 AND product_id = $2 AND doc_key = $3
+            AND status = 'approved' AND revision > $4
+          LIMIT 1`,
+        [org.orgId, product.id, doc.doc_key, doc.revision],
+      );
+      if (newer.rows[0]) {
+        throw new ConflictException({ statusCode: 409, message: "kb_document_superseded" });
+      }
+      const r = await client.query<KbDocumentRow>(
+        `UPDATE support_kb_documents
+            SET status = 'approved',
+                approved_by = $4,
+                approved_at = now()
+          WHERE org_id = $1 AND product_id = $2 AND id = $3 AND status = 'draft'
+          RETURNING ${KB_DOC_COLUMNS}`,
+        [org.orgId, product.id, doc.id, actor.githubUserId],
+      );
+      if (!r.rows[0]) {
+        throw new ConflictException({ statusCode: 409, message: "kb_document_already_reviewed" });
+      }
+      updated = r.rows[0];
+      const superseded = await client.query<{ id: string }>(
+        `UPDATE support_kb_documents
+            SET status = 'archived'
+          WHERE org_id = $1 AND product_id = $2 AND doc_key = $3
+            AND status = 'approved' AND revision < $4
+          RETURNING id`,
+        [org.orgId, product.id, updated.doc_key, updated.revision],
+      );
+      supersededIds = superseded.rows.map((row) => row.id);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
-    const updated = r.rows[0];
 
     await writeAudit(this.pool, {
       action: "support_kb_document.approved",
@@ -279,6 +317,7 @@ export class SupportKbController {
         docKey: updated.doc_key,
         revision: updated.revision,
         contentSha256: updated.content_sha256,
+        supersededDocumentIds: supersededIds,
       },
     });
     return toDocDto(updated);

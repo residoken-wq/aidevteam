@@ -635,4 +635,78 @@ describe("Support Knowledge Base (P8-03A)", { timeout: 30_000 }, () => {
       .set("Cookie", as("pm_a"))
       .expect(403);
   });
+
+  it("approving a newer revision supersedes older approved revisions; older drafts cannot be approved afterwards", async () => {
+    const rev1 = await createAndMaybeApprove("admin_a", prodAId, {
+      doc_key: "supersede-cycle",
+      title: "Supersede rev1 supersedetoken",
+      body_markdown: "Nội dung supersedetoken bản 1.",
+    });
+    const rev2Draft = await createAndMaybeApprove(
+      "admin_a",
+      prodAId,
+      {
+        doc_key: "supersede-cycle",
+        title: "Supersede rev2 supersedetoken",
+        body_markdown: "Nội dung supersedetoken bản 2.",
+      },
+      false,
+    );
+    const rev3Draft = await createAndMaybeApprove(
+      "admin_a",
+      prodAId,
+      {
+        doc_key: "supersede-cycle",
+        title: "Supersede rev3 supersedetoken",
+        body_markdown: "Nội dung supersedetoken bản 3.",
+      },
+      false,
+    );
+
+    // Approve rev3 -> rev1 archived automatically, only rev3 cited.
+    await api()
+      .post(`/support/products/${prodAId}/kb/documents/${rev3Draft.id}/approve`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+
+    const hits = await kbRetrieval.search({
+      orgId: orgAId,
+      productId: prodAId,
+      releaseVersion: null,
+      verified: false,
+      query: "supersedetoken",
+    });
+    expect(hits.map((h) => h.revision)).toEqual([3]);
+
+    const rev1Row = await pool.query<{ status: string }>(
+      "SELECT status FROM support_kb_documents WHERE id = $1",
+      [rev1.id],
+    );
+    expect(rev1Row.rows[0]!.status).toBe("archived");
+
+    // Approving the older rev2 draft now must be rejected and must not change citations.
+    const stale = await api()
+      .post(`/support/products/${prodAId}/kb/documents/${rev2Draft.id}/approve`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(409);
+    expect(stale.body.message).toBe("kb_document_superseded");
+    const hitsAfter = await kbRetrieval.search({
+      orgId: orgAId,
+      productId: prodAId,
+      releaseVersion: null,
+      verified: false,
+      query: "supersedetoken",
+    });
+    expect(hitsAfter.map((h) => h.revision)).toEqual([3]);
+
+    const audit = await pool.query<{ metadata: { supersededDocumentIds?: string[] } }>(
+      `SELECT metadata FROM audit_events
+        WHERE target_type = 'support_kb_document' AND target_id = $1
+          AND action = 'support_kb_document.approved'`,
+      [rev3Draft.id],
+    );
+    expect(audit.rows[0]!.metadata.supersededDocumentIds).toEqual([rev1.id]);
+  });
 });
