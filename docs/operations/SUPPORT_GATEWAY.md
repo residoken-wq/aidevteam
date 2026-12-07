@@ -40,8 +40,8 @@ Bộ đếm cố định theo cửa sổ lưu trong bảng `rate_limit_hits` (h�
 | `SUPPORT_RATE_LIMIT_WINDOW_SECONDS` | `60` | `10..3600` | Độ dài cửa sổ tính rate limit (giây) |
 | `SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP` | `30` | `1..10000` | Số lần `POST /support/embed/handshake` tối đa / IP / cửa sổ |
 | `SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY` | `300` | `1..100000` | Số lần `POST /support/embed/handshake` tối đa / `publishable_key_id` / cửa sổ |
-| `SUPPORT_RATE_LIMIT_MESSAGE_PER_IP` | `60` | `1..10000` | Số lần `POST/GET /support/embed/messages` tối đa / IP / cửa sổ |
-| `SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV` | `20` | `1..1000` | Số lần `POST /support/embed/messages` tối đa / hội thoại / cửa sổ |
+| `SUPPORT_RATE_LIMIT_MESSAGE_PER_IP` | `60` | `1..10000` | Số lần `POST/GET /support/embed/messages` (và `/support/embed/tickets`, scope riêng `support.ticket.ip`) tối đa / IP / cửa sổ |
+| `SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV` | `20` | `1..1000` | Số lần `POST /support/embed/messages` (và `POST /support/embed/tickets`, scope riêng `support.ticket.conv`) tối đa / hội thoại / cửa sổ |
 
 Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, và mã lỗi chung `rate_limited`.
 
@@ -70,6 +70,8 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 | `POST /support/products/:id/kb/documents/:docId/approve` | `support_product:write` | Duyệt `draft → approved` (ghi `approved_by` từ session + audit) |
 | `POST /support/products/:id/kb/documents/:docId/archive` | `support_product:write` | Lưu trữ `approved → archived` (ghi audit) |
 | `GET /support/products/:id/kb/search` | `support_product:read` | Xem trước kết quả tra cứu KB cho admin (`q`, `environment`, `release_version`) |
+| `GET /support/products/:id/tickets` | `support_product:write` | Liệt kê ticket của product (`org_admin` only; lọc `status`, `limit`, `offset`; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets/:ticketId` | `support_product:write` | Chi tiết một ticket của product (`org_admin` only; ghi audit `support_ticket.read`) |
 
 > **RBAC (`REQUIRES_OWNER_APPROVAL`):** `support_product:read` gán cho `org_admin`, `maintainer`, `viewer`; `support_product:write` chỉ gán cho `org_admin`; `project_member` không có quyền trên Product Registry.
 
@@ -80,6 +82,8 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 | `POST /support/embed/handshake` | `publishable_key_id` + `host_origin` (+ `identity_token` tuỳ chọn) | Trả `conversation_token` (32 byte random, TTL 2 giờ, lưu SHA-256 trong DB) |
 | `POST /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Redact PII/secret trước khi lưu, tối đa 4000 ký tự, trả phản hồi `system` cố định (chưa bật AI) |
 | `GET /support/embed/messages` | `Authorization: Bearer <conversation_token>` | Trả tin nhắn của đúng hội thoại gắn với token đó |
+| `POST /support/embed/tickets` | `Authorization: Bearer <conversation_token>` | Tạo ticket (`open`); chặn ẩn danh (`403`), bắt buộc consent nếu có `evidence` (`422`), `redactDeep` trước khi lưu/log |
+| `GET /support/embed/tickets` | `Authorization: Bearer <conversation_token>` | Liệt kê ticket của đúng `(product_env, tenant_hash, end_user_ref)`; ẩn danh bị chặn `403` |
 
 ---
 
@@ -109,3 +113,20 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 - **Không bỏ dấu:** Từ có dấu và không dấu là hai token khác nhau (ví dụ `"đăng nhập"` không khớp `"dang nhap"`).
 - **Không tách từ tiếng Việt:** Cấu hình `simple` tách theo khoảng trắng và dấu câu, nên từ ghép tách thành từng tiếng riêng lẻ; tìm cụm chính xác nên dùng dấu ngoặc kép trong `websearch_to_tsquery` hoặc viết tiêu đề/từ khoá rõ nghĩa.
 - **Chưa có LLM / embedding:** Việc sinh câu trả lời bằng LLM và vector embedding thuộc phạm vi **P8-03B** (chờ quyết định Owner về provider, chi phí và dữ liệu gửi ra ngoài).
+
+---
+
+## 7. Tiếp nhận ticket, consent và che PII (P8-04A)
+
+> Áp dụng cho bảng `support_tickets` (migration `0041_support_tickets`), `packages/contracts/src/support-ticket.ts` và `apps/api/src/support/tickets/*`.
+
+1. **Chặn ẩn danh (fail closed):** Chỉ hội thoại đã xác minh định danh (`anonymous = false`) mới được tạo hoặc xem ticket tại `/support/embed/tickets`. Hội thoại ẩn danh bị từ chối `403 anonymous_ticket_not_allowed` và không ghi bản ghi nào vào DB.
+2. **Consent & giới hạn evidence:**
+   - Evidence chỉ chấp nhận **văn bản và metadata JSON** (`object` phẳng/lồng tối đa **5** cấp, tối đa **200** khoá, kích thước JSON tối đa **64 KiB** / `65536` bytes). **Không** nhận ảnh chụp, file nhị phân, video, HAR hay session replay (thuộc P8-04B nếu Owner duyệt).
+   - Khi gửi kèm `evidence`, bắt buộc có `evidence_consent: true` (nếu thiếu hoặc `false` → trả `422 evidence_consent_required`, không lưu gì). DB ràng buộc thêm `CHECK (evidence IS NULL OR evidence_consent = true)` và ghi `consent_at` phía server. Khi không gửi `evidence`, cột `evidence` lưu `NULL`.
+3. **Giới hạn kích thước & che PII (`redactDeep`):**
+   - `title` ≤ `200` ký tự, `description` ≤ `8000` ký tự; schema `.strict()` từ chối mọi trường ngữ cảnh giả mạo (`org_id`, `project_id`, `tenant_hash`, `end_user_ref`).
+   - `title`, `description` và `evidence` đi qua `redactDeep()` trước khi lưu DB và trước khi ghi log; DTO trả về cho end user không chứa `tenant_hash`, `end_user_ref`, `org_id`, `project_id`.
+   - 5 thuộc tính ngữ cảnh lấy hoàn toàn từ hội thoại phía server; `release_version` đi qua `resolveReleaseVersion`.
+4. **Quyền xem phía quản trị & audit:** `GET /support/products/:id/tickets*` hiện yêu cầu `support_product:write` (`org_admin` only; chờ Owner quyết định có mở cho `maintainer` hay không) và luôn ghi audit `support_ticket.read` (chỉ metadata, không chép nội dung ticket vào audit).
+5. **Retention:** `retention: CHƯA CẤU HÌNH, chưa có job xoá` (không có cột `expires_at` hay lịch xoá mặc định cho tới khi Owner phê duyệt ở P8-04B).
