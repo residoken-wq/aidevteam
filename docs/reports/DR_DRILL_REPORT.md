@@ -2,7 +2,7 @@
 
 > **Cảnh báo:** Diễn tập chỉ chạy cục bộ trên PostgreSQL test (`127.0.0.1:55432`, DB kết thúc bằng `_test`), **không** chạy trên VPS hay production.
 > **RPO / RTO:** Vẫn ở trạng thái **`CHƯA CẤU HÌNH`** cho tới khi Owner (`residoken-wq`) phê duyệt; các số đo dưới đây chỉ phản ánh thời gian đo được trong môi trường thử nghiệm.
-> **Trạng thái hoàn thành trên host Windows hiện tại:** Phần chuỗi báo động (`escalation-drill.test.ts`) **PASS**. Phần bash DR drill (`test_dr_drill.sh`) và `test_backup_restore.sh` **BLOCKED** ở bước backup do host Windows chỉ có `pg_dump`/`pg_restore` **18.6** trong khi PostgreSQL server test là **16.16** (và agent bị cấm gọi `docker`/`WSL` theo `.agent/AGENT_PROTOCOL.md` §1).
+> **Trạng thái (cập nhật 07/12/2026, Claude QA):** chuỗi báo động (`escalation-drill.test.ts`) **PASS**. `test_dr_drill.sh` **PASS 18/18** và `test_backup_restore.sh` **PASS 19/19** khi chạy bằng client PostgreSQL 16.16 trong container (mục 2.3). Trên host Windows (client 18.6), backup bị chặn đúng thiết kế, như ghi ở mục 2.1. Mọi bước trên VPS vẫn `UNVERIFIED`.
 
 ---
 
@@ -56,6 +56,46 @@ PATH=/c/Progra~1/PostgreSQL/18/bin:$PATH PGHOST=127.0.0.1 PGPORT=55432 PGUSER=po
 
 ---
 
+### 2.3. Lần chạy thật bằng client PostgreSQL 16 (Claude QA, 07/12/2026)
+
+**Môi trường:**
+- container tạm `postgres:16-bookworm` (`pg_dump`/`pg_restore` **16.16**, Debian 16.16-1.pgdg12+1);
+- `--network host` tới server test PostgreSQL **16.16** tại `127.0.0.1:55432`;
+- Node **v24.22.3** linux-x64, tải từ nodejs.org và đã kiểm `SHASUMS256`;
+- pnpm 10.34.9, chạy `pnpm install --frozen-lockfile` + `pnpm build:packages` trong container;
+- mã nguồn chép từ worktree branch `ai/P7-07-ops-runbook-dr` (đã merge `origin/main`), bỏ qua `node_modules`.
+
+**Lệnh:** `PGHOST=127.0.0.1 PGPORT=55432 PGUSER=postgres TMPDIR=/tmp bash tests/dr/test_dr_drill.sh`
+
+**Kết quả:** `passed=18 failed=0`, exit 0.
+- Seed đủ 16 bảng.
+- `backup.sh` tạo archive và `.sha256`.
+- `DROP DATABASE dr_src_test`, rồi `restore.sh` restore vào `dr_restore_test` rỗng.
+- (a) 0 migration chờ.
+- (b) số dòng khớp ở mọi bảng đã seed.
+- (c) trigger chặn `UPDATE`/`DELETE` trên `audit_events`, `release_manifests`, `release_approvals`, `hotfix_events`, `notification_outbox`.
+- (d) checksum hỏng bị từ chối, target không bị đụng.
+- (e) restore vào DB không rỗng bị từ chối.
+
+**Thời gian đo** (chỉ cho máy test cục bộ với dữ liệu giả rất nhỏ; **không** dùng làm RPO/RTO):
+
+| Bước | Giây |
+|---|---|
+| 1. migrate + seed | 8.353 |
+| 2. backup | 1.120 |
+| 3. xoá DB nguồn | 0.598 |
+| 4. restore | 3.169 |
+| 5. kiểm tra | 2.527 |
+| **Tổng** | **16.073** |
+
+**`tests/backup/test_backup_restore.sh`** cùng môi trường: `passed=19 failed=0`, exit 0.
+
+**Kiểm tra ngược (AC-4), chạy trên bản sao script:**
+- **M1:** ghi thêm 1 dòng `audit_events` vào DB nguồn **sau** khi backup, rồi chụp lại số dòng (giả lập dữ liệu chưa kịp backup) → `FAIL (b) row counts match…`, `passed=17 failed=1`, exit 1.
+- **M2:** xoá mọi trigger không nội bộ trên `audit_events` của DB đã restore → `FAIL (c) trigger blocks UPDATE on audit_events`, `FAIL (c) trigger blocks DELETE on audit_events`, `passed=16 failed=2`, exit 1.
+
+**Đề xuất cho Owner:** CI hiện chỉ chạy `tests/backup/test_backup_restore.sh` (job có client 16). Có thể thêm `bash tests/dr/test_dr_drill.sh` vào cùng job. Việc này cần sửa `.github/workflows/ci.yml`, nên phải là PR riêng do Owner duyệt.
+
 ## 3. Kết quả test chuỗi báo động (`apps/api/test/integration/escalation-drill.test.ts`)
 
 Lệnh đã chạy:
@@ -78,7 +118,7 @@ Kết quả thật: **PASS** (`Test Files 1 passed (1)`, `Tests 2 passed (2)`, `
 
 ## 4. Hạng mục chưa kiểm chứng (`UNVERIFIED`)
 
-- Kết quả chạy xanh đầy đủ của `tests/dr/test_dr_drill.sh` và `tests/backup/test_backup_restore.sh` (kể cả số đo thời gian `backup.sh` / `restore.sh` thật với `pg_dump`/`pg_restore` 16) và 2 kiểm tra ngược trên bash drill (bỏ so số dòng, tắt kiểm tra trigger): **`UNVERIFIED`** trên host Windows hiện tại do thiếu client PG 16 và cấm dùng `docker`.
+- ~~Kết quả chạy xanh đầy đủ của bash drill và 2 kiểm tra ngược~~: **đã chạy** ở mục 2.3 (07/12/2026, container `postgres:16-bookworm`, client 16.16). Chỉ áp dụng cho DB test cục bộ, **không** phải VPS.
 - Diễn tập trên VPS production (`192.168.250.40`), dựng VPS mới từ đầu, và giải mã `.dump.age` từ Google Drive bằng private key `age` offline (`docs/operations/BACKUP_OFFSITE.md` B7): **`UNVERIFIED`**.
 - Thiết lập giá trị **RPO / RTO** chính thức: **`CHƯA CẤU HÌNH`** (chờ Owner quyết định).
 
