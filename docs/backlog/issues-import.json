@@ -1538,8 +1538,8 @@
         "post-0.1",
         "phase:7"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#153; scripts/loadtest (seed-volume.mjs: 3 org, 30000 task, 100000 agent_runs giả; run.mjs chỉ http://127.0.0.1|localhost, DB phải _test, token session chỉ trong bộ nhớ); PERFORMANCE_REPORT.md số đo thật trên máy dev Windows, Claude đo lại độc lập (§8); lỗi 500 do hết pool ở c=50 (/portfolio, /metrics/runs 7d); ngân sách p95 REQUIRES_OWNER_APPROVAL, không SLA; VPS UNVERIFIED",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P7-04",
@@ -1555,8 +1555,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#154; SUPPORT_SDK_SPEC.md (9 mục), ADR-006 PROPOSED (publishable key + identity token HMAC-SHA256 không PII, exp-iat<=900, nonce, iframe); contracts support-registry.ts (schema, isOriginAllowed, resolveReleaseVersion, isSdkVersionSupported) + support-identity.ts chỉ phía server (verifyIdentityToken, không export qua barrel); 3 mutation FAIL đúng; retention/kênh ngoài web/SSO/bug ẩn danh REQUIRES_OWNER_APPROVAL; không endpoint/migration/UI",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P2-10",
