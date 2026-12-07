@@ -32,6 +32,7 @@ import {
   AgentSchema,
   AgentUpdateSchema,
 } from "./agent";
+import { AgentMonitorResponseSchema } from "./agent-monitor";
 import {
   ProjectTaskDependenciesSchema,
   TaskActivityQuerySchema,
@@ -877,6 +878,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+    },
+  },
+
+  // AgentMonitorController (/agents/monitor)
+  {
+    method: "GET",
+    path: "/agents/monitor",
+    summary: "Get live status and heartbeat summary of workers and agents in organization",
+    permission: "agent:read",
+    responses: {
+      200: AgentMonitorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
     },
   },
 

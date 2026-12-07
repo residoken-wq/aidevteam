@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_WORKER_LEASE_MS,
   loadConfig,
   parsePort,
   readGithubChecksPublishPrivateKey,
@@ -592,5 +593,22 @@ describe("loadConfig", () => {
       expect(enabledCfg.notificationEmail?.to).toEqual(["owner@example.com", "backup@example.com"]);
       expect(readSmtpPassword(enabledCfg, () => "smtp-pass-value\n")).toBe("smtp-pass-value");
     });
+  });
+
+  describe("AGENT_MONITOR_STALE_MS config (P7-01)", () => {
+    it("defaults to DEFAULT_WORKER_LEASE_MS when unset or empty and accepts valid range", () => {
+      expect(loadConfig(validEnv).agentMonitorStaleMs).toBe(DEFAULT_WORKER_LEASE_MS);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "" }).agentMonitorStaleMs).toBe(DEFAULT_WORKER_LEASE_MS);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "100" }).agentMonitorStaleMs).toBe(100);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "15000" }).agentMonitorStaleMs).toBe(15000);
+      expect(loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: "3600000" }).agentMonitorStaleMs).toBe(3600000);
+    });
+
+    it.each(["0", "99", "3600001", "-1", "abc", "12.5", " "])(
+      "throws on invalid AGENT_MONITOR_STALE_MS=%s",
+      (raw) => {
+        expect(() => loadConfig({ ...validEnv, AGENT_MONITOR_STALE_MS: raw })).toThrow(/AGENT_MONITOR_STALE_MS/);
+      },
+    );
   });
 });

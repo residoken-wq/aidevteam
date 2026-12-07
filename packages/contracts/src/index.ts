@@ -12,6 +12,7 @@ export * from "./secret-ref";
 export * from "./worker";
 export * from "./org";
 export * from "./agent";
+export * from "./agent-monitor";
 export * from "./task";
 export * from "./task-contract";
 export * from "./task-branch";

@@ -20,6 +20,23 @@ const httpsOrigin = z
     return (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.pathname === "/" && !u.search && !u.hash;
   }, "must be an https origin without path, e.g. https://cc.example.com");
 
+// Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
+export const MAX_TIMING_MS = 3_600_000;
+export const DEFAULT_WORKER_LEASE_MS = 30_000;
+
+export const AgentMonitorStaleMsSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined || v === "") return DEFAULT_WORKER_LEASE_MS;
+    if (!/^\d+$/.test(v)) return NaN;
+    return Number(v);
+  })
+  .refine(
+    (n) => Number.isInteger(n) && n >= 100 && n <= MAX_TIMING_MS,
+    `AGENT_MONITOR_STALE_MS must be an integer between 100 and ${MAX_TIMING_MS} ms`,
+  );
+
 export const FixLoopMaxAttemptsSchema = z
   .string()
   .optional()
@@ -459,6 +476,7 @@ const EnvSchema = z.object({
       return v.trim();
     }),
   FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
+  AGENT_MONITOR_STALE_MS: AgentMonitorStaleMsSchema,
   ...notificationEmailEnvShape,
 }).superRefine((data, ctx) => {
   if (data.GITHUB_APP_PRIVATE_KEY !== null) {
@@ -667,6 +685,7 @@ export interface AppConfig {
   notificationEmail?: NotificationEmailConfig;
   trustedReviewAppId?: number | null;
   fixLoopMaxAttempts?: number;
+  agentMonitorStaleMs?: number;
 }
 
 /**
@@ -741,6 +760,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     notificationEmail: buildNotificationEmailConfig(e),
     trustedReviewAppId,
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
+    agentMonitorStaleMs: e.AGENT_MONITOR_STALE_MS,
   };
 }
 

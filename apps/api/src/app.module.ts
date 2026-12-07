@@ -14,6 +14,8 @@ import { ProjectStatsController } from "./projects/project-stats.controller";
 import { ProjectsController } from "./projects/projects.controller";
 import { ProviderAccountsController } from "./provider-accounts/provider-accounts.controller";
 import { WorkersController } from "./workers/workers.controller";
+import { AgentMonitorController } from "./agent-monitor/agent-monitor.controller";
+import { AgentMonitorService } from "./agent-monitor/agent-monitor.service";
 import { AgentsController } from "./agents/agents.controller";
 import { TaskSearchController } from "./tasks/task-search.controller";
 import { TasksController } from "./tasks/tasks.controller";
@@ -66,6 +68,7 @@ export const APP_CONTROLLERS: Type[] = [
   ProjectsController,
   ProviderAccountsController,
   WorkersController,
+  AgentMonitorController,
   AgentsController,
   TaskSearchController,
   TasksController,
@@ -162,6 +165,7 @@ export class AppModule {
         PendingReleasesService,
         ApprovalQueuesService,
         OwnerInboxService,
+        AgentMonitorService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         ...(ownsPool ? [PoolCloser] : []),

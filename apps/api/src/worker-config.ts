@@ -3,7 +3,9 @@ import os from "node:os";
 import { z } from "zod";
 import {
   buildNotificationEmailConfig,
+  DEFAULT_WORKER_LEASE_MS,
   FixLoopMaxAttemptsSchema,
+  MAX_TIMING_MS,
   type NotificationEmailConfig,
   notificationEmailEnvShape,
   parseApproverGithubIds,
@@ -12,8 +14,6 @@ import {
 } from "./config";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
-// Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
-const MAX_MS = 3_600_000;
 const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
 const MIN_RECONCILE_INTERVAL_SECONDS = 60;
 const MAX_RECONCILE_INTERVAL_SECONDS = 86_400;
@@ -44,20 +44,20 @@ const WorkerEnvSchema = z
       .string()
       .regex(/^\d+$/, "WORKER_LEASE_MS must be a positive integer")
       .optional()
-      .transform((v) => (v === undefined ? 30_000 : Number(v)))
-      .refine((n) => n >= 100 && n <= MAX_MS, "WORKER_LEASE_MS must be between 100 ms and 1 hour"),
+      .transform((v) => (v === undefined ? DEFAULT_WORKER_LEASE_MS : Number(v)))
+      .refine((n) => n >= 100 && n <= MAX_TIMING_MS, "WORKER_LEASE_MS must be between 100 ms and 1 hour"),
     WORKER_HEARTBEAT_MS: z
       .string()
       .regex(/^\d+$/, "WORKER_HEARTBEAT_MS must be a positive integer")
       .optional()
       .transform((v) => (v === undefined ? 10_000 : Number(v)))
-      .refine((n) => n >= 50 && n <= MAX_MS, "WORKER_HEARTBEAT_MS must be between 50 ms and 1 hour"),
+      .refine((n) => n >= 50 && n <= MAX_TIMING_MS, "WORKER_HEARTBEAT_MS must be between 50 ms and 1 hour"),
     RUNNER_TIMEOUT_MS: z
       .string()
       .regex(/^\d+$/, "RUNNER_TIMEOUT_MS must be a positive integer")
       .optional()
       .transform((v) => (v === undefined ? 30_000 : Number(v)))
-      .refine((n) => n >= 100 && n <= MAX_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
+      .refine((n) => n >= 100 && n <= MAX_TIMING_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
     GITHUB_SYNC_ENABLED: z
       .string()
       .optional()

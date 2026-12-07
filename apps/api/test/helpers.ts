@@ -1,4 +1,4 @@
-import type { AppConfig } from "../src/config";
+import { DEFAULT_WORKER_LEASE_MS, type AppConfig } from "../src/config";
 
 /** Fake configuration for tests. No real credentials. */
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -63,6 +63,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     },
     trustedReviewAppId: null,
     fixLoopMaxAttempts: 2,
+    agentMonitorStaleMs: DEFAULT_WORKER_LEASE_MS,
     ...overrides,
   };
 }
