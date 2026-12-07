@@ -1,4 +1,12 @@
-import { DEFAULT_WORKER_LEASE_MS, type AppConfig } from "../src/config";
+import {
+  DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
+  DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
+  DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
+  DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
+  DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
+  DEFAULT_WORKER_LEASE_MS,
+  type AppConfig,
+} from "../src/config";
 
 /** Fake configuration for tests. No real credentials. */
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
@@ -69,6 +77,16 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       queueWaitP95AboveMs: null,
       queuedMaxAgeMs: null,
       runningUnconfirmedAbove: null,
+    },
+    supportGateway: {
+      enabled: false,
+      rateLimit: {
+        windowSeconds: DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
+        handshakePerIp: DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
+        handshakePerKey: DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
+        messagePerIp: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
+        messagePerConversation: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
+      },
     },
     ...overrides,
   };

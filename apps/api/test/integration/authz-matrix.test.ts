@@ -72,6 +72,7 @@ function resolvePath(pathTemplate: string): string {
     .replace(/\{slug\}/g, "does-not-exist")
     .replace(/\{epicSlug\}/g, "does-not-exist")
     .replace(/\{milestoneSlug\}/g, "does-not-exist")
+    .replace(/\{env\}/g, "staging")
     .replace(/\{number\}/g, "999999")
     .replace(
       /\{id\}/g,
@@ -697,6 +698,49 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       path: "/platform/orgs/does-not-exist",
       actor: "platform",
       validBody: { name: "Renamed Org" },
+    },
+    {
+      name: "POST /projects/{slug}/support-product",
+      method: "post",
+      path: "/projects/does-not-exist/support-product",
+      actor: "admin_a",
+      validBody: { product_slug: "demo-erp", display_name: "Demo ERP" },
+    },
+    {
+      name: "PATCH /projects/{slug}/support-product",
+      method: "patch",
+      path: "/projects/does-not-exist/support-product",
+      actor: "admin_a",
+      validBody: { display_name: "Demo ERP Updated" },
+    },
+    {
+      name: "POST /projects/{slug}/support-product/environments",
+      method: "post",
+      path: "/projects/does-not-exist/support-product/environments",
+      actor: "admin_a",
+      validBody: {
+        environment: "staging",
+        allowed_origins: ["https://app.example.com"],
+        identity_verification_secret_ref: "env:AIDEV_SECRET_SUPPORT_STG",
+      },
+    },
+    {
+      name: "PATCH /projects/{slug}/support-product/environments/{env}",
+      method: "patch",
+      path: "/projects/does-not-exist/support-product/environments/staging",
+      actor: "admin_a",
+      validBody: { allowed_origins: ["https://app.example.com"] },
+    },
+    {
+      name: "POST /projects/{slug}/support-product/environments/{env}/releases",
+      method: "post",
+      path: "/projects/does-not-exist/support-product/environments/staging/releases",
+      actor: "admin_a",
+      validBody: {
+        release_version: "1.0.0",
+        target_sha: "0".repeat(40),
+        deployed_at: "2026-12-07T09:00:00Z",
+      },
     },
   ];
 

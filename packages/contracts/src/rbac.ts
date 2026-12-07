@@ -24,6 +24,8 @@ export const PERMISSIONS = [
   "audit:read",
   "member:read",
   "member:write",
+  "support_product:read",
+  "support_product:write",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -41,6 +43,7 @@ const READ_ONLY: Permission[] = [
   "task:read",
   "run:read",
   "approval:read",
+  "support_product:read",
 ];
 
 const MAINTAINER: Permission[] = [
@@ -71,6 +74,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<RoleKey, ReadonlySet<Permission>>
     "audit:read",
     "member:read",
     "member:write",
+    "support_product:write",
   ]),
   maintainer: new Set<Permission>(MAINTAINER),
   viewer: new Set<Permission>(READ_ONLY),

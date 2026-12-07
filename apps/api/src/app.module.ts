@@ -52,6 +52,10 @@ import { WebhookController } from "./github/webhook.controller";
 import { WebhookService } from "./github/webhook.service";
 import { GithubCheckRunService } from "./github/check-run.service";
 import { GithubIssueService } from "./github/issue.service";
+import { SupportEmbedController } from "./support/support-embed.controller";
+import { SupportEmbedService } from "./support/support-embed.service";
+import { SupportProductsController } from "./support/support-products.controller";
+import { resolveSupportSecret, type SupportSecretResolverFn } from "./support/secret-resolver";
 import { RateLimitService } from "./rate-limit";
 import { PolicyModule } from "./policy/policy.module";
 import { PoolTimeoutExceptionFilter } from "./pool-timeout.filter";
@@ -66,6 +70,7 @@ import {
   GITHUB_ISSUE_FETCH,
   GITHUB_ISSUE_PRIVATE_KEY,
   MOCK_RUNNER,
+  SUPPORT_SECRET_RESOLVER,
 } from "./tokens";
 
 export const APP_CONTROLLERS: Type[] = [
@@ -103,6 +108,8 @@ export const APP_CONTROLLERS: Type[] = [
   SprintsController,
   ProjectGithubController,
   WebhookController,
+  SupportProductsController,
+  SupportEmbedController,
 ];
 
 export interface AppOptions {
@@ -122,6 +129,8 @@ export interface AppOptions {
   /** Test-only: extra controllers (e.g. a route without an access rule, to prove default deny). */
   extraControllers?: Type[];
   mockRunner?: MockRunner;
+  /** Test-only: override support secret resolver (e.g. for file:/run/secrets/support-* on Windows). */
+  supportSecretResolver?: SupportSecretResolverFn;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -166,6 +175,10 @@ export class AppModule {
           provide: MOCK_RUNNER,
           useValue: options.mockRunner ?? defaultMockRunner,
         },
+        {
+          provide: SUPPORT_SECRET_RESOLVER,
+          useValue: options.supportSecretResolver ?? ((ref: string) => resolveSupportSecret(ref)),
+        },
         AuthService,
         HealthService,
         RbacService,
@@ -185,6 +198,7 @@ export class AppModule {
         PortfolioService,
         RunMetricsService,
         UsageAnalyticsService,
+        SupportEmbedService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         // Map pg-pool checkout timeout errors to HTTP 503 + Retry-After: 5; all other errors preserve BaseExceptionFilter behavior.

@@ -91,6 +91,39 @@ export const RunAlertRunningUnconfirmedSchema = optionalNonNegativeIntEnvSchema(
   MAX_RUN_ALERT_COUNT,
 );
 
+function boundedIntEnvSchema(varName: string, defaultValue: number, min: number, max: number) {
+  return z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return defaultValue;
+      if (!/^\d+$/.test(v.trim())) return NaN;
+      return Number(v.trim());
+    })
+    .refine(
+      (n) => Number.isInteger(n) && n >= min && n <= max,
+      `${varName} must be an integer between ${min} and ${max}`,
+    );
+}
+
+// Proposed rate limit defaults for P8-02A support gateway (adjustable via env).
+export const DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS = 60;
+export const DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP = 30;
+export const DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY = 300;
+export const DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP = 60;
+export const DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV = 20;
+
+export interface SupportGatewayConfig {
+  enabled: boolean;
+  rateLimit: {
+    windowSeconds: number;
+    handshakePerIp: number;
+    handshakePerKey: number;
+    messagePerIp: number;
+    messagePerConversation: number;
+  };
+}
+
 export function parseApproverGithubIds(
   raw: string | null | undefined,
 ): { ok: true; ids: number[] } | { ok: false; message: string } {
@@ -525,6 +558,40 @@ const EnvSchema = z.object({
   RUN_ALERT_QUEUE_WAIT_P95_MS: RunAlertQueueWaitP95MsSchema,
   RUN_ALERT_QUEUED_MAX_AGE_MS: RunAlertQueuedMaxAgeMsSchema,
   RUN_ALERT_RUNNING_UNCONFIRMED: RunAlertRunningUnconfirmedSchema,
+  SUPPORT_GATEWAY_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  SUPPORT_RATE_LIMIT_WINDOW_SECONDS: boundedIntEnvSchema(
+    "SUPPORT_RATE_LIMIT_WINDOW_SECONDS",
+    DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
+    10,
+    3600,
+  ),
+  SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP: boundedIntEnvSchema(
+    "SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP",
+    DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
+    1,
+    10000,
+  ),
+  SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY: boundedIntEnvSchema(
+    "SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY",
+    DEFAULT_SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
+    1,
+    100000,
+  ),
+  SUPPORT_RATE_LIMIT_MESSAGE_PER_IP: boundedIntEnvSchema(
+    "SUPPORT_RATE_LIMIT_MESSAGE_PER_IP",
+    DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
+    1,
+    10000,
+  ),
+  SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV: boundedIntEnvSchema(
+    "SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV",
+    DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
+    1,
+    1000,
+  ),
   ...notificationEmailEnvShape,
 }).superRefine((data, ctx) => {
   if (data.GITHUB_APP_PRIVATE_KEY !== null) {
@@ -741,6 +808,7 @@ export interface AppConfig {
     runningUnconfirmedAbove: number | null;
   };
   runMetricsRowLimit?: number;
+  supportGateway?: SupportGatewayConfig;
 }
 
 /**
@@ -821,6 +889,16 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       queueWaitP95AboveMs: e.RUN_ALERT_QUEUE_WAIT_P95_MS,
       queuedMaxAgeMs: e.RUN_ALERT_QUEUED_MAX_AGE_MS,
       runningUnconfirmedAbove: e.RUN_ALERT_RUNNING_UNCONFIRMED,
+    },
+    supportGateway: {
+      enabled: e.SUPPORT_GATEWAY_ENABLED ?? false,
+      rateLimit: {
+        windowSeconds: e.SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
+        handshakePerIp: e.SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP,
+        handshakePerKey: e.SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY,
+        messagePerIp: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
+        messagePerConversation: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
+      },
     },
   };
 }

@@ -34,6 +34,8 @@
 | `audit:read` | ✅ | ❌ | ❌ | ❌ | Audit log của org |
 | `member:read` | ✅ | ❌ | ❌ | ❌ | P2-04 (REQUIRES_OWNER_APPROVAL) |
 | `member:write` | ✅ | ❌ | ❌ | ❌ | P2-04 (REQUIRES_OWNER_APPROVAL) |
+| `support_product:read` | ✅ | ✅ | ✅ | ❌ | P8-02 (REQUIRES_OWNER_APPROVAL) |
+| `support_product:write` | ✅ | ❌ | ❌ | ❌ | P8-02 (REQUIRES_OWNER_APPROVAL) |
 
 **P2-13 — `project_member` (REQUIRES_OWNER_APPROVAL; Owner chọn phương án A 28/11/2026):** quyền theo bảng trên chỉ có hiệu lực trên project được giao (`project_assignments`, `read`/`write`); project không được giao → 404. Người giữ **nhiều role**: quyền là hợp các role, nhưng phần ghi của `project_member` (`task:write`, `dispatch:execute`) **vẫn chỉ áp dụng cho project được giao `write`** — được ghi trên mọi project chỉ khi có `org_admin`/`maintainer`; `viewer` + `project_member` đọc toàn org, ghi theo assignment (403 khi không được giao). Chỉ `org_admin` giao/gỡ (`project:assign`), có audit.
 

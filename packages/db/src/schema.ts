@@ -1229,6 +1229,208 @@ export const notificationOutbox = pgTable(
   ],
 );
 
+export const supportProducts = pgTable(
+  "support_products",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    productSlug: text("product_slug").notNull(),
+    displayName: text("display_name").notNull(),
+    status: text("status", { enum: ["active", "disabled", "archived"] })
+      .notNull()
+      .default("active"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_products_id_org_unique").on(t.id, t.orgId),
+    unique("support_products_id_org_project_unique").on(t.id, t.orgId, t.projectId),
+    unique("support_products_org_slug_unique").on(t.orgId, t.productSlug),
+    unique("support_products_project_unique").on(t.projectId),
+    foreignKey({
+      name: "support_products_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    index("support_products_org_created_idx").on(t.orgId, t.createdAt, t.id),
+  ],
+);
+
+export const supportProductEnvironments = pgTable(
+  "support_product_environments",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    environment: text("environment", { enum: ["staging", "production"] }).notNull(),
+    allowedOrigins: text("allowed_origins").array().notNull(),
+    publishableKeyId: text("publishable_key_id").notNull(),
+    identityVerificationSecretRef: text("identity_verification_secret_ref").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_product_environments_id_org_unique").on(t.id, t.orgId),
+    unique("support_product_environments_id_org_product_unique").on(t.id, t.orgId, t.productId),
+    foreignKey({
+      name: "support_product_environments_product_same_org_fk",
+      columns: [t.productId, t.orgId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId],
+    }),
+    unique("support_product_environments_product_env_unique").on(t.productId, t.environment),
+    unique("support_product_environments_pk_unique").on(t.publishableKeyId),
+    index("support_product_environments_org_product_idx").on(t.orgId, t.productId),
+  ],
+);
+
+export const supportProductReleases = pgTable(
+  "support_product_releases",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    productId: uuid("product_id").notNull(),
+    productEnvId: uuid("product_env_id").notNull(),
+    releaseVersion: text("release_version").notNull(),
+    targetSha: text("target_sha").notNull(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    deployedAt: ts("deployed_at").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_product_releases_product_same_org_fk",
+      columns: [t.productId, t.orgId, t.projectId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId, supportProducts.projectId],
+    }),
+    foreignKey({
+      name: "support_product_releases_env_same_org_fk",
+      columns: [t.productEnvId, t.orgId, t.productId],
+      foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId, supportProductEnvironments.productId],
+    }),
+    unique("support_product_releases_env_version_unique").on(t.productEnvId, t.releaseVersion),
+    index("support_product_releases_env_deployed_idx").on(t.orgId, t.productEnvId, t.deployedAt, t.id),
+  ],
+);
+
+export const supportTenants = pgTable(
+  "support_tenants",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    externalTenantRef: text("external_tenant_ref").notNull(),
+    status: text("status", { enum: ["active", "blocked"] })
+      .notNull()
+      .default("active"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_tenants_product_same_org_fk",
+      columns: [t.productId, t.orgId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId],
+    }),
+    unique("support_tenants_product_ref_unique").on(t.productId, t.externalTenantRef),
+    index("support_tenants_org_product_idx").on(t.orgId, t.productId),
+  ],
+);
+
+export const supportTokenNonces = pgTable(
+  "support_token_nonces",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productEnvId: uuid("product_env_id").notNull(),
+    nonce: text("nonce").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.productEnvId, t.nonce] }),
+    foreignKey({
+      name: "support_token_nonces_env_same_org_fk",
+      columns: [t.productEnvId, t.orgId],
+      foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId],
+    }),
+    index("support_token_nonces_expires_idx").on(t.expiresAt),
+  ],
+);
+
+export const supportConversations = pgTable(
+  "support_conversations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    productEnvId: uuid("product_env_id").notNull(),
+    tenantHash: text("tenant_hash"),
+    subjectRef: text("subject_ref"),
+    anonymous: boolean("anonymous").notNull(),
+    releaseVersion: text("release_version"),
+    releaseVersionUnverified: boolean("release_version_unverified").notNull().default(true),
+    sdkVersion: text("sdk_version").notNull(),
+    tokenHash: bytea("token_hash").notNull(),
+    tokenExpiresAt: ts("token_expires_at").notNull(),
+    status: text("status", { enum: ["open", "closed"] })
+      .notNull()
+      .default("open"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_conversations_id_org_unique").on(t.id, t.orgId),
+    unique("support_conversations_token_hash_unique").on(t.tokenHash),
+    foreignKey({
+      name: "support_conversations_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "support_conversations_env_same_org_fk",
+      columns: [t.productEnvId, t.orgId],
+      foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId],
+    }),
+    index("support_conversations_continuity_idx")
+      .on(t.orgId, t.productEnvId, t.tenantHash, t.subjectRef, t.status, t.updatedAt)
+      .where(sql`${t.anonymous} = false`),
+  ],
+);
+
+export const supportMessages = pgTable(
+  "support_messages",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    conversationId: uuid("conversation_id").notNull(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    role: text("role", { enum: ["end_user", "system"] }).notNull(),
+    body: text("body").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_messages_conversation_same_org_fk",
+      columns: [t.conversationId, t.orgId],
+      foreignColumns: [supportConversations.id, supportConversations.orgId],
+    }),
+    index("support_messages_conv_created_idx").on(t.orgId, t.conversationId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1263,6 +1465,13 @@ export const allTables = {
   roles,
   sessions,
   sprints,
+  support_conversations: supportConversations,
+  support_messages: supportMessages,
+  support_product_environments: supportProductEnvironments,
+  support_product_releases: supportProductReleases,
+  support_products: supportProducts,
+  support_tenants: supportTenants,
+  support_token_nonces: supportTokenNonces,
   task_comments: taskComments,
   task_dependencies: taskDependencies,
   task_pull_requests: taskPullRequests,
