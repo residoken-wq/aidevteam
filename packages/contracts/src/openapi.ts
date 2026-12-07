@@ -64,6 +64,7 @@ import {
   RunsQuerySchema,
   RunsResponseSchema,
 } from "./run";
+import { RunMetricsQuerySchema, RunMetricsResponseSchema } from "./run-metrics";
 import {
   OrgCreateSchema,
   OrgListQuerySchema,
@@ -1467,6 +1468,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "dashboard:read",
     responses: {
       200: DashboardSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
+  // RunMetricsController (/metrics/runs)
+  {
+    method: "GET",
+    path: "/metrics/runs",
+    summary: "Get run execution latency, failure rate, backlog, stuck runs, and display-only alerts",
+    permission: "dashboard:read",
+    query: RunMetricsQuerySchema,
+    responses: {
+      200: RunMetricsResponseSchema,
+      400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },

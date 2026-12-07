@@ -64,6 +64,12 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     trustedReviewAppId: null,
     fixLoopMaxAttempts: 2,
     agentMonitorStaleMs: DEFAULT_WORKER_LEASE_MS,
+    runMetricsAlerts: {
+      failureRateAbove: null,
+      queueWaitP95AboveMs: null,
+      queuedMaxAgeMs: null,
+      runningUnconfirmedAbove: null,
+    },
     ...overrides,
   };
 }
