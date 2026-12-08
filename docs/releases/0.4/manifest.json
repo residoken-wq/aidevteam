@@ -1,0 +1,99 @@
+{
+  "manifest_version": 1,
+  "project_slug": "aidevteam",
+  "release_version": "0.4.0",
+  "kind": "release_train",
+  "target_sha": "2c96348ed055ca32fadab6f81d1b5fd9c6aa5149",
+  "images": [
+    {
+      "name": "api",
+      "ref": "ghcr.io/residoken-wq/aidevteam-api@sha256:fff0244412a2179d6fab18fa74ba4c8752357beca1a522712ce89a651af88469"
+    },
+    {
+      "name": "web",
+      "ref": "ghcr.io/residoken-wq/aidevteam-web@sha256:c3af543e4c018bf8f83940a78e4e1d99869e3a961040bef3dfcff76feedc0a64"
+    }
+  ],
+  "pipeline_runs": [
+    {
+      "workflow": "ci",
+      "run_id": "47959664816"
+    },
+    {
+      "workflow": "build-image",
+      "run_id": "47959664803"
+    }
+  ],
+  "pull_requests": [
+    121,
+    122,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128,
+    129,
+    130,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158,
+    159,
+    160,
+    161,
+    162,
+    163,
+    164,
+    165,
+    166,
+    167,
+    168,
+    169,
+    170,
+    171,
+    172,
+    173,
+    174,
+    175,
+    176,
+    177
+  ],
+  "migrations": [
+    "0033_release_trains",
+    "0034_hotfixes",
+    "0035_notification_outbox",
+    "0036_agent_runs_metrics_idx",
+    "0037_notification_rules",
+    "0038_agent_runs_queued_at_idx",
+    "0039_support_registry",
+    "0040_support_kb_documents",
+    "0041_support_tickets"
+  ],
+  "rollback_plan": "1. Backup DB trước khi migrate bằng /opt/aidevteam/backup.sh và ghi checksum.\n2. Nếu health check fail khi deploy, deploy.sh tự quay về release.prev.env.\n3. Rollback chủ động về 0c31870baade43123a206dbe6c6dce6d0e72d9d3 (api: ghcr.io/residoken-wq/aidevteam-api@sha256:7493203cd9afcd398fe89bdc48335a5a2d81a8d9b8b38613394c7121a1dcf8a7; web: ghcr.io/residoken-wq/aidevteam-web@sha256:6e0d7834bb259da3e64d3107f094215401cb18d694c33ae4df1f41d1b1eb838a): sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/health/ready\n4. Không chạy migrate down trên production; nếu lỗi dữ liệu, khôi phục backup bằng restore.sh vào DB rỗng.",
+  "policy_version": "1.0.2"
+}
