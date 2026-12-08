@@ -1197,7 +1197,7 @@
         "phase:6"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#107; nạp policies/approval-policy.yaml v1.0.1 (yaml@2.9.1) lúc khởi động, fail closed 4 mã (missing/version_missing/version_unsupported/invalid, từ chối 1.0.2); khoá 15 quy tắc an toàn; gate lấy từ policy; train bị chặn khi execution_time_local null; trigger lạ cần Owner duyệt riêng; chưa có endpoint",
+      "notes": "residoken-wq/aidevteam#107; nạp policies/approval-policy.yaml v1.0.1 (yaml@2.9.1) lúc khởi động, fail closed 4 mã (missing/version_missing/version_unsupported/invalid, từ chối 1.0.2); khoá 15 quy tắc an toàn; gate lấy từ policy; train bị chặn khi execution_time_local null; trigger lạ cần Owner duyệt riêng; chưa có endpoint · P6-01c (IN_PROGRESS): kích hoạt policy v1.0.3 (D-2026-12-08-11), lưu trữ 1.0.2; evaluator chỉ nhận 1.0.3, chờ Owner merge",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P1-06,P5-09",
@@ -1231,7 +1231,7 @@
         "phase:6"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#126; planReleaseTrain thuần (ngày train + cutoff theo policy.timezone, từ chối khi enabled=false hoặc execution_time_local null); migration 0033 release_trains UNIQUE (project_id, train_date), trigger chỉ đi tiến, manifest gắn phải kind release_train, cấm DELETE; CLI `admin release train open|attach|list` có audit. Chưa chặn deploy tay (P6-08)",
+      "notes": "residoken-wq/aidevteam#126; planReleaseTrain thuần (ngày train + cutoff theo policy.timezone, từ chối khi enabled=false hoặc execution_time_local null); migration 0033 release_trains UNIQUE (project_id, train_date), trigger chỉ đi tiến, manifest gắn phải kind release_train, cấm DELETE; CLI `admin release train open|attach|list` có audit. Chưa chặn deploy tay (P6-08) · P6-03B MERGED residoken-wq/aidevteam#183: policy 1.0.3 khung 09:00/14:00, tối đa 2 train/ngày/project, migration 0042 train_window, CLI --window, gate deploy_before_train_window (dung sai 15 phút)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-02",
@@ -1624,7 +1624,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-05A PR residoken-wq/aidevteam#169 (chờ Owner): bộ phân loại triage theo luật, thuần hàm, không AI, security luôn escalate, requiresHuman luôn true; SUPPORT_TRIAGE_POLICY.md PROPOSED. Q1 ngưỡng minScoreMargin/minConfidence, Q2 bug thiếu evidence",
+      "notes": "P8-05A residoken-wq/aidevteam#169 MERGED: bộ phân loại triage theo luật, thuần hàm, không AI, security luôn escalate, requiresHuman luôn true; SUPPORT_TRIAGE_POLICY.md PROPOSED. Q1 ngưỡng minScoreMargin/minConfidence, Q2 bug thiếu evidence",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-03,P8-04",
@@ -1657,8 +1657,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-07A (IN_PROGRESS): phát hiện ticket trùng/gom nhóm, hàm thuần, chỉ gợi ý, requiresHuman luôn true",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05",
@@ -1760,7 +1760,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-02A PR residoken-wq/aidevteam#170 (chờ Owner): pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01",
+      "notes": "P9-02A residoken-wq/aidevteam#170 MERGED: pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-01,P6-02",
@@ -1862,7 +1862,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (chờ Owner); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",
@@ -1913,7 +1913,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-04A PR residoken-wq/aidevteam#171 (chờ Owner): docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT",
+      "notes": "P10-04A residoken-wq/aidevteam#171 MERGED: docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-01,P10-02,P10-03",
