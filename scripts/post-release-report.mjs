@@ -4,8 +4,9 @@
  * and untrusted operator-supplied deploy/smoke logs.
  *
  * Usage:
- *   pnpm release:report --repo <owner/repo> --manifest-pr <N> --manifest <path RELEASE_MANIFEST.md> \
- *     --deploy-log <file> --smoke-log <file> --approver-ids <id1,id2> --out <dir> [--json]
+ *   pnpm release:report --repo <owner/repo> --manifest-pr <N> --manifest <path manifest.json> \
+ *     --deploy-log <file> --smoke-log <file> --approver-ids <id1,id2> --out <dir> \
+ *     [--digest-mode json|file-sha256] [--ttl-minutes <N>] [--json]
  *
  * Security invariants:
  * - Read-only GitHub API via `gh api --method GET` using execFileSync with argv array (no shell).
@@ -28,15 +29,22 @@ import {
   validatePositiveInt,
   validateRepoArg,
 } from "./lib/gh.mjs";
+import { loadReleaseManifestContracts } from "./release-dossier.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
 
 export const MAX_LOG_BYTES = 1024 * 1024; // 1 MiB
+export const DEFAULT_APPROVAL_TTL_MINUTES = 120;
+export const DIGEST_MODES = new Set(["json", "file-sha256"]);
 export const APPROVE_COMMAND_RE = /^\/approve-(uat|production) (sha256:[0-9a-f]{64})$/;
 const DEPLOY_LOG_LINE_RE = /\baction=(?:deploy|rollback|auto_rollback)\s+result=[A-Za-z0-9_.-]+/;
+const DEPLOY_TIMESTAMP_LINE_RE =
+  /(?:^|deploy_log_last:\s*)(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b.*\baction=deploy\b/;
+const SUMMARY_TIMESTAMP_LINE_RE = /^timestamp_utc:\s*(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s*$/;
 const SMOKE_LOG_LINE_RE = /^(PASS|FAIL)\s+([A-Za-z0-9_.-]+)(?:\s+(.*))?$/;
+const SMOKE_RESULT_LINE_RE = /^smoke_result:\s*(PASS|FAIL)(?:\s+(.*))?$/;
 
 export function parseApproverIds(raw) {
   if (typeof raw !== "string" || raw.trim().length === 0) {
@@ -108,6 +116,8 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
   let smokeLogPath = null;
   let approverIdsRaw = null;
   let outArg = null;
+  let digestMode = null;
+  let ttlMinutes = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -135,6 +145,16 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
     } else if (arg === "--out") {
       if (i + 1 >= argv.length || outArg !== null) throw new Error("Missing or duplicate --out argument");
       outArg = argv[++i];
+    } else if (arg === "--digest-mode") {
+      if (i + 1 >= argv.length || digestMode !== null) throw new Error("Missing or duplicate --digest-mode argument");
+      const mode = argv[++i];
+      if (!DIGEST_MODES.has(mode)) {
+        throw new Error(`Invalid --digest-mode value (expected json or file-sha256): ${String(mode)}`);
+      }
+      digestMode = mode;
+    } else if (arg === "--ttl-minutes") {
+      if (i + 1 >= argv.length || ttlMinutes !== null) throw new Error("Missing or duplicate --ttl-minutes argument");
+      ttlMinutes = validatePositiveInt(argv[++i], "--ttl-minutes");
     } else {
       throw new Error(`Unknown or unexpected argument: ${arg}`);
     }
@@ -156,6 +176,8 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
     smokeLogPath,
     approverIds,
     outDir,
+    digestMode: digestMode ?? "json",
+    ttlMinutes: ttlMinutes ?? DEFAULT_APPROVAL_TTL_MINUTES,
     json,
   };
 }
@@ -186,24 +208,64 @@ export function extractDeployEvents(deployLogText) {
   return events;
 }
 
+export function extractDeployTimestamp(deployLogText) {
+  let deployTs = null;
+  let summaryTs = null;
+  for (const rawLine of deployLogText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const deployMatch = trimmed.match(DEPLOY_TIMESTAMP_LINE_RE);
+    if (deployMatch) {
+      const ms = Date.parse(deployMatch[1]);
+      if (!Number.isNaN(ms)) {
+        deployTs = { iso: deployMatch[1], ms };
+      }
+    }
+    const summaryMatch = trimmed.match(SUMMARY_TIMESTAMP_LINE_RE);
+    if (summaryMatch) {
+      const ms = Date.parse(summaryMatch[1]);
+      if (!Number.isNaN(ms)) {
+        summaryTs = { iso: summaryMatch[1], ms };
+      }
+    }
+  }
+  return deployTs ?? summaryTs;
+}
+
 export function extractSmokeResults(smokeLogText) {
   const results = [];
   for (const rawLine of smokeLogText.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
-    const match = trimmed.match(SMOKE_LOG_LINE_RE);
-    if (!match) continue;
-    results.push({
-      verdict: match[1],
-      check: escapeUntrustedMarkdown(match[2]),
-      detail: match[3] ? escapeUntrustedMarkdown(match[3]) : "",
-      safeLine: escapeUntrustedMarkdown(trimmed),
-    });
+    const lineMatch = trimmed.match(SMOKE_LOG_LINE_RE);
+    if (lineMatch) {
+      results.push({
+        verdict: lineMatch[1],
+        check: escapeUntrustedMarkdown(lineMatch[2]),
+        detail: lineMatch[3] ? escapeUntrustedMarkdown(lineMatch[3]) : "",
+        safeLine: escapeUntrustedMarkdown(trimmed),
+      });
+      continue;
+    }
+    const summaryMatch = trimmed.match(SMOKE_RESULT_LINE_RE);
+    if (summaryMatch) {
+      results.push({
+        verdict: summaryMatch[1],
+        check: "smoke_result",
+        detail: summaryMatch[2] ? escapeUntrustedMarkdown(summaryMatch[2].trim()) : "",
+        safeLine: escapeUntrustedMarkdown(trimmed),
+      });
+    }
   }
   return results;
 }
 
-export function evaluateApprovalComments(comments, approverIds, expectedDigest) {
+export function evaluateApprovalComments(
+  comments,
+  approverIds,
+  expectedDigest,
+  { deployTimestampMs = null, ttlMinutes = DEFAULT_APPROVAL_TTL_MINUTES } = {},
+) {
   const valid = [];
   const rejected = [];
 
@@ -228,6 +290,16 @@ export function evaluateApprovalComments(comments, approverIds, expectedDigest) 
     }
     if (commentDigest !== expectedDigest) {
       reasons.push(`digest mismatch (comment=${commentDigest}, expected=${expectedDigest})`);
+    }
+    if (environment === "production" && deployTimestampMs !== null && typeof c?.created_at === "string") {
+      const commentMs = Date.parse(c.created_at);
+      if (Number.isNaN(commentMs)) {
+        reasons.push("invalid comment created_at timestamp for TTL check");
+      } else if (commentMs > deployTimestampMs) {
+        reasons.push("production approval posted after deploy");
+      } else if (deployTimestampMs - commentMs > ttlMinutes * 60_000) {
+        reasons.push(`approval expired (TTL ${ttlMinutes}m exceeded before deploy)`);
+      }
     }
 
     const record = {
@@ -266,6 +338,25 @@ function parseManifestMetadata(manifestText) {
   };
 }
 
+function extractJsonManifestMetadata(manifest) {
+  const apiRef = manifest.images.find((img) => img.name === "api")?.ref;
+  const webRef = manifest.images.find((img) => img.name === "web")?.ref;
+  const pipelineRuns =
+    manifest.pipeline_runs.length > 0
+      ? manifest.pipeline_runs
+          .map((r) => `\`${escapeUntrustedMarkdown(r.run_id)}\` (${escapeUntrustedMarkdown(r.workflow)})`)
+          .join(" · ")
+      : "UNVERIFIED";
+
+  return {
+    version: escapeUntrustedMarkdown(manifest.release_version),
+    targetSha: manifest.target_sha,
+    apiImage: apiRef ? escapeUntrustedMarkdown(apiRef) : "UNVERIFIED",
+    webImage: webRef ? escapeUntrustedMarkdown(webRef) : "UNVERIFIED",
+    pipelineRuns,
+  };
+}
+
 function renderApprovalRecordMarkdown({
   repo,
   manifestPr,
@@ -274,6 +365,8 @@ function renderApprovalRecordMarkdown({
   expectedDigest,
   meta,
   approvals,
+  deployTimestamp,
+  ttlMinutes,
 }) {
   const projectSlug = repo.split("/")[1] || "UNVERIFIED";
   const latestByEnv = new Map();
@@ -295,7 +388,11 @@ function renderApprovalRecordMarkdown({
     `| Digest trong comment = digest manifest tại head \`${prHeadSha.slice(0, 7)}\` | \`${expectedDigest}\` (\`git show ${prHeadSha.slice(0, 7)}:${manifestRelPath}\`) |`,
     `| \`target_sha\` + image trên VPS khớp manifest | UNVERIFIED (cần Owner xác nhận từ VPS) |`,
     `| \`pipeline_run_id\` là run xanh của đúng \`target_sha\` | UNVERIFIED (không đối chiếu lại CI run trong script report) |`,
-    `| Deploy trong TTL | UNVERIFIED |`,
+    `| Deploy trong TTL | ${
+      deployTimestamp && prod
+        ? `Đạt (trong TTL ${ttlMinutes} phút trước deploy \`${escapeUntrustedMarkdown(deployTimestamp.iso)}\`)`
+        : "UNVERIFIED"
+    } |`,
   ];
 
   const fieldCell = (rec, fn) => (rec ? fn(rec) : "UNVERIFIED");
@@ -349,6 +446,7 @@ function renderPostReleaseReportMarkdown({
   manifestPr,
   prHeadSha,
   expectedDigest,
+  digestMode,
   meta,
   approvals,
   deployEvents,
@@ -384,10 +482,12 @@ function renderPostReleaseReportMarkdown({
       ? `\n- Có ${approvals.rejected.length} comment \`/approve-*\` không hợp lệ (chi tiết tại \`APPROVAL_RECORD.md\` §3).\n`
       : "";
 
+  const manifestFileNote = digestMode === "json" ? "`manifest.json`" : "`RELEASE_MANIFEST.md`";
+
   return `# Release ${meta.version}: Post-release report
 
 > **Trạng thái: \`DRAFT — CHỜ OWNER XÁC NHẬN\`** · Soạn tự động từ GitHub API và log do Owner cung cấp (dữ liệu log đã được lọc theo mẫu và escape).
-> File này không chứa secret nào. \`RELEASE_MANIFEST.md\` giữ nguyên để digest đã duyệt không đổi.
+> File này không chứa secret nào. ${manifestFileNote} giữ nguyên để digest đã duyệt không đổi.
 
 ## 1. Định danh
 
@@ -491,10 +591,46 @@ export async function runPostReleaseReport({
     return 1;
   }
 
-  const expectedDigest = `sha256:${crypto.createHash("sha256").update(manifestBuf).digest("hex")}`;
+  let expectedDigest;
+  let meta;
   const manifestText = Buffer.isBuffer(manifestBuf) ? manifestBuf.toString("utf8") : String(manifestBuf);
-  const meta = parseManifestMetadata(manifestText);
-  const approvals = evaluateApprovalComments(comments, args.approverIds, expectedDigest);
+  if (args.digestMode === "file-sha256") {
+    expectedDigest = `sha256:${crypto.createHash("sha256").update(manifestBuf).digest("hex")}`;
+    meta = parseManifestMetadata(manifestText);
+  } else {
+    let contracts;
+    try {
+      contracts = await loadReleaseManifestContracts(repoRoot);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load contracts";
+      stderr.write(`Contract error: ${msg}\n`);
+      return 1;
+    }
+
+    let rawManifest;
+    try {
+      rawManifest = JSON.parse(manifestText);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Invalid JSON";
+      stderr.write(`Invalid manifest JSON at ${args.manifestRelPath}: ${msg}\n`);
+      return 1;
+    }
+
+    const parsed = contracts.parseReleaseManifest(rawManifest);
+    if (!parsed.ok) {
+      stderr.write(`Invalid release manifest at ${args.manifestRelPath}: ${parsed.issues.join(", ")}\n`);
+      return 1;
+    }
+
+    expectedDigest = contracts.computeReleaseManifestDigest(parsed.manifest);
+    meta = extractJsonManifestMetadata(parsed.manifest);
+  }
+
+  const deployTimestamp = extractDeployTimestamp(deployLogText);
+  const approvals = evaluateApprovalComments(comments, args.approverIds, expectedDigest, {
+    deployTimestampMs: deployTimestamp?.ms ?? null,
+    ttlMinutes: args.ttlMinutes,
+  });
   const deployEvents = extractDeployEvents(deployLogText);
   const smokeResults = extractSmokeResults(smokeLogText);
 
@@ -506,6 +642,8 @@ export async function runPostReleaseReport({
     expectedDigest,
     meta,
     approvals,
+    deployTimestamp,
+    ttlMinutes: args.ttlMinutes,
   });
 
   const postReleaseReportMd = renderPostReleaseReportMarkdown({
@@ -513,6 +651,7 @@ export async function runPostReleaseReport({
     manifestPr: args.manifestPr,
     prHeadSha,
     expectedDigest,
+    digestMode: args.digestMode,
     meta,
     approvals,
     deployEvents,
@@ -533,6 +672,9 @@ export async function runPostReleaseReport({
           repo: args.repo,
           manifest_pr: args.manifestPr,
           pr_head_sha: prHeadSha,
+          digest_mode: args.digestMode,
+          ttl_minutes: args.ttlMinutes,
+          deploy_timestamp: deployTimestamp?.iso ?? null,
           expected_digest: expectedDigest,
           approvals,
           deploy_events: deployEvents,
