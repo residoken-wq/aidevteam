@@ -200,3 +200,22 @@
   4. Ghi nhận thời gian chờ vào báo cáo sự cố / nhật ký vận hành để Owner xử lý ngay khi quay lại.
 - **Bằng chứng cần giữ:** Thời điểm mở yêu cầu/hotfix, log gửi thông báo (nếu có), trạng thái `hotfixes` / `release_trains` giữ nguyên, log các bước bảo vệ đọc/thu thập bằng chứng đã thực hiện.
 - **Liên kết chi tiết:** [RELEASE_POLICY.md](./RELEASE_POLICY.md) §3–§4, §7, §9, `policies/approval-policy.yaml` (`owner_absence`), [NOTIFICATIONS.md](./NOTIFICATIONS.md).
+
+---
+
+## 3. Sinh bản nháp Release Notes / Changelog (P9-02A)
+
+- **Mục đích:** Tạo bản nháp release notes gắn đúng `release_version`, `target_sha`, digest image `api`/`web`, và `pipeline_run_id` trực tiếp từ `manifest.json` đã kiểm chứng. Script chạy thuần cục bộ (không gọi mạng, không dùng AI/LLM), không ghi đè file đã tồn tại (`exit 1`), và escape mọi văn bản từ PR.
+- **Cách dùng:**
+  ```bash
+  # Bản nháp nội bộ (đầy đủ nhóm Conventional Commit + link PR + danh sách migration)
+  pnpm release:notes --manifest docs/releases/<version>/manifest.json --out docs/releases/<version>/RELEASE_NOTES_INTERNAL.md --audience internal
+
+  # Bản nháp cho người dùng cuối (chỉ feat/fix/perf; bỏ số PR, link nội bộ, tên nhánh, mã task)
+  pnpm release:notes --manifest docs/releases/<version>/manifest.json --out docs/releases/<version>/RELEASE_NOTES.md --audience end-user
+  ```
+  - Nếu manifest không hợp lệ hoặc thiếu/sai `target_sha` (40 hex) hoặc digest image (`@sha256:...`), lệnh thoát mã `2` và không ghi file.
+  - Có thể truyền thêm `--prs <file.json>` (metadata PR cục bộ), `--repo <owner/repo>`, hoặc `--json`.
+- **Nhắc nhở bắt buộc:** Mọi file sinh ra đều mang trạng thái **`DRAFT — chưa được duyệt`**. **Bản nháp phải được người duyệt (Owner / người phụ trách phát hành) kiểm tra và phê duyệt nội dung trước khi công bố hoặc gửi ra ngoài; bản nháp tự động không thay thế approval release.**
+- **Mẫu tham khảo:** [docs/templates/release-notes/README.md](../templates/release-notes/README.md).
+
