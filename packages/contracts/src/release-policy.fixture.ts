@@ -166,11 +166,11 @@ export const RELEASE_POLICY_V1_0_3_FIXTURE = {
   policy_id: "ai-dev-team-release-governance",
   policy_version: "1.0.3",
   supersedes: "1.0.2",
-  effective_date: "2026-12-08",
+  effective_date: "2026-12-09",
   timezone: "Asia/Ho_Chi_Minh",
   owner_decision: {
     confirmed: true,
-    confirmed_on: "2026-12-08",
+    confirmed_on: "2026-12-09",
     release_train_frequency: "daily",
     sev1_sev2_requires_separate_owner_approval: true,
     github_owner_username: "residoken-wq",
