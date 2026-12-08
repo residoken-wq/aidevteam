@@ -1021,6 +1021,7 @@ export const releaseTrains = pgTable(
       .references(() => orgs.id),
     projectId: uuid("project_id").notNull(),
     trainDate: date("train_date").notNull(),
+    trainWindow: text("train_window").notNull().default("14:00"),
     state: text("state", { enum: ["open", "manifest_attached", "cancelled"] })
       .notNull()
       .default("open"),
@@ -1031,6 +1032,10 @@ export const releaseTrains = pgTable(
   },
   (t) => [
     check("release_trains_state_check", sql`${t.state} IN ('open', 'manifest_attached', 'cancelled')`),
+    check(
+      "release_trains_train_window_check",
+      sql`${t.trainWindow} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`,
+    ),
     check("release_trains_opened_by_github_user_id_check", sql`${t.openedByGithubUserId} > 0`),
     check(
       "release_trains_manifest_iff_attached",
@@ -1046,8 +1051,15 @@ export const releaseTrains = pgTable(
       columns: [t.manifestId, t.projectId, t.orgId],
       foreignColumns: [releaseManifests.id, releaseManifests.projectId, releaseManifests.orgId],
     }),
-    unique("release_trains_project_date_unique").on(t.projectId, t.trainDate),
+    unique("release_trains_project_date_window_unique").on(t.projectId, t.trainDate, t.trainWindow),
     index("release_trains_org_project_date_idx").on(t.orgId, t.projectId, t.trainDate, t.id),
+    index("release_trains_org_project_date_window_idx").on(
+      t.orgId,
+      t.projectId,
+      t.trainDate,
+      t.trainWindow,
+      t.id,
+    ),
   ],
 );
 

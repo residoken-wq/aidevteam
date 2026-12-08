@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { parseReleasePolicy, type ParseReleasePolicyResult } from "@aidevteam/contracts";
+import {
+  parseReleasePolicy,
+  type ParseReleasePolicyAnyResult,
+  type ParseReleasePolicyResult,
+  type SupportedPolicyVersion,
+} from "@aidevteam/contracts";
 import { parseDocument } from "yaml";
 
 export const DEFAULT_APPROVAL_POLICY_RELATIVE_PATH = "policies/approval-policy.yaml";
@@ -12,6 +17,7 @@ export type ReadPolicyFileFn = (filePath: string, encoding: "utf8") => string;
 export interface LoadReleasePolicyOptions {
   filePath?: string | null;
   readFile?: ReadPolicyFileFn;
+  allowedVersions?: readonly SupportedPolicyVersion[];
 }
 
 function isEnoentError(err: unknown): boolean {
@@ -27,7 +33,15 @@ function isEnoentError(err: unknown): boolean {
  * Load and validate the release approval policy YAML file (fail-closed, never throws).
  * Rejects files > 64 KiB, custom YAML tags, excessive aliases, duplicate keys, and invalid schemas.
  */
-export function loadReleasePolicy(options: LoadReleasePolicyOptions = {}): ParseReleasePolicyResult {
+export function loadReleasePolicy(
+  options?: Omit<LoadReleasePolicyOptions, "allowedVersions">,
+): ParseReleasePolicyResult;
+export function loadReleasePolicy(
+  options: LoadReleasePolicyOptions & { allowedVersions: readonly SupportedPolicyVersion[] },
+): ParseReleasePolicyAnyResult;
+export function loadReleasePolicy(
+  options: LoadReleasePolicyOptions = {},
+): ParseReleasePolicyResult | ParseReleasePolicyAnyResult {
   const configuredPath =
     typeof options.filePath === "string" && options.filePath.trim() !== ""
       ? options.filePath.trim()
@@ -128,5 +142,8 @@ export function loadReleasePolicy(options: LoadReleasePolicyOptions = {}): Parse
     };
   }
 
+  if (options.allowedVersions) {
+    return parseReleasePolicy(parsed, { allowedVersions: options.allowedVersions });
+  }
   return parseReleasePolicy(parsed);
 }
