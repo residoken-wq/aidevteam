@@ -1,6 +1,7 @@
 # Release 0.4: Approval record
 
-> **Trạng thái: `DRAFT — CHỜ NGƯỜI VẬN HÀNH XÁC NHẬN`** · Claude soạn 08/12/2026 từ đối chiếu GitHub API và khối tóm tắt `release.sh` do Owner gửi. Claude **không** tự duyệt và không giả lập approval (CLAUDE.md §2-2, §2-6).
+> **Trạng thái: `RECORDED`** · Người vận hành/Owner (`228839459`) xác nhận nội dung trong phiên lúc 2026-12-08T07:28:29Z ("xác nhận approval record").
+> Claude soạn 08/12/2026 từ đối chiếu GitHub API và khối tóm tắt `release.sh` do Owner gửi. Claude **không** tự duyệt và không giả lập approval (CLAUDE.md §2-2, §2-6).
 > Bản ghi chỉ có hiệu lực khi người vận hành (con người) xác nhận nội dung trong phiên.
 > Nguồn duy nhất là comment trên PR manifest #178. Teams/chat không phải nguồn approval (§2-7).
 > Các trường lấy theo `approval_record.required_fields` của `policies/approval-policy.yaml` **v1.0.2**. Digest là digest JSON của `manifest.json` (D-2026-12-06-02, áp dụng từ release đầu tiên sau P6-08, tức 0.4).
@@ -35,8 +36,8 @@
 | `target_sha` | `2c96348ed055ca32fadab6f81d1b5fd9c6aa5149` | `2c96348ed055ca32fadab6f81d1b5fd9c6aa5149` |
 | `pipeline_run_id` | `47959664816` | `47959664816` |
 | `source_comment_url` | https://github.com/residoken-wq/aidevteam/pull/178#issuecomment-7509048779 | https://github.com/residoken-wq/aidevteam/pull/178#issuecomment-7508552942 |
-| `recorded_at` | `CHƯA XÁC NHẬN` (điền lúc người vận hành xác nhận) | `CHƯA XÁC NHẬN` |
-| Người vận hành ghi (GitHub user ID số) | `CHƯA XÁC NHẬN` | `CHƯA XÁC NHẬN` |
+| `recorded_at` | `2026-12-08T07:28:29Z` | `2026-12-08T07:28:29Z` |
+| Người vận hành ghi (GitHub user ID số) | `228839459` | `228839459` |
 
 Ghi chú:
 - Bản ghi **chưa** được chèn vào bảng `release_approvals`. Approval service (P6-05) đang tắt; chèn vào DB production cần Owner duyệt riêng.

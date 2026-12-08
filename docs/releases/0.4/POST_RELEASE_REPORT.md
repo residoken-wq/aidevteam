@@ -26,7 +26,7 @@
 | Production (không dùng) | [#issuecomment-7505933358](https://github.com/residoken-wq/aidevteam/pull/178#issuecomment-7505933358) | `228839459` | 2026-12-08T04:28:29Z | Hết hạn 06:28:29Z, trước giờ train |
 
 - Thay đổi rủi ro cao (manifest §6.1): Owner đồng ý trong phiên rằng comment `/approve-production` duyệt cả các mục này (D-2026-12-08-07).
-- `APPROVAL_RECORD.md`: Claude soạn, **chờ người vận hành xác nhận**.
+- `APPROVAL_RECORD.md`: Claude soạn; người vận hành/Owner (`228839459`) **đã xác nhận** lúc 2026-12-08T07:28:29Z, trạng thái `RECORDED`.
 
 ## 3. Diễn biến (UTC; giờ Việt Nam = UTC+7)
 
@@ -73,8 +73,8 @@ Bằng chứng trên VPS: `/opt/aidevteam/evidence/20261208T065539Z`.
 
 | # | Sai lệch | Ảnh hưởng | Đề xuất |
 |---|---|---|---|
-| S-1 | Deploy 13:56 (+07), **sớm 4 phút** so với mốc train 14:00 | Approval vẫn hợp lệ. Policy 1.0.2 coi 14:00 là mốc gom lô, chưa nói có được deploy trước mốc không | Owner xác nhận chấp nhận; nếu cần, quy định rõ trong 1.0.3 |
-| S-2 | Manifest JSON **chưa** đăng ký vào bảng `release_manifests` trước khi duyệt (D-2026-12-06-02) | Approval Center không hiện release 0.4; gate tự động không dùng được (đã chạy `--manual-approval`) | Runbook 0.4 bỏ sót bước này. Owner quyết định có chạy `admin release manifest create` trên production bây giờ không (ghi DB production, cần Owner duyệt riêng) |
+| S-1 | Deploy 13:56 (+07), **sớm 4 phút** so với mốc train 14:00 | Approval vẫn hợp lệ. Policy 1.0.2 coi 14:00 là mốc gom lô, chưa nói có được deploy trước mốc không | **Owner chấp nhận** trong phiên 08/12: deploy sớm hơn mốc train tối đa khoảng 15 phút là được. Ghi vào DECISION_LOG và bản nháp 1.0.3 ở PR governance sau |
+| S-2 | Manifest JSON **chưa** đăng ký vào bảng `release_manifests` trước khi duyệt (D-2026-12-06-02) | Approval Center không hiện release 0.4; gate tự động không dùng được (đã chạy `--manual-approval`) | Runbook 0.4 bỏ sót bước này. Owner quyết định đăng ký bổ sung (08/12). Claude không thao tác production (CLAUDE.md §0), nên người vận hành chạy `admin release manifest create` trên VPS; kết quả ghi bổ sung vào báo cáo này |
 | S-3 | `APPROVAL_RECORD.md` soạn sau deploy (như 0.3) | Claude đã đối chiếu comment trước C1 nhưng chưa ghi file | Release sau: soạn bản ghi production trước C1 |
 | S-4 | Comment `/approve-production` đầu tiên hết hạn trước giờ train | Không ảnh hưởng; đã comment lại | Runbook: comment trong vòng 120 phút trước C1 |
 
@@ -86,7 +86,8 @@ Bằng chứng trên VPS: `/opt/aidevteam/evidence/20261208T065539Z`.
 4. **`release.sh` chưa tự kiểm 3 cờ mới** (`SUPPORT_GATEWAY_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`); bước A5 kiểm tay đạt.
 
 ## Owner cần kiểm tra
-- [ ] Xác nhận `APPROVAL_RECORD.md` (điền `recorded_at`, người vận hành).
-- [ ] Quyết định S-1 (deploy sớm 4 phút) và S-2 (đăng ký manifest vào DB production).
+- [x] Xác nhận `APPROVAL_RECORD.md`.
+- [x] S-1: chấp nhận (sớm tối đa khoảng 15 phút).
+- [ ] S-2: người vận hành chạy lệnh đăng ký manifest trên VPS, gửi Claude output.
 - [ ] Đồng ý mở các việc sửa ở §7 mục 2–4.
 - [ ] Hồ sơ do AI soạn, cần người review trước khi merge.
