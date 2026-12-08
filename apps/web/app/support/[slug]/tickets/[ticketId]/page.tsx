@@ -1,0 +1,33 @@
+import type { SupportAdminTicket, SupportProduct } from "@aidevteam/contracts";
+import { notFound } from "next/navigation";
+import { apiGet, can, type Me } from "../../../../../lib/server-api";
+import { SupportTicketDetailView, SupportTicketsForbiddenView } from "../tickets-views";
+
+export const dynamic = "force-dynamic";
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export default async function SupportTicketDetailPage({
+  params,
+}: {
+  params: Promise<{ slug: string; ticketId: string }>;
+}) {
+  const { slug, ticketId } = await params;
+  if (!SLUG_RE.test(slug) || !UUID_RE.test(ticketId)) notFound();
+
+  const me = await apiGet<Me>("/auth/me");
+  if (!can(me, "support_product:write")) {
+    return <SupportTicketsForbiddenView slug={slug} orgSlug={me?.activeOrg?.slug ?? null} />;
+  }
+
+  const product = await apiGet<SupportProduct>(`/projects/${slug}/support-product`);
+  if (product === null) notFound();
+
+  const ticket = await apiGet<SupportAdminTicket>(
+    `/support/products/${encodeURIComponent(product.id)}/tickets/${encodeURIComponent(ticketId)}`,
+  );
+  if (ticket === null) notFound();
+
+  return <SupportTicketDetailView product={product} ticket={ticket} />;
+}

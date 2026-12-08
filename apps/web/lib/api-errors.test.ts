@@ -15,6 +15,8 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "run_not_cancellable" })).toMatch(/Chỉ có thể hủy lượt chạy/);
     expect(apiErrorMessage(429, {})).toMatch(/Hàng đợi đã đầy/);
     expect(apiErrorMessage(409, { message: "__proto__" })).toMatch(/Có lỗi/);
+    expect(apiErrorMessage(409, { message: "kb_document_superseded" })).toMatch(/phiên bản.*mới hơn/);
+    expect(apiErrorMessage(422, { message: "kb_content_contains_sensitive_data" })).toMatch(/dữ liệu nhạy cảm/);
   });
 
   it("has fixed messages for auth errors and garbage bodies", () => {
