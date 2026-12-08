@@ -9,7 +9,7 @@ import {
   type ReleaseManifestV1,
 } from "./release-manifest";
 import { parseReleasePolicy } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
 
 const VALID_SHA = "0123456789abcdef0123456789abcdef01234567";
 const DIGEST_A = `sha256:${"a".repeat(64)}`;
@@ -183,7 +183,7 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     expect(unknownNestedKey.ok).toBe(false);
     if (!unknownNestedKey.ok) expect(unknownNestedKey.reason).toBe("manifest_invalid");
 
-    const unsupportedPolicy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.3" }));
+    const unsupportedPolicy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.4" }));
     expect(unsupportedPolicy.ok).toBe(false);
     if (!unsupportedPolicy.ok) {
       expect(unsupportedPolicy.reason).toBe("manifest_invalid");
@@ -192,12 +192,15 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
 
     const v102Policy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.2" }));
     expect(v102Policy.ok).toBe(true);
+
+    const v103Policy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.3" }));
+    expect(v103Policy.ok).toBe(true);
   });
 
-  it("matches effective policy 1.0.2 only when manifest policy_version is 1.0.2, while keeping 1.0.1 digest intact", () => {
-    const parsedPolicy = parseReleasePolicy(RELEASE_POLICY_V1_0_2_FIXTURE);
+  it("matches effective policy 1.0.3 only when manifest policy_version is 1.0.3, while keeping 1.0.1 and 1.0.2 digests intact", () => {
+    const parsedPolicy = parseReleasePolicy(RELEASE_POLICY_V1_0_3_FIXTURE);
     expect(parsedPolicy.ok).toBe(true);
-    if (!parsedPolicy.ok) throw new Error("expected valid v1.0.2 policy");
+    if (!parsedPolicy.ok) throw new Error("expected valid v1.0.3 policy");
 
     const m101 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.1" }));
     expect(m101.ok).toBe(true);
@@ -210,7 +213,12 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     const m102 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.2" }));
     expect(m102.ok).toBe(true);
     if (!m102.ok) throw new Error("expected valid 1.0.2 manifest");
-    expect(manifestMatchesEffectivePolicy(m102.manifest, parsedPolicy.policy)).toBe(true);
+    expect(manifestMatchesEffectivePolicy(m102.manifest, parsedPolicy.policy)).toBe(false);
+
+    const m103 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.3" }));
+    expect(m103.ok).toBe(true);
+    if (!m103.ok) throw new Error("expected valid 1.0.3 manifest");
+    expect(manifestMatchesEffectivePolicy(m103.manifest, parsedPolicy.policy)).toBe(true);
   });
 
   it("5. enforces incident_id presence for emergency_hotfix and absence for release_train", () => {

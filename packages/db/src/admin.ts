@@ -997,7 +997,7 @@ export async function checkReleaseGate(
           `SELECT train_date::text, train_window, state, manifest_id
              FROM release_trains
             WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
-            ORDER BY (manifest_id = $4) DESC, train_window ASC, id ASC
+            ORDER BY (manifest_id = $4) DESC NULLS LAST, train_window ASC, id ASC
             LIMIT 1`,
           [orgId, projectId, trainPlan.trainDate, manifestRow.id],
         );
@@ -1115,11 +1115,6 @@ export interface OpenReleaseTrainInput {
   window?: string;
   policyFilePath?: string | null;
   now?: Date;
-  /**
-   * Test-only: also accept the draft policy 1.0.3. Never set by the CLI. While 1.0.3 is not activated,
-   * only the effective policy version is accepted (CLAUDE.md §1: evaluator applies the effective version only).
-   */
-  allowDraftPolicyVersions?: boolean;
 }
 
 export type OpenReleaseTrainResult =
@@ -1240,7 +1235,7 @@ export function validateAttachReleaseTrainArgs(input: {
 }
 
 /**
- * Open (or report existing for v1.0.2) daily release train for a project and window (P6-03 / P6-03B).
+ * Open a daily release train for a project and window (P6-03 / P6-03B).
  * Refuses fail-closed if policy cannot be loaded, release_train is disabled, window is invalid/missing/taken,
  * or daily batch limit is exceeded.
  */
@@ -1254,10 +1249,7 @@ export async function openReleaseTrain(
       ? input.policyFilePath
       : (process.env.APPROVAL_POLICY_FILE ?? null);
 
-  const policyRes =
-    input.allowDraftPolicyVersions === true
-      ? loadReleasePolicy({ filePath: policyFilePath, allowedVersions: ["1.0.2", "1.0.3"] })
-      : loadReleasePolicy({ filePath: policyFilePath });
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
   if (!policyRes.ok) {
     return { status: "refused", reason: policyRes.reason };
   }
@@ -1356,16 +1348,6 @@ export async function openReleaseTrain(
 
     const sameWindow = existingRes.rows.find((r) => r.train_window === targetWindow.window);
     if (sameWindow) {
-      if (policyRes.policy.policy_version === "1.0.2") {
-        return {
-          status: "exists",
-          id: sameWindow.id,
-          trainDate: sameWindow.train_date,
-          trainWindow: sameWindow.train_window,
-          state: sameWindow.state,
-          manifestId: sameWindow.manifest_id,
-        };
-      }
       await audit(
         c,
         "release.train_open_refused",
@@ -1383,10 +1365,7 @@ export async function openReleaseTrain(
       return { status: "refused", reason: "train_window_already_exists" };
     }
 
-    const maxBatchesPerDay =
-      policyRes.policy.policy_version === "1.0.3"
-        ? policyRes.policy.release_train.max_batches_per_project_per_day
-        : 1;
+    const maxBatchesPerDay = policyRes.policy.release_train.max_batches_per_project_per_day;
     if (existingRes.rows.length >= maxBatchesPerDay) {
       await audit(
         c,

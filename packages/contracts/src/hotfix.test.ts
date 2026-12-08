@@ -12,8 +12,8 @@ import {
 } from "./hotfix";
 import type { ApprovalReceiptRow } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_3 } from "./release-policy";
+import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
 
 const APPROVER_ID = 900000001;
 const REVIEWER_ID = 900000002;
@@ -36,8 +36,8 @@ function makePolicy(overrides?: {
   applicable_severities?: string[];
   ttl_minutes?: number | null;
   allowed_approver_user_ids?: number[];
-}): ReleasePolicyV1_0_2 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+}): ReleasePolicyV1_0_3 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
   const mutable = cloned as unknown as {
     owner_decision: { github_owner_user_id: number; github_owner_username: string };
     approval_channel: { allowed_approver_user_ids: number[] };
@@ -76,7 +76,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [401],
     migrations: [],
     rollback_plan: "Revert image tag to previous digest and restore DB backup if needed.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
     ...overrides,
   };
 }
