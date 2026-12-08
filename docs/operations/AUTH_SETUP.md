@@ -32,23 +32,23 @@ API thiếu hoặc sai bất kỳ biến bắt buộc nào sẽ **không khởi 
 Chạy trong container api (đã có `@aidevteam/db` trong bundle) — lệnh minh họa, người vận hành tự chạy:
 
 ```bash
-docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/cli.js up
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/cli.js up
 ```
 
 Lấy **GitHub user ID số** (không phải username) từ API công khai `https://api.github.com/users/<login>` (trường `id`), rồi:
 
 ```bash
-docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/allowlist-cli.js add <github_user_id> "Owner"
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/allowlist-cli.js add <github_user_id> "Owner"
 ```
 
 Thêm vào allowlist chỉ cho phép đăng nhập. Cấp quyền thao tác (RBAC, P1-06 — `docs/governance/RBAC_MATRIX.md`):
 
 ```bash
-docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js org create <org-slug> "<Tên tổ chức>"
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js org create <org-slug> "<Tên tổ chức>"
 ```
 
 ```bash
-docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js role grant <github_user_id> <org-slug> org_admin
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js role grant <github_user_id> <org-slug> org_admin
 ```
  Gỡ: `… allowlist-cli.js remove <github_user_id>` (thu hồi luôn session đang mở). Mọi thay đổi ghi audit.
 

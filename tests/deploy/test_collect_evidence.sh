@@ -227,6 +227,14 @@ else
   bad "Test 7: non-empty --out should be refused (rc=$rc_exist)" "$out_exist"
 fi
 
+# 8. docker compose invocations pass --env-file for host.env and release.env
+if grep -qE "docker compose --project-name aidevteam-test --env-file $TMP/deploy/host\.env --env-file $TMP/deploy/release\.env -f $TMP/deploy/compose\.yaml ps " "$DOCKER_LOG" \
+  && grep -qE "docker compose --project-name aidevteam-test --env-file $TMP/deploy/host\.env --env-file $TMP/deploy/release\.env -f $TMP/deploy/compose\.yaml logs --no-color --tail=200 api$" "$DOCKER_LOG"; then
+  ok "Test 8: docker compose passes --env-file for host.env and release.env"
+else
+  bad "Test 8: docker compose missing --env-file args" "$(cat "$DOCKER_LOG")"
+fi
+
 echo "---"
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

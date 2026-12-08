@@ -133,6 +133,8 @@ describe("post-release-report (OPS-03)", () => {
         "900000001",
         "--out",
         outDir,
+        "--digest-mode",
+        "file-sha256",
         "--json",
       ],
       repoRoot: ROOT,
@@ -219,6 +221,8 @@ describe("post-release-report (OPS-03)", () => {
         "900000001",
         "--out",
         outDir,
+        "--digest-mode",
+        "file-sha256",
       ],
       repoRoot: ROOT,
       ghApiGet: async (endpoint) => {
@@ -312,6 +316,8 @@ describe("post-release-report (OPS-03)", () => {
         "900000001",
         "--out",
         outDir,
+        "--digest-mode",
+        "file-sha256",
       ],
       repoRoot: ROOT,
       ghApiGet: async () => {
@@ -330,5 +336,243 @@ describe("post-release-report (OPS-03)", () => {
     assert.equal(/\bdotenv\b|["']\.env/.test(src), false);
     assert.equal(/\b(POST|PATCH|PUT|DELETE)\b/.test(src), false);
     assert.equal(/\bexecSync\b|\bspawnSync\b/.test(src), false);
+  });
+
+  it("9. defaults to JSON digest mode (computeReleaseManifestDigest), rejects file-sha256 digest, and populates §1 from manifest.json", async () => {
+    const scratch = makeScratchDir("ops07-json-");
+    const deployLog = path.join(scratch, "deploy.log");
+    const smokeLog = path.join(scratch, "smoke.log");
+    const outDir = path.join(scratch, "out");
+    fs.writeFileSync(deployLog, "2026-12-08T06:56:20Z operator=root action=deploy result=OK\n", "utf8");
+    fs.writeFileSync(smokeLog, "smoke_result: PASS (public smoke skipped)\n", "utf8");
+
+    const manifestJsonPath = path.join(ROOT, "docs/releases/0.4/manifest.json");
+    const manifestJsonText = fs.readFileSync(manifestJsonPath, "utf8");
+    const fileSha256Digest = `sha256:${crypto.createHash("sha256").update(manifestJsonText, "utf8").digest("hex")}`;
+    const expectedJsonDigest = "sha256:442e343c998a449d4115a8af11d8840abccf4b38209d52002a0345ae1c12f5bc";
+    assert.notEqual(fileSha256Digest, expectedJsonDigest);
+
+    const comments = [
+      {
+        id: 7508552942,
+        body: `/approve-production ${expectedJsonDigest}`,
+        user: { id: 900000001, login: "TestUser01", type: "User" },
+        created_at: "2026-12-08T06:42:22Z",
+        updated_at: "2026-12-08T06:42:22Z",
+        html_url: `https://github.com/${REPO}/pull/${PR_NUM}#issuecomment-7508552942`,
+      },
+      {
+        id: 7508552999,
+        body: `/approve-uat ${fileSha256Digest}`,
+        user: { id: 900000001, login: "TestUser01", type: "User" },
+        created_at: "2026-12-08T07:04:18Z",
+        updated_at: "2026-12-08T07:04:18Z",
+        html_url: `https://github.com/${REPO}/pull/${PR_NUM}#issuecomment-7508552999`,
+      },
+    ];
+
+    const stdout = makeBufferStream();
+    const stderr = makeBufferStream();
+    const code = await runPostReleaseReport({
+      argv: [
+        "--repo",
+        REPO,
+        "--manifest-pr",
+        String(PR_NUM),
+        "--manifest",
+        "docs/releases/0.4/manifest.json",
+        "--deploy-log",
+        deployLog,
+        "--smoke-log",
+        smokeLog,
+        "--approver-ids",
+        "900000001",
+        "--out",
+        outDir,
+        "--json",
+      ],
+      repoRoot: ROOT,
+      ghApiGet: async (endpoint) => {
+        if (endpoint === `repos/${REPO}/pulls/${PR_NUM}`) return { number: PR_NUM, head: { sha: PR_HEAD_SHA } };
+        if (endpoint.startsWith(`repos/${REPO}/issues/${PR_NUM}/comments`)) return comments;
+        throw new Error(`Unexpected endpoint: ${endpoint}`);
+      },
+      readManifestAtCommit: () => Buffer.from(manifestJsonText, "utf8"),
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+
+    assert.equal(code, 0, stderr.read());
+    const result = JSON.parse(stdout.read());
+    assert.equal(result.digest_mode, "json");
+    assert.equal(result.expected_digest, expectedJsonDigest);
+    assert.equal(result.approvals.valid.length, 1);
+    assert.equal(result.approvals.valid[0].commentId, 7508552942);
+    assert.equal(result.approvals.rejected.length, 1);
+    assert.equal(result.approvals.rejected[0].commentId, 7508552999);
+    assert.match(result.approvals.rejected[0].reasons[0], /digest mismatch/);
+
+    const reportMd = fs.readFileSync(path.join(outDir, "POST_RELEASE_REPORT.md"), "utf8");
+    assert.match(reportMd, /\| Phiên bản \| `0\.4\.0` \|/);
+    assert.match(reportMd, /\| `target_sha` \| `2c96348ed055ca32fadab6f81d1b5fd9c6aa5149` \|/);
+    assert.match(reportMd, /\| Image api \| `ghcr\.io\/residoken-wq\/aidevteam-api@sha256:fff02444/);
+    assert.match(reportMd, /\| Image web \| `ghcr\.io\/residoken-wq\/aidevteam-web@sha256:c3af543e/);
+    assert.match(reportMd, /\| `pipeline_run_id` \| `47959664816` \(ci\) · `47959664803` \(build-image\) \|/);
+    assert.match(reportMd, /\| Smoke `smoke_result` \| PASS \| \(public smoke skipped\) \|/);
+  });
+
+  it("10. handles 0.4 summary block and TTL expiry (recorded=2 rejected=1) and escapes smoke_result detail", async () => {
+    const scratch = makeScratchDir("ops07-ttl-");
+    const summaryLog = path.join(scratch, "summary.log");
+    const outDir = path.join(scratch, "out");
+    fs.writeFileSync(
+      summaryLog,
+      [
+        "--- RELEASE SUMMARY (paste to Claude) ---",
+        "timestamp_utc: 2026-12-08T06:56:20Z",
+        "gate: manual",
+        "backup_file: aidevteam-20261208T065553Z.dump",
+        "deploy_log_last: 2026-12-08T06:56:20Z operator=root action=deploy result=OK",
+        "smoke_result: PASS (public smoke skipped) | <script>xss</script> `id`",
+        "--- END RELEASE SUMMARY ---",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const manifestJsonText = fs.readFileSync(path.join(ROOT, "docs/releases/0.4/manifest.json"), "utf8");
+    const digest = "sha256:442e343c998a449d4115a8af11d8840abccf4b38209d52002a0345ae1c12f5bc";
+    const comments = [
+      {
+        id: 7505933358,
+        body: `/approve-production ${digest}`,
+        user: { id: 900000001, login: "TestUser01", type: "User" },
+        created_at: "2026-12-08T04:28:29Z",
+        updated_at: "2026-12-08T04:28:29Z",
+        html_url: `https://github.com/${REPO}/pull/178#issuecomment-7505933358`,
+      },
+      {
+        id: 7508552942,
+        body: `/approve-production ${digest}`,
+        user: { id: 900000001, login: "TestUser01", type: "User" },
+        created_at: "2026-12-08T06:42:22Z",
+        updated_at: "2026-12-08T06:42:22Z",
+        html_url: `https://github.com/${REPO}/pull/178#issuecomment-7508552942`,
+      },
+      {
+        id: 7509048779,
+        body: `/approve-uat ${digest}`,
+        user: { id: 900000001, login: "TestUser01", type: "User" },
+        created_at: "2026-12-08T07:04:18Z",
+        updated_at: "2026-12-08T07:04:18Z",
+        html_url: `https://github.com/${REPO}/pull/178#issuecomment-7509048779`,
+      },
+    ];
+
+    const stdout = makeBufferStream();
+    const stderr = makeBufferStream();
+    const code = await runPostReleaseReport({
+      argv: [
+        "--repo",
+        REPO,
+        "--manifest-pr",
+        "178",
+        "--manifest",
+        "docs/releases/0.4/manifest.json",
+        "--deploy-log",
+        summaryLog,
+        "--smoke-log",
+        summaryLog,
+        "--approver-ids",
+        "900000001",
+        "--out",
+        outDir,
+      ],
+      repoRoot: ROOT,
+      ghApiGet: async (endpoint) => {
+        if (endpoint === `repos/${REPO}/pulls/178`) return { number: 178, head: { sha: PR_HEAD_SHA } };
+        if (endpoint.startsWith(`repos/${REPO}/issues/178/comments`)) return comments;
+        throw new Error(`Unexpected endpoint: ${endpoint}`);
+      },
+      readManifestAtCommit: () => Buffer.from(manifestJsonText, "utf8"),
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+
+    assert.equal(code, 0, stderr.read());
+    assert.match(stdout.read(), /recorded=2 rejected=1 deploy_events=1 smoke_results=1/);
+
+    const approvalMd = fs.readFileSync(path.join(outDir, "APPROVAL_RECORD.md"), "utf8");
+    const reportMd = fs.readFileSync(path.join(outDir, "POST_RELEASE_REPORT.md"), "utf8");
+    assert.match(approvalMd, /approval expired \(TTL 120m exceeded before deploy\)/);
+    assert.match(approvalMd, /Đạt \(trong TTL 120 phút trước deploy `2026-12-08T06:56:20Z`\)/);
+    assert.equal(reportMd.includes("<script>"), false);
+    assert.match(reportMd, /&lt;script>xss&lt;\/script> \\`id\\`/);
+  });
+
+  it("11. rejects invalid --digest-mode and non-JSON manifest in default json mode", async () => {
+    const scratch = makeScratchDir("ops07-badmode-");
+    const deployLog = path.join(scratch, "deploy.log");
+    const smokeLog = path.join(scratch, "smoke.log");
+    const outDir = path.join(scratch, "out");
+    fs.writeFileSync(deployLog, "action=deploy result=OK\n", "utf8");
+    fs.writeFileSync(smokeLog, "PASS api-live\n", "utf8");
+
+    const badArgStderr = makeBufferStream();
+    const badArgCode = await runPostReleaseReport({
+      argv: [
+        "--repo",
+        REPO,
+        "--manifest-pr",
+        String(PR_NUM),
+        "--manifest",
+        MANIFEST_REL,
+        "--deploy-log",
+        deployLog,
+        "--smoke-log",
+        smokeLog,
+        "--approver-ids",
+        "900000001",
+        "--out",
+        outDir,
+        "--digest-mode",
+        "unknown",
+      ],
+      repoRoot: ROOT,
+      stdout: makeBufferStream().stream,
+      stderr: badArgStderr.stream,
+    });
+    assert.equal(badArgCode, 2);
+    assert.match(badArgStderr.read(), /--digest-mode/);
+
+    const badManifestStderr = makeBufferStream();
+    const badManifestCode = await runPostReleaseReport({
+      argv: [
+        "--repo",
+        REPO,
+        "--manifest-pr",
+        String(PR_NUM),
+        "--manifest",
+        MANIFEST_REL,
+        "--deploy-log",
+        deployLog,
+        "--smoke-log",
+        smokeLog,
+        "--approver-ids",
+        "900000001",
+        "--out",
+        outDir,
+      ],
+      repoRoot: ROOT,
+      ghApiGet: async (endpoint) => {
+        if (endpoint === `repos/${REPO}/pulls/${PR_NUM}`) return { number: PR_NUM, head: { sha: PR_HEAD_SHA } };
+        if (endpoint.startsWith(`repos/${REPO}/issues/${PR_NUM}/comments`)) return [];
+        throw new Error(`Unexpected endpoint: ${endpoint}`);
+      },
+      readManifestAtCommit: () => Buffer.from(MANIFEST_CONTENT, "utf8"),
+      stdout: makeBufferStream().stream,
+      stderr: badManifestStderr.stream,
+    });
+    assert.equal(badManifestCode, 1);
+    assert.match(badManifestStderr.read(), /Invalid manifest JSON/);
   });
 });
