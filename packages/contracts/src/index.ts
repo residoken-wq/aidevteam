@@ -50,4 +50,5 @@ export * from "./support-ticket";
 export * from "./support-triage";
 export * from "./support-duplicates";
 export * from "./support-severity";
+export * from "./support-status-feedback";
 export * from "./support-task-bridge";
