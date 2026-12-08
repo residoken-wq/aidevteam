@@ -1,0 +1,93 @@
+# Gợi ý mức nghiêm trọng (SEV) và mục tiêu SLA cho Support Ticket (P8-09A)
+
+> Áp dụng cho hợp đồng thuần trong [`packages/contracts/src/support-severity.ts`](../../packages/contracts/src/support-severity.ts).
+> Quy trình hotfix khẩn cấp `SEV1`/`SEV2` xem tại [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7 (chỉ dẫn mục, không sao chép hay thay đổi policy).
+
+---
+
+## 1. Phạm vi và nguyên tắc chỉ gợi ý (PACE policy §6)
+
+- `suggestSeverity(input)` và `applyHumanSeverityOverride(suggestion, override)` là **hàm thuần** (pure functions) chạy được trên cả trình duyệt và server: không gọi AI, không gọi mạng, không truy cập DB, không dùng `node:*`.
+- **Chỉ mang tính gợi ý (`requiresHuman: true` luôn luôn):**
+  - Hệ thống **không** tự đặt mức `SEV` chính thức cho ticket.
+  - Hệ thống **không** tự mở luồng hotfix và **không** tự deploy.
+  - Trường `hotfixEligible` chỉ trả `true` khi `suggested ∈ {SEV1, SEV2}`. Giá trị `hotfixEligible = true` **không** đồng nghĩa với việc mở hotfix — mọi hotfix đều phải qua quy trình xác nhận và phê duyệt riêng của Owner theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7.
+
+---
+
+## 2. Bảng luật gợi ý mức SEV (`suggestSeverity`)
+
+Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (thấp nhất).
+
+**Nguyên tắc đơn điệu (chỉ nâng mức, không bao giờ hạ mức):**
+- Khởi đầu từ mức nền theo `kind`, sau đó lần lượt xét từng luật bên dưới. Mỗi luật chỉ có thể **nâng** mức lên cao hơn (về phía `SEV1`), **không bao giờ** hạ mức đã được nâng bởi tín hiệu có cấu trúc hoặc luật khác.
+- `security_reported === true`, `triage_category === "security"`, hoặc `data_loss_reported === true` luôn áp sàn tối thiểu **`SEV2`** (không bao giờ gợi ý `SEV3` hoặc `SEV4`).
+- Từ khoá tiếng Việt (có dấu hoặc không dấu) và tiếng Anh được chuẩn hoá qua `normalizeTriageText` và so khớp theo ranh giới từ (`escapeRegExp` + Unicode word boundary), chỉ dùng để **nâng** mức khi chưa đạt ngưỡng tương ứng, không bao giờ hạ mức.
+
+| Mã lý do (`reasons`) | Điều kiện kích hoạt | Mức tối thiểu | Ghi chú |
+|---|---|---|---|
+| `baseline_question_or_feature` | `kind === "question"` hoặc `kind === "feature"` | `SEV4` | Mức nền cho câu hỏi / đề xuất tính năng |
+| `baseline_bug` | `kind === "bug"` | `SEV3` | Mức nền cho báo lỗi thông thường |
+| `triage_category_bug` | `triage_category === "bug"` | `SEV3` | Nâng ticket phân loại nhầm sang tối thiểu `SEV3` |
+| `triage_category_security` | `triage_category === "security"` | `SEV2` | Sàn bảo mật tối thiểu `SEV2` |
+| `security_reported_floor` | `security_reported === true` | `SEV2` | Sàn bảo mật tối thiểu `SEV2` (kể cả non-prod hoặc có workaround) |
+| `security_production_unmitigated` | `security_reported === true` AND `production === true` AND `workaround_available !== true` | `SEV1` | Sự cố bảo mật trên production chưa có workaround |
+| `data_loss_reported_floor` | `data_loss_reported === true` | `SEV2` | Sàn mất dữ liệu tối thiểu `SEV2` (kể cả non-prod hoặc có workaround) |
+| `data_loss_production_no_workaround` | `data_loss_reported === true` AND `production === true` AND `workaround_available === false` | `SEV1` | Mất dữ liệu trên production và không có workaround |
+| `payment_production_no_workaround` | `payment_or_billing === true` AND `production === true` AND `workaround_available === false` | `SEV1` | Lỗi thanh toán/tính phí trên production không có workaround |
+| `payment_production_with_workaround` | `payment_or_billing === true` AND `production === true` AND `workaround_available !== false` | `SEV2` | Lỗi thanh toán/tính phí trên production nhưng còn workaround hoặc chưa rõ |
+| `payment_non_production` | `payment_or_billing === true` AND `production !== true` | `SEV3` | Lỗi thanh toán/tính phí ngoài production |
+| `prod_mass_outage_no_workaround` | `production === true` AND `affected_users_estimate >= 100` AND `workaround_available === false` | `SEV1` | Gián đoạn diện rộng trên production (≥ 100 người dùng) không có workaround |
+| `mass_users_affected` | `affected_users_estimate >= 100` | `SEV2` | Ảnh hưởng diện rộng (≥ 100 người dùng) |
+| `prod_multi_users_no_workaround` | `production === true` AND `affected_users_estimate >= 10` AND `workaround_available === false` | `SEV2` | Ảnh hưởng nhiều người dùng trên production (≥ 10) không có workaround |
+| `prod_bug_no_workaround` | `kind === "bug"` AND `production === true` AND `workaround_available === false` | `SEV2` | Lỗi trên production không có workaround |
+| `multi_users_affected` | `affected_users_estimate >= 2` | `SEV3` | Ảnh hưởng từ 2 người dùng trở lên |
+| `kw_critical_outage` | Tiêu đề/mô tả khớp từ khoá sập hệ thống nghiêm trọng (vi/en) | `SEV1` | Chỉ nâng mức, không hạ mức |
+| `kw_security_indicator` | Tiêu đề/mô tả khớp từ khoá lộ dữ liệu / bảo mật (vi/en) | `SEV2` | Áp sàn `SEV2`, chỉ nâng mức |
+| `kw_data_loss_indicator` | Tiêu đề/mô tả khớp từ khoá mất/hỏng dữ liệu (vi/en) | `SEV2` | Áp sàn `SEV2`, chỉ nâng mức |
+| `kw_major_impact` | Tiêu đề/mô tả khớp từ khoá lỗi 500 / không đăng nhập / lỗi thanh toán (vi/en) | `SEV2` | Chỉ nâng mức, không hạ mức |
+| `kw_bug_indicator` | Tiêu đề/mô tả khớp từ khoá lỗi chức năng (vi/en) | `SEV3` | Chỉ nâng mức, không hạ mức |
+
+---
+
+## 3. Mục tiêu SLA đề xuất (`DEFAULT_SUPPORT_SLA_TARGETS`) — `REQUIRES_OWNER_APPROVAL`
+
+> **Trạng thái:** Đề xuất mặc định, **chờ Owner phê duyệt** (`SUPPORT_SLA_APPROVAL_STATUS = "REQUIRES_OWNER_APPROVAL"`). Chưa có hiệu lực cam kết với khách hàng cho tới khi Owner xác nhận.
+
+| Mức SEV | Phản hồi đầu tiên (`first_response_minutes`) | Chu kỳ cập nhật (`update_interval_minutes`) | Quy đổi tham khảo |
+|---|---|---|---|
+| `SEV1` | `15` phút | `30` phút | Phản hồi trong 15 phút; cập nhật mỗi 30 phút |
+| `SEV2` | `60` phút | `120` phút | Phản hồi trong 1 giờ; cập nhật mỗi 2 giờ |
+| `SEV3` | `240` phút | `1440` phút | Phản hồi trong 4 giờ; cập nhật mỗi 24 giờ |
+| `SEV4` | `1440` phút | `4320` phút | Phản hồi trong 24 giờ; cập nhật mỗi 72 giờ |
+
+---
+
+## 4. Ghi nhận override của con người (`applyHumanSeverityOverride`)
+
+- Đầu vào bắt buộc qua `SupportSeverityOverrideInputSchema` (`.strict()`):
+  - `github_user_id`: số nguyên dương an toàn (định danh người duyệt/xác nhận theo `CLAUDE.md` §9).
+  - `severity`: `"SEV1" | "SEV2" | "SEV3" | "SEV4"`.
+  - `reason`: chuỗi dài `10..500` ký tự sau khi `.trim()`, từ chối ký tự null (`\u0000`).
+- Đầu ra luôn giữ nguyên cả hai giá trị:
+  - `suggested`: mức hệ thống đã gợi ý ban đầu (không bị ghi đè hay sửa đổi).
+  - `selected`: mức do người chọn.
+  - `overridden`: `true` nếu `selected !== suggested`, `false` nếu người xác nhận giữ nguyên gợi ý.
+  - `requiresHuman`: luôn là `true`.
+- Đây là hàm thuần chuyển đổi dữ liệu; việc kiểm tra RBAC và lưu audit log xuống DB sẽ thuộc phạm vi tầng API/DB ở bước tiếp theo (P8-09B).
+
+---
+
+## 5. Giới hạn và ràng buộc an toàn
+
+- Nội dung `title` (tối đa 200 ký tự) và `description` (tối đa 8000 ký tự) là **dữ liệu không tin cậy**: không eval, không sinh code/shell, không ghép regex chưa escape (`escapeRegExp`), từ chối `\u0000` qua `rejectNullBytes`.
+- Tất cả schema đầu vào dùng `.strict()` để chặn field lạ (ví dụ không cho client tự truyền `severity` hay `auto_open_hotfix` trong payload gợi ý).
+- Giới hạn của bước thuần hợp đồng (`P8-09A`): chưa có cấu hình SLA theo từng product/tenant, chưa có tính giờ làm việc (business hours) hay đếm ngược SLA tự động, và chưa lưu lịch sử override vào DB.
+
+---
+
+## 6. Câu hỏi cần Owner quyết định (`Owner cần kiểm tra`)
+
+1. **Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`):** Owner có đồng ý với các ngưỡng đề xuất ở mục 3 (`SEV1: 15/30 phút`, `SEV2: 60/120 phút`, `SEV3: 240/1440 phút`, `SEV4: 1440/4320 phút`) hay muốn điều chỉnh lại trước khi tích hợp ở P8-09B?
+2. **Quyền human override mức SEV (cho P8-09B):** Chỉ `org_admin` được quyền xác nhận/override mức SEV của ticket hay `maintainer` (hoặc vai trò CSKH Lead tương ứng) cũng được phép?
+3. **Phạm vi sử dụng `SEV3`/`SEV4`:** Tuyến hỗ trợ CSKH có dùng đủ 4 mức `SEV1..SEV4` (trong đó `SEV3`/`SEV4` gom theo release train chuẩn, còn `SEV1`/`SEV2` mới đủ điều kiện trình Owner xem xét hotfix theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7), hay chỉ gắn nhãn `SEV1`/`SEV2` cho sự cố nghiêm trọng?
