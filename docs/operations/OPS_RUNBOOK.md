@@ -26,8 +26,8 @@
 - **Cách xác nhận (chỉ đọc):**
   ```bash
   sudo /opt/aidevteam/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 --public-url https://aicenter.conix.cloud
-  docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml ps
-  docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=50 api web
+  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 api web
   ```
   *(Nếu vừa deploy, xem `$DEPLOY_DIR/evidence/<UTC>/result.txt` và `steps.log`; không chạy `docker inspect` hoặc `env`.)*
 - **Ai quyết định:** Người vận hành thu thập bằng chứng và kiểm tra dịch vụ; **Owner** quyết định rollback release hoặc mở hotfix SEV1/SEV2 nếu dịch vụ ngừng kéo dài.
@@ -94,8 +94,8 @@
   - Qua API (session đã đăng nhập có quyền `agent:read` / `dashboard:read`): `GET /agents/monitor`, `GET /metrics/runs?window=24h`.
   - Trên VPS (chỉ đọc container và DB; **không** đọc `agent_runs.log` / `output_summary` / `claim_token` như chỉ dẫn):
     ```bash
-    docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml ps
-    docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=50 api
+    docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+    docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 api
     psql -w -X -c "SELECT id, status, attempt, queued_at, started_at, lease_expires_at FROM agent_runs WHERE status IN ('QUEUED', 'RUNNING') ORDER BY queued_at ASC LIMIT 50;"
     psql -w -X -c "SELECT id, worker_id, last_heartbeat_at, stopped_at FROM worker_instances WHERE stopped_at IS NULL ORDER BY last_heartbeat_at ASC LIMIT 50;"
     ```
@@ -116,8 +116,8 @@
 - **Dấu hiệu:** Không nhận được email thông báo khi có `hotfix_opened` hoặc `release_approval_recorded` / `release_approval_rejected`; log `notifier` báo `notifier idle: email disabled`, lỗi kết nối SMTP, hoặc vòng restart; bảng `notification_outbox` có dòng `pending` quá `next_attempt_at` hoặc đã chuyển `failed` (`attempts = 5`).
 - **Cách xác nhận (truy vấn chỉ đọc — TUYỆT ĐỐI KHÔNG in cột `payload` hay đọc `smtp-password`):**
   ```bash
-  docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml ps
-  docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=50 notifier
+  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 notifier
   # Chỉ đọc trạng thái outbox — KHÔNG SELECT payload
   psql -w -X -c "SELECT id, channel, event_kind, state, attempts, next_attempt_at, lease_until, last_error_code, created_at, sent_at FROM notification_outbox WHERE state IN ('pending', 'sending', 'failed') ORDER BY created_at DESC LIMIT 50;"
   # Đối chiếu audit gửi/lỗi (không chứa địa chỉ email)

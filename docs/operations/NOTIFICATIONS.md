@@ -78,7 +78,7 @@ Tất cả biến đều tắt mặc định (`NOTIFICATION_EMAIL_ENABLED=false`
 5. **Kiểm tra và gửi thử:**
    - Kiểm tra log khởi động:
      ```bash
-     docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=30 notifier
+     docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=30 notifier
      ```
      Kỳ vọng thấy `notifier started: notification outbox loop active`. Nếu thiếu biến hoặc `/etc/aidevteam/smtp-password` rỗng/không đọc được, `notifier` fail closed và chỉ in tên biến lỗi.
    - Kiểm tra kết nối & xác thực SMTP (hoặc gửi một email kiểm thử không ghi dữ liệu vào bảng nghiệp vụ) từ trong container `notifier` bằng `nodemailer` với các biến đã nạp sẵn trong container và `/run/secrets/smtp_password` (không truyền mật khẩu trên dòng lệnh).
