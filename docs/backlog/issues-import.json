@@ -1197,7 +1197,7 @@
         "phase:6"
       ],
       "status": "MERGED",
-      "notes": "residoken-wq/aidevteam#107; nạp policies/approval-policy.yaml v1.0.1 (yaml@2.9.1) lúc khởi động, fail closed 4 mã (missing/version_missing/version_unsupported/invalid, từ chối 1.0.2); khoá 15 quy tắc an toàn; gate lấy từ policy; train bị chặn khi execution_time_local null; trigger lạ cần Owner duyệt riêng; chưa có endpoint · P6-01c (IN_PROGRESS): kích hoạt policy v1.0.3 (D-2026-12-08-11), lưu trữ 1.0.2; evaluator chỉ nhận 1.0.3, chờ Owner merge",
+      "notes": "residoken-wq/aidevteam#107; nạp policies/approval-policy.yaml v1.0.1 (yaml@2.9.1) lúc khởi động, fail closed 4 mã (missing/version_missing/version_unsupported/invalid, từ chối 1.0.2); khoá 15 quy tắc an toàn; gate lấy từ policy; train bị chặn khi execution_time_local null; trigger lạ cần Owner duyệt riêng; chưa có endpoint · P6-01c PR residoken-wq/aidevteam#187 (chờ Owner): kích hoạt policy v1.0.3 (D-2026-12-08-11), lưu trữ 1.0.2; evaluator chỉ nhận 1.0.3; gate NULLS LAST; verify khớp digest JSON",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P1-06,P5-09",
@@ -1658,7 +1658,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-07A (IN_PROGRESS): phát hiện ticket trùng/gom nhóm, hàm thuần, chỉ gợi ý, requiresHuman luôn true",
+      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05",
@@ -1674,8 +1674,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-08A MERGED residoken-wq/aidevteam#191: draftEngineeringTaskFromTicket thuần, chỉ org_admin/maintainer, nội dung ticket trong rào UNTRUSTED, trung hoà fence/slash/mention/bidi. P8-08B (tạo task thật) chờ Owner",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P3-02",
@@ -1691,8 +1691,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-09A MERGED residoken-wq/aidevteam#186: suggestSeverity + applyHumanSeverityOverride thuần, chỉ nâng mức, security/data loss ≥ SEV2, SLA REQUIRES_OWNER_APPROVAL; Q: từ khoá có nên nâng tới SEV1",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-08",
@@ -1708,8 +1708,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-10A MERGED residoken-wq/aidevteam#189: draftStatusFeedback thuần, chỉ bản nháp, chỉ báo fixed khi có deploy + verified_at ≥ deployed_at; không gửi tin",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-08,P6-11",
@@ -1776,8 +1776,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09,P9-02",
@@ -1810,8 +1810,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-02",
@@ -1827,8 +1827,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P9-05",
@@ -1929,8 +1929,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-04",
@@ -1980,8 +1980,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-08A PR residoken-wq/aidevteam#190 (chờ Owner): LESSONS_LEARNED.md (0.1–0.4), POST_RELEASE_MONITORING.md (T+0..T+7d), KNOWN_ISSUES.md KI-001..019",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-07",
