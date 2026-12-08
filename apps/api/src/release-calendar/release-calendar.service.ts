@@ -22,6 +22,7 @@ import { DB_POOL } from "../tokens";
 interface TrainRow {
   project_slug: string;
   train_date: string;
+  train_window: string;
   state: ReleaseTrainState;
   manifest_digest: string | null;
 }
@@ -128,6 +129,7 @@ export class ReleaseCalendarService {
       this.pool.query<TrainRow>(
         `SELECT p.slug AS project_slug,
                 rt.train_date::text AS train_date,
+                rt.train_window,
                 rt.state,
                 rm.digest AS manifest_digest
            FROM release_trains rt
@@ -142,7 +144,7 @@ export class ReleaseCalendarService {
             AND rt.train_date >= $2::date
             AND rt.train_date < ($2::date + interval '1 month')::date
             ${trainFilter.sql}
-          ORDER BY rt.train_date ASC, p.slug ASC, rt.id ASC`,
+          ORDER BY rt.train_date ASC, rt.train_window ASC, p.slug ASC, rt.id ASC`,
         trainFilter.params,
       ),
       this.pool.query<ManifestRow>(

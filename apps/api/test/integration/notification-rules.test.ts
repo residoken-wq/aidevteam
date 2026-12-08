@@ -398,7 +398,11 @@ describe("Notification rules & daily digest integration (P7-06)", { timeout: 30_
       runs: { succeeded: 0, failed: 1, cancelled: 0 },
       approvals: { uat: 0, production: 1, rejected: 1 },
       hotfixes_opened: 0,
-      trains: { open: 1, manifest_attached: 0 },
+      trains: {
+        open: 1,
+        manifest_attached: 0,
+        by_window: [{ train_window: "14:00", open: 1, manifest_attached: 0 }],
+      },
       alerts_firing: [],
     });
   });

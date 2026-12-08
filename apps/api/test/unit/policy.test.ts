@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { INestApplication, LoggerService } from "@nestjs/common";
 import { createPool } from "@aidevteam/db";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "@aidevteam/contracts";
+import {
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+} from "@aidevteam/contracts";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/bootstrap";
@@ -11,6 +14,10 @@ import { PolicyService } from "../../src/policy/policy.service";
 import { testConfig } from "../helpers";
 
 const REPO_POLICY_PATH = path.resolve(__dirname, "../../../../policies/approval-policy.yaml");
+const PROPOSAL_V1_0_3_POLICY_PATH = path.resolve(
+  __dirname,
+  "../../../../policies/proposals/approval-policy-v1.0.3.yaml",
+);
 const ARCHIVE_V1_0_1_POLICY_PATH = path.resolve(
   __dirname,
   "../../../../policies/archive/approval-policy-v1.0.1.yaml",
@@ -47,6 +54,27 @@ describe("loadReleasePolicy", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.reason).toBe("policy_version_unsupported");
+    }
+  });
+
+  it("rejects draft v1.0.3 by default (unactivated) and parses policies/proposals/approval-policy-v1.0.3.yaml when opted in", () => {
+    const defaultRes = loadReleasePolicy({ filePath: PROPOSAL_V1_0_3_POLICY_PATH });
+    expect(defaultRes).toMatchObject({ ok: false, reason: "policy_version_unsupported" });
+
+    const draftRes = loadReleasePolicy({
+      filePath: PROPOSAL_V1_0_3_POLICY_PATH,
+      allowedVersions: ["1.0.2", "1.0.3"],
+    });
+    expect(draftRes.ok).toBe(true);
+    if (draftRes.ok) {
+      expect(draftRes.version).toBe("1.0.3");
+      expect(draftRes.policy).toEqual({
+        ...RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+        release_train: {
+          ...RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE.release_train,
+          early_deploy_tolerance_minutes: 0,
+        },
+      });
     }
   });
 

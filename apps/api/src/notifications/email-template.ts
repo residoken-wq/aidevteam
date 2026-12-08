@@ -118,6 +118,10 @@ export function renderNotificationEmail(eventKind: NotificationEventKind, rawPay
   if (eventKind === "daily_digest") {
     const payload = DailyDigestPayloadSchema.parse(rawPayload);
     const orgSlug = sanitizeLineValue(payload.org_slug);
+    const windowSummary =
+      payload.trains.by_window && payload.trains.by_window.length > 0
+        ? ` [${payload.trains.by_window.map((w) => `${w.train_window}: open=${w.open}, manifest_attached=${w.manifest_attached}`).join("; ")}]`
+        : "";
     const subject = `[Control Center] daily_digest (${orgSlug} ${payload.date})`;
     const text = [
       "Event: daily_digest",
@@ -126,7 +130,7 @@ export function renderNotificationEmail(eventKind: NotificationEventKind, rawPay
       `Runs (24h): succeeded=${payload.runs.succeeded}, failed=${payload.runs.failed}, cancelled=${payload.runs.cancelled}`,
       `Approvals (24h): uat=${payload.approvals.uat}, production=${payload.approvals.production}, rejected=${payload.approvals.rejected}`,
       `Hotfix Opened (24h): ${payload.hotfixes_opened}`,
-      `Release Trains (24h): open=${payload.trains.open}, manifest_attached=${payload.trains.manifest_attached}`,
+      `Release Trains (24h): open=${payload.trains.open}, manifest_attached=${payload.trains.manifest_attached}${windowSummary}`,
       `Alerts Firing: ${payload.alerts_firing.length > 0 ? payload.alerts_firing.join(", ") : "none"}`,
       "Xem trang Số liệu thực thi run trong Control Center.",
       "",

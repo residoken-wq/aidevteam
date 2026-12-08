@@ -48,7 +48,8 @@ interface HotfixesCountRow {
   hotfixes_opened: number;
 }
 
-interface TrainsCountRow {
+interface TrainsWindowCountRow {
+  train_window: string;
   open: number;
   manifest_attached: number;
 }
@@ -198,20 +199,38 @@ export class NotificationRulesService {
            AND created_at <= $2::timestamptz`,
         [org.id, now],
       );
-      const trainsRes = await client.query<TrainsCountRow>(
+      const trainsRes = await client.query<TrainsWindowCountRow>(
         `SELECT
+           train_window,
            COUNT(*) FILTER (WHERE state = 'open')::int AS open,
            COUNT(*) FILTER (WHERE state = 'manifest_attached')::int AS manifest_attached
          FROM release_trains
          WHERE org_id = $1
            AND updated_at > $2::timestamptz - interval '24 hours'
-           AND updated_at <= $2::timestamptz`,
+           AND updated_at <= $2::timestamptz
+         GROUP BY train_window
+         ORDER BY train_window ASC`,
         [org.id, now],
       );
 
       const approvalsRow = approvalsRes.rows[0] ?? { uat: 0, production: 0, rejected: 0 };
       const hotfixesRow = hotfixesRes.rows[0] ?? { hotfixes_opened: 0 };
-      const trainsRow = trainsRes.rows[0] ?? { open: 0, manifest_attached: 0 };
+      let trainsOpen = 0;
+      let trainsAttached = 0;
+      const trainsByWindow: Array<{
+        trainWindow: string;
+        open: number;
+        manifestAttached: number;
+      }> = [];
+      for (const row of trainsRes.rows) {
+        trainsOpen += row.open;
+        trainsAttached += row.manifest_attached;
+        trainsByWindow.push({
+          trainWindow: row.train_window,
+          open: row.open,
+          manifestAttached: row.manifest_attached,
+        });
+      }
 
       const localDate = getLocalDateAndMinutes(now).date;
       const dedupeKey = buildDailyDigestDedupeKey(org.id, now);
@@ -234,8 +253,9 @@ export class NotificationRulesService {
         },
         hotfixesOpened: hotfixesRow.hotfixes_opened,
         trains: {
-          open: trainsRow.open,
-          manifestAttached: trainsRow.manifest_attached,
+          open: trainsOpen,
+          manifestAttached: trainsAttached,
+          byWindow: trainsByWindow,
         },
         alertsFiring,
         dedupeKey,

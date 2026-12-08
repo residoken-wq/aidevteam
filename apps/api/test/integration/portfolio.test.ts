@@ -473,7 +473,7 @@ describe("Portfolio metrics, cross-org isolation, windowing & project filtering 
       active: { queued: 1, running: 1 },
     });
     expect(alpha.releases).toEqual({
-      last_train: { train_date: "2026-12-06", state: "manifest_attached" },
+      last_train: { train_date: "2026-12-06", train_window: "14:00", state: "manifest_attached" },
       last_manifest: {
         digest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
         release_version: "0.1.2",

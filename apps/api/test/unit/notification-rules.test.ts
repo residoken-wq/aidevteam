@@ -197,11 +197,20 @@ describe("Strict payloads & informational email templates (P7-06 Unit)", () => {
       runs: { succeeded: 5, failed: 1, cancelled: 0 },
       approvals: { uat: 2, production: 1, rejected: 0 },
       hotfixes_opened: 1,
-      trains: { open: 1, manifest_attached: 1 },
+      trains: {
+        open: 2,
+        manifest_attached: 1,
+        by_window: [
+          { train_window: "09:00", open: 1, manifest_attached: 0 },
+          { train_window: "14:00", open: 1, manifest_attached: 1 },
+        ],
+      },
       alerts_firing: ["failure_rate_above"],
     });
 
     expect(digestEmail.subject).toBe("[Control Center] daily_digest (org-a 2026-12-07)");
+    expect(digestEmail.text).toContain("09:00: open=1, manifest_attached=0");
+    expect(digestEmail.text).toContain("14:00: open=1, manifest_attached=1");
     expect(digestEmail.text).toContain("chỉ để báo tin");
     expect(digestEmail.text).toContain(NOTICE_INFO_ONLY_NO_APPROVAL);
     expect(digestEmail.text).toContain("Control Center");

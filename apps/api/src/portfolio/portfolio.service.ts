@@ -34,6 +34,7 @@ interface TaskCountsRow {
 interface LastTrainRow {
   project_id: string;
   train_date: string;
+  train_window: string;
   state: ReleaseTrainState;
 }
 
@@ -152,11 +153,12 @@ export class PortfolioService {
         `SELECT DISTINCT ON (rt.project_id)
                 rt.project_id,
                 rt.train_date::text AS train_date,
+                rt.train_window,
                 rt.state
            FROM release_trains rt
           WHERE rt.org_id = $1
             AND rt.project_id = ANY($2::uuid[])
-          ORDER BY rt.project_id, rt.train_date DESC, rt.created_at DESC, rt.id DESC`,
+          ORDER BY rt.project_id, rt.train_date DESC, rt.train_window DESC, rt.created_at DESC, rt.id DESC`,
         [params.orgId, projectIds],
       ),
       this.pool.query<LastManifestRow>(
@@ -227,6 +229,7 @@ export class PortfolioService {
           last_train: train
             ? {
                 train_date: train.train_date,
+                train_window: train.train_window,
                 state: train.state,
               }
             : null,
