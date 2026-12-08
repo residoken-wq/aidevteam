@@ -1,4 +1,4 @@
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
+import { getTrainWindows, type ReleasePolicy } from "./release-policy";
 
 export const RELEASE_TRAIN_STATES = ["open", "manifest_attached", "cancelled"] as const;
 export type ReleaseTrainState = (typeof RELEASE_TRAIN_STATES)[number];
@@ -11,10 +11,32 @@ export const RELEASE_TRAIN_PLAN_FAILURE_REASONS = [
 export type ReleaseTrainPlanFailureReason = (typeof RELEASE_TRAIN_PLAN_FAILURE_REASONS)[number];
 
 export interface PlanReleaseTrainInput {
-  policy: ReleasePolicyV1_0_2;
+  policy: ReleasePolicy;
   now?: Date;
   timezone?: string;
 }
+
+export interface PlannedTrainWindow {
+  readonly window: string;
+  readonly cutoffAt: Date;
+  readonly isBeforeCutoff: boolean;
+  readonly earlyDeployFrom: Date;
+}
+
+export type PlanReleaseTrainWindowsResult =
+  | {
+      readonly ok: true;
+      readonly trainDate: string;
+      readonly timezone: string;
+      readonly earlyDeployToleranceMinutes: number;
+      readonly windows: readonly PlannedTrainWindow[];
+      readonly currentWindow: PlannedTrainWindow | null;
+      readonly nextWindow: PlannedTrainWindow | null;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: ReleaseTrainPlanFailureReason;
+    };
 
 export type PlanReleaseTrainResult =
   | {
@@ -24,6 +46,10 @@ export type PlanReleaseTrainResult =
       readonly executionTimeLocal: string;
       readonly cutoffAt: Date;
       readonly isBeforeCutoff: boolean;
+      readonly windows?: readonly PlannedTrainWindow[];
+      readonly currentWindow?: PlannedTrainWindow | null;
+      readonly nextWindow?: PlannedTrainWindow | null;
+      readonly earlyDeployToleranceMinutes?: number;
     }
   | {
       readonly ok: false;
@@ -98,22 +124,53 @@ function resolveLocalWallClockToUtc(
 }
 
 /**
- * Pure planner for daily release train date and cutoff time (P6-03).
+ * Pure multi-window planner for daily release trains across v1.0.2 and v1.0.3 (P6-03B).
  * Uses `Intl.DateTimeFormat` with the policy's configured timezone and fails closed when disabled or unset.
  */
-export function planReleaseTrain(input: PlanReleaseTrainInput): PlanReleaseTrainResult {
+export function planReleaseTrainWindows(
+  input: PlanReleaseTrainInput,
+): PlanReleaseTrainWindowsResult {
   const { policy } = input;
   if (policy.release_train.enabled !== true) {
     return { ok: false, reason: "train_disabled" };
   }
 
-  const executionTimeLocal = policy.release_train.execution_time_local;
-  if (executionTimeLocal === null) {
+  const rawWindows = getTrainWindows(policy);
+  if (rawWindows === null) {
     return { ok: false, reason: "train_execution_time_unset" };
   }
+  if (rawWindows.length === 0) {
+    return { ok: false, reason: "train_config_invalid" };
+  }
 
-  const timeMatch = LOCAL_TIME_HH_MM_RE.exec(executionTimeLocal);
-  if (!timeMatch) {
+  const parsedTimes: Array<{ window: string; hour: number; minute: number; totalMinutes: number }> = [];
+  for (const w of rawWindows) {
+    const match = LOCAL_TIME_HH_MM_RE.exec(w);
+    if (!match) {
+      return { ok: false, reason: "train_config_invalid" };
+    }
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const totalMinutes = hour * 60 + minute;
+    if (
+      parsedTimes.length > 0 &&
+      totalMinutes <= parsedTimes[parsedTimes.length - 1]!.totalMinutes
+    ) {
+      return { ok: false, reason: "train_config_invalid" };
+    }
+    parsedTimes.push({ window: w, hour, minute, totalMinutes });
+  }
+
+  const toleranceRaw =
+    policy.policy_version === "1.0.3"
+      ? (policy.release_train.early_deploy_tolerance_minutes ?? 0)
+      : 0;
+  if (
+    typeof toleranceRaw !== "number" ||
+    !Number.isInteger(toleranceRaw) ||
+    toleranceRaw < 0 ||
+    toleranceRaw > 15
+  ) {
     return { ok: false, reason: "train_config_invalid" };
   }
 
@@ -145,23 +202,78 @@ export function planReleaseTrain(input: PlanReleaseTrainInput): PlanReleaseTrain
 
   const nowParts = getZonedDateTimeParts(dtf, now);
   const trainDate = `${nowParts.yearStr}-${nowParts.monthStr}-${nowParts.dayStr}`;
-  const cutoffHour = Number(timeMatch[1]);
-  const cutoffMinute = Number(timeMatch[2]);
-  const cutoffAt = resolveLocalWallClockToUtc(
-    dtf,
-    nowParts.year,
-    nowParts.month,
-    nowParts.day,
-    cutoffHour,
-    cutoffMinute,
-  );
+  const nowMs = now.getTime();
+  const toleranceMs = toleranceRaw * 60_000;
+
+  const windows: PlannedTrainWindow[] = parsedTimes.map((t) => {
+    const cutoffAt = resolveLocalWallClockToUtc(
+      dtf,
+      nowParts.year,
+      nowParts.month,
+      nowParts.day,
+      t.hour,
+      t.minute,
+    );
+    return {
+      window: t.window,
+      cutoffAt,
+      isBeforeCutoff: nowMs < cutoffAt.getTime(),
+      earlyDeployFrom: new Date(cutoffAt.getTime() - toleranceMs),
+    };
+  });
+
+  const nextWindow = windows.find((w) => nowMs < w.cutoffAt.getTime()) ?? null;
+  let currentWindow: PlannedTrainWindow | null = null;
+  for (const w of windows) {
+    if (nowMs >= w.earlyDeployFrom.getTime()) {
+      currentWindow = w;
+    }
+  }
 
   return {
     ok: true,
     trainDate,
     timezone,
-    executionTimeLocal,
-    cutoffAt,
-    isBeforeCutoff: now.getTime() < cutoffAt.getTime(),
+    earlyDeployToleranceMinutes: toleranceRaw,
+    windows,
+    currentWindow,
+    nextWindow,
+  };
+}
+
+/**
+ * Pure planner for daily release train date and cutoff time (P6-03 / P6-03B).
+ * Preserves exact 6-field output for v1.0.2; includes multi-window metadata for v1.0.3.
+ */
+export function planReleaseTrain(input: PlanReleaseTrainInput): PlanReleaseTrainResult {
+  const planned = planReleaseTrainWindows(input);
+  if (!planned.ok) {
+    return planned;
+  }
+
+  if (input.policy.policy_version === "1.0.2") {
+    const single = planned.windows[0]!;
+    return {
+      ok: true,
+      trainDate: planned.trainDate,
+      timezone: planned.timezone,
+      executionTimeLocal: single.window,
+      cutoffAt: single.cutoffAt,
+      isBeforeCutoff: single.isBeforeCutoff,
+    };
+  }
+
+  const active = planned.nextWindow ?? planned.windows[planned.windows.length - 1]!;
+  return {
+    ok: true,
+    trainDate: planned.trainDate,
+    timezone: planned.timezone,
+    executionTimeLocal: active.window,
+    cutoffAt: active.cutoffAt,
+    isBeforeCutoff: planned.nextWindow !== null,
+    windows: planned.windows,
+    currentWindow: planned.currentWindow,
+    nextWindow: planned.nextWindow,
+    earlyDeployToleranceMinutes: planned.earlyDeployToleranceMinutes,
   };
 }

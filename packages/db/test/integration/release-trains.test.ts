@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import type { Pool } from "pg";
@@ -31,11 +32,12 @@ const tmpDirs: string[] = [];
 function writeTempPolicy(
   filename: string,
   mutator?: (draft: Record<string, unknown>) => void,
+  base: Record<string, unknown> = RELEASE_POLICY_V1_0_2_FIXTURE as unknown as Record<string, unknown>,
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), "p6-03-"));
   tmpDirs.push(dir);
   const filePath = path.join(dir, filename);
-  const draft = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  const draft = structuredClone(base);
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = ALLOWLISTED_USER_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
@@ -344,7 +346,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     }
     expect(dupErr).toBeDefined();
     expect(pgCode(dupErr)).toBe("23505");
-    expect(String(dupErr)).toMatch(/release_trains_project_date_unique/);
+    expect(String(dupErr)).toMatch(/release_trains_project_date_window_unique/);
   });
 
   it("5. rejects attach for emergency_hotfix manifest and manifests from another project/org", async () => {
@@ -435,7 +437,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     ]);
     expect(attachRes.status).toBe(0);
     expect(attachRes.stdout.trim()).toBe(
-      `attached train=${trainId} date=${trainDate} state=manifest_attached manifest=${trainManifestA.digest}`,
+      `attached train=${trainId} date=${trainDate} window=14:00 state=manifest_attached manifest=${trainManifestA.digest}`,
     );
 
     const attachAudit = await pool.query<{
@@ -540,7 +542,234 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(listRes.status).toBe(0);
     const lines = listRes.stdout.trim().split(/\r?\n/);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("date=2026-12-05 state=open manifest=none");
-    expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none");
+    expect(lines[0]).toContain("date=2026-12-05 state=open manifest=none window=14:00");
+    expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none window=14:00");
+  });
+
+  it("8. enforces 1.0.3 multi-window rules (09:00 & 14:00), rejects missing/unknown/duplicate/3rd window, and keeps 1.0.2 at 1/day", async () => {
+    const policy102Path = writeTempPolicy("policy-102-win.yaml");
+    const policy103Path = writeTempPolicy(
+      "policy-103-win.yaml",
+      undefined,
+      RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE as unknown as Record<string, unknown>,
+    );
+
+    // 1.0.3 is a draft (not effective): the CLI must refuse it, fail closed (CLAUDE.md §1).
+    const cli103 = runTrainCli(
+      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
+      { APPROVAL_POLICY_FILE: policy103Path },
+    );
+    expect(cli103.status).toBe(1);
+    expect(cli103.stdout.trim()).toMatch(/^refused reason=/);
+
+    // 1.0.3 window rules are exercised through the test-only draft opt-in (never used by the CLI).
+    const open103 = async (
+      policyFilePath: string,
+      window?: string,
+    ): Promise<{ status: number; stdout: string }> => {
+      const res = await openReleaseTrain(pool, {
+        orgSlug: "org-train-b",
+        projectSlug: "proj-train-b",
+        githubUserId: ALLOWLISTED_USER_ID,
+        window,
+        policyFilePath,
+        allowDraftPolicyVersions: true,
+      });
+      if (res.status === "refused") return { status: 1, stdout: `refused reason=${res.reason}
+` };
+      if (res.status === "opened") {
+        return {
+          status: 0,
+          stdout: `opened train=${res.id} date=${res.trainDate} window=${res.trainWindow} state=${res.state}
+`,
+        };
+      }
+      return { status: 0, stdout: `exists train=${res.id} date=${res.trainDate} window=${res.trainWindow}
+` };
+    };
+
+    // 1.0.2 rejects --window not matching policy's single window
+    const wrong102 = runTrainCli(
+      ["open", "org-train-a", "proj-train-a2", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
+      { APPROVAL_POLICY_FILE: policy102Path },
+    );
+    expect(wrong102.status).toBe(1);
+    expect(wrong102.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
+
+    // 1.0.3 requires --window when > 1 window configured
+    const missingWin103 = await open103(policy103Path);
+    expect(missingWin103.status).toBe(1);
+    expect(missingWin103.stdout.trim()).toBe("refused reason=train_window_required");
+
+    // 1.0.3 rejects window not in policy
+    const unknownWin103 = await open103(policy103Path, "11:00");
+    expect(unknownWin103.status).toBe(1);
+    expect(unknownWin103.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
+
+    // 1.0.3 opens two trains on the same date with different windows (09:00 and 14:00)
+    const open0900 = await open103(policy103Path, "09:00");
+    expect(open0900.status).toBe(0);
+    expect(open0900.stdout.trim()).toMatch(
+      /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=09:00 state=open$/,
+    );
+
+    const open1400 = await open103(policy103Path, "14:00");
+    expect(open1400.status).toBe(0);
+    expect(open1400.stdout.trim()).toMatch(
+      /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=14:00 state=open$/,
+    );
+
+    const train0900Id = /opened train=([0-9a-f-]+) /.exec(open0900.stdout)![1]!;
+    const trainDateB = /date=(\d{4}-\d{2}-\d{2}) /.exec(open0900.stdout)![1]!;
+
+    // Audit includes train_window
+    const openAudit = await pool.query<{ metadata: Record<string, unknown> }>(
+      "SELECT metadata FROM audit_events WHERE action = 'release.train_opened' AND target_id = $1",
+      [train0900Id],
+    );
+    expect(openAudit.rows[0]!.metadata).toMatchObject({
+      train_date: trainDateB,
+      train_window: "09:00",
+    });
+
+    // 1.0.3 refuses opening the same window again
+    const dup0900 = await open103(policy103Path, "09:00");
+    expect(dup0900.status).toBe(1);
+    expect(dup0900.stdout.trim()).toBe("refused reason=train_window_already_exists");
+
+    // DB unique constraint blocks direct SQL insert for same (project_id, train_date, train_window)
+    let dbDupErr: unknown;
+    try {
+      await pool.query(
+        `INSERT INTO release_trains (org_id, project_id, train_date, train_window, state, opened_by_github_user_id)
+         VALUES ($1, $2, $3::date, '09:00', 'open', $4)`,
+        [orgBId, projBId, trainDateB, ALLOWLISTED_USER_ID],
+      );
+    } catch (err) {
+      dbDupErr = err;
+    }
+    expect(pgCode(dbDupErr)).toBe("23505");
+    expect(String(dbDupErr)).toMatch(/release_trains_project_date_window_unique/);
+
+    // 1.0.3 refuses a 3rd batch on the same day even if policy window list is changed to another time
+    const thirdWindowPolicy = writeTempPolicy(
+      "policy-103-third.yaml",
+      (draft) => {
+        (draft.release_train as Record<string, unknown>).execution_windows_local = ["09:00", "18:00"];
+      },
+      RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE as unknown as Record<string, unknown>,
+    );
+    const thirdBatch = await open103(thirdWindowPolicy, "18:00");
+    expect(thirdBatch.status).toBe(1);
+    expect(thirdBatch.stdout.trim()).toBe("refused reason=train_daily_limit_exceeded");
+
+    // Ambiguous attach without --window fails when 2 trains exist on the same date; --window succeeds
+    const ambigAttach = runTrainCli([
+      "attach",
+      "org-train-b",
+      "proj-train-b",
+      trainDateB,
+      trainManifestB.digest,
+      String(ALLOWLISTED_USER_ID),
+    ]);
+    expect(ambigAttach.status).toBe(1);
+
+    const attach1400 = runTrainCli([
+      "attach",
+      "org-train-b",
+      "proj-train-b",
+      trainDateB,
+      trainManifestB.digest,
+      String(ALLOWLISTED_USER_ID),
+      "--window",
+      "14:00",
+    ]);
+    expect(attach1400.status).toBe(0);
+    expect(attach1400.stdout.trim()).toContain("window=14:00 state=manifest_attached");
+
+    // DB trigger keeps train_window immutable
+    let immutableErr: unknown;
+    try {
+      await pool.query("UPDATE release_trains SET train_window = '15:00' WHERE id = $1", [
+        train0900Id,
+      ]);
+    } catch (err) {
+      immutableErr = err;
+    }
+    expect(pgCode(immutableErr)).toBe("23514");
+  });
+});
+
+describe("0042_release_train_windows migration up/down/up & multi-row down guard (P6-03B)", { timeout: 120_000 }, () => {
+  let pool: Pool;
+  beforeAll(async () => {
+    pool = testPool();
+    await resetSchema(pool);
+  });
+  afterAll(() => pool?.end());
+
+  it("supports up -> down -> up and blocks down without deleting rows when 2 windows exist on same date", async () => {
+    const all = loadMigrations();
+    const target = all.find((m) => m.version === "0042");
+    expect(target).toBeDefined();
+
+    await migrateUp(pool);
+
+    const orgId = await createOrg(pool, "org-mig-42", "Org Mig 42");
+    const projId = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-mig-42', 'Proj Mig 42') RETURNING id",
+        [orgId],
+      )
+    ).rows[0]!.id;
+
+    // Insert 2 windows for the same (project_id, train_date)
+    await pool.query(
+      `INSERT INTO release_trains (org_id, project_id, train_date, train_window, state, opened_by_github_user_id)
+       VALUES ($1, $2, '2026-12-08', '09:00', 'open', $3),
+              ($1, $2, '2026-12-08', '14:00', 'open', $3)`,
+      [orgId, projId, ALLOWLISTED_USER_ID],
+    );
+
+    // Down migration must fail clearly and NOT delete any rows
+    await expect(migrateDown(pool, 1)).rejects.toThrow(
+      /multiple windows for the same \(project_id, train_date\)/,
+    );
+    const countAfterBlockedDown = await pool.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM release_trains WHERE project_id = $1",
+      [projId],
+    );
+    expect(countAfterBlockedDown.rows[0]!.n).toBe(2);
+
+    // Clean schema with <= 1 row/date allows down -> up cleanly
+    await resetSchema(pool);
+    await migrateUp(pool);
+    const org2 = await createOrg(pool, "org-mig-42b", "Org Mig 42b");
+    const proj2 = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-mig-42b', 'Proj Mig 42b') RETURNING id",
+        [org2],
+      )
+    ).rows[0]!.id;
+    await pool.query(
+      `INSERT INTO release_trains (org_id, project_id, train_date, train_window, state, opened_by_github_user_id)
+       VALUES ($1, $2, '2026-12-08', '14:00', 'open', $3)`,
+      [org2, proj2, ALLOWLISTED_USER_ID],
+    );
+
+    const downVersions = await migrateDown(pool, 1);
+    expect(downVersions).toEqual(["0042"]);
+    const colDown = await pool.query<{ exists: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'release_trains' AND column_name = 'train_window') AS exists",
+    );
+    expect(colDown.rows[0]!.exists).toBe(false);
+
+    const reUp = await migrateUp(pool);
+    expect(reUp).toEqual(["0042"]);
+    const backfilled = await pool.query<{ train_window: string }>(
+      "SELECT train_window FROM release_trains WHERE project_id = $1",
+      [proj2],
+    );
+    expect(backfilled.rows[0]!.train_window).toBe("14:00");
   });
 });

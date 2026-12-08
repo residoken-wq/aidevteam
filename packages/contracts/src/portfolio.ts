@@ -75,6 +75,7 @@ export const PortfolioReleasesSchema = z
     last_train: z
       .object({
         train_date: z.string(),
+        train_window: z.string(),
         state: z.enum(RELEASE_TRAIN_STATES),
       })
       .strict()

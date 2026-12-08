@@ -46,6 +46,7 @@ describe("ApprovalQueuesSections (P6-06b)", () => {
         {
           project_slug: "proj-a<script>alert(1)</script>",
           train_date: "2026-12-06",
+          train_window: "14:00",
           state: "manifest_attached",
           manifest_digest: digest,
           manifest_pr_url: `https://github.com/owner/repo/pulls?q=${encodeURIComponent(digest)}`,
@@ -103,6 +104,7 @@ describe("ApprovalQueuesSections (P6-06b)", () => {
     expect(html).not.toContain("<form");
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("14:00");
     expect(html).toContain("INC-20261206-001");
     expect(html).toContain("HOTFIX_BRANCH (2026-12-06T06:05:00.000Z)");
     expect(html).toContain("Còn 1g 30p 15s");

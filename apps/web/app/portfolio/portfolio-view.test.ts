@@ -33,7 +33,7 @@ const sampleData: PortfolioResponse = {
         active: { queued: 1, running: 2 },
       },
       releases: {
-        last_train: { train_date: "2026-12-06", state: "manifest_attached" },
+        last_train: { train_date: "2026-12-06", train_window: "14:00", state: "manifest_attached" },
         last_manifest: {
           digest: `sha256:${"a".repeat(64)}`,
           release_version: "0.1.2",

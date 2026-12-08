@@ -19,6 +19,7 @@ import {
   parseReleaseManifest,
   planHotfixTransition,
   planReleaseTrain,
+  planReleaseTrainWindows,
   RELEASE_MANIFEST_MAX_BYTES,
   type ReleaseManifestV1,
   type ReleasePolicyFailureReason,
@@ -989,18 +990,22 @@ export async function checkReleaseGate(
       if (trainPlan.ok) {
         const trainRes = await c.query<{
           train_date: string;
+          train_window: string;
           state: string;
           manifest_id: string | null;
         }>(
-          `SELECT train_date::text, state, manifest_id
+          `SELECT train_date::text, train_window, state, manifest_id
              FROM release_trains
-            WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date`,
-          [orgId, projectId, trainPlan.trainDate],
+            WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
+            ORDER BY (manifest_id = $4) DESC, train_window ASC, id ASC
+            LIMIT 1`,
+          [orgId, projectId, trainPlan.trainDate, manifestRow.id],
         );
         const trainRow = trainRes.rows[0];
         if (trainRow) {
           train = {
             trainDate: trainRow.train_date,
+            trainWindow: trainRow.train_window,
             state: trainRow.state,
             manifestId: trainRow.manifest_id,
           };
@@ -1066,6 +1071,7 @@ export async function checkReleaseGate(
 }
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TRAIN_WINDOW_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function isValidIsoDate(value: string): boolean {
   const m = ISO_DATE_RE.exec(value);
@@ -1094,23 +1100,38 @@ function parsePositiveGithubUserIdForCli(raw: string | number): number {
   return id;
 }
 
+export type ReleaseTrainOpenFailureReason =
+  | ReleasePolicyFailureReason
+  | ReleaseTrainPlanFailureReason
+  | "train_window_required"
+  | "train_window_not_in_policy"
+  | "train_window_already_exists"
+  | "train_daily_limit_exceeded";
+
 export interface OpenReleaseTrainInput {
   orgSlug: string;
   projectSlug: string;
   githubUserId: number;
+  window?: string;
   policyFilePath?: string | null;
   now?: Date;
+  /**
+   * Test-only: also accept the draft policy 1.0.3. Never set by the CLI. While 1.0.3 is not activated,
+   * only the effective policy version is accepted (CLAUDE.md §1: evaluator applies the effective version only).
+   */
+  allowDraftPolicyVersions?: boolean;
 }
 
 export type OpenReleaseTrainResult =
   | {
       readonly status: "refused";
-      readonly reason: ReleasePolicyFailureReason | ReleaseTrainPlanFailureReason;
+      readonly reason: ReleaseTrainOpenFailureReason;
     }
   | {
       readonly status: "opened";
       readonly id: string;
       readonly trainDate: string;
+      readonly trainWindow: string;
       readonly state: ReleaseTrainState;
       readonly cutoffAt: Date;
       readonly isBeforeCutoff: boolean;
@@ -1119,6 +1140,7 @@ export type OpenReleaseTrainResult =
       readonly status: "exists";
       readonly id: string;
       readonly trainDate: string;
+      readonly trainWindow: string;
       readonly state: ReleaseTrainState;
       readonly manifestId: string | null;
     };
@@ -1127,6 +1149,7 @@ export interface AttachReleaseTrainManifestInput {
   orgSlug: string;
   projectSlug: string;
   trainDate: string;
+  trainWindow?: string;
   manifestDigest: string;
   githubUserId: number;
 }
@@ -1134,6 +1157,7 @@ export interface AttachReleaseTrainManifestInput {
 export interface AttachReleaseTrainManifestResult {
   id: string;
   trainDate: string;
+  trainWindow: string;
   state: ReleaseTrainState;
   manifestId: string;
   manifestDigest: string;
@@ -1142,6 +1166,7 @@ export interface AttachReleaseTrainManifestResult {
 export interface ReleaseTrainSummary {
   id: string;
   trainDate: string;
+  trainWindow: string;
   state: ReleaseTrainState;
   manifestId: string | null;
   manifestDigest: string | null;
@@ -1157,15 +1182,24 @@ export function validateOpenReleaseTrainArgs(input: {
   orgSlug: string;
   projectSlug: string;
   githubUserId: string | number;
-}): { orgSlug: string; projectSlug: string; githubUserId: number } {
+  window?: string;
+}): { orgSlug: string; projectSlug: string; githubUserId: number; window?: string } {
   if (!SLUG_RE.test(input.orgSlug)) {
     throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
   }
   if (!SLUG_RE.test(input.projectSlug)) {
     throw new CliUsageError("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
   }
+  if (input.window !== undefined && !TRAIN_WINDOW_RE.test(input.window)) {
+    throw new CliUsageError("train window must match HH:MM (00:00-23:59)");
+  }
   const githubUserId = parsePositiveGithubUserIdForCli(input.githubUserId);
-  return { orgSlug: input.orgSlug, projectSlug: input.projectSlug, githubUserId };
+  return {
+    orgSlug: input.orgSlug,
+    projectSlug: input.projectSlug,
+    githubUserId,
+    ...(input.window !== undefined ? { window: input.window } : {}),
+  };
 }
 
 /**
@@ -1175,6 +1209,7 @@ export function validateAttachReleaseTrainArgs(input: {
   orgSlug: string;
   projectSlug: string;
   trainDate: string;
+  trainWindow?: string;
   manifestDigest: string;
   githubUserId: string | number;
 }): AttachReleaseTrainManifestInput {
@@ -1187,6 +1222,9 @@ export function validateAttachReleaseTrainArgs(input: {
   if (!isValidIsoDate(input.trainDate)) {
     throw new CliUsageError("train_date must be a valid YYYY-MM-DD calendar date");
   }
+  if (input.trainWindow !== undefined && !TRAIN_WINDOW_RE.test(input.trainWindow)) {
+    throw new CliUsageError("train window must match HH:MM (00:00-23:59)");
+  }
   if (!DIGEST_RE.test(input.manifestDigest)) {
     throw new CliUsageError("invalid digest format; expected sha256:<64 lowercase hex chars>");
   }
@@ -1195,14 +1233,16 @@ export function validateAttachReleaseTrainArgs(input: {
     orgSlug: input.orgSlug,
     projectSlug: input.projectSlug,
     trainDate: input.trainDate,
+    ...(input.trainWindow !== undefined ? { trainWindow: input.trainWindow } : {}),
     manifestDigest: input.manifestDigest,
     githubUserId,
   };
 }
 
 /**
- * Open (or report existing) daily release train for a project (P6-03).
- * Refuses fail-closed if policy cannot be loaded, release_train is disabled, or execution_time_local is null.
+ * Open (or report existing for v1.0.2) daily release train for a project and window (P6-03 / P6-03B).
+ * Refuses fail-closed if policy cannot be loaded, release_train is disabled, window is invalid/missing/taken,
+ * or daily batch limit is exceeded.
  */
 export async function openReleaseTrain(
   pool: Pool,
@@ -1214,12 +1254,15 @@ export async function openReleaseTrain(
       ? input.policyFilePath
       : (process.env.APPROVAL_POLICY_FILE ?? null);
 
-  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  const policyRes =
+    input.allowDraftPolicyVersions === true
+      ? loadReleasePolicy({ filePath: policyFilePath, allowedVersions: ["1.0.2", "1.0.3"] })
+      : loadReleasePolicy({ filePath: policyFilePath });
   if (!policyRes.ok) {
     return { status: "refused", reason: policyRes.reason };
   }
 
-  const plan = planReleaseTrain({
+  const plan = planReleaseTrainWindows({
     policy: policyRes.policy,
     now: input.now,
   });
@@ -1233,6 +1276,12 @@ export async function openReleaseTrain(
     if (allowed.rowCount === 0) {
       throw new Error("user is not on the sign-in allowlist; add them first");
     }
+
+    // Serialize per-project train opens so daily batch limits cannot race across concurrent calls.
+    await c.query("SELECT id FROM projects WHERE id = $1 AND org_id = $2 FOR UPDATE", [
+      projectId,
+      orgId,
+    ]);
 
     if (!plan.ok) {
       await audit(
@@ -1250,12 +1299,124 @@ export async function openReleaseTrain(
       return { status: "refused", reason: plan.reason };
     }
 
-    const ins = await c.query<{ id: string; train_date: string; state: ReleaseTrainState }>(
-      `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
-       VALUES ($1, $2, $3::date, 'open', $4)
-       ON CONFLICT (project_id, train_date) DO NOTHING
-       RETURNING id, train_date::text, state`,
-      [orgId, projectId, plan.trainDate, args.githubUserId],
+    let targetWindow = plan.windows[0]!;
+    if (args.window === undefined) {
+      if (plan.windows.length > 1) {
+        await audit(
+          c,
+          "release.train_open_refused",
+          orgId,
+          "project",
+          projectId,
+          {
+            project_slug: args.projectSlug,
+            train_date: plan.trainDate,
+            reason: "train_window_required",
+          },
+          args.githubUserId,
+        );
+        return { status: "refused", reason: "train_window_required" };
+      }
+      targetWindow = plan.windows[0]!;
+    } else {
+      const matched = plan.windows.find((w) => w.window === args.window);
+      if (!matched) {
+        await audit(
+          c,
+          "release.train_open_refused",
+          orgId,
+          "project",
+          projectId,
+          {
+            project_slug: args.projectSlug,
+            train_date: plan.trainDate,
+            train_window: args.window,
+            reason: "train_window_not_in_policy",
+          },
+          args.githubUserId,
+        );
+        return { status: "refused", reason: "train_window_not_in_policy" };
+      }
+      targetWindow = matched;
+    }
+
+    const existingRes = await c.query<{
+      id: string;
+      train_date: string;
+      train_window: string;
+      state: ReleaseTrainState;
+      manifest_id: string | null;
+    }>(
+      `SELECT id, train_date::text, train_window, state, manifest_id
+         FROM release_trains
+        WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
+        ORDER BY train_window ASC, id ASC`,
+      [orgId, projectId, plan.trainDate],
+    );
+
+    const sameWindow = existingRes.rows.find((r) => r.train_window === targetWindow.window);
+    if (sameWindow) {
+      if (policyRes.policy.policy_version === "1.0.2") {
+        return {
+          status: "exists",
+          id: sameWindow.id,
+          trainDate: sameWindow.train_date,
+          trainWindow: sameWindow.train_window,
+          state: sameWindow.state,
+          manifestId: sameWindow.manifest_id,
+        };
+      }
+      await audit(
+        c,
+        "release.train_open_refused",
+        orgId,
+        "project",
+        projectId,
+        {
+          project_slug: args.projectSlug,
+          train_date: plan.trainDate,
+          train_window: targetWindow.window,
+          reason: "train_window_already_exists",
+        },
+        args.githubUserId,
+      );
+      return { status: "refused", reason: "train_window_already_exists" };
+    }
+
+    const maxBatchesPerDay =
+      policyRes.policy.policy_version === "1.0.3"
+        ? policyRes.policy.release_train.max_batches_per_project_per_day
+        : 1;
+    if (existingRes.rows.length >= maxBatchesPerDay) {
+      await audit(
+        c,
+        "release.train_open_refused",
+        orgId,
+        "project",
+        projectId,
+        {
+          project_slug: args.projectSlug,
+          train_date: plan.trainDate,
+          train_window: targetWindow.window,
+          max_batches_per_day: maxBatchesPerDay,
+          reason: "train_daily_limit_exceeded",
+        },
+        args.githubUserId,
+      );
+      return { status: "refused", reason: "train_daily_limit_exceeded" };
+    }
+
+    const ins = await c.query<{
+      id: string;
+      train_date: string;
+      train_window: string;
+      state: ReleaseTrainState;
+    }>(
+      `INSERT INTO release_trains (org_id, project_id, train_date, train_window, state, opened_by_github_user_id)
+       VALUES ($1, $2, $3::date, $4, 'open', $5)
+       ON CONFLICT (project_id, train_date, train_window) DO NOTHING
+       RETURNING id, train_date::text, train_window, state`,
+      [orgId, projectId, plan.trainDate, targetWindow.window, args.githubUserId],
     );
 
     if (ins.rowCount === 1) {
@@ -1269,10 +1430,11 @@ export async function openReleaseTrain(
         {
           project_slug: args.projectSlug,
           train_date: row.train_date,
+          train_window: row.train_window,
           state: row.state,
           timezone: plan.timezone,
-          cutoff_at: plan.cutoffAt.toISOString(),
-          is_before_cutoff: plan.isBeforeCutoff,
+          cutoff_at: targetWindow.cutoffAt.toISOString(),
+          is_before_cutoff: targetWindow.isBeforeCutoff,
         },
         args.githubUserId,
       );
@@ -1280,39 +1442,19 @@ export async function openReleaseTrain(
         status: "opened",
         id: row.id,
         trainDate: row.train_date,
+        trainWindow: row.train_window,
         state: row.state,
-        cutoffAt: plan.cutoffAt,
-        isBeforeCutoff: plan.isBeforeCutoff,
+        cutoffAt: targetWindow.cutoffAt,
+        isBeforeCutoff: targetWindow.isBeforeCutoff,
       };
     }
 
-    const existing = await c.query<{
-      id: string;
-      train_date: string;
-      state: ReleaseTrainState;
-      manifest_id: string | null;
-    }>(
-      `SELECT id, train_date::text, state, manifest_id
-         FROM release_trains
-        WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date`,
-      [orgId, projectId, plan.trainDate],
-    );
-    const row = existing.rows[0];
-    if (!row) {
-      throw new Error("release train conflict could not be resolved");
-    }
-    return {
-      status: "exists",
-      id: row.id,
-      trainDate: row.train_date,
-      state: row.state,
-      manifestId: row.manifest_id,
-    };
+    throw new Error("release train conflict could not be resolved");
   });
 }
 
 /**
- * Attach an immutable `release_train` manifest to an `open` release train (P6-03).
+ * Attach an immutable `release_train` manifest to an `open` release train (P6-03 / P6-03B).
  */
 export async function attachReleaseTrainManifest(
   pool: Pool,
@@ -1330,17 +1472,31 @@ export async function attachReleaseTrainManifest(
       throw new Error("user is not on the sign-in allowlist; add them first");
     }
 
-    const trainRes = await c.query<{ id: string; state: ReleaseTrainState }>(
-      `SELECT id, state
-         FROM release_trains
-        WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
-        FOR UPDATE`,
-      [orgId, projectId, args.trainDate],
-    );
-    const train = trainRes.rows[0];
-    if (!train) {
+    const trainRes =
+      args.trainWindow !== undefined
+        ? await c.query<{ id: string; train_window: string; state: ReleaseTrainState }>(
+            `SELECT id, train_window, state
+               FROM release_trains
+              WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date AND train_window = $4
+              FOR UPDATE`,
+            [orgId, projectId, args.trainDate, args.trainWindow],
+          )
+        : await c.query<{ id: string; train_window: string; state: ReleaseTrainState }>(
+            `SELECT id, train_window, state
+               FROM release_trains
+              WHERE org_id = $1 AND project_id = $2 AND train_date = $3::date
+              ORDER BY train_window ASC
+              FOR UPDATE`,
+            [orgId, projectId, args.trainDate],
+          );
+
+    if (trainRes.rows.length === 0) {
       throw new Error("release train not found");
     }
+    if (trainRes.rows.length > 1) {
+      throw new Error("multiple release trains exist for this date; specify --window HH:MM");
+    }
+    const train = trainRes.rows[0]!;
     if (train.state !== "open") {
       throw new Error(`release train is not open (state=${train.state})`);
     }
@@ -1367,6 +1523,7 @@ export async function attachReleaseTrainManifest(
     const upd = await c.query<{
       id: string;
       train_date: string;
+      train_window: string;
       state: ReleaseTrainState;
       manifest_id: string;
     }>(
@@ -1378,7 +1535,7 @@ export async function attachReleaseTrainManifest(
           AND org_id = $3
           AND project_id = $4
           AND state = 'open'
-        RETURNING id, train_date::text, state, manifest_id`,
+        RETURNING id, train_date::text, train_window, state, manifest_id`,
       [manifest.id, train.id, orgId, projectId],
     );
     if (upd.rowCount !== 1) {
@@ -1395,6 +1552,7 @@ export async function attachReleaseTrainManifest(
       {
         project_slug: args.projectSlug,
         train_date: updated.train_date,
+        train_window: updated.train_window,
         manifest_id: manifest.id,
         manifest_digest: args.manifestDigest,
         release_version: manifest.release_version,
@@ -1406,6 +1564,7 @@ export async function attachReleaseTrainManifest(
     return {
       id: updated.id,
       trainDate: updated.train_date,
+      trainWindow: updated.train_window,
       state: updated.state,
       manifestId: updated.manifest_id,
       manifestDigest: args.manifestDigest,
@@ -1414,7 +1573,7 @@ export async function attachReleaseTrainManifest(
 }
 
 /**
- * List release trains for a project, newest first (P6-03).
+ * List release trains for a project, newest first (P6-03 / P6-03B).
  */
 export async function listReleaseTrains(
   pool: Pool,
@@ -1432,6 +1591,7 @@ export async function listReleaseTrains(
   const r = await pool.query<{
     id: string;
     train_date: string;
+    train_window: string;
     state: ReleaseTrainState;
     manifest_id: string | null;
     manifest_digest: string | null;
@@ -1441,6 +1601,7 @@ export async function listReleaseTrains(
   }>(
     `SELECT rt.id,
             rt.train_date::text,
+            rt.train_window,
             rt.state,
             rt.manifest_id,
             rm.digest AS manifest_digest,
@@ -1451,13 +1612,14 @@ export async function listReleaseTrains(
        LEFT JOIN release_manifests rm
          ON rm.id = rt.manifest_id AND rm.project_id = rt.project_id AND rm.org_id = rt.org_id
       WHERE rt.org_id = $1 AND rt.project_id = $2
-      ORDER BY rt.train_date DESC, rt.created_at DESC, rt.id DESC`,
+      ORDER BY rt.train_date DESC, rt.train_window DESC, rt.created_at DESC, rt.id DESC`,
     [orgId, projectId],
   );
 
   return r.rows.map((row) => ({
     id: row.id,
     trainDate: row.train_date,
+    trainWindow: row.train_window,
     state: row.state,
     manifestId: row.manifest_id,
     manifestDigest: row.manifest_digest,

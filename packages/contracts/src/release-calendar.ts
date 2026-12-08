@@ -37,6 +37,7 @@ export const ReleaseCalendarTrainSchema = z
   .object({
     project_slug: z.string(),
     train_date: z.string().regex(DATE_REGEX, "train_date must match YYYY-MM-DD"),
+    train_window: z.string(),
     state: z.enum(RELEASE_TRAIN_STATES),
     manifest_digest: z.string().nullable(),
   })
@@ -129,6 +130,7 @@ export function resolveReleaseCalendarMonth(
 export interface ReleaseCalendarRawTrain {
   project_slug: string;
   train_date: string;
+  train_window: string;
   state: (typeof RELEASE_TRAIN_STATES)[number];
   manifest_digest: string | null;
 }
@@ -195,6 +197,7 @@ export function buildReleaseCalendarResponse(params: {
     getOrCreateDay(dayMap, train.train_date).trains.push({
       project_slug: train.project_slug,
       train_date: train.train_date,
+      train_window: train.train_window,
       state: train.state,
       manifest_digest: train.manifest_digest,
     });

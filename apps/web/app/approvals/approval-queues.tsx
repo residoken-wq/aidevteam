@@ -47,8 +47,16 @@ export function ApprovalQueuesSections({
         <h2>Release train</h2>
         {queues.train_window.available ? (
           <p>
-            Cửa sổ hôm nay ({queues.train_window.train_date}): cắt sổ{" "}
-            {queues.train_window.execution_time_local} ({queues.train_window.timezone}) ·{" "}
+            Cửa sổ hôm nay ({queues.train_window.train_date}):{" "}
+            {queues.train_window.windows && queues.train_window.windows.length > 0
+              ? queues.train_window.windows
+                  .map(
+                    (w) =>
+                      `${w.execution_time_local} (${w.is_before_cutoff ? "Trước giờ cắt sổ" : "Đã qua giờ cắt sổ"})`,
+                  )
+                  .join(" · ")
+              : `cắt sổ ${queues.train_window.execution_time_local}`}{" "}
+            ({queues.train_window.timezone}) ·{" "}
             {queues.train_window.is_before_cutoff ? "Trước giờ cắt sổ" : "Đã qua giờ cắt sổ"}
           </p>
         ) : (
@@ -66,6 +74,7 @@ export function ApprovalQueuesSections({
                 <tr>
                   <th>Project</th>
                   <th>Ngày train</th>
+                  <th>Khung giờ</th>
                   <th>Trạng thái</th>
                   <th>Manifest digest</th>
                   <th>PR manifest</th>
@@ -75,9 +84,10 @@ export function ApprovalQueuesSections({
                 {queues.trains.map((train) => {
                   const prUrl = safeGithubHttpsUrl(train.manifest_pr_url);
                   return (
-                    <tr key={`${train.project_slug}-${train.train_date}`}>
+                    <tr key={`${train.project_slug}-${train.train_date}-${train.train_window}`}>
                       <td>{train.project_slug}</td>
                       <td>{train.train_date}</td>
+                      <td>{train.train_window}</td>
                       <td>
                         {TRAIN_STATE_LABELS[train.state]} ({train.state})
                       </td>

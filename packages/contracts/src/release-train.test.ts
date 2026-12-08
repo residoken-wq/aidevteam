@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
-import { planReleaseTrain } from "./release-train";
+import type { ReleasePolicyV1_0_2, ReleasePolicyV1_0_3 } from "./release-policy";
+import {
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+} from "./release-policy.fixture";
+import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
 function makePolicy(overrides?: {
   enabled?: boolean;
@@ -162,5 +165,67 @@ describe("planReleaseTrain (P6-03)", () => {
       now: new Date("invalid"),
     });
     expect(badNow).toEqual({ ok: false, reason: "train_config_invalid" });
+  });
+
+  it("plans 1.0.3 multi-window train with currentWindow, nextWindow, and earlyDeployFrom tolerance", () => {
+    const policy103 = structuredClone(
+      RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+    ) as unknown as ReleasePolicyV1_0_3;
+    policy103.release_train.early_deploy_tolerance_minutes = 15;
+
+    // 08:30 +07 = 01:30Z -> before first earlyDeployFrom (08:45 +07)
+    const beforeFirst = planReleaseTrainWindows({
+      policy: policy103,
+      now: new Date("2026-12-08T01:30:00.000Z"),
+    });
+    expect(beforeFirst).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-08",
+      earlyDeployToleranceMinutes: 15,
+      currentWindow: null,
+      nextWindow: { window: "09:00" },
+    });
+
+    // 08:50 +07 = 01:50Z -> within 15m tolerance of 09:00
+    const inFirstTol = planReleaseTrain({
+      policy: policy103,
+      now: new Date("2026-12-08T01:50:00.000Z"),
+    });
+    expect(inFirstTol).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-08",
+      executionTimeLocal: "09:00",
+      isBeforeCutoff: true,
+      currentWindow: { window: "09:00" },
+      nextWindow: { window: "09:00" },
+    });
+
+    // 10:00 +07 = 03:00Z -> after 09:00, before 14:00
+    const between = planReleaseTrain({
+      policy: policy103,
+      now: new Date("2026-12-08T03:00:00.000Z"),
+    });
+    expect(between).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-08",
+      executionTimeLocal: "14:00",
+      isBeforeCutoff: true,
+      currentWindow: { window: "09:00" },
+      nextWindow: { window: "14:00" },
+    });
+
+    // 15:00 +07 = 08:00Z -> after 14:00
+    const afterAll = planReleaseTrain({
+      policy: policy103,
+      now: new Date("2026-12-08T08:00:00.000Z"),
+    });
+    expect(afterAll).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-08",
+      executionTimeLocal: "14:00",
+      isBeforeCutoff: false,
+      currentWindow: { window: "14:00" },
+      nextWindow: null,
+    });
   });
 });

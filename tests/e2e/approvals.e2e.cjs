@@ -136,7 +136,7 @@ async function contextFor(browser, token) {
         INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
         SELECT org_id, project_id, CURRENT_DATE, 'open', 900000099
         FROM org_proj
-        ON CONFLICT (project_id, train_date) DO NOTHING;
+        ON CONFLICT (project_id, train_date, train_window) DO NOTHING;
         WITH org_proj AS (
           SELECT o.id AS org_id, p.id AS project_id
             FROM orgs o

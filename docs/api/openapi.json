@@ -1624,6 +1624,29 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "windows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "execution_time_local": {
+                                "type": "string"
+                              },
+                              "cutoff_at": {
+                                "type": "string"
+                              },
+                              "is_before_cutoff": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "execution_time_local",
+                              "cutoff_at",
+                              "is_before_cutoff"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -1646,6 +1669,9 @@
                             "type": "string"
                           },
                           "train_date": {
+                            "type": "string"
+                          },
+                          "train_window": {
                             "type": "string"
                           },
                           "state": {
@@ -1672,6 +1698,7 @@
                         "required": [
                           "project_slug",
                           "train_date",
+                          "train_window",
                           "state",
                           "manifest_digest",
                           "manifest_pr_url"
@@ -5424,6 +5451,9 @@
                                       "train_date": {
                                         "type": "string"
                                       },
+                                      "train_window": {
+                                        "type": "string"
+                                      },
                                       "state": {
                                         "type": "string",
                                         "enum": [
@@ -5435,6 +5465,7 @@
                                     },
                                     "required": [
                                       "train_date",
+                                      "train_window",
                                       "state"
                                     ],
                                     "additionalProperties": false
@@ -17914,6 +17945,9 @@
                                   "type": "string",
                                   "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                                 },
+                                "train_window": {
+                                  "type": "string"
+                                },
                                 "state": {
                                   "type": "string",
                                   "enum": [
@@ -17932,6 +17966,7 @@
                               "required": [
                                 "project_slug",
                                 "train_date",
+                                "train_window",
                                 "state",
                                 "manifest_digest"
                               ],

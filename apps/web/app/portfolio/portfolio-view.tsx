@@ -88,7 +88,7 @@ function PortfolioRow({ item }: { item: PortfolioItem }) {
       <td>
         <Link href={approvalsHref} data-testid={`portfolio-link-train-${item.project.slug}`}>
           {item.releases.last_train
-            ? `${item.releases.last_train.train_date} (${item.releases.last_train.state})`
+            ? `${item.releases.last_train.train_date} ${item.releases.last_train.train_window} (${item.releases.last_train.state})`
             : "—"}
         </Link>
       </td>
