@@ -38,7 +38,20 @@ Thành công chỉ khi exit 0 **và** output hợp lệ có `status = SUCCESS` (
 
 Phase 4 (D-2026-11-30-03): **không thêm chuyển trạng thái**. Retry tự động là một **run mới** (`QUEUED`, `attempt + 1`, `retry_of` trỏ run cũ, `available_at` = thời điểm hết backoff); run cũ giữ trạng thái kết thúc. Mất lease (P4-04) dùng chuyển `RUNNING → INTERRUPTED` sẵn có với `error_code = lease_expired`. Tối đa 3 lần retry (D-2026-11-30-06). Hết lượt hoặc circuit breaker mở (D-2026-11-30-07) → run cuối được **đánh dấu** dead letter (`dead_lettered_at`, `dead_letter_reason` = `max_retries` | `circuit_open`); đây là thuộc tính, không phải trạng thái mới.
 
-## 3. Release train (sau 0.1; 0.1 làm thủ công theo §5.5)
+## 3. Release train (P6-03 / P6-03B; bảng `release_trains`)
+
+`open ─▶ manifest_attached` hoặc `open ─▶ cancelled` (cả hai trạng thái đích đều terminal; trigger `release_trains_enforce_transition` chặn chuyển ngược, chặn sửa `org_id`/`project_id`/`train_date`/`train_window`/`opened_by_github_user_id`/`created_at`, chặn `DELETE`/`TRUNCATE` qua `forbid_mutation`).
+
+| Trạng thái (`RELEASE_TRAIN_STATES`) | Ý nghĩa & ràng buộc | Ghi chú policy |
+|---|---|---|
+| `open` | Khởi tạo theo `(project_id, train_date, train_window)` qua CLI `admin release train open` | **1.0.2 (đang hiệu lực):** 1 khung `execution_time_local` (`'14:00'`), tối đa 1 lô/ngày/project (mở lại cùng ngày/khung trả `exists`). **1.0.3 (bản nháp, chưa kích hoạt):** `execution_windows_local` 1–2 khung tăng dần (vd `09:00`, `14:00`), `max_batches_per_project_per_day` bằng số khung (`batch_strategy: one_manifest_per_project_per_window`), từ chối khung lạ, khung đã có lô, hoặc lô thứ `max + 1`. |
+| `manifest_attached` | Đã gắn bất biến `manifest_id` có `kind = 'release_train'` cùng `(org_id, project_id)` | Terminal; bắt buộc trước khi qua `admin release gate` (P6-08). Với 1.0.3, gate kiểm tra thời điểm deploy rơi vào cửa sổ `[mốc khung − early_deploy_tolerance_minutes, …)` (`early_deploy_tolerance_minutes` 0..15, mặc định 0) của đúng train gắn manifest. |
+| `cancelled` | Huỷ train trước khi gắn manifest | Terminal; `manifest_id` phải `NULL`. |
+
+Ràng buộc: approval khớp `target_sha` + `release_manifest_digest` + `pipeline_run_id` **tại thời điểm deploy** (§9); `ttl_minutes = null` → chặn deploy.
+
+<details>
+<summary>Bảng ánh xạ đề xuất ban đầu (Phase 0 trước khi có policy)</summary>
 
 | Trạng thái đề xuất | Master Plan §6.1 | Tên theo policy |
 |---|---|---|
@@ -53,7 +66,7 @@ Phase 4 (D-2026-11-30-03): **không thêm chuyển trạng thái**. Retry tự �
 | CLOSED | `CLOSED` | `SOURCE_MISSING` |
 | CANCELLED / EXPIRED (`ttl_minutes`) | — | `SOURCE_MISSING` |
 
-Ràng buộc: approval khớp `target_sha` + `release_manifest_digest` + `pipeline_run_id` **tại thời điểm deploy** (§9); `ttl_minutes = null` → chặn deploy.
+</details>
 
 ## 4. Hotfix (SEV1/SEV2 — theo `RELEASE_POLICY.md` §7, P6-04)
 
