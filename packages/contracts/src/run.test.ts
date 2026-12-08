@@ -172,4 +172,12 @@ describe("run contracts", () => {
     expect(RunsResponseSchema.safeParse({ ...valid, total: -1 }).success).toBe(false);
     expect(RunsResponseSchema.safeParse({ ...valid, extra: true }).success).toBe(false);
   });
+
+  it("FIX-02: rejects null bytes in MockOutputSchema.summary while accepting Vietnamese summary", () => {
+    expect(MockOutputSchema.safeParse({ status: "SUCCESS", summary: "Hoàn tất\u0000lỗi" }).success).toBe(false);
+    expect(MockOutputSchema.parse({ status: "SUCCESS", summary: "Hoàn tất chạy kiểm thử tiếng Việt ✅" })).toEqual({
+      status: "SUCCESS",
+      summary: "Hoàn tất chạy kiểm thử tiếng Việt ✅",
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NameSchema, SlugSchema } from "./common";
+import { NameSchema, rejectNullBytes, SlugSchema } from "./common";
 import { checkSecretRef, looksLikeSecret, SecretRefSchema } from "./secret-ref";
 import {
   AllowedOriginSchema,
@@ -190,10 +190,10 @@ export const SupportEmbedMessageSchema = z
 export const SupportEmbedHandshakeRequestSchema = z
   .object({
     publishable_key_id: PublishableKeyIdSchema,
-    host_origin: z.string().min(1).max(255),
-    sdk_version: z.string().min(1).max(64),
-    release_version: z.string().min(1).max(128).nullable().optional(),
-    identity_token: z.string().min(1).max(IDENTITY_TOKEN_MAX_BYTES).optional(),
+    host_origin: rejectNullBytes(z.string().min(1).max(255)),
+    sdk_version: rejectNullBytes(z.string().min(1).max(64)),
+    release_version: rejectNullBytes(z.string().min(1).max(128)).nullable().optional(),
+    identity_token: rejectNullBytes(z.string().min(1).max(IDENTITY_TOKEN_MAX_BYTES)).optional(),
   })
   .strict();
 
@@ -213,15 +213,17 @@ export const SupportEmbedHandshakeResponseSchema = z
 
 export const SupportEmbedMessageCreateSchema = z
   .object({
-    body: z
-      .string()
-      .transform((v) => v.trim())
-      .pipe(
-        z
-          .string()
-          .min(1, "body is required")
-          .max(SUPPORT_MESSAGE_MAX_CHARS, `body: at most ${SUPPORT_MESSAGE_MAX_CHARS} characters`),
-      ),
+    body: rejectNullBytes(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(
+          z
+            .string()
+            .min(1, "body is required")
+            .max(SUPPORT_MESSAGE_MAX_CHARS, `body: at most ${SUPPORT_MESSAGE_MAX_CHARS} characters`),
+        ),
+    ),
   })
   .strict();
 
@@ -262,22 +264,22 @@ export const SupportEmbedInitMessageSchema = z
   .object({
     type: z.literal("aidev-support:init"),
     publishable_key_id: PublishableKeyIdSchema,
-    identity_token: z.string().min(1).max(IDENTITY_TOKEN_MAX_BYTES).optional(),
-    release_version: z.string().min(1).max(128).nullable().optional(),
+    identity_token: rejectNullBytes(z.string().min(1).max(IDENTITY_TOKEN_MAX_BYTES)).optional(),
+    release_version: rejectNullBytes(z.string().min(1).max(128)).nullable().optional(),
   })
   .strict();
 
 export const SupportEmbedReadyEventSchema = z
   .object({
     type: z.literal("aidev-support:ready"),
-    code: z.string().min(1).max(64),
+    code: rejectNullBytes(z.string().min(1).max(64)),
   })
   .strict();
 
 export const SupportEmbedErrorEventSchema = z
   .object({
     type: z.literal("aidev-support:error"),
-    code: z.string().min(1).max(64),
+    code: rejectNullBytes(z.string().min(1).max(64)),
   })
   .strict();
 

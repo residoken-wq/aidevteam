@@ -62,4 +62,18 @@ describe("agent contracts", () => {
     expect(AgentCreateSchema.safeParse({ slug: "dev-1", name: "Dev 1", maxActiveTasks: 1 }).success).toBe(true);
     expect(AgentCreateSchema.safeParse({ slug: "dev-1", name: "Dev 1", maxActiveTasks: 50 }).success).toBe(true);
   });
+
+  it("FIX-02: rejects null bytes in AgentTitleSchema and accepts valid Vietnamese text", () => {
+    expect(AgentCreateSchema.safeParse({ slug: "dev-vn", name: "Trợ lý AI", title: "Kỹ sư\u0000Backend" }).success).toBe(false);
+    expect(AgentUpdateSchema.safeParse({ title: "Trưởng nhóm\u0000QA" }).success).toBe(false);
+
+    const parsed = AgentCreateSchema.parse({
+      slug: "dev-vn",
+      name: "  Trợ lý Phát triển  ",
+      title: "  Kỹ sư Phần mềm Cao cấp  ",
+      description: "Phụ trách kiểm thử tiếng Việt có dấu",
+    });
+    expect(parsed.title).toBe("Kỹ sư Phần mềm Cao cấp");
+    expect(AgentUpdateSchema.safeParse({ title: "Kiến trúc sư Hệ thống" }).success).toBe(true);
+  });
 });

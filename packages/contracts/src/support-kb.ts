@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 import { sha256Hex } from "./github-issue";
 import { SupportEnvironmentSchema, SupportSemverSchema } from "./support-registry";
 
@@ -134,22 +135,26 @@ export function computeKbContentSha256(title: string, bodyMarkdown: string): str
 export const SupportKbDocumentCreateSchema = z
   .object({
     doc_key: SupportKbDocKeySchema,
-    title: z
-      .string()
-      .transform((v) => v.trim())
-      .pipe(
-        z
-          .string()
-          .min(1, "title is required")
-          .max(KB_TITLE_MAX_CHARS, `title: at most ${KB_TITLE_MAX_CHARS} characters`),
-      ),
-    body_markdown: z
-      .string()
-      .refine((v) => v.trim().length > 0, "body_markdown is required")
-      .refine(
-        (v) => utf8ByteLength(v) <= KB_BODY_MAX_BYTES,
-        `body_markdown: at most ${KB_BODY_MAX_BYTES} bytes`,
-      ),
+    title: rejectNullBytes(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(
+          z
+            .string()
+            .min(1, "title is required")
+            .max(KB_TITLE_MAX_CHARS, `title: at most ${KB_TITLE_MAX_CHARS} characters`),
+        ),
+    ),
+    body_markdown: rejectNullBytes(
+      z
+        .string()
+        .refine((v) => v.trim().length > 0, "body_markdown is required")
+        .refine(
+          (v) => utf8ByteLength(v) <= KB_BODY_MAX_BYTES,
+          `body_markdown: at most ${KB_BODY_MAX_BYTES} bytes`,
+        ),
+    ),
     min_release_version: SupportSemverSchema.nullable().optional(),
     max_release_version: SupportSemverSchema.nullable().optional(),
   })
@@ -205,9 +210,9 @@ export const SupportKbDocumentListResponseSchema = z
 
 export const SupportKbSearchQuerySchema = z
   .object({
-    q: z.string().max(KB_QUERY_MAX_CHARS, `q: at most ${KB_QUERY_MAX_CHARS} characters`).default(""),
+    q: rejectNullBytes(z.string().max(KB_QUERY_MAX_CHARS, `q: at most ${KB_QUERY_MAX_CHARS} characters`)).default(""),
     environment: SupportEnvironmentSchema.optional(),
-    release_version: z.string().max(128).optional(),
+    release_version: rejectNullBytes(z.string().max(128)).optional(),
     limit: z.coerce.number().int().min(1).max(KB_SEARCH_MAX_LIMIT).default(KB_SEARCH_DEFAULT_LIMIT),
   })
   .strict();

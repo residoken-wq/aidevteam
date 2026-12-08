@@ -136,4 +136,26 @@ describe("AuditExplorer & ReceiptsExport contracts (P7-05)", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("FIX-02: rejects null bytes in AuditSearchQuerySchema and ApprovalReceiptsExportQuerySchema string fields", () => {
+    expect(AuditSearchQuerySchema.safeParse({ target_type: "support\u0000_ticket" }).success).toBe(false);
+    expect(AuditSearchQuerySchema.safeParse({ from: "2026-12-01\u0000" }).success).toBe(false);
+    expect(AuditSearchQuerySchema.safeParse({ to: "2026-12-07\u0000" }).success).toBe(false);
+    expect(AuditSearchQuerySchema.safeParse({ target_type: "tài_khoản_tiếng_Việt" }).success).toBe(true);
+
+    expect(
+      ApprovalReceiptsExportQuerySchema.safeParse({
+        format: "json",
+        from: "2026-12-01\u0000",
+        to: "2026-12-07",
+      }).success,
+    ).toBe(false);
+    expect(
+      ApprovalReceiptsExportQuerySchema.safeParse({
+        format: "json",
+        from: "2026-12-01",
+        to: "2026-12-07\u0000",
+      }).success,
+    ).toBe(false);
+  });
 });

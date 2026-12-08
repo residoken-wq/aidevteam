@@ -198,5 +198,68 @@ describe("support-ticket contracts (P8-04A)", () => {
       expect(barrel.SupportTicketCreateSchema).toBe(SupportTicketCreateSchema);
       expect(barrel.SupportEmbedTicketSchema).toBe(SupportEmbedTicketSchema);
     });
+
+    it("FIX-02: rejects null bytes in ticket title, description, release_version, and nested evidence keys/strings", () => {
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Lỗi\u0000đăng nhập",
+          description: "Mô tả hợp lệ",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Tiêu đề hợp lệ",
+          description: "Mô tả\u0000lỗi",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Tiêu đề hợp lệ",
+          description: "Mô tả hợp lệ",
+          release_version: "1.0.0\u0000",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Tiêu đề hợp lệ",
+          description: "Mô tả hợp lệ",
+          evidence: { "khóa\u0000lỗi": "giá trị" },
+          evidence_consent: true,
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Tiêu đề hợp lệ",
+          description: "Mô tả hợp lệ",
+          evidence: { nested: { items: ["hợp lệ", "chuỗi\u0000lỗi"] } },
+          evidence_consent: true,
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketCreateSchema.safeParse({
+          kind: "bug",
+          title: "Tiêu đề hợp lệ",
+          description: "Mô tả hợp lệ",
+          evidence: { nested: { "sub\u0000key": "ok" } },
+          evidence_consent: true,
+        }).success,
+      ).toBe(false);
+
+      const valid = SupportTicketCreateSchema.parse({
+        kind: "question",
+        title: "  Không thể đồng bộ dữ liệu tiếng Việt  ",
+        description: "  Khi bấm lưu biểu mẫu tiếng Việt có dấu thì báo lỗi.  ",
+        release_version: "2.1.0-tiếng-Việt",
+        evidence: { "màn_hình": "/bảng-điều-khiển", ghi_chú: ["Dòng 1 tiếng Việt", "Dòng 2 🚀"] },
+        evidence_consent: true,
+      });
+      expect(valid.title).toBe("Không thể đồng bộ dữ liệu tiếng Việt");
+      expect(valid.description).toBe("Khi bấm lưu biểu mẫu tiếng Việt có dấu thì báo lỗi.");
+    });
   });
 });

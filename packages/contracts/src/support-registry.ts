@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { NameSchema, SlugSchema } from "./common";
+import { NameSchema, rejectNullBytes, SlugSchema } from "./common";
 import { SecretRefSchema } from "./secret-ref";
 
 /**
@@ -75,12 +75,14 @@ function isValidAllowedOrigin(value: string): boolean {
  * Strict origin schema: https://host[:port] without path/query/userinfo/wildcard,
  * or http://localhost[:port] / http://127.0.0.1[:port] for local development.
  */
-export const AllowedOriginSchema = z
-  .string()
-  .refine(
-    isValidAllowedOrigin,
-    "origin must be canonical https://host[:port] or http://localhost[:port]|http://127.0.0.1[:port] without path, query, userinfo or wildcard",
-  );
+export const AllowedOriginSchema = rejectNullBytes(
+  z
+    .string()
+    .refine(
+      isValidAllowedOrigin,
+      "origin must be canonical https://host[:port] or http://localhost[:port]|http://127.0.0.1[:port] without path, query, userinfo or wildcard",
+    ),
+);
 
 export const SupportProductRegistryEntrySchema = z
   .object({

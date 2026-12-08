@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { APPROVAL_DECISIONS, APPROVAL_ENVIRONMENTS } from "./approval";
+import { rejectNullBytes } from "./common";
 import { sha256Hex } from "./github-issue";
 import { ProjectSlugSchema } from "./project";
 import { toHoChiMinhDateString } from "./usage-analytics";
@@ -42,9 +43,9 @@ export const AuditSearchQuerySchema = z
       .string()
       .regex(POSITIVE_BIGINT_STRING_REGEX, "actor must be a positive numeric GitHub user ID")
       .optional(),
-    target_type: z.string().min(1).max(64).optional(),
-    from: z.string().min(1).max(64).optional(),
-    to: z.string().min(1).max(64).optional(),
+    target_type: rejectNullBytes(z.string().min(1).max(64)).optional(),
+    from: rejectNullBytes(z.string().min(1).max(64)).optional(),
+    to: rejectNullBytes(z.string().min(1).max(64)).optional(),
     before_id: z
       .string()
       .regex(POSITIVE_BIGINT_STRING_REGEX, "before_id must be a positive integer")
@@ -226,8 +227,8 @@ export type ApprovalReceiptsExportFormat = z.infer<typeof ApprovalReceiptsExport
 export const ApprovalReceiptsExportQuerySchema = z
   .object({
     format: ApprovalReceiptsExportFormatSchema,
-    from: z.string().min(1).max(64),
-    to: z.string().min(1).max(64),
+    from: rejectNullBytes(z.string().min(1).max(64)),
+    to: rejectNullBytes(z.string().min(1).max(64)),
     project: ProjectSlugSchema.optional(),
   })
   .strict();

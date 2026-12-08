@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 
 export const GITHUB_SYNC_HANDLED_EVENTS = [
   "repository",
@@ -63,7 +64,7 @@ export const GithubRepositoryPayloadSchema = z
     full_name: GithubRepoFullNameSchema,
     private: z.boolean().optional(),
     archived: z.boolean().optional(),
-    default_branch: z.string().min(1).optional(),
+    default_branch: rejectNullBytes(z.string().min(1)).optional(),
     updated_at: z.union([GithubTimestampSchema, z.number().int().nonnegative()]).nullable().optional(),
   })
   .passthrough();
@@ -84,13 +85,13 @@ export const GithubRepoListItemSchema = z
 
 export const GithubUserRefSchema = z
   .object({
-    login: z.string().min(1),
+    login: rejectNullBytes(z.string().min(1)),
   })
   .passthrough();
 
 export const GithubRepositoryEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     repository: GithubRepositoryPayloadSchema,
     installation: GithubInstallationRefSchema.optional(),
   })
@@ -123,7 +124,7 @@ export const GithubInstallationRepositoriesEventPayloadSchema = z
 
 export const GithubInstallationEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     installation: GithubInstallationRefSchema,
     repositories: z.array(GithubRepoListItemSchema).optional(),
   })
@@ -131,7 +132,7 @@ export const GithubInstallationEventPayloadSchema = z
 
 export const GithubPullRequestEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     number: z.number().int().positive().optional(),
     repository: GithubRepositoryPayloadSchema,
     installation: GithubInstallationRefSchema.optional(),
@@ -139,13 +140,13 @@ export const GithubPullRequestEventPayloadSchema = z
       .object({
         id: GithubIdSchema,
         number: z.number().int().positive(),
-        title: z.string().min(1),
+        title: rejectNullBytes(z.string().min(1)),
         state: z.enum(GITHUB_ISSUE_PR_STATES),
         merged: z.boolean().default(false),
         draft: z.boolean().default(false),
         head: z
           .object({
-            ref: z.string().min(1),
+            ref: rejectNullBytes(z.string().min(1)),
             sha: GithubSha40Schema,
             // GitHub pull_request webhook docs: `head.repo` is null when the head fork repository was deleted;
             // whether `head.repo` or `head.repo.id` can be omitted on partial payloads is UNVERIFIED, so accept nullish.
@@ -161,7 +162,7 @@ export const GithubPullRequestEventPayloadSchema = z
           .passthrough(),
         base: z
           .object({
-            ref: z.string().min(1),
+            ref: rejectNullBytes(z.string().min(1)),
             sha: GithubSha40Schema,
           })
           .passthrough(),
@@ -175,14 +176,14 @@ export const GithubPullRequestEventPayloadSchema = z
 
 export const GithubIssuesEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     repository: GithubRepositoryPayloadSchema,
     installation: GithubInstallationRefSchema.optional(),
     issue: z
       .object({
         id: GithubIdSchema,
         number: z.number().int().positive(),
-        title: z.string().min(1),
+        title: rejectNullBytes(z.string().min(1)),
         state: z.enum(GITHUB_ISSUE_PR_STATES),
         user: GithubUserRefSchema.nullable().optional(),
         html_url: z.string().url().optional(),
@@ -195,7 +196,7 @@ export const GithubIssuesEventPayloadSchema = z
 
 export const GithubIssueCommentEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     repository: GithubRepositoryPayloadSchema,
     installation: GithubInstallationRefSchema.optional(),
     issue: z
@@ -215,22 +216,22 @@ export const GithubIssueCommentEventPayloadSchema = z
 
 export const GithubCheckRunEventPayloadSchema = z
   .object({
-    action: z.string().min(1),
+    action: rejectNullBytes(z.string().min(1)),
     repository: GithubRepositoryPayloadSchema,
     installation: GithubInstallationRefSchema.optional(),
     check_run: z
       .object({
         id: GithubIdSchema,
         head_sha: GithubSha40Schema,
-        name: z.string().min(1),
+        name: rejectNullBytes(z.string().min(1)),
         status: z.enum(GITHUB_CHECK_RUN_STATUSES),
-        conclusion: z.string().min(1).nullable().optional(),
+        conclusion: rejectNullBytes(z.string().min(1)).nullable().optional(),
         started_at: GithubTimestampSchema.nullable().optional(),
         completed_at: GithubTimestampSchema.nullable().optional(),
         app: z
           .object({
             id: GithubIdSchema,
-            slug: z.string().min(1).nullable().optional(),
+            slug: rejectNullBytes(z.string().min(1)).nullable().optional(),
           })
           .passthrough()
           .nullable()
@@ -244,7 +245,7 @@ export const GithubStatusEventPayloadSchema = z
   .object({
     id: GithubIdSchema,
     sha: GithubSha40Schema,
-    context: z.string().min(1),
+    context: rejectNullBytes(z.string().min(1)),
     state: z.enum(GITHUB_COMMIT_STATUS_STATES),
     updated_at: GithubTimestampSchema,
     repository: GithubRepositoryPayloadSchema,

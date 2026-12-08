@@ -177,4 +177,72 @@ describe("GitHub sync payload Zod schemas (P5-03)", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("FIX-02: rejects null bytes in GitHub sync webhook text fields while accepting Vietnamese titles", () => {
+    const basePr = {
+      action: "opened",
+      repository: { id: 1001, full_name: "example-org/example-repo", default_branch: "main" },
+      pull_request: {
+        id: 2001,
+        number: 12,
+        title: "Cập nhật tài liệu tiếng Việt",
+        state: "open",
+        head: { ref: "ai/t12-docs", sha: SHA_A },
+        base: { ref: "main", sha: SHA_B },
+        user: { login: "test-user-01" },
+        updated_at: "2026-12-08T00:00:00Z",
+      },
+    };
+    expect(GithubPullRequestEventPayloadSchema.safeParse(basePr).success).toBe(true);
+    expect(
+      GithubPullRequestEventPayloadSchema.safeParse({
+        ...basePr,
+        pull_request: { ...basePr.pull_request, title: "PR\u0000lỗi" },
+      }).success,
+    ).toBe(false);
+    expect(
+      GithubPullRequestEventPayloadSchema.safeParse({
+        ...basePr,
+        pull_request: { ...basePr.pull_request, head: { ref: "ai/\u0000bad", sha: SHA_A } },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      GithubIssuesEventPayloadSchema.safeParse({
+        action: "opened",
+        repository: { id: 1001, full_name: "example-org/example-repo" },
+        issue: {
+          id: 3001,
+          number: 5,
+          title: "Lỗi\u0000hiển thị",
+          state: "open",
+          updated_at: "2026-12-08T00:00:00Z",
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      GithubCheckRunEventPayloadSchema.safeParse({
+        action: "completed",
+        repository: { id: 1001, full_name: "example-org/example-repo" },
+        check_run: {
+          id: 4001,
+          head_sha: SHA_A,
+          name: "ci\u0000check",
+          status: "completed",
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      GithubStatusEventPayloadSchema.safeParse({
+        id: 5001,
+        sha: SHA_A,
+        context: "ci/\u0000lint",
+        state: "success",
+        updated_at: "2026-12-08T00:00:00Z",
+        repository: { id: 1001, full_name: "example-org/example-repo" },
+      }).success,
+    ).toBe(false);
+  });
 });

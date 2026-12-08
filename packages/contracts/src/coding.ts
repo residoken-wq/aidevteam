@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 
 export function isValidCodingPath(p: string): boolean {
   if (!p || typeof p !== "string") return false;
@@ -41,8 +42,8 @@ export const CodingFileSchema = z
 
 export const CodingPatchInputSchema = z
   .object({
-    taskTitle: z.string().min(1).max(200),
-    taskDescription: z.string().max(20_000),
+    taskTitle: rejectNullBytes(z.string().min(1).max(200)),
+    taskDescription: rejectNullBytes(z.string().max(20_000)),
     files: z.array(CodingFileSchema).min(1).max(20),
   })
   .strict()
@@ -59,10 +60,10 @@ export const CodingPatchInputSchema = z
 
 export const CodingPatchProposalSchema = z
   .object({
-    summary: z.string().max(2000),
-    patch: z.string().max(400_000),
-    touchedPaths: z.array(z.string()).max(20),
-    notes: z.array(z.string().max(500)).max(20),
+    summary: rejectNullBytes(z.string().max(2000)),
+    patch: rejectNullBytes(z.string().max(400_000)),
+    touchedPaths: z.array(rejectNullBytes(z.string())).max(20),
+    notes: z.array(rejectNullBytes(z.string().max(500))).max(20),
   })
   .strict();
 

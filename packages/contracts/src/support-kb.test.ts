@@ -177,4 +177,42 @@ describe("support-kb contracts (P8-03A)", () => {
       expect(src).not.toMatch(/["']node:/);
     });
   });
+
+  describe("FIX-02: null byte rejection", () => {
+    it("rejects null bytes in KB document and search query while accepting valid Vietnamese text", () => {
+      expect(
+        SupportKbDocumentCreateSchema.safeParse({
+          doc_key: "faq-1",
+          title: "Tiêu đề\u0000lỗi",
+          body_markdown: "Nội dung hợp lệ",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportKbDocumentCreateSchema.safeParse({
+          doc_key: "faq-1",
+          title: "Tiêu đề hợp lệ",
+          body_markdown: "Nội dung\u0000markdown",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportKbDocumentCreateSchema.parse({
+          doc_key: "faq-vn",
+          title: "  Hướng dẫn Cấu hình Bảo mật  ",
+          body_markdown: "# Hướng dẫn\nNội dung tiếng Việt có dấu đầy đủ.",
+        }).title,
+      ).toBe("Hướng dẫn Cấu hình Bảo mật");
+
+      expect(SupportKbSearchQuerySchema.safeParse({ q: "tìm\u0000kiếm" }).success).toBe(false);
+      expect(SupportKbSearchQuerySchema.safeParse({ release_version: "1.0.0\u0000" }).success).toBe(false);
+      expect(
+        SupportKbSearchQuerySchema.parse({
+          q: "Hướng dẫn đăng nhập tiếng Việt",
+          release_version: "1.2.0-thử-nghiệm",
+        }),
+      ).toMatchObject({
+        q: "Hướng dẫn đăng nhập tiếng Việt",
+        release_version: "1.2.0-thử-nghiệm",
+      });
+    });
+  });
 });

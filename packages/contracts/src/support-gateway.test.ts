@@ -194,5 +194,66 @@ describe("support-gateway contracts (P8-02A)", () => {
         }).success,
       ).toBe(false);
     });
+
+    it("FIX-02: rejects null bytes in handshake, embed message, init, and host event strings while accepting valid Vietnamese", () => {
+      const base = {
+        publishable_key_id: "pk_stg_demoerp01",
+        host_origin: "https://app.example.com",
+        sdk_version: "1.0.0",
+      };
+      expect(
+        SupportEmbedHandshakeRequestSchema.safeParse({ ...base, host_origin: "https://app.example.com\u0000" }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedHandshakeRequestSchema.safeParse({ ...base, sdk_version: "1.0.0\u0000" }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedHandshakeRequestSchema.safeParse({ ...base, release_version: "1.0.0\u0000" }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedHandshakeRequestSchema.safeParse({ ...base, identity_token: "tok\u0000en" }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedHandshakeRequestSchema.safeParse({
+          ...base,
+          release_version: "1.0.0-bản-tiếng-Việt",
+          identity_token: "valid.token",
+        }).success,
+      ).toBe(true);
+
+      expect(SupportEmbedMessageCreateSchema.safeParse({ body: "Tin nhắn\u0000lỗi" }).success).toBe(false);
+      expect(SupportEmbedMessageCreateSchema.parse({ body: "  Xin chào đội hỗ trợ kỹ thuật!  " }).body).toBe(
+        "Xin chào đội hỗ trợ kỹ thuật!",
+      );
+
+      expect(
+        SupportEmbedInitMessageSchema.safeParse({
+          type: "aidev-support:init",
+          publishable_key_id: "pk_stg_demoerp01",
+          identity_token: "tok\u0000en",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedInitMessageSchema.safeParse({
+          type: "aidev-support:init",
+          publishable_key_id: "pk_stg_demoerp01",
+          release_version: "1.0\u0000",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportEmbedInitMessageSchema.safeParse({
+          type: "aidev-support:init",
+          publishable_key_id: "pk_stg_demoerp01",
+          identity_token: "abc.def",
+          release_version: "1.0.0-tiếng-Việt",
+        }).success,
+      ).toBe(true);
+
+      expect(SupportEmbedHostEventSchema.safeParse({ type: "aidev-support:ready", code: "ok\u0000" }).success).toBe(false);
+      expect(SupportEmbedHostEventSchema.safeParse({ type: "aidev-support:error", code: "err\u0000" }).success).toBe(false);
+      expect(
+        SupportEmbedHostEventSchema.safeParse({ type: "aidev-support:error", code: "lỗi_kết_nối" }).success,
+      ).toBe(true);
+    });
   });
 });

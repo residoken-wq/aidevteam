@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { ListQuerySchema, SlugSchema } from "./common";
+import { ListQuerySchema, rejectNullBytes, SlugSchema } from "./common";
 
 /** Org names: 1-200 characters after trimming (matches the orgs.name CHECK in migration 0001). */
-export const OrgNameSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "name is required").max(200, "name: at most 200 characters"));
+export const OrgNameSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "name is required").max(200, "name: at most 200 characters")),
+);
 
 export const OrgCreateSchema = z.object({ slug: SlugSchema, name: OrgNameSchema }).strict();
 export type OrgCreate = z.infer<typeof OrgCreateSchema>;

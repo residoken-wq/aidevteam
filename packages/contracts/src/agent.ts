@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DescriptionSchema, ListQuerySchema, NameSchema, SlugSchema } from "./common";
+import { DescriptionSchema, ListQuerySchema, NameSchema, rejectNullBytes, SlugSchema } from "./common";
 
 /**
  * P2-05 agents (org chart). The data model is a Release 0.1 proposal (Master Plan SOURCE_MISSING).
@@ -8,10 +8,12 @@ import { DescriptionSchema, ListQuerySchema, NameSchema, SlugSchema } from "./co
  */
 export const AgentModelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/, "model: 1-100 chars, letters, digits and . _ : / @ -");
 
-export const AgentTitleSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "title must not be blank").max(120, "title: at most 120 characters"));
+export const AgentTitleSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "title must not be blank").max(120, "title: at most 120 characters")),
+);
 
 export const AgentCapabilitiesSchema = z
   .array(SlugSchema)
