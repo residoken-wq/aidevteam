@@ -86,9 +86,9 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Entra ID OIDC | **Bỏ khỏi project** | OWNER APPROVED |
 | Cơ chế đăng nhập | GitHub OAuth App (ADR-005) | OWNER APPROVED |
 | Code review | Người review mọi code trước khi merge vào `main` | OWNER APPROVED |
-| Release train | Hằng ngày, tối đa 1 lô/project | OWNER APPROVED |
+| Release train | Hằng ngày, tối đa 1 lô/project. **Sẽ đổi** thành tối đa 2 lô/ngày/project, mỗi khung giờ 1 lô (D-2026-12-08-08) khi policy 1.0.3 có hiệu lực | OWNER APPROVED · thay đổi chờ 1.0.3 |
 | SEV1/SEV2 | Hotfix riêng, Owner duyệt riêng từng lần | OWNER APPROVED |
-| Giờ chạy release train | `14:00` (D-2026-12-05-05); vào file policy khi v1.0.2 có hiệu lực | OWNER DECIDED 05/12/2026 |
+| Giờ chạy release train | `14:00` (D-2026-12-05-05, đang hiệu lực theo v1.0.2). **Sẽ đổi** thành 2 khung `09:00` và `14:00` (D-2026-12-08-08) khi policy 1.0.3 có hiệu lực | OWNER DECIDED 05/12/2026 · 08/12/2026 |
 | `ttl_minutes` | `null` → chặn deploy | CHƯA CẤU HÌNH |
 | `notification_channels` | `[]` | CHƯA CẤU HÌNH |
 | Người duyệt thay khi Owner vắng | `null` → fail closed | CHƯA CẤU HÌNH |
