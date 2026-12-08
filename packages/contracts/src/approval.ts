@@ -6,8 +6,12 @@ import {
   type ApprovalReceiptRow,
 } from "./release-eligibility";
 import { parseReleaseManifest } from "./release-manifest";
-import type { ParseReleasePolicyResult } from "./release-policy";
-import { planReleaseTrain, RELEASE_TRAIN_STATES } from "./release-train";
+import type { ParseReleasePolicyAnyResult, ParseReleasePolicyResult } from "./release-policy";
+import {
+  planReleaseTrain,
+  planReleaseTrainWindows,
+  RELEASE_TRAIN_STATES,
+} from "./release-train";
 
 export const APPROVAL_ENVIRONMENTS = ["uat", "production"] as const;
 export type ApprovalEnvironment = (typeof APPROVAL_ENVIRONMENTS)[number];
@@ -282,12 +286,22 @@ export const ApprovalQueueTrainSchema = z
   .object({
     project_slug: z.string(),
     train_date: z.string(),
+    train_window: z.string(),
     state: z.enum(RELEASE_TRAIN_STATES),
     manifest_digest: z.string().nullable(),
     manifest_pr_url: z.string().nullable(),
   })
   .strict();
 export type ApprovalQueueTrain = z.infer<typeof ApprovalQueueTrainSchema>;
+
+export const ApprovalQueueTrainWindowSlotSchema = z
+  .object({
+    execution_time_local: z.string(),
+    cutoff_at: z.string(),
+    is_before_cutoff: z.boolean(),
+  })
+  .strict();
+export type ApprovalQueueTrainWindowSlot = z.infer<typeof ApprovalQueueTrainWindowSlotSchema>;
 
 export const ApprovalQueueTrainWindowSchema = z
   .object({
@@ -298,6 +312,7 @@ export const ApprovalQueueTrainWindowSchema = z
     cutoff_at: z.string().nullable(),
     is_before_cutoff: z.boolean().nullable(),
     reason: z.string().nullable(),
+    windows: z.array(ApprovalQueueTrainWindowSlotSchema).optional(),
   })
   .strict();
 export type ApprovalQueueTrainWindow = z.infer<typeof ApprovalQueueTrainWindowSchema>;
@@ -355,7 +370,7 @@ export const ApprovalQueuesResponseSchema = z
 export type ApprovalQueuesResponse = z.infer<typeof ApprovalQueuesResponseSchema>;
 
 export interface EvaluateApprovalWindowInput {
-  policyResult: ParseReleasePolicyResult;
+  policyResult: ParseReleasePolicyResult | ParseReleasePolicyAnyResult;
   manifestId: string;
   projectId: string;
   projectSlug: string;
@@ -454,7 +469,7 @@ export function evaluateApprovalWindow(
  * Fails closed when policy is unavailable or train schedule is disabled/unset.
  */
 export function buildApprovalQueueTrainWindow(
-  policyResult: ParseReleasePolicyResult,
+  policyResult: ParseReleasePolicyResult | ParseReleasePolicyAnyResult,
   now: Date,
 ): ApprovalQueueTrainWindow {
   if (!policyResult.ok) {
@@ -469,8 +484,33 @@ export function buildApprovalQueueTrainWindow(
     };
   }
 
-  const plan = planReleaseTrain({ policy: policyResult.policy, now });
-  if (!plan.ok) {
+  if (policyResult.policy.policy_version === "1.0.2") {
+    const plan = planReleaseTrain({ policy: policyResult.policy, now });
+    if (!plan.ok) {
+      return {
+        available: false,
+        train_date: null,
+        timezone: null,
+        execution_time_local: null,
+        cutoff_at: null,
+        is_before_cutoff: null,
+        reason: plan.reason,
+      };
+    }
+
+    return {
+      available: true,
+      train_date: plan.trainDate,
+      timezone: plan.timezone,
+      execution_time_local: plan.executionTimeLocal,
+      cutoff_at: plan.cutoffAt.toISOString(),
+      is_before_cutoff: plan.isBeforeCutoff,
+      reason: null,
+    };
+  }
+
+  const planned = planReleaseTrainWindows({ policy: policyResult.policy, now });
+  if (!planned.ok) {
     return {
       available: false,
       train_date: null,
@@ -478,17 +518,23 @@ export function buildApprovalQueueTrainWindow(
       execution_time_local: null,
       cutoff_at: null,
       is_before_cutoff: null,
-      reason: plan.reason,
+      reason: planned.reason,
     };
   }
 
+  const active = planned.nextWindow ?? planned.windows[planned.windows.length - 1]!;
   return {
     available: true,
-    train_date: plan.trainDate,
-    timezone: plan.timezone,
-    execution_time_local: plan.executionTimeLocal,
-    cutoff_at: plan.cutoffAt.toISOString(),
-    is_before_cutoff: plan.isBeforeCutoff,
+    train_date: planned.trainDate,
+    timezone: planned.timezone,
+    execution_time_local: active.window,
+    cutoff_at: active.cutoffAt.toISOString(),
+    is_before_cutoff: planned.nextWindow !== null,
     reason: null,
+    windows: planned.windows.map((w) => ({
+      execution_time_local: w.window,
+      cutoff_at: w.cutoffAt.toISOString(),
+      is_before_cutoff: w.isBeforeCutoff,
+    })),
   };
 }

@@ -277,6 +277,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
       {
         project_slug: "proj-a",
         train_date: "2026-12-06",
+        train_window: "14:00",
         state: "manifest_attached" as const,
         manifest_digest: manifestDigest,
         manifest_pr_url: null,

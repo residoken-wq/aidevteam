@@ -12,7 +12,7 @@ import {
 import {
   evaluateReleaseGates,
   type ReleaseEvidence,
-  type ReleasePolicyV1_0_2,
+  type ReleasePolicy,
 } from "./release-policy";
 
 /**
@@ -199,7 +199,7 @@ export interface HotfixPriorContext {
 }
 
 export interface PlanHotfixTransitionInput {
-  policy: ReleasePolicyV1_0_2;
+  policy: ReleasePolicy;
   from: HotfixState | null;
   to: HotfixState;
   evidence: Record<string, unknown>;
@@ -227,7 +227,7 @@ function checkAllowedEvidenceKeys(to: HotfixState, evidence: Record<string, unkn
 }
 
 function validateOpenStep(
-  policy: ReleasePolicyV1_0_2,
+  policy: ReleasePolicy,
   evidence: Record<string, unknown>,
   incidentId: string | undefined,
 ): string[] {
@@ -267,7 +267,7 @@ function validateOpenStep(
 }
 
 function validateManifestForHotfix(
-  policy: ReleasePolicyV1_0_2,
+  policy: ReleasePolicy,
   manifest: ReleaseManifestV1 | null | undefined,
   manifestDigest: string | null | undefined,
   incidentId: string | undefined,

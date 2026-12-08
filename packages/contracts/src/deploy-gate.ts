@@ -7,8 +7,8 @@ import {
   manifestMatchesEffectivePolicy,
   type ReleaseManifestV1,
 } from "./release-manifest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
-import { planReleaseTrain } from "./release-train";
+import type { ReleasePolicy } from "./release-policy";
+import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
 export interface DeployGateImageRef {
   name: string;
@@ -25,6 +25,7 @@ export interface DeployGateRequest {
 
 export interface DeployGateTrainState {
   trainDate: string;
+  trainWindow?: string;
   state: string;
   manifestId: string | null;
 }
@@ -35,7 +36,7 @@ export interface DeployGateHotfixState {
 }
 
 export interface EvaluateDeployGateInput {
-  policy: ReleasePolicyV1_0_2;
+  policy: ReleasePolicy;
   manifest: ReleaseManifestV1;
   storedDigest: string;
   request: DeployGateRequest;
@@ -153,13 +154,33 @@ export function evaluateDeployGate(
 
   // 6 & 7. Release vehicle state check (release_train vs emergency_hotfix).
   if (manifest.kind === "release_train") {
-    const trainPlan = planReleaseTrain({ policy, now });
-    if (!trainPlan.ok) {
-      reasons.push(trainPlan.reason);
-    } else if (train === null || train.trainDate !== trainPlan.trainDate) {
-      reasons.push("train_missing");
-    } else if (train.state !== "manifest_attached" || train.manifestId !== manifestId) {
-      reasons.push("train_manifest_mismatch");
+    if (policy.policy_version === "1.0.2") {
+      const trainPlan = planReleaseTrain({ policy, now });
+      if (!trainPlan.ok) {
+        reasons.push(trainPlan.reason);
+      } else if (train === null || train.trainDate !== trainPlan.trainDate) {
+        reasons.push("train_missing");
+      } else if (train.state !== "manifest_attached" || train.manifestId !== manifestId) {
+        reasons.push("train_manifest_mismatch");
+      }
+    } else {
+      const trainPlan = planReleaseTrainWindows({ policy, now });
+      if (!trainPlan.ok) {
+        reasons.push(trainPlan.reason);
+      } else if (train === null || train.trainDate !== trainPlan.trainDate) {
+        reasons.push("train_missing");
+      } else if (train.state !== "manifest_attached" || train.manifestId !== manifestId) {
+        reasons.push("train_manifest_mismatch");
+      } else {
+        const matchedWindow = train.trainWindow
+          ? trainPlan.windows.find((w) => w.window === train.trainWindow)
+          : undefined;
+        if (!matchedWindow) {
+          reasons.push("train_window_invalid");
+        } else if (now.getTime() < matchedWindow.earlyDeployFrom.getTime()) {
+          reasons.push("deploy_before_train_window");
+        }
+      }
     }
   } else if (manifest.kind === "emergency_hotfix") {
     if (

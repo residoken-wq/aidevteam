@@ -4,11 +4,17 @@ import {
   EFFECTIVE_POLICY_VERSION,
   evaluatePostDeployGates,
   evaluateReleaseGates,
+  getTrainWindows,
   KNOWN_POLICY_VERSIONS,
   parseReleasePolicy,
+  parseReleasePolicyV1_0_3,
   type ReleasePolicyV1_0_2,
+  type ReleasePolicyV1_0_3,
 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import {
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+} from "./release-policy.fixture";
 
 type PolicyDraft = Record<
   | "owner_decision"
@@ -421,6 +427,175 @@ describe("classifyHighRiskTriggers (v1.0.2)", () => {
       known: [],
       unknown: ["unknown_new_trigger"],
       requiresSeparateOwnerApproval: true,
+    });
+  });
+});
+
+describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B)", () => {
+  function loadDraft103(): Record<string, unknown> {
+    return structuredClone(RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE) as unknown as Record<string, unknown>;
+  }
+
+  it("parses the 1.0.3 draft fixture with default tolerance 0", () => {
+    const draft = loadDraft103();
+    const res = parseReleasePolicyV1_0_3(draft);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.version).toBe("1.0.3");
+      expect(res.policy.release_train.execution_windows_local).toEqual(["09:00", "14:00"]);
+      expect(res.policy.release_train.max_batches_per_project_per_day).toBe(2);
+      expect(res.policy.release_train.batch_strategy).toBe("one_manifest_per_project_per_window");
+      expect(res.policy.release_train.early_deploy_tolerance_minutes).toBe(0);
+      expect(res.policy.approval_channel.release_manifest_digest).toBe("json_canonical_sha256");
+      expect(res.policy.approval_channel.manifest_registered_before_approval).toBe(true);
+      expect(res.policy.audit.notification_channels).toEqual(["email"]);
+      expect(getTrainWindows(res.policy)).toEqual(["09:00", "14:00"]);
+    }
+
+    const withTol15 = loadDraft103();
+    (withTol15.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = 15;
+    const resTol = parseReleasePolicy(withTol15, { allowedVersions: ["1.0.2", "1.0.3"] });
+    expect(resTol.ok).toBe(true);
+    if (resTol.ok && resTol.policy.policy_version === "1.0.3") {
+      expect(resTol.policy.release_train.early_deploy_tolerance_minutes).toBe(15);
+    }
+
+    const singleWindow = loadDraft103();
+    (singleWindow.release_train as Record<string, unknown>).execution_windows_local = ["14:00"];
+    (singleWindow.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
+    expect(parseReleasePolicyV1_0_3(singleWindow).ok).toBe(true);
+  });
+
+  it("getTrainWindows handles 1.0.2 (including null) and 1.0.3 uniformly", () => {
+    const p102 = parseValidPolicy();
+    expect(getTrainWindows(p102)).toEqual(["14:00"]);
+
+    const p102Null = parseValidPolicy((d) => {
+      (d.release_train as Record<string, unknown>).execution_time_local = null;
+    });
+    expect(getTrainWindows(p102Null)).toBeNull();
+
+    const r103 = parseReleasePolicyV1_0_3(loadDraft103());
+    expect(r103.ok).toBe(true);
+    if (r103.ok) {
+      expect(getTrainWindows(r103.policy as ReleasePolicyV1_0_3)).toEqual(["09:00", "14:00"]);
+    }
+  });
+
+  it("rejects invalid 1.0.3 variants fail-closed (>= 10 rejection cases)", () => {
+    const rejections: Array<[string, (d: Record<string, unknown>) => void]> = [
+      [
+        "1. missing execution_windows_local",
+        (d) => {
+          delete (d.release_train as Record<string, unknown>).execution_windows_local;
+        },
+      ],
+      [
+        "2. empty execution_windows_local",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = [];
+        },
+      ],
+      [
+        "3. duplicate windows",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = ["09:00", "09:00"];
+        },
+      ],
+      [
+        "4. descending windows (not ascending)",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = ["14:00", "09:00"];
+        },
+      ],
+      [
+        "5. malformed HH:MM format",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = ["9:00", "25:00"];
+        },
+      ],
+      [
+        "6. 3 windows exceeds max 2",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = [
+            "09:00",
+            "12:00",
+            "14:00",
+          ];
+        },
+      ],
+      [
+        "7. includes legacy execution_time_local",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_time_local = "14:00";
+        },
+      ],
+      [
+        "8. wrong batch_strategy",
+        (d) => {
+          (d.release_train as Record<string, unknown>).batch_strategy =
+            "one_manifest_per_project_per_day";
+        },
+      ],
+      [
+        "9. max_batches_per_project_per_day mismatches window count",
+        (d) => {
+          (d.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
+        },
+      ],
+      [
+        "10. early_deploy_tolerance_minutes > 15",
+        (d) => {
+          (d.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = 16;
+        },
+      ],
+      [
+        "11. early_deploy_tolerance_minutes < 0",
+        (d) => {
+          (d.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = -1;
+        },
+      ],
+      [
+        "12. unknown notification_channels",
+        (d) => {
+          (d.audit as Record<string, unknown>).notification_channels = ["slack"];
+        },
+      ],
+      [
+        "13. empty notification_channels",
+        (d) => {
+          (d.audit as Record<string, unknown>).notification_channels = [];
+        },
+      ],
+      [
+        "14. wrong approval_channel.release_manifest_digest",
+        (d) => {
+          (d.approval_channel as Record<string, unknown>).release_manifest_digest = "md_sha256";
+        },
+      ],
+      [
+        "15. manifest_registered_before_approval=false",
+        (d) => {
+          (d.approval_channel as Record<string, unknown>).manifest_registered_before_approval = false;
+        },
+      ],
+    ];
+
+    for (const [label, mutate] of rejections) {
+      const draft = loadDraft103();
+      mutate(draft);
+      const res = parseReleasePolicyV1_0_3(draft);
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) {
+        expect(res.reason, label).toBe("policy_invalid");
+      }
+    }
+
+    const unknownVer = loadDraft103();
+    unknownVer.policy_version = "1.0.4";
+    expect(parseReleasePolicyV1_0_3(unknownVer)).toMatchObject({
+      ok: false,
+      reason: "policy_version_unsupported",
     });
   });
 });
