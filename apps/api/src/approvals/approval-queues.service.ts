@@ -24,6 +24,7 @@ import { APP_CONFIG, DB_POOL } from "../tokens";
 interface TrainRow {
   project_slug: string;
   train_date: string;
+  train_window: string;
   state: ReleaseTrainState;
   manifest_digest: string | null;
 }
@@ -86,6 +87,7 @@ export class ApprovalQueuesService {
       this.pool.query<TrainRow>(
         `SELECT p.slug AS project_slug,
                 rt.train_date::text AS train_date,
+                rt.train_window,
                 rt.state,
                 rm.digest AS manifest_digest
            FROM release_trains rt
@@ -98,7 +100,7 @@ export class ApprovalQueuesService {
             AND rm.org_id = rt.org_id
           WHERE rt.org_id = $1
             AND rt.train_date >= (CURRENT_DATE - ($2::int * INTERVAL '1 day'))::date
-          ORDER BY rt.train_date DESC, rt.created_at DESC, rt.id DESC
+          ORDER BY rt.train_date DESC, rt.train_window DESC, rt.created_at DESC, rt.id DESC
           LIMIT $3`,
         [orgId, APPROVAL_QUEUES_TRAIN_DAYS, APPROVAL_QUEUES_MAX_ITEMS],
       ),
@@ -175,6 +177,7 @@ export class ApprovalQueuesService {
     const trains: ApprovalQueueTrain[] = trainsRes.rows.map((row) => ({
       project_slug: row.project_slug,
       train_date: row.train_date,
+      train_window: row.train_window,
       state: row.state,
       manifest_digest: row.manifest_digest,
       manifest_pr_url: safeManifestPrUrl(row.manifest_digest, this.config.approvalRepo),

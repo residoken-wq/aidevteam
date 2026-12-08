@@ -39,6 +39,15 @@ function buildStrictPayload(input: EnqueueNotificationInput): Record<string, unk
       trains: {
         open: input.trains.open,
         manifest_attached: input.trains.manifestAttached,
+        ...(input.trains.byWindow && input.trains.byWindow.length > 0
+          ? {
+              by_window: input.trains.byWindow.map((w) => ({
+                train_window: w.trainWindow,
+                open: w.open,
+                manifest_attached: w.manifestAttached,
+              })),
+            }
+          : {}),
       },
       alerts_firing: input.alertsFiring,
     });

@@ -5,7 +5,7 @@ import { ProjectSlugSchema } from "./project";
 import {
   EFFECTIVE_POLICY_VERSION,
   KNOWN_POLICY_VERSIONS,
-  type ReleasePolicyV1_0_2,
+  type ReleasePolicy,
 } from "./release-policy";
 
 export const RELEASE_MANIFEST_MAX_BYTES = 256 * 1024;
@@ -209,7 +209,7 @@ export function computeReleaseManifestDigest(manifest: ReleaseManifestV1): strin
  */
 export function manifestMatchesEffectivePolicy(
   manifest: Pick<ReleaseManifestV1, "policy_version">,
-  policy: Pick<ReleasePolicyV1_0_2, "policy_version">,
+  policy: Pick<ReleasePolicy, "policy_version">,
 ): boolean {
   return (
     policy.policy_version === EFFECTIVE_POLICY_VERSION &&

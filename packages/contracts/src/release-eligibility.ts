@@ -1,6 +1,6 @@
 import type { ApprovalCommandEnvironment } from "./release-approval";
 import { manifestMatchesEffectivePolicy, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
+import type { ReleasePolicy } from "./release-policy";
 
 export const ELIGIBILITY_FAILURE_REASONS = [
   "approval_expired",
@@ -38,7 +38,7 @@ export interface DeployEligibilityRequest {
 }
 
 export interface EvaluateApprovalEligibilityInput {
-  policy: ReleasePolicyV1_0_2;
+  policy: ReleasePolicy;
   manifest: ReleaseManifestV1;
   environment: ApprovalCommandEnvironment;
   deployRequest: DeployEligibilityRequest;

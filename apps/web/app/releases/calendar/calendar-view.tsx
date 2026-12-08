@@ -196,9 +196,9 @@ export function ReleaseCalendarView({
                         {day ? (
                           <ul className="calendar-list">
                             {day.trains.map((t, i) => (
-                              <li key={`train-${t.project_slug}-${t.train_date}-${i}`}>
+                              <li key={`train-${t.project_slug}-${t.train_date}-${t.train_window}-${i}`}>
                                 <Link href="/approvals">
-                                  Train: {t.project_slug} ({t.state})
+                                  Train: {t.project_slug} [{t.train_window}] ({t.state})
                                 </Link>
                               </li>
                             ))}

@@ -104,6 +104,17 @@ export const DailyDigestPayloadSchema = z
       .object({
         open: z.number().int().nonnegative(),
         manifest_attached: z.number().int().nonnegative(),
+        by_window: z
+          .array(
+            z
+              .object({
+                train_window: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+                open: z.number().int().nonnegative(),
+                manifest_attached: z.number().int().nonnegative(),
+              })
+              .strict(),
+          )
+          .optional(),
       })
       .strict(),
     alerts_firing: z.array(z.enum(RUN_ALERT_RULES)),
@@ -180,6 +191,11 @@ export type EnqueueNotificationInput =
       trains: {
         open: number;
         manifestAttached: number;
+        byWindow?: Array<{
+          trainWindow: string;
+          open: number;
+          manifestAttached: number;
+        }>;
       };
       alertsFiring: RunAlertRule[];
       dedupeKey: string;

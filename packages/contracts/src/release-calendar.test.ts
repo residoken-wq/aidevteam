@@ -22,12 +22,14 @@ describe("ReleaseCalendar contracts (P7-05)", () => {
         {
           project_slug: "proj-a",
           train_date: "2026-12-01",
+          train_window: "14:00",
           state: "manifest_attached",
           manifest_digest: manifestDigest,
         },
         {
           project_slug: "proj-a",
           train_date: "2026-11-30",
+          train_window: "14:00",
           state: "open",
           manifest_digest: null,
         },

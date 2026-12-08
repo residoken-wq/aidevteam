@@ -7,8 +7,11 @@ import {
 } from "./deploy-gate";
 import type { ApprovalReceiptRow } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_2, ReleasePolicyV1_0_3 } from "./release-policy";
+import {
+  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+} from "./release-policy.fixture";
 
 const APPROVER_ID = 900000001;
 const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
@@ -420,5 +423,61 @@ describe("evaluateDeployGate (P6-08)", () => {
         "train_manifest_mismatch",
       ],
     });
+  });
+
+  it("10. enforces [window - early_deploy_tolerance_minutes, ...) for 1.0.3 train windows", () => {
+    const policy103 = structuredClone(
+      RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+    ) as unknown as ReleasePolicyV1_0_3;
+    policy103.owner_decision.github_owner_user_id = APPROVER_ID;
+    policy103.owner_decision.github_owner_username = "test-user-01";
+    policy103.approval_channel.allowed_approver_user_ids = [APPROVER_ID];
+    policy103.release_train.early_deploy_tolerance_minutes = 15;
+
+    // At 08:44 +07 (01:44Z) for 09:00 window (tolerance 15m -> 08:45): too early
+    const tooEarly = evaluateDeployGate(
+      makeInput({
+        policy: policy103,
+        train: makeTrain({ trainWindow: "09:00" }),
+        receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
+        now: new Date("2026-12-06T01:44:59.999Z"),
+      }),
+    );
+    expect(tooEarly.ok).toBe(false);
+    if (!tooEarly.ok) {
+      expect(tooEarly.reasons).toContain("deploy_before_train_window");
+    }
+
+    // At 08:45 +07 (01:45Z) for 09:00 window: inside tolerance window (no deploy_before_train_window)
+    const atBoundary = evaluateDeployGate(
+      makeInput({
+        policy: policy103,
+        train: makeTrain({ trainWindow: "09:00" }),
+        receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
+        now: new Date("2026-12-06T01:45:00.000Z"),
+      }),
+    );
+    expect(atBoundary.ok).toBe(false);
+    if (!atBoundary.ok) {
+      expect(atBoundary.reasons).not.toContain("deploy_before_train_window");
+      expect(atBoundary.reasons).toEqual([
+        "approval:policy_version_mismatch",
+        "policy_version_mismatch",
+      ]);
+    }
+
+    // Missing/unknown trainWindow on 1.0.3 train is rejected fail-closed
+    const badWin = evaluateDeployGate(
+      makeInput({
+        policy: policy103,
+        train: makeTrain({ trainWindow: "10:00" }),
+        receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
+        now: new Date("2026-12-06T02:00:00.000Z"),
+      }),
+    );
+    expect(badWin.ok).toBe(false);
+    if (!badWin.ok) {
+      expect(badWin.reasons).toContain("train_window_invalid");
+    }
   });
 });

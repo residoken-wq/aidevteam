@@ -14,8 +14,8 @@
  *   node dist/admin-cli.js release manifest create <org_slug> <project_slug> <file.json> <github_user_id>
  *   node dist/admin-cli.js release manifest show   <org_slug> <project_slug> <digest>
  *   node dist/admin-cli.js release manifest list   <org_slug> <project_slug>
- *   node dist/admin-cli.js release train open      <org_slug> <project_slug> <github_user_id>
- *   node dist/admin-cli.js release train attach    <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id>
+ *   node dist/admin-cli.js release train open      <org_slug> <project_slug> <github_user_id> [--window HH:MM]
+ *   node dist/admin-cli.js release train attach    <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> [--window HH:MM]
  *   node dist/admin-cli.js release train list      <org_slug> <project_slug>
  *   node dist/admin-cli.js release hotfix open     <org_slug> <project_slug> <incident_id> <severity> <justification_file> <github_user_id>
  *   node dist/admin-cli.js release hotfix advance  <org_slug> <project_slug> <incident_id> <to_state> <evidence.json> <github_user_id>
@@ -62,6 +62,41 @@ import {
 import { parseGithubUserId } from "./allowlist";
 import { createPool } from "./client";
 import { loadReleasePolicy } from "./policy-loader";
+
+function parseOptionalWindowFlag(
+  tokens: readonly string[],
+  expectedPositionalCount: number,
+  usage: string,
+): { positional: string[]; window?: string } {
+  const positional: string[] = [];
+  let windowValue: string | undefined;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok === "--window") {
+      const next = tokens[i + 1];
+      if (next === undefined || windowValue !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      windowValue = next;
+      i += 1;
+    } else if (tok.startsWith("--window=")) {
+      if (windowValue !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      windowValue = tok.slice("--window=".length);
+    } else if (tok.startsWith("-")) {
+      throw new CliUsageError(usage);
+    } else {
+      positional.push(tok);
+    }
+  }
+
+  if (positional.length !== expectedPositionalCount) {
+    throw new CliUsageError(usage);
+  }
+  return windowValue !== undefined ? { positional, window: windowValue } : { positional };
+}
 
 function requirePool(): Pool {
   const url = process.env.DATABASE_URL;
@@ -205,15 +240,14 @@ async function main(): Promise<number> {
         );
       }
     } else if (area === "release" && cmd === "train" && rest[0] === "open") {
-      if (rest.length !== 4) {
-        throw new CliUsageError(
-          "usage: admin-cli.js release train open <org_slug> <project_slug> <github_user_id>",
-        );
-      }
+      const usage =
+        "usage: admin-cli.js release train open <org_slug> <project_slug> <github_user_id> [--window HH:MM]";
+      const parsed = parseOptionalWindowFlag(rest.slice(1), 3, usage);
       const args = validateOpenReleaseTrainArgs({
-        orgSlug: rest[1]!,
-        projectSlug: rest[2]!,
-        githubUserId: rest[3]!,
+        orgSlug: parsed.positional[0]!,
+        projectSlug: parsed.positional[1]!,
+        githubUserId: parsed.positional[2]!,
+        window: parsed.window,
       });
       const res = await openReleaseTrain(pool, args);
       if (res.status === "refused") {
@@ -221,26 +255,33 @@ async function main(): Promise<number> {
         return 1;
       }
       if (res.status === "opened") {
-        process.stdout.write(`opened train=${res.id} date=${res.trainDate} state=${res.state}\n`);
+        process.stdout.write(
+          parsed.window !== undefined
+            ? `opened train=${res.id} date=${res.trainDate} window=${res.trainWindow} state=${res.state}\n`
+            : `opened train=${res.id} date=${res.trainDate} state=${res.state}\n`,
+        );
       } else {
-        process.stdout.write(`exists train=${res.id} state=${res.state} date=${res.trainDate}\n`);
-      }
-    } else if (area === "release" && cmd === "train" && rest[0] === "attach") {
-      if (rest.length !== 6) {
-        throw new CliUsageError(
-          "usage: admin-cli.js release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id>",
+        process.stdout.write(
+          parsed.window !== undefined
+            ? `exists train=${res.id} state=${res.state} date=${res.trainDate} window=${res.trainWindow}\n`
+            : `exists train=${res.id} state=${res.state} date=${res.trainDate}\n`,
         );
       }
+    } else if (area === "release" && cmd === "train" && rest[0] === "attach") {
+      const usage =
+        "usage: admin-cli.js release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> [--window HH:MM]";
+      const parsed = parseOptionalWindowFlag(rest.slice(1), 5, usage);
       const args = validateAttachReleaseTrainArgs({
-        orgSlug: rest[1]!,
-        projectSlug: rest[2]!,
-        trainDate: rest[3]!,
-        manifestDigest: rest[4]!,
-        githubUserId: rest[5]!,
+        orgSlug: parsed.positional[0]!,
+        projectSlug: parsed.positional[1]!,
+        trainDate: parsed.positional[2]!,
+        manifestDigest: parsed.positional[3]!,
+        githubUserId: parsed.positional[4]!,
+        trainWindow: parsed.window,
       });
       const res = await attachReleaseTrainManifest(pool, args);
       process.stdout.write(
-        `attached train=${res.id} date=${res.trainDate} state=${res.state} manifest=${res.manifestDigest}\n`,
+        `attached train=${res.id} date=${res.trainDate} window=${res.trainWindow} state=${res.state} manifest=${res.manifestDigest}\n`,
       );
     } else if (area === "release" && cmd === "train" && rest[0] === "list") {
       if (rest.length !== 3) {
@@ -251,7 +292,7 @@ async function main(): Promise<number> {
       const items = await listReleaseTrains(pool, rest[1]!, rest[2]!);
       for (const item of items) {
         process.stdout.write(
-          `train=${item.id} date=${item.trainDate} state=${item.state} manifest=${item.manifestDigest ?? "none"} opened_by=${item.openedByGithubUserId} created_at=${item.createdAt.toISOString()}\n`,
+          `train=${item.id} date=${item.trainDate} state=${item.state} manifest=${item.manifestDigest ?? "none"} window=${item.trainWindow} opened_by=${item.openedByGithubUserId} created_at=${item.createdAt.toISOString()}\n`,
         );
       }
     } else if (area === "release" && cmd === "hotfix" && rest[0] === "open") {
