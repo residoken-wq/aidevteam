@@ -1,6 +1,6 @@
 # BẢN NHÁP Release governance policy 1.0.3 — CHƯA CÓ HIỆU LỰC. Bản đang có hiệu lực: policies/approval-policy.yaml (1.0.2).
 # Claude soạn ngày 06/12/2026 từ 1.0.2 + quyết định D-2026-12-06-01 (thông báo email) và D-2026-12-06-02 (digest manifest JSON).
-# Bổ sung 08/12/2026: D-2026-12-08-08 (train 2 khung giờ 09:00 và 14:00, tối đa 2 lô/ngày/project).
+# Bổ sung 08/12/2026: D-2026-12-08-08 (train 2 khung giờ 09:00 và 14:00, tối đa 2 lô/ngày/project), D-2026-12-08-09 (deploy sớm tối đa 15 phút).
 # Chỉ có hiệu lực khi Owner duyệt và một PR kích hoạt đưa file này vào đường dẫn chính (như 1.0.2).
 # Đây là cấu hình tham chiếu; không phải bằng chứng GitHub/CI đang enforce.
 policy_id: ai-dev-team-release-governance
@@ -34,6 +34,7 @@ release_train:
   - '09:00'
   - '14:00'
   max_batches_per_project_per_day: 2  # D-2026-12-08-08
+  early_deploy_tolerance_minutes: 15  # D-2026-12-08-09: deploy được sớm hơn mốc khung tối đa 15 phút
   applicable_severities:
   - SEV3
   - SEV4
