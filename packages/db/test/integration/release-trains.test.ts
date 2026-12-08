@@ -554,6 +554,40 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE as unknown as Record<string, unknown>,
     );
 
+    // 1.0.3 is a draft (not effective): the CLI must refuse it, fail closed (CLAUDE.md §1).
+    const cli103 = runTrainCli(
+      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
+      { APPROVAL_POLICY_FILE: policy103Path },
+    );
+    expect(cli103.status).toBe(1);
+    expect(cli103.stdout.trim()).toMatch(/^refused reason=/);
+
+    // 1.0.3 window rules are exercised through the test-only draft opt-in (never used by the CLI).
+    const open103 = async (
+      policyFilePath: string,
+      window?: string,
+    ): Promise<{ status: number; stdout: string }> => {
+      const res = await openReleaseTrain(pool, {
+        orgSlug: "org-train-b",
+        projectSlug: "proj-train-b",
+        githubUserId: ALLOWLISTED_USER_ID,
+        window,
+        policyFilePath,
+        allowDraftPolicyVersions: true,
+      });
+      if (res.status === "refused") return { status: 1, stdout: `refused reason=${res.reason}
+` };
+      if (res.status === "opened") {
+        return {
+          status: 0,
+          stdout: `opened train=${res.id} date=${res.trainDate} window=${res.trainWindow} state=${res.state}
+`,
+        };
+      }
+      return { status: 0, stdout: `exists train=${res.id} date=${res.trainDate} window=${res.trainWindow}
+` };
+    };
+
     // 1.0.2 rejects --window not matching policy's single window
     const wrong102 = runTrainCli(
       ["open", "org-train-a", "proj-train-a2", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
@@ -563,35 +597,23 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(wrong102.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
 
     // 1.0.3 requires --window when > 1 window configured
-    const missingWin103 = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID)],
-      { APPROVAL_POLICY_FILE: policy103Path },
-    );
+    const missingWin103 = await open103(policy103Path);
     expect(missingWin103.status).toBe(1);
     expect(missingWin103.stdout.trim()).toBe("refused reason=train_window_required");
 
     // 1.0.3 rejects window not in policy
-    const unknownWin103 = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "11:00"],
-      { APPROVAL_POLICY_FILE: policy103Path },
-    );
+    const unknownWin103 = await open103(policy103Path, "11:00");
     expect(unknownWin103.status).toBe(1);
     expect(unknownWin103.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
 
     // 1.0.3 opens two trains on the same date with different windows (09:00 and 14:00)
-    const open0900 = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
-      { APPROVAL_POLICY_FILE: policy103Path },
-    );
+    const open0900 = await open103(policy103Path, "09:00");
     expect(open0900.status).toBe(0);
     expect(open0900.stdout.trim()).toMatch(
       /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=09:00 state=open$/,
     );
 
-    const open1400 = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "14:00"],
-      { APPROVAL_POLICY_FILE: policy103Path },
-    );
+    const open1400 = await open103(policy103Path, "14:00");
     expect(open1400.status).toBe(0);
     expect(open1400.stdout.trim()).toMatch(
       /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=14:00 state=open$/,
@@ -611,10 +633,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     });
 
     // 1.0.3 refuses opening the same window again
-    const dup0900 = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
-      { APPROVAL_POLICY_FILE: policy103Path },
-    );
+    const dup0900 = await open103(policy103Path, "09:00");
     expect(dup0900.status).toBe(1);
     expect(dup0900.stdout.trim()).toBe("refused reason=train_window_already_exists");
 
@@ -640,10 +659,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       },
       RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE as unknown as Record<string, unknown>,
     );
-    const thirdBatch = runTrainCli(
-      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "18:00"],
-      { APPROVAL_POLICY_FILE: thirdWindowPolicy },
-    );
+    const thirdBatch = await open103(thirdWindowPolicy, "18:00");
     expect(thirdBatch.status).toBe(1);
     expect(thirdBatch.stdout.trim()).toBe("refused reason=train_daily_limit_exceeded");
 

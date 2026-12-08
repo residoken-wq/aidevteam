@@ -1115,6 +1115,11 @@ export interface OpenReleaseTrainInput {
   window?: string;
   policyFilePath?: string | null;
   now?: Date;
+  /**
+   * Test-only: also accept the draft policy 1.0.3. Never set by the CLI. While 1.0.3 is not activated,
+   * only the effective policy version is accepted (CLAUDE.md §1: evaluator applies the effective version only).
+   */
+  allowDraftPolicyVersions?: boolean;
 }
 
 export type OpenReleaseTrainResult =
@@ -1249,10 +1254,10 @@ export async function openReleaseTrain(
       ? input.policyFilePath
       : (process.env.APPROVAL_POLICY_FILE ?? null);
 
-  const policyRes = loadReleasePolicy({
-    filePath: policyFilePath,
-    allowedVersions: ["1.0.2", "1.0.3"],
-  });
+  const policyRes =
+    input.allowDraftPolicyVersions === true
+      ? loadReleasePolicy({ filePath: policyFilePath, allowedVersions: ["1.0.2", "1.0.3"] })
+      : loadReleasePolicy({ filePath: policyFilePath });
   if (!policyRes.ok) {
     return { status: "refused", reason: policyRes.reason };
   }
