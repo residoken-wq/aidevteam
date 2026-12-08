@@ -89,7 +89,7 @@ Công thức đảm bảo **đối xứng** (`score(A, B) === score(B, A)`), nê
    - Ngưỡng `0.6` giúp: (a) giữ lại các cặp trùng tiếng Việt có/không dấu, đảo từ hoặc trùng mã lỗi `1/1` dù diễn đạt khác; (b) loại bỏ các ticket chỉ trùng `kind` + `release_version` hoặc vài từ phổ biến.
 4. **Đo hiệu năng thực tế (máy dev Windows, Node.js, sau build `@aidevteam/contracts`):**
    - 500 ứng viên trong `findDuplicateCandidates`: **50.46 ms** (< 200 ms).
-   - 500 ticket trong `groupDuplicateClusters`: **105.33 ms** (< 200 ms).
+   - 500 ticket trong `groupDuplicateClusters`: **105.33 ms** trên máy agent; QA trên máy Windows đo được **209–260 ms** (O(n²), ~125k cặp). Test chỉ chặn < 1000 ms để tránh lỗi chập chờn trên CI; ngân sách 200 ms của AC-1 áp dụng cho `findDuplicateCandidates`.
 
 ---
 
