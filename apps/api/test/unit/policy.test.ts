@@ -72,7 +72,8 @@ describe("loadReleasePolicy", () => {
         ...RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
         release_train: {
           ...RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE.release_train,
-          early_deploy_tolerance_minutes: 0,
+          // Draft YAML sets 15 (D-2026-12-08-09, PR #181); the fixture omits it (schema default 0).
+          early_deploy_tolerance_minutes: 15,
         },
       });
     }
