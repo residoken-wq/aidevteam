@@ -6,6 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import { AppModule, type AppOptions } from "./app.module";
 import { readGithubChecksPublishPrivateKey, readGithubIssuesPrivateKey } from "./config";
 import { RedactingLogger } from "./logger";
+import { securityHeadersMiddleware } from "./security-headers";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_WEBHOOK_DRAIN_BYTES = 16 * 1024 * 1024;
@@ -26,6 +27,9 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
   app.disable("x-powered-by");
   // Only listed proxies (e.g. the NPM server) may supply X-Forwarded-*; default trusts nobody.
   app.set("trust proxy", options.config.trustedProxies.length ? options.config.trustedProxies : false);
+
+  // Attach security headers before every other middleware (including raw webhook and body parsers).
+  app.use(securityHeadersMiddleware);
 
   // Capture raw bytes for POST /webhooks/github (5 MiB limit) without altering body limits on other routes.
   // Registered before app.init() so it runs ahead of Nest's global JSON/urlencoded body parsers.
