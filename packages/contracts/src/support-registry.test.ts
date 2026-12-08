@@ -59,6 +59,8 @@ describe("support-registry schemas", () => {
     expect(AllowedOriginSchema.safeParse("https://app.example.com/").success).toBe(false);
     expect(AllowedOriginSchema.safeParse("https://app.example.com?q=1").success).toBe(false);
     expect(AllowedOriginSchema.safeParse("https://app.example.com#hash").success).toBe(false);
+    expect(AllowedOriginSchema.safeParse("https://app.example.com\u0000").success).toBe(false);
+    expect(AllowedOriginSchema.safeParse("https://app\u0000.example.com").success).toBe(false);
   });
 
   it("validates SupportProductRegistryEntrySchema and rejects plaintext secret or extra keys", () => {

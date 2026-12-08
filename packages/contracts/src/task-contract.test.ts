@@ -373,4 +373,29 @@ describe("AC-4 Agent Prompt generation & security escaping", () => {
     expect(prompt).not.toContain("secret-author-name");
     expect(prompt).toContain("[REDACTED]");
   });
+
+  it("FIX-02: rejects null bytes in objective, acceptanceCriteria text, outOfScope, and notes while accepting Vietnamese text", () => {
+    const valid = {
+      version: 1 as const,
+      objective: "Triển khai kiểm tra bảo mật tiếng Việt",
+      acceptanceCriteria: [{ id: "AC-1", text: "Từ chối ký tự null hợp lệ" }],
+      outOfScope: ["Không thay đổi hạ tầng triển khai"],
+      notes: "Ghi chú tiếng Việt có dấu đầy đủ.",
+    };
+    expect(TaskContractSchema.safeParse(valid).success).toBe(true);
+    expect(TaskContractSchema.safeParse({ ...valid, objective: "Mục tiêu\u0000lỗi" }).success).toBe(false);
+    expect(
+      TaskContractSchema.safeParse({
+        ...valid,
+        acceptanceCriteria: [{ id: "AC-1", text: "Tiêu chí\u0000lỗi" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      TaskContractSchema.safeParse({
+        ...valid,
+        outOfScope: ["Ngoài phạm vi\u0000"],
+      }).success,
+    ).toBe(false);
+    expect(TaskContractSchema.safeParse({ ...valid, notes: "Ghi chú\u0000lỗi" }).success).toBe(false);
+  });
 });

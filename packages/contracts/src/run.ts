@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SlugSchema } from "./common";
+import { rejectNullBytes, SlugSchema } from "./common";
 
 /**
  * P4-01/P4-03/P4-07 agent runs. Statuses and transitions mirror docs/architecture/STATE_MACHINES.md §2 (OWNER APPROVED
@@ -25,7 +25,7 @@ export function isAllowedRunTransition(from: RunStatus, to: RunStatus): boolean 
 export const MockOutputSchema = z
   .object({
     status: z.enum(["SUCCESS", "FAILED"]),
-    summary: z.string().max(2000, "summary: at most 2000 characters"),
+    summary: rejectNullBytes(z.string().max(2000, "summary: at most 2000 characters")),
   })
   .strict();
 export type MockOutput = z.infer<typeof MockOutputSchema>;

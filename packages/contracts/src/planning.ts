@@ -1,22 +1,30 @@
 import { z } from "zod";
-import { SlugSchema } from "./common";
+import { rejectNullBytes, SlugSchema } from "./common";
 
 export const DateStringSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD");
 
-export const EpicTitleSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters"));
+export const EpicTitleSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters")),
+);
 
-export const MilestoneTitleSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters"));
+const EpicDescriptionSchema = rejectNullBytes(z.string().max(10_000, "description: at most 10000 characters"));
 
-export const SprintNameSchema = z
-  .string()
-  .transform((v) => v.trim())
-  .pipe(z.string().min(1, "name is required").max(120, "name: at most 120 characters"));
+export const MilestoneTitleSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "title is required").max(200, "title: at most 200 characters")),
+);
+
+export const SprintNameSchema = rejectNullBytes(
+  z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, "name is required").max(120, "name: at most 120 characters")),
+);
 
 // --- Epics ---
 
@@ -24,7 +32,7 @@ export const EpicCreateSchema = z
   .object({
     slug: SlugSchema,
     title: EpicTitleSchema,
-    description: z.string().max(10_000, "description: at most 10000 characters").optional(),
+    description: EpicDescriptionSchema.optional(),
     milestoneSlug: SlugSchema.nullable().optional(),
   })
   .strict();
@@ -32,7 +40,7 @@ export const EpicCreateSchema = z
 export const EpicUpdateSchema = z
   .object({
     title: EpicTitleSchema.optional(),
-    description: z.string().max(10_000, "description: at most 10000 characters").nullable().optional(),
+    description: EpicDescriptionSchema.nullable().optional(),
     milestoneSlug: SlugSchema.nullable().optional(),
   })
   .strict()

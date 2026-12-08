@@ -1,5 +1,6 @@
 import type { INestApplication } from "@nestjs/common";
-import { grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { grantPlatformAdmin, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { createHmac, randomBytes } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/bootstrap";
@@ -17,14 +18,25 @@ import { testConfig } from "../helpers";
  * P10-01A Group 3 (Malicious Inputs across >= 12 routes) & Group 4 (Size & Payload flooding).
  */
 const PAYLOAD_MAX_MS = 2000;
+const FAKE_SUPPORT_HMAC_SECRET = ["fake", "abuse", "support", "hmac", "secret", "01"].join("-");
+const FAKE_SUPPORT_SECRET_REF = "env:AIDEV_SECRET_SUPPORT_ABUSE_STG";
+const SAMPLE_TENANT_HASH = "a1".repeat(32);
+
+function signAbuseIdentityToken(payload: Record<string, unknown>, secret: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sigB64 = createHmac("sha256", secret).update(payloadB64, "utf8").digest("base64url");
+  return `${payloadB64}.${sigB64}`;
+}
 
 let pool: Pool;
 let app: INestApplication;
 let adminToken = "";
 let supportProductId = "";
+let supportConversationToken = "";
 let projectSlug = "";
 
 beforeAll(async () => {
+  process.env.AIDEV_SECRET_SUPPORT_ABUSE_STG = FAKE_SUPPORT_HMAC_SECRET;
   pool = createAbuseTestPool(10);
   await pool.query("DROP SCHEMA public CASCADE");
   await pool.query("CREATE SCHEMA public");
@@ -32,6 +44,7 @@ beforeAll(async () => {
   await seed(pool, { NODE_ENV: "test" });
 
   await grantRole(pool, 900000001, "org-test-a", "org_admin");
+  await grantPlatformAdmin(pool, 900000001, "test");
   app = await createApp({
     config: testConfig({
       supportGateway: {
@@ -67,9 +80,46 @@ beforeAll(async () => {
     .send({ product_slug: "abuse-support", display_name: "Abuse Support" })
     .expect(201);
   supportProductId = spRes.body.id;
+
+  const envRes = await request(app.getHttpServer())
+    .post(`/projects/${projectSlug}/support-product/environments`)
+    .set("Origin", ABUSE_ORIGIN)
+    .set("Cookie", sessionCookieHeader(adminToken))
+    .send({
+      environment: "staging",
+      allowed_origins: ["https://app.example.com"],
+      identity_verification_secret_ref: FAKE_SUPPORT_SECRET_REF,
+    })
+    .expect(201);
+
+  const now = Math.floor(Date.now() / 1000);
+  const idToken = signAbuseIdentityToken(
+    {
+      v: 1,
+      product: "abuse-support",
+      env: "staging",
+      sub: "usr_pseudo_abuse_01",
+      tenant: SAMPLE_TENANT_HASH,
+      iat: now - 10,
+      exp: now + 300,
+      nonce: `nonce_${randomBytes(12).toString("hex")}`,
+    },
+    FAKE_SUPPORT_HMAC_SECRET,
+  );
+  const hsRes = await request(app.getHttpServer())
+    .post("/support/embed/handshake")
+    .send({
+      publishable_key_id: envRes.body.publishable_key_id,
+      host_origin: "https://app.example.com",
+      sdk_version: "1.0.0",
+      identity_token: idToken,
+    })
+    .expect(200);
+  supportConversationToken = hsRes.body.conversation_token;
 });
 
 afterAll(async () => {
+  delete process.env.AIDEV_SECRET_SUPPORT_ABUSE_STG;
   await app.close();
   await pool.end();
 });
@@ -286,6 +336,117 @@ describe("Group 3: Malicious inputs across >= 12 routes (4xx controlled, never 5
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).toBeLessThan(500);
     assertNoInfoLeak(res);
+  });
+
+  it("FIX-02: rejects null bytes with 422 (or 400 on embed message) and never 500 across agent, org, planning, KB, support embed, and audit routes", async () => {
+    const cases: Array<{ name: string; expectedStatus: number; promise: Promise<request.Response> }> = [
+      {
+        name: "POST /agents (AgentTitleSchema)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post("/agents")
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ slug: "null-agent", name: "Valid Agent", title: "Lead\u0000Engineer" }),
+      },
+      {
+        name: "POST /platform/orgs (OrgNameSchema)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post("/platform/orgs")
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ slug: "null-org", name: "Org\u0000Name" }),
+      },
+      {
+        name: "POST /projects/:slug/epics (title)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post(`/projects/${projectSlug}/epics`)
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ slug: "null-epic-1", title: "Epic\u0000Title" }),
+      },
+      {
+        name: "POST /projects/:slug/epics (description)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post(`/projects/${projectSlug}/epics`)
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ slug: "null-epic-2", title: "Valid Epic", description: "Desc\u0000Body" }),
+      },
+      {
+        name: "POST /support/products/:id/kb/documents (title)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post(`/support/products/${supportProductId}/kb/documents`)
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ doc_key: "kb-null-1", title: "KB\u0000Title", body_markdown: "Valid body" }),
+      },
+      {
+        name: "POST /support/products/:id/kb/documents (body_markdown)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post(`/support/products/${supportProductId}/kb/documents`)
+          .set("Origin", ABUSE_ORIGIN)
+          .set("Cookie", sessionCookieHeader(adminToken))
+          .send({ doc_key: "kb-null-2", title: "Valid KB", body_markdown: "Body\u0000Markdown" }),
+      },
+      {
+        name: "GET /support/products/:id/kb/search (q)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .get(`/support/products/${supportProductId}/kb/search?q=foo%00bar`)
+          .set("Cookie", sessionCookieHeader(adminToken)),
+      },
+      {
+        name: "POST /support/embed/messages (body)",
+        expectedStatus: 400,
+        promise: request(app.getHttpServer())
+          .post("/support/embed/messages")
+          .set("Authorization", `Bearer ${supportConversationToken}`)
+          .send({ body: "Hello\u0000Support" }),
+      },
+      {
+        name: "POST /support/embed/tickets (description)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${supportConversationToken}`)
+          .send({ kind: "bug", title: "Valid Ticket", description: "Broken\u0000Flow" }),
+      },
+      {
+        name: "POST /support/embed/tickets (evidence nested string)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${supportConversationToken}`)
+          .send({
+            kind: "bug",
+            title: "Valid Ticket",
+            description: "Valid description",
+            evidence: { trace: ["ok", "bad\u0000value"] },
+            evidence_consent: true,
+          }),
+      },
+      {
+        name: "GET /audit/search (target_type)",
+        expectedStatus: 422,
+        promise: request(app.getHttpServer())
+          .get("/audit/search?target_type=epic%00x")
+          .set("Cookie", sessionCookieHeader(adminToken)),
+      },
+    ];
+
+    const results = await Promise.all(
+      cases.map(async (c) => ({ name: c.name, expectedStatus: c.expectedStatus, res: await c.promise })),
+    );
+    for (const { name, expectedStatus, res } of results) {
+      expect(res.status, name).toBe(expectedStatus);
+      assertNoInfoLeak(res);
+    }
   });
 });
 

@@ -149,4 +149,51 @@ describe("agy stream event contracts", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("FIX-02: rejects null bytes in agy event string fields while accepting valid Vietnamese response", () => {
+    expect(AgyInitEventSchema.safeParse({ ...validInit, conversation_id: "c\u00001" }).success).toBe(false);
+    expect(
+      AgyInitEventSchema.safeParse({
+        ...validInit,
+        init: { ...validInit.init, model: "m\u00001" },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgyInitEventSchema.safeParse({
+        ...validInit,
+        init: { ...validInit.init, cwd: "/work/\u0000app" },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgyInitEventSchema.safeParse({
+        ...validInit,
+        init: { ...validInit.init, tools: ["read\u0000file"] },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgyInitEventSchema.safeParse({
+        ...validInit,
+        init: { ...validInit.init, permission_mode: "always\u0000proceed" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgyStepUpdateEventSchema.safeParse({
+        event: "step_update",
+        step_update: { ...validStep.step_update, state: "DONE\u0000" },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgyResultEventSchema.safeParse({
+        event: "result",
+        result: { ...validResult.result, response: "Kết quả\u0000lỗi" },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgyResultEventSchema.safeParse({
+        event: "result",
+        result: { ...validResult.result, response: "Hoàn tất tác vụ tiếng Việt thành công." },
+      }).success,
+    ).toBe(true);
+  });
 });

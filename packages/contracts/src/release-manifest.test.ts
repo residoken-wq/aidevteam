@@ -317,4 +317,30 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     void _;
     expect(JSON.stringify(parsed)).toBe(copyBefore);
   });
+
+  it("FIX-02: rejects null bytes in pipeline_runs.workflow, incident_id, and rollback_plan while accepting Vietnamese rollback_plan", () => {
+    const badWorkflow = parseReleaseManifest(
+      makeValidManifest({ pipeline_runs: [{ workflow: "ci\u0000build", run_id: "1002" }] }),
+    );
+    expect(badWorkflow.ok).toBe(false);
+
+    const badIncident = parseReleaseManifest(
+      makeValidManifest({ kind: "emergency_hotfix", incident_id: "INC-2026\u0000-001" }),
+    );
+    expect(badIncident.ok).toBe(false);
+
+    const badRollback = parseReleaseManifest(
+      makeValidManifest({ rollback_plan: "Hoàn tác\u0000ngay lập tức" }),
+    );
+    expect(badRollback.ok).toBe(false);
+
+    const validVn = parseReleaseManifest(
+      makeValidManifest({
+        kind: "emergency_hotfix",
+        incident_id: "INC-20261208-001",
+        rollback_plan: "Hoàn tác về bản dựng trước đó và khôi phục dữ liệu an toàn.",
+      }),
+    );
+    expect(validVn.ok).toBe(true);
+  });
 });

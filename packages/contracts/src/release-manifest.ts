@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 import { sha256Hex } from "./github-issue";
 import { ProjectSlugSchema } from "./project";
 import {
@@ -19,7 +20,7 @@ export const ReleaseManifestImageSchema = z
 
 export const ReleaseManifestPipelineRunSchema = z
   .object({
-    workflow: z.string().min(1).max(120),
+    workflow: rejectNullBytes(z.string().min(1).max(120)),
     run_id: z.string().regex(/^\d{1,20}$/),
   })
   .strict();
@@ -34,13 +35,13 @@ export const ReleaseManifestV1Schema = z
     project_slug: ProjectSlugSchema,
     release_version: z.string().regex(/^\d+\.\d+\.\d+$/),
     kind: z.enum(["release_train", "emergency_hotfix"]),
-    incident_id: z.string().min(1).max(128).optional(),
+    incident_id: rejectNullBytes(z.string().min(1).max(128)).optional(),
     target_sha: z.string().regex(/^[0-9a-f]{40}$/),
     images: z.array(ReleaseManifestImageSchema).min(1).max(10),
     pipeline_runs: z.array(ReleaseManifestPipelineRunSchema).min(1).max(10),
     pull_requests: z.array(z.number().int().positive()).max(500),
     migrations: z.array(z.string().regex(/^\d{4}_[a-z0-9_]+$/)).max(200),
-    rollback_plan: z.string().min(1).max(4000),
+    rollback_plan: rejectNullBytes(z.string().min(1).max(4000)),
     policy_version: z.enum(KNOWN_POLICY_VERSIONS),
   })
   .strict()

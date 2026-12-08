@@ -428,5 +428,29 @@ describe("Coding contracts and patch verification (P4-10, AC-2, AC-3)", () => {
       });
       expect(res.success).toBe(false);
     });
+
+    it("FIX-02: rejects null bytes in CodingPatchInputSchema and CodingPatchProposalSchema while accepting Vietnamese text", () => {
+      expect(CodingPatchInputSchema.safeParse({ ...validInput, taskTitle: "Tiêu đề\u0000" }).success).toBe(false);
+      expect(CodingPatchInputSchema.safeParse({ ...validInput, taskDescription: "Mô tả\u0000" }).success).toBe(false);
+      expect(
+        CodingPatchInputSchema.safeParse({
+          ...validInput,
+          taskTitle: "Sửa lỗi xác thực tiếng Việt",
+          taskDescription: "Bổ sung kiểm tra đầu vào cho biểu mẫu tiếng Việt",
+        }).success,
+      ).toBe(true);
+
+      const baseProposal = {
+        summary: "Tóm tắt bản vá tiếng Việt",
+        patch: "--- a/src/utils.ts\n+++ b/src/utils.ts\n@@ -1 +1 @@\n-a\n+b",
+        touchedPaths: ["src/utils.ts"],
+        notes: ["Đã kiểm tra trường hợp biên tiếng Việt"],
+      };
+      expect(CodingPatchProposalSchema.safeParse(baseProposal).success).toBe(true);
+      expect(CodingPatchProposalSchema.safeParse({ ...baseProposal, summary: "Tóm tắt\u0000" }).success).toBe(false);
+      expect(CodingPatchProposalSchema.safeParse({ ...baseProposal, patch: "diff\u0000" }).success).toBe(false);
+      expect(CodingPatchProposalSchema.safeParse({ ...baseProposal, touchedPaths: ["src/\u0000a.ts"] }).success).toBe(false);
+      expect(CodingPatchProposalSchema.safeParse({ ...baseProposal, notes: ["Ghi chú\u0000"] }).success).toBe(false);
+    });
   });
 });

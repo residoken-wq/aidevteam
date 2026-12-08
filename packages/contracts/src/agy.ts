@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 
 /**
  * P4-11: AGY CLI stream-json contract schemas (mock/observation-based; official CLI docs UNVERIFIED).
@@ -20,21 +21,21 @@ export const AGY_OBSERVED_STEP_TYPES = [
  * CLI may add new fields or structured tool descriptors in future versions;
  * .passthrough() is allowed only at this child-object level (not at event root).
  */
-export const AgyToolEntrySchema = z.union([z.string().min(1), z.object({}).passthrough()]);
+export const AgyToolEntrySchema = z.union([rejectNullBytes(z.string().min(1)), z.object({}).passthrough()]);
 
 export const AgyInitPayloadSchema = z
   .object({
-    model: z.string().min(1),
-    cwd: z.string().min(1),
+    model: rejectNullBytes(z.string().min(1)),
+    cwd: rejectNullBytes(z.string().min(1)),
     tools: z.array(AgyToolEntrySchema),
-    permission_mode: z.string().min(1),
+    permission_mode: rejectNullBytes(z.string().min(1)),
   })
   .strict();
 
 export const AgyInitEventSchema = z
   .object({
     event: z.literal("init"),
-    conversation_id: z.string().min(1),
+    conversation_id: rejectNullBytes(z.string().min(1)),
     init: AgyInitPayloadSchema,
   })
   .strict();
@@ -45,10 +46,10 @@ export const AgyInitEventSchema = z
  */
 export const AgyStepUpdatePayloadSchema = z
   .object({
-    conversation_id: z.string().min(1),
+    conversation_id: rejectNullBytes(z.string().min(1)),
     step_index: z.number().int().min(0),
-    state: z.string().min(1),
-    step_type: z.string().min(1),
+    state: rejectNullBytes(z.string().min(1)),
+    step_type: rejectNullBytes(z.string().min(1)),
   })
   .passthrough();
 
@@ -71,9 +72,9 @@ export const AgyUsageSchema = z
 
 export const AgyResultPayloadSchema = z
   .object({
-    conversation_id: z.string().min(1),
-    status: z.string().min(1),
-    response: z.string(),
+    conversation_id: rejectNullBytes(z.string().min(1)),
+    status: rejectNullBytes(z.string().min(1)),
+    response: rejectNullBytes(z.string()),
     duration_seconds: z.number().min(0),
     num_turns: z.number().int().min(0),
     usage: AgyUsageSchema,

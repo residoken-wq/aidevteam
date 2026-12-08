@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 
 /**
  * Mandatory default denylist paths (P3-06). Always merged into effectiveForbiddenPaths.
@@ -121,14 +122,14 @@ const AcceptanceCriterionSchema = z
       .min(1, "id is required")
       .max(50, "id: at most 50 characters")
       .regex(/^AC-[A-Za-z0-9_.-]+$/, "id must be in format AC-n (e.g. AC-1)"),
-    text: z.string().min(1, "text is required").max(500, "text: at most 500 characters"),
+    text: rejectNullBytes(z.string().min(1, "text is required").max(500, "text: at most 500 characters")),
   })
   .strict();
 
 export const TaskContractSchema = z
   .object({
     version: z.literal(1).default(1),
-    objective: z.string().min(1, "objective is required").max(2000, "objective: at most 2000 characters"),
+    objective: rejectNullBytes(z.string().min(1, "objective is required").max(2000, "objective: at most 2000 characters")),
     acceptanceCriteria: z
       .array(AcceptanceCriterionSchema)
       .min(1, "at least 1 acceptance criterion is required")
@@ -137,10 +138,14 @@ export const TaskContractSchema = z
     forbiddenPaths: z.array(PathGlobSchema).max(50, "at most 50 forbidden paths").default([]),
     testCommands: z.array(TestCommandSchema).max(10, "at most 10 test commands").default([]),
     outOfScope: z
-      .array(z.string().min(1, "out of scope item cannot be empty").max(300, "out of scope item: at most 300 characters"))
+      .array(
+        rejectNullBytes(
+          z.string().min(1, "out of scope item cannot be empty").max(300, "out of scope item: at most 300 characters"),
+        ),
+      )
       .max(20, "at most 20 out of scope items")
       .default([]),
-    notes: z.string().max(2000, "notes: at most 2000 characters").nullable().optional(),
+    notes: rejectNullBytes(z.string().max(2000, "notes: at most 2000 characters")).nullable().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {

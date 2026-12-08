@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 import { TaskPrFixLoopSchema } from "./fix-loop";
 import { sanitizeUntrustedGithubMarkdown, truncateSafe } from "./github-issue";
 import { GithubSha40Schema } from "./github-sync";
@@ -27,18 +28,18 @@ export const PR_REVIEW_MAX_PATCH_CHARS = 150_000;
 export const PrReviewFindingSchema = z
   .object({
     severity: z.enum(PR_REVIEW_FINDING_SEVERITIES),
-    file: z.string().max(500).optional(),
+    file: rejectNullBytes(z.string().max(500)).optional(),
     line: z.number().int().positive().optional(),
-    text: z.string().max(1000),
+    text: rejectNullBytes(z.string().max(1000)),
   })
   .strict();
 export type PrReviewFinding = z.infer<typeof PrReviewFindingSchema>;
 
 export const PrReviewAcceptanceItemSchema = z
   .object({
-    id: z.string().max(20),
+    id: rejectNullBytes(z.string().max(20)),
     result: z.enum(PR_REVIEW_ACCEPTANCE_RESULTS),
-    note: z.string().max(500),
+    note: rejectNullBytes(z.string().max(500)),
   })
   .strict();
 export type PrReviewAcceptanceItem = z.infer<typeof PrReviewAcceptanceItemSchema>;
@@ -48,7 +49,7 @@ export const PrReviewModelOutputSchema = z
     verdict: z.enum(PR_REVIEW_VERDICTS),
     findings: z.array(PrReviewFindingSchema).max(50),
     acceptance: z.array(PrReviewAcceptanceItemSchema).max(50),
-    summary: z.string().max(2000),
+    summary: rejectNullBytes(z.string().max(2000)),
   })
   .strict();
 export type PrReviewModelOutput = z.infer<typeof PrReviewModelOutputSchema>;

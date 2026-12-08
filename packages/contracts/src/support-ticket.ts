@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { rejectNullBytes } from "./common";
 import { SupportEnvironmentSchema, SupportTenantHashSchema } from "./support-registry";
 
 /**
@@ -36,11 +37,12 @@ function inspectEvidenceValue(
   depth: number,
   state: { keys: number },
 ): EvidenceInspectResult {
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
+  if (typeof value === "string") {
+    return value.includes("\u0000")
+      ? { ok: false, reason: "evidence must not contain null bytes" }
+      : { ok: true };
+  }
+  if (value === null || typeof value === "boolean") {
     return { ok: true };
   }
   if (typeof value === "number") {
@@ -81,7 +83,10 @@ function inspectEvidenceValue(
     };
   }
 
-  for (const [, v] of entries) {
+  for (const [k, v] of entries) {
+    if (k.includes("\u0000")) {
+      return { ok: false, reason: "evidence keys must not contain null bytes" };
+    }
     const child = inspectEvidenceValue(v, depth + 1, state);
     if (!child.ok) return child;
   }
@@ -89,7 +94,7 @@ function inspectEvidenceValue(
 }
 
 export const SupportTicketEvidenceSchema = z
-  .record(z.string(), z.unknown())
+  .record(rejectNullBytes(z.string()), z.unknown())
   .superRefine((value, ctx) => {
     const state = { keys: 0 };
     const inspected = inspectEvidenceValue(value, 1, state);
@@ -112,33 +117,37 @@ export const SupportTicketEvidenceSchema = z
 export const SupportTicketCreateSchema = z
   .object({
     kind: SupportTicketKindSchema,
-    title: z
-      .string()
-      .transform((v) => v.trim())
-      .pipe(
-        z
-          .string()
-          .min(1, "title is required")
-          .max(
-            SUPPORT_TICKET_TITLE_MAX_CHARS,
-            `title: at most ${SUPPORT_TICKET_TITLE_MAX_CHARS} characters`,
-          ),
-      ),
-    description: z
-      .string()
-      .transform((v) => v.trim())
-      .pipe(
-        z
-          .string()
-          .min(1, "description is required")
-          .max(
-            SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
-            `description: at most ${SUPPORT_TICKET_DESCRIPTION_MAX_CHARS} characters`,
-          ),
-      ),
+    title: rejectNullBytes(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(
+          z
+            .string()
+            .min(1, "title is required")
+            .max(
+              SUPPORT_TICKET_TITLE_MAX_CHARS,
+              `title: at most ${SUPPORT_TICKET_TITLE_MAX_CHARS} characters`,
+            ),
+        ),
+    ),
+    description: rejectNullBytes(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(
+          z
+            .string()
+            .min(1, "description is required")
+            .max(
+              SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
+              `description: at most ${SUPPORT_TICKET_DESCRIPTION_MAX_CHARS} characters`,
+            ),
+        ),
+    ),
     evidence: SupportTicketEvidenceSchema.optional(),
     evidence_consent: z.boolean().optional(),
-    release_version: z.string().min(1).max(128).nullable().optional(),
+    release_version: rejectNullBytes(z.string().min(1).max(128)).nullable().optional(),
   })
   .strict()
   .superRefine((val, ctx) => {

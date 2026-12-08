@@ -276,4 +276,38 @@ describe("AC-1 Check run mapping, source pinning, and output rendering (P5-07)",
     expect(out.text.length).toBeLessThanOrEqual(GITHUB_CHECK_OUTPUT_MAX_LENGTH);
     expect(out.text.endsWith("...[truncated]")).toBe(true);
   });
+
+  it("FIX-02: rejects null bytes in PrReviewModelOutputSchema while accepting Vietnamese text", () => {
+    const valid = baseOutput({
+      summary: "Đánh giá pull request tiếng Việt hợp lệ",
+      findings: [{ severity: "info", file: "src/app.ts", text: "Cần bổ sung kiểm thử tiếng Việt" }],
+      acceptance: [{ id: "AC-1", result: "met", note: "Đã đáp ứng đầy đủ tiêu chí" }],
+    });
+    expect(PrReviewModelOutputSchema.safeParse(valid).success).toBe(true);
+    expect(PrReviewModelOutputSchema.safeParse({ ...valid, summary: "Tóm tắt\u0000" }).success).toBe(false);
+    expect(
+      PrReviewModelOutputSchema.safeParse({
+        ...valid,
+        findings: [{ severity: "info", file: "src/\u0000app.ts", text: "ok" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      PrReviewModelOutputSchema.safeParse({
+        ...valid,
+        findings: [{ severity: "info", text: "Lỗi\u0000" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      PrReviewModelOutputSchema.safeParse({
+        ...valid,
+        acceptance: [{ id: "AC\u00001", result: "met", note: "ok" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      PrReviewModelOutputSchema.safeParse({
+        ...valid,
+        acceptance: [{ id: "AC-1", result: "met", note: "Ghi chú\u0000" }],
+      }).success,
+    ).toBe(false);
+  });
 });

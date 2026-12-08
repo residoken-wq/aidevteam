@@ -160,5 +160,46 @@ describe("manager contracts (P4-09, AC-2)", () => {
       expect(ManagerReviewSchema.safeParse({ ...validReview, summary: "a".repeat(2001) }).success).toBe(false);
       expect(ManagerReviewSchema.safeParse({ ...validReview, summary: "a".repeat(2000) }).success).toBe(true);
     });
+
+    it("FIX-02: rejects null bytes in ManagerPlanSchema and ManagerReviewSchema while accepting Vietnamese text", () => {
+      expect(ManagerPlanSchema.safeParse({ ...validPlan, summary: "Tóm tắt\u0000" }).success).toBe(false);
+      expect(
+        ManagerPlanSchema.safeParse({
+          ...validPlan,
+          steps: [{ title: "Bước\u00001", detail: "Chi tiết" }],
+        }).success,
+      ).toBe(false);
+      expect(
+        ManagerPlanSchema.safeParse({
+          ...validPlan,
+          steps: [{ title: "Bước 1", detail: "Chi tiết\u0000" }],
+        }).success,
+      ).toBe(false);
+      expect(ManagerPlanSchema.safeParse({ ...validPlan, risks: ["Rủi ro\u0000"] }).success).toBe(false);
+      expect(ManagerPlanSchema.safeParse({ ...validPlan, suggestedAcceptance: ["Tiêu chí\u0000"] }).success).toBe(false);
+      expect(
+        ManagerPlanSchema.safeParse({
+          summary: "Kế hoạch triển khai tiếng Việt",
+          steps: [{ title: "Bước 1", detail: "Kiểm tra đầu vào có dấu" }],
+          risks: ["Rủi ro thấp"],
+          suggestedAcceptance: ["Đạt toàn bộ kiểm thử"],
+        }).success,
+      ).toBe(true);
+
+      expect(ManagerReviewSchema.safeParse({ ...validReview, summary: "Đánh giá\u0000" }).success).toBe(false);
+      expect(
+        ManagerReviewSchema.safeParse({
+          ...validReview,
+          findings: [{ severity: "minor", text: "Phát hiện\u0000lỗi" }],
+        }).success,
+      ).toBe(false);
+      expect(
+        ManagerReviewSchema.safeParse({
+          verdict: "suggest_approve",
+          findings: [{ severity: "info", text: "Mã nguồn rõ ràng, tuân thủ quy chuẩn tiếng Việt." }],
+          summary: "Đề xuất phê duyệt sau kiểm thử.",
+        }).success,
+      ).toBe(true);
+    });
   });
 });

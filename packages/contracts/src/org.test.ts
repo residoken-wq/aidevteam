@@ -19,6 +19,18 @@ describe("org contracts", () => {
     expect(OrgUpdateSchema.safeParse({ slug: "renamed" }).success).toBe(false);
     expect(OrgUpdateSchema.safeParse({}).success).toBe(false);
   });
+
+  it("FIX-02: rejects null bytes in OrgNameSchema and accepts valid Vietnamese text", () => {
+    expect(OrgCreateSchema.safeParse({ slug: "org-vn", name: "Tổ chức\u0000Thử nghiệm" }).success).toBe(false);
+    expect(OrgUpdateSchema.safeParse({ name: "Phòng\u0000Kỹ thuật" }).success).toBe(false);
+    expect(OrgCreateSchema.parse({ slug: "org-vn", name: "  Đội Phát triển Việt Nam  " })).toEqual({
+      slug: "org-vn",
+      name: "Đội Phát triển Việt Nam",
+    });
+    expect(OrgUpdateSchema.parse({ name: "  Trung tâm Điều hành AI  " })).toEqual({
+      name: "Trung tâm Điều hành AI",
+    });
+  });
 });
 
 describe("platform permissions are separate from org roles", () => {
