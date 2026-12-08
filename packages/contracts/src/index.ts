@@ -49,3 +49,4 @@ export * from "./support-kb";
 export * from "./support-ticket";
 export * from "./support-triage";
 export * from "./support-duplicates";
+export * from "./support-status-feedback";
