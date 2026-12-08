@@ -145,7 +145,7 @@ Nếu Owner đánh giá khác thì không comment `/approve-production`, và bá
    - web `ghcr.io/residoken-wq/aidevteam-web@sha256:6e0d7834bb259da3e64d3107f094215401cb18d694c33ae4df1f41d1b1eb838a`.
 4. **`notifier` sau rollback:** image 0.3 không có `dist/notifier-main.js`, nên `notifier` sẽ restart liên tục (api/web không bị ảnh hưởng, health check không xét `notifier`). Dừng nó bằng:
    ```bash
-   sudo docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml stop notifier
+   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
    ```
    (`POST_DEPLOY_RUNBOOK.md` §2 tình huống 5.) Email đang tắt nên không mất thông báo nào.
 5. Schema giữ ở 0041 (§5). **Không** chạy `migrate down` trên production. Nếu lỗi dữ liệu, khôi phục backup bước 1 vào DB rỗng bằng `restore.sh`, rồi Owner quyết định chuyển DB.

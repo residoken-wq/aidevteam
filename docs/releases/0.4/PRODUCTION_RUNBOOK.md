@@ -103,9 +103,9 @@ Mọi trường hợp lỗi: chạy `sudo /opt/aidevteam/collect-evidence.sh` đ
 
 - [ ] **D1. Container và policy.**
   ```bash
-  sudo docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml ps
-  sudo docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=200 api 2>&1 | grep -E 'policy_' | tail -3
-  sudo docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml logs --tail=20 notifier 2>&1 | grep -E 'notifier' | tail -3
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=200 api 2>&1 | grep -E 'policy_' | tail -3
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=20 notifier 2>&1 | grep -E 'notifier' | tail -3
   ```
   **Mong đợi:** 3 service `api`, `web`, `notifier` đều `running` (không `restarting`); `policy_loaded version=1.0.2`; `notifier idle: email disabled`.
 - [ ] **D2. Header bảo mật của api (FIX-03).**
@@ -150,7 +150,7 @@ Gửi Claude **khối tóm tắt** `release.sh` in ở bước 8 cùng kết qu�
   ```
 - [ ] **G2.** Dừng `notifier` (image 0.3 không có `notifier-main.js`, sẽ restart liên tục):
   ```bash
-  sudo docker compose --project-name aidevteam -f /opt/aidevteam/compose.yaml stop notifier
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
   ```
 - Schema giữ ở 0041 (an toàn, manifest §5). **Không** chạy `migrate down`.
 - Không cần khôi phục `compose.yaml.0.3` ngay; giữ để Owner quyết định. Nếu khôi phục thì `deploy.sh` lần sau sẽ xoá `notifier` (`--remove-orphans`).
