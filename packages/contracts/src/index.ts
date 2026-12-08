@@ -47,3 +47,4 @@ export * from "./support-registry";
 export * from "./support-gateway";
 export * from "./support-kb";
 export * from "./support-ticket";
+export * from "./support-triage";
