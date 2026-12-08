@@ -74,7 +74,7 @@ Bằng chứng trên VPS: `/opt/aidevteam/evidence/20261208T065539Z`.
 | # | Sai lệch | Ảnh hưởng | Đề xuất |
 |---|---|---|---|
 | S-1 | Deploy 13:56 (+07), **sớm 4 phút** so với mốc train 14:00 | Approval vẫn hợp lệ. Policy 1.0.2 coi 14:00 là mốc gom lô, chưa nói có được deploy trước mốc không | **Owner chấp nhận** trong phiên 08/12: deploy sớm hơn mốc train tối đa khoảng 15 phút là được. Ghi vào DECISION_LOG và bản nháp 1.0.3 ở PR governance sau |
-| S-2 | Manifest JSON **chưa** đăng ký vào bảng `release_manifests` trước khi duyệt (D-2026-12-06-02) | Approval Center không hiện release 0.4; gate tự động không dùng được (đã chạy `--manual-approval`) | Runbook 0.4 bỏ sót bước này. Owner quyết định đăng ký bổ sung (08/12). Claude không thao tác production (CLAUDE.md §0), nên người vận hành chạy `admin release manifest create` trên VPS; kết quả ghi bổ sung vào báo cáo này |
+| S-2 | Manifest JSON **chưa** đăng ký vào bảng `release_manifests` trước khi duyệt (D-2026-12-06-02) | Approval Center không hiện release 0.4; gate tự động không dùng được (đã chạy `--manual-approval`) | **Đã xử lý 08/12 sau deploy.** Production chưa có project `aidevteam`; Owner tạo project `aidevteam` trong org `conix` qua giao diện, rồi người vận hành chạy `admin release manifest create conix aidevteam manifest.json 228839459` bằng image api 0.4. Kết quả: `digest=sha256:442e343c…f5bc target_sha=2c96348… created`, khớp digest đã duyệt. Claude không thao tác production (CLAUDE.md §0). Release sau: đăng ký **trước** khi Owner comment |
 | S-3 | `APPROVAL_RECORD.md` soạn sau deploy (như 0.3) | Claude đã đối chiếu comment trước C1 nhưng chưa ghi file | Release sau: soạn bản ghi production trước C1 |
 | S-4 | Comment `/approve-production` đầu tiên hết hạn trước giờ train | Không ảnh hưởng; đã comment lại | Runbook: comment trong vòng 120 phút trước C1 |
 
@@ -88,6 +88,6 @@ Bằng chứng trên VPS: `/opt/aidevteam/evidence/20261208T065539Z`.
 ## Owner cần kiểm tra
 - [x] Xác nhận `APPROVAL_RECORD.md`.
 - [x] S-1: chấp nhận (sớm tối đa khoảng 15 phút).
-- [ ] S-2: người vận hành chạy lệnh đăng ký manifest trên VPS, gửi Claude output.
+- [x] S-2: manifest 0.4 đã đăng ký vào `release_manifests` (project `conix/aidevteam`).
 - [ ] Đồng ý mở các việc sửa ở §7 mục 2–4.
 - [ ] Hồ sơ do AI soạn, cần người review trước khi merge.
