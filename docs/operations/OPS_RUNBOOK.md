@@ -219,3 +219,18 @@
 - **Nhắc nhở bắt buộc:** Mọi file sinh ra đều mang trạng thái **`DRAFT — chưa được duyệt`**. **Bản nháp phải được người duyệt (Owner / người phụ trách phát hành) kiểm tra và phê duyệt nội dung trước khi công bố hoặc gửi ra ngoài; bản nháp tự động không thay thế approval release.**
 - **Mẫu tham khảo:** [docs/templates/release-notes/README.md](../templates/release-notes/README.md).
 
+## 4. Header bảo mật của API & Reverse Proxy (FIX-03)
+
+Để phòng thủ nhiều lớp, `apps/api` tự gắn bộ header bảo mật cơ bản (`apps/api/src/security-headers.ts`, đăng ký **trước** mọi middleware khác trong `apps/api/src/bootstrap.ts`) cho **mọi** response của API (`200`, `3xx`, `4xx`, `5xx`, `404`, lỗi body parser `400`/`413`, `/health/*`, `/webhooks/github`, `/support/embed/*`):
+
+| Header | Giá trị do API gắn | Ghi chú |
+|---|---|---|
+| `X-Content-Type-Options` | `nosniff` | Chặn MIME sniffing |
+| `X-Frame-Options` | `DENY` | API chỉ trả JSON/redirect, không nhúng iframe |
+| `Referrer-Policy` | `no-referrer` | Không rò URL/query API qua `Referer` |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` | Chặt tối đa cho API không phục vụ HTML |
+| `Cross-Origin-Resource-Policy` | `same-origin` | Chặn nhúng tài nguyên cross-origin |
+| `Cache-Control` | `no-store` *(mặc định)* | Chỉ gắn khi route chưa tự đặt `Cache-Control` (không ghi đè header của route) |
+
+- **Không gắn `Strict-Transport-Security` (HSTS) ở API:** TLS kết thúc tại reverse proxy (Nginx Proxy Manager / NPM), trong khi API lắng nghe HTTP nội bộ. HSTS chỉ được phép phát ra từ tầng reverse proxy trên kết nối HTTPS công khai.
+- **Khi reverse proxy gắn trùng header:** NPM có thể vẫn gắn các header bảo mật ở tầng proxy (ví dụ để bảo vệ cả các trang lỗi `502`/`504` do proxy tự trả hoặc rewrite lỗi). Giá trị cấu hình ở proxy cho các route `/api/*` **phải giống hệt** các giá trị trên của API (hoặc dùng cấu hình proxy thay thế đồng nhất, tránh trả hai giá trị mâu thuẫn nhau khiến trình duyệt áp dụng chính sách sai lệch hoặc bị suy yếu).
