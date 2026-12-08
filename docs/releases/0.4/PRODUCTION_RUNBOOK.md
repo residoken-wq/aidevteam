@@ -1,4 +1,4 @@
-# Release 0.4: Production runbook (train 14:00)
+# Release 0.4: Production runbook (train 08/12/2026, 14:00)
 
 > Người thao tác: Owner/người vận hành, trên VPS `192.168.250.40`. Claude **không** deploy và không thao tác trên production (CLAUDE.md §0, §2-1).
 > SHA, image, digest lấy từ `RELEASE_MANIFEST.md` và `manifest.json` cùng thư mục. Không dán secret, token, mật khẩu hay `DATABASE_URL` vào chat, issue hay file này.

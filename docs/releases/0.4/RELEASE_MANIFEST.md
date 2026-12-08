@@ -11,7 +11,7 @@
 |---|---|---|
 | Sản phẩm | AI Dev Team Control Center | — |
 | Phiên bản | `0.4.0` | Owner đề xuất "0.4", chốt 08/12 |
-| Thời điểm production dự kiến | **08/12/2026 14:00 (+07)** nếu Owner duyệt kịp; nếu không thì train kế tiếp 09/12 14:00 | Policy 1.0.2: tối đa 1 lô/ngày/project. Ngày 08/12 chưa có lô nào |
+| Thời điểm production dự kiến | **08/12/2026 14:00 (+07)** | Owner chốt trong phiên 08/12. Policy 1.0.2: tối đa 1 lô/ngày/project; ngày 08/12 chưa có lô nào |
 | Repo | `residoken-wq/aidevteam` | — |
 | `target_sha` | `2c96348ed055ca32fadab6f81d1b5fd9c6aa5149` (`main` sau PR #177) | **FROZEN 08/12** |
 | Image api | `ghcr.io/residoken-wq/aidevteam-api@sha256:fff0244412a2179d6fab18fa74ba4c8752357beca1a522712ce89a651af88469` | build-image run 47959664803 (push `main`, head `2c96348`) |
@@ -114,6 +114,8 @@ Rollback chỉ cần quay image, **không** chạy `migrate down`. Chạy image 
 ### 6.1 Thay đổi rủi ro cao (`high_risk_changes`, policy 1.0.2 §3)
 
 **Khác 0.3:** 0.4 **có** trigger rủi ro cao đang hoạt động. Policy yêu cầu Owner duyệt riêng (`require_separate_owner_approval: true`). Policy 1.0.2 chưa quy định cú pháp riêng cho việc này. Claude đề xuất: Owner đọc bảng dưới trước khi comment; comment `/approve-production` trên PR này được ghi nhận là **đã duyệt cả các mục rủi ro cao liệt kê ở đây**. Owner muốn cách khác (ví dụ comment riêng từng mục) thì báo trước khi duyệt.
+
+**Owner đồng ý cách này trong phiên 08/12/2026** ("đồng ý, deploy 14:00 hôm nay"). Đây là đồng ý về **cách** duyệt, chưa phải approval: approval chỉ có khi Owner comment `/approve-production <digest>` trên PR manifest.
 
 | Trigger | Thay đổi trong 0.4 | Kiểm soát đã có |
 |---|---|---|
