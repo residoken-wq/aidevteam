@@ -1,6 +1,6 @@
 /**
- * Exact object mirror of `policies/approval-policy.yaml` (v1.0.2).
- * Verified against the real YAML file by `apps/api/test/unit/policy.test.ts`.
+ * Exact object mirror of `policies/archive/approval-policy-v1.0.2.yaml` (archived v1.0.2).
+ * Used for legacy/rejection tests only.
  */
 export const RELEASE_POLICY_V1_0_2_FIXTURE = {
   policy_id: "ai-dev-team-release-governance",
@@ -159,18 +159,18 @@ export const RELEASE_POLICY_V1_0_2_FIXTURE = {
 } as const;
 
 /**
- * Exact object mirror of `policies/proposals/approval-policy-v1.0.3.yaml` (draft v1.0.3).
- * Verified against the proposal YAML file by `apps/api/test/unit/policy.test.ts`.
+ * Exact object mirror of `policies/approval-policy.yaml` (v1.0.3).
+ * Verified against the real YAML file by `apps/api/test/unit/policy.test.ts`.
  */
-export const RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE = {
+export const RELEASE_POLICY_V1_0_3_FIXTURE = {
   policy_id: "ai-dev-team-release-governance",
   policy_version: "1.0.3",
   supersedes: "1.0.2",
-  effective_date: null,
+  effective_date: "2026-12-09",
   timezone: "Asia/Ho_Chi_Minh",
   owner_decision: {
-    confirmed: false,
-    confirmed_on: null,
+    confirmed: true,
+    confirmed_on: "2026-12-09",
     release_train_frequency: "daily",
     sev1_sev2_requires_separate_owner_approval: true,
     github_owner_username: "residoken-wq",
@@ -197,6 +197,7 @@ export const RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE = {
     frequency: "daily",
     execution_windows_local: ["09:00", "14:00"],
     max_batches_per_project_per_day: 2,
+    early_deploy_tolerance_minutes: 15,
     applicable_severities: ["SEV3", "SEV4"],
     batch_strategy: "one_manifest_per_project_per_window",
     require_owner_approval_before_production: true,
