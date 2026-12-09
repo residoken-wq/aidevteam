@@ -21643,6 +21643,530 @@
         ]
       }
     },
+    "/support/products/{id}/tickets/{ticketId}/suggestions": {
+      "get": {
+        "summary": "Get read-only support suggestion bundle for a ticket (org_admin only, audited)",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ticket_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "bundle": {
+                      "type": "object",
+                      "properties": {
+                        "triage": {
+                          "type": "object",
+                          "properties": {
+                            "category": {
+                              "type": "string",
+                              "enum": [
+                                "faq",
+                                "user_error",
+                                "bug",
+                                "feature_request",
+                                "security",
+                                "unknown"
+                              ]
+                            },
+                            "confidence": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "matchedRuleIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "escalate": {
+                              "type": "boolean"
+                            },
+                            "escalationReasons": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "requiresHuman": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "category",
+                            "confidence",
+                            "matchedRuleIds",
+                            "escalate",
+                            "escalationReasons",
+                            "requiresHuman"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "duplicates": {
+                          "type": "object",
+                          "properties": {
+                            "candidates": {
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "score": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1
+                                  },
+                                  "reasons": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": [
+                                        "same_error_code",
+                                        "title_overlap",
+                                        "description_overlap",
+                                        "same_kind",
+                                        "same_release"
+                                      ]
+                                    }
+                                  },
+                                  "matchedErrorCodes": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "open",
+                                      "triaged",
+                                      "closed"
+                                    ]
+                                  },
+                                  "created_at": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "requiresHuman": {
+                                    "type": "boolean",
+                                    "const": true
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "score",
+                                  "reasons",
+                                  "matchedErrorCodes",
+                                  "status",
+                                  "created_at",
+                                  "requiresHuman"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "reasons": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "security_never_grouped"
+                                ]
+                              }
+                            },
+                            "stats": {
+                              "type": "object",
+                              "properties": {
+                                "total_received": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "evaluated": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "matched": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "skipped_other_product": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "skipped_security": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "skipped_self": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "below_threshold": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "total_received",
+                                "evaluated",
+                                "matched",
+                                "skipped_other_product",
+                                "skipped_security",
+                                "skipped_self",
+                                "below_threshold"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "requiresHuman": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "candidates",
+                            "reasons",
+                            "stats",
+                            "requiresHuman"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "severity": {
+                          "type": "object",
+                          "properties": {
+                            "suggested": {
+                              "type": "string",
+                              "enum": [
+                                "SEV1",
+                                "SEV2",
+                                "SEV3",
+                                "SEV4"
+                              ]
+                            },
+                            "reasons": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "baseline_bug",
+                                  "baseline_question_or_feature",
+                                  "triage_category_bug",
+                                  "triage_category_security",
+                                  "security_reported_floor",
+                                  "security_production_unmitigated",
+                                  "data_loss_reported_floor",
+                                  "data_loss_production_no_workaround",
+                                  "payment_production_no_workaround",
+                                  "payment_production_with_workaround",
+                                  "payment_non_production",
+                                  "prod_mass_outage_no_workaround",
+                                  "mass_users_affected",
+                                  "prod_multi_users_no_workaround",
+                                  "prod_bug_no_workaround",
+                                  "multi_users_affected",
+                                  "kw_critical_outage",
+                                  "kw_security_indicator",
+                                  "kw_data_loss_indicator",
+                                  "kw_major_impact",
+                                  "kw_bug_indicator"
+                                ]
+                              }
+                            },
+                            "slaTargets": {
+                              "type": "object",
+                              "properties": {
+                                "first_response_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "update_interval_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "first_response_minutes",
+                                "update_interval_minutes"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "hotfixEligible": {
+                              "type": "boolean"
+                            },
+                            "requiresHuman": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "suggested",
+                            "reasons",
+                            "slaTargets",
+                            "hotfixEligible",
+                            "requiresHuman"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "task_draft": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 200
+                                },
+                                "body": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 10000
+                                },
+                                "labels": {
+                                  "minItems": 1,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "source_ticket_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "untrusted_excerpt": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4000
+                                },
+                                "truncated": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "title",
+                                "body",
+                                "labels",
+                                "source_ticket_id",
+                                "untrusted_excerpt",
+                                "truncated"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "task_draft_denied_reason": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "const": "role_not_allowed"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status_feedback": {
+                          "type": "object",
+                          "properties": {
+                            "messageKind": {
+                              "type": "string",
+                              "enum": [
+                                "acknowledged",
+                                "in_progress",
+                                "fix_pending_release",
+                                "fixed",
+                                "closed"
+                              ]
+                            },
+                            "subject": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "body": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "claims": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "ticket_received",
+                                  "ticket_triaged",
+                                  "investigation_in_progress",
+                                  "request_under_review",
+                                  "fix_pending_release",
+                                  "fixed_in_release",
+                                  "verified_after_deploy",
+                                  "ticket_closed",
+                                  "workaround_included"
+                                ]
+                              }
+                            },
+                            "blocked": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "fixed_requires_deploy_evidence",
+                                  "fixed_requires_verification",
+                                  "verification_before_deploy"
+                                ]
+                              }
+                            },
+                            "requiresHuman": {
+                              "type": "boolean",
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "messageKind",
+                            "subject",
+                            "body",
+                            "claims",
+                            "blocked",
+                            "requiresHuman"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "requiresHuman": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "warnings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "neutralized_fence",
+                              "neutralized_slash_command",
+                              "neutralized_mention",
+                              "neutralized_html_comment",
+                              "stripped_bidi_override",
+                              "stripped_control_chars",
+                              "truncated",
+                              "task_draft_role_denied",
+                              "security_ticket_never_grouped",
+                              "triage_escalated",
+                              "status_feedback_blocked"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "triage",
+                        "duplicates",
+                        "severity",
+                        "task_draft",
+                        "task_draft_denied_reason",
+                        "status_feedback",
+                        "requiresHuman",
+                        "warnings"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "requiresHuman": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ticket_id",
+                    "generated_at",
+                    "bundle",
+                    "requiresHuman"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "support_product:write",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/tasks/search": {
       "get": {
         "summary": "Search and filter tasks across projects in organization",

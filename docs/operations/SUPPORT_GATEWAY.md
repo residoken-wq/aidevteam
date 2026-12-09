@@ -72,6 +72,7 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 | `GET /support/products/:id/kb/search` | `support_product:read` | Xem trước kết quả tra cứu KB cho admin (`q`, `environment`, `release_version`) |
 | `GET /support/products/:id/tickets` | `support_product:write` | Liệt kê ticket của product (`org_admin` only; lọc `status`, `limit`, `offset`; ghi audit `support_ticket.read`) |
 | `GET /support/products/:id/tickets/:ticketId` | `support_product:write` | Chi tiết một ticket của product (`org_admin` only; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets/:ticketId/suggestions` | `support_product:write` | Bundle gợi ý chỉ đọc cho ticket (`P8-07B`, `org_admin` only; ghép tối đa 500 ticket cùng org+product; không ghi bảng nghiệp vụ; ghi audit `support_ticket.read`) |
 
 > **RBAC (`REQUIRES_OWNER_APPROVAL`):** `support_product:read` gán cho `org_admin`, `maintainer`, `viewer`; `support_product:write` chỉ gán cho `org_admin`; `project_member` không có quyền trên Product Registry.
 

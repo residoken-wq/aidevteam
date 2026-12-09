@@ -1,3 +1,6 @@
+import {
+  SupportTicketSuggestionsResponseSchema,
+} from "@aidevteam/contracts";
 import type { INestApplication } from "@nestjs/common";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -767,5 +770,180 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     } finally {
       await limitedApp.close();
     }
+  });
+
+  it("serves read-only suggestion bundle with strict schema, org/product/RBAC isolation, and zero business-table writes (P8-07B)", async () => {
+    const stgPkB = (
+      await api()
+        .post("/projects/demo-lms/support-product/environments")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_b"))
+        .send({
+          environment: "staging",
+          allowed_origins: ["https://app.example.com"],
+          identity_verification_secret_ref: FAKE_ENV_REF_STG,
+        })
+        .expect(201)
+    ).body.publishable_key_id as string;
+
+    const hsA1 = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_sug_a1" }), FAKE_SECRET_STG),
+    );
+    const hsA2 = await handshake(
+      stgPkA2,
+      signIdentityToken(validClaims({ product: "demo-crm", sub: "usr_sug_a2" }), FAKE_SECRET_STG),
+    );
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_sug_b" }), FAKE_SECRET_STG),
+    );
+
+    const secretMarker = "SuggestionSecretMarker_DoNotLog";
+    const mainTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA1.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: `Export CSV HTTP 500 error ${secretMarker}`,
+          description: `Clicking export CSV fails with HTTP 500 on staging ${secretMarker}`,
+          evidence_consent: true,
+          evidence: { route: "/export" },
+        })
+        .expect(201)
+    ).body;
+
+    const sameProdCandidate = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA1.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Export CSV HTTP 500 error",
+          description: "Clicking export CSV fails with HTTP 500 on staging",
+        })
+        .expect(201)
+    ).body;
+
+    const otherProdSameOrgTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA2.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Export CSV HTTP 500 error",
+          description: "Clicking export CSV fails with HTTP 500 on staging",
+        })
+        .expect(201)
+    ).body;
+
+    const otherOrgTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsB.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Export CSV HTTP 500 error",
+          description: "Clicking export CSV fails with HTTP 500 on staging",
+        })
+        .expect(201)
+    ).body;
+
+    const securityTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA1.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Security vulnerability CVE XSS token leak",
+          description: "Potential security breach exposing session token via XSS",
+        })
+        .expect(201)
+    ).body;
+
+    // 401 unauthenticated
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
+      .expect(401);
+
+    // 403 viewer / maintainer / project_member
+    for (const actor of ["viewer_a", "maintainer_a", "pm_a"]) {
+      await api()
+        .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
+        .set("Cookie", as(actor))
+        .expect(403);
+    }
+
+    // 404 cross-org (admin_b on prodA1, admin_a on prodB)
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
+      .set("Cookie", as("admin_b"))
+      .expect(404);
+    await api()
+      .get(`/support/products/${prodBId}/tickets/${otherOrgTicket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    // 404 cross-product within same org (prodA2 with mainTicket from prodA1)
+    await api()
+      .get(`/support/products/${prodA2Id}/tickets/${mainTicket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    const countRows = async (table: string) =>
+      Number(
+        (await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${table}`)).rows[0]!.n,
+      );
+
+    const beforeTickets = await countRows("support_tickets");
+    const beforeTasks = await countRows("tasks");
+    const beforeConvs = await countRows("support_conversations");
+    const beforeMsgs = await countRows("support_messages");
+
+    // 200 org_admin on normal bug ticket
+    const res = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+
+    const parsed = SupportTicketSuggestionsResponseSchema.parse(res.body);
+    expect(parsed.ticket_id).toBe(mainTicket.id);
+    expect(parsed.requiresHuman).toBe(true);
+    expect(parsed.bundle.requiresHuman).toBe(true);
+    expect(parsed.bundle.task_draft).not.toBeNull();
+
+    const dupIds = parsed.bundle.duplicates.candidates.map((c) => c.id);
+    expect(dupIds).toContain(sameProdCandidate.id);
+    expect(dupIds).not.toContain(mainTicket.id);
+    expect(dupIds).not.toContain(otherProdSameOrgTicket.id);
+    expect(dupIds).not.toContain(otherOrgTicket.id);
+
+    // 200 org_admin on security ticket: no duplicates, severity >= SEV2
+    const secRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${securityTicket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+
+    const secParsed = SupportTicketSuggestionsResponseSchema.parse(secRes.body);
+    expect(secParsed.bundle.duplicates.candidates).toHaveLength(0);
+    expect(secParsed.bundle.duplicates.reasons).toContain("security_never_grouped");
+    expect(["SEV1", "SEV2"]).toContain(secParsed.bundle.severity.suggested);
+
+    // Zero business-table writes
+    expect(await countRows("support_tickets")).toBe(beforeTickets);
+    expect(await countRows("tasks")).toBe(beforeTasks);
+    expect(await countRows("support_conversations")).toBe(beforeConvs);
+    expect(await countRows("support_messages")).toBe(beforeMsgs);
+
+    // Audit recorded without ticket content
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.read' AND target_id = $2
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId, mainTicket.id],
+    );
+    expect(auditRes.rows[0]?.metadata?.mode).toBe("suggestions");
+    expect(JSON.stringify(auditRes.rows)).not.toContain(secretMarker);
   });
 });
