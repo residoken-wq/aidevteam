@@ -56,3 +56,4 @@ export * from "./support-task-bridge";
 export * from "./doc-capture-plan";
 export * from "./doc-artifact";
 export * from "./support-kb-feedback";
+export * from "./support-journey";
