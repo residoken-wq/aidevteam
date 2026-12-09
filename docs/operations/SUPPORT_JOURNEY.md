@@ -3,7 +3,7 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Phạm vi hiện tại | Hàm thuần trong [`packages/contracts/src/support-journey.ts`](../../packages/contracts/src/support-journey.ts) (`buildSupportSuggestionBundle`) + mô phỏng kiểm thử 6 bước trong [`packages/contracts/src/support-journey.test.ts`](../../packages/contracts/src/support-journey.test.ts) |
-| Trạng thái | `PROPOSED — REQUIRES_OWNER_APPROVAL` (chưa kết nối API/UI, chưa chạy pilot thật) |
+| Trạng thái | `PROPOSED` (chưa kết nối API/UI, chưa chạy pilot thật) |
 | Ràng buộc PACE §1 & §6 | **Chỉ đọc & chỉ gợi ý (`requiresHuman: true` luôn luôn).** Không gọi AI/LLM, không gọi mạng, không đọc/ghi DB, không tạo task thật, không gửi thông báo thật. |
 
 > Đây là phần đầu (`P8-11A`) chuẩn bị cho luồng pilot đầu-cuối (`P8-11`). Toàn bộ xử lý dùng các hàm thuần đã export từ `P8-05A..P8-10A`, kiểm chứng bằng dữ liệu giả (`Học viên Test 01`, `product-alpha`).
@@ -76,21 +76,22 @@
 
 ---
 
-## 4. Các ngưỡng mặc định đang chờ Owner phê duyệt (`REQUIRES_OWNER_APPROVAL`)
+## 4. Các ngưỡng mặc định (đã duyệt / còn chờ Owner)
 
-`buildSupportSuggestionBundle` **không** đặt ngưỡng hay SLA mới; hàm dùng nguyên giá trị mặc định của từng module bên dưới (tất cả đều đang chờ Owner ký duyệt):
+`buildSupportSuggestionBundle` **không** đặt ngưỡng hay SLA mới; hàm dùng nguyên giá trị mặc định của từng module bên dưới. Trạng thái theo `DECISION_LOG.md` ngày 09/12/2026:
 
 - **Triage (`DEFAULT_SUPPORT_TRIAGE_RULES`):**
-  - `minScoreMargin = 0.75`, `minConfidence = 0.5`.
+  - `minScoreMargin = 0.75`, `minConfidence = 0.5` (còn chờ Owner).
 - **Dò trùng (`SUPPORT_DUPLICATES.md`):**
-  - `DEFAULT_SUPPORT_DUPLICATE_MIN_SCORE = 0.6` (`REQUIRES_OWNER_APPROVAL`), `SUPPORT_DUPLICATE_MAX_TICKETS = 500`, `SUPPORT_DUPLICATE_MAX_CANDIDATES = 10`.
-- **Mục tiêu SLA đề xuất (`DEFAULT_SUPPORT_SLA_TARGETS`, `SUPPORT_SLA_APPROVAL_STATUS = "REQUIRES_OWNER_APPROVAL"`):**
+  - `DEFAULT_SUPPORT_DUPLICATE_MIN_SCORE = 0.6` (Owner duyệt, D-2026-12-09-01), `SUPPORT_DUPLICATE_MAX_TICKETS = 500`, `SUPPORT_DUPLICATE_MAX_CANDIDATES = 10`.
+- **Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`, `SUPPORT_SLA_APPROVAL_STATUS = "OWNER_APPROVED"`, D-2026-12-09-02):**
   - `SEV1`: phản hồi đầu `15` phút, cập nhật mỗi `30` phút.
   - `SEV2`: phản hồi đầu `60` phút, cập nhật mỗi `120` phút.
   - `SEV3`: phản hồi đầu `240` phút, cập nhật mỗi `1440` phút.
   - `SEV4`: phản hồi đầu `1440` phút, cập nhật mỗi `4320` phút.
 - **RBAC & kênh gửi thông báo (`SUPPORT_TASK_BRIDGE.md`, `SUPPORT_STATUS_FEEDBACK.md`, `SUPPORT_DUPLICATES.md`):**
-  - Role nào được xem gợi ý trùng, tạo/duyệt task thật, override SEV, và bấm gửi thông báo (`org_admin` vs `maintainer`).
+  - Người bấm gửi thông báo: `maintainer` + `org_admin` sau khi đọc bản nháp, có audit (D-2026-12-09-04). Role xem gợi ý trùng, tạo/duyệt task thật, override SEV: còn chờ Owner.
+  - Từ khoá trong ticket chỉ nâng gợi ý tối đa `SEV2`; `SEV1` cần tín hiệu có cấu trúc (D-2026-12-09-03).
   - Kênh gửi thông báo giai đoạn đầu (hiển thị trong Widget Embed vs email/manual).
 
 ---
