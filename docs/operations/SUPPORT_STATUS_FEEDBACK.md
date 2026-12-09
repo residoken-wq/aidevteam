@@ -3,7 +3,7 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Policy / Spec ID | `ai-dev-team-support-status-feedback` |
-| Trạng thái | `PROPOSED — REQUIRES_OWNER_APPROVAL` |
+| Trạng thái | `PROPOSED` — người gửi đã chốt (D-2026-12-09-04); kênh gửi và tích hợp chờ P8-10B |
 | Phạm vi áp dụng | Hàm thuần trong [`packages/contracts/src/support-status-feedback.ts`](../../packages/contracts/src/support-status-feedback.ts) (`draftStatusFeedback`, `sanitizeWorkaroundText`) |
 | Ràng buộc PACE §1 | **Chỉ sinh bản nháp (`requiresHuman: true`).** Không gửi email/Zalo/webhook, không gọi AI/mạng, không truy cập DB/API/UI. Gửi thông báo ra ngoài cho người dùng cuối bắt buộc có con người xác nhận. |
 
@@ -67,6 +67,8 @@
 ---
 
 ## 4. Câu hỏi cho Owner (`REQUIRES_OWNER_APPROVAL`)
+
+> **Đã trả lời 09/12/2026 (D-2026-12-09-04):** người bấm gửi là `maintainer` và `org_admin`, sau khi đọc bản nháp; mỗi lần gửi ghi audit. Không tự động gửi. Đề xuất A bên dưới không được chọn.
 
 1. **Ai được quyền bấm gửi thông báo trạng thái ticket cho người dùng cuối (P8-10B)?**
    - *Bối cảnh:* Hiện endpoint quản trị support đang yêu cầu quyền ghi (`org_admin`, hoặc đang cân nhắc mở rộng cho `maintainer`). Gửi tin ra cho khách hàng là thao tác hướng ngoại theo PACE §1.

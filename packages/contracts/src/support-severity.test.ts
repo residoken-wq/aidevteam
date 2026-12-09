@@ -41,8 +41,8 @@ function makeBaseInput(overrides: Partial<SupportSeverityInput> = {}): SupportSe
 
 describe("support-severity suggestion and human override contracts (P8-09A)", () => {
   describe("schemas, constants, and validation", () => {
-    it("exports SLA targets marked REQUIRES_OWNER_APPROVAL for every severity level", () => {
-      expect(SUPPORT_SLA_APPROVAL_STATUS).toBe("REQUIRES_OWNER_APPROVAL");
+    it("exports SLA targets approved by the Owner (D-2026-12-09-02) for every severity level", () => {
+      expect(SUPPORT_SLA_APPROVAL_STATUS).toBe("OWNER_APPROVED");
       for (const sev of SUPPORT_SEVERITIES) {
         const sla = DEFAULT_SUPPORT_SLA_TARGETS[sev];
         expect(sla.first_response_minutes).toBeGreaterThan(0);
@@ -330,7 +330,7 @@ describe("support-severity suggestion and human override contracts (P8-09A)", ()
           title: "Hệ thống sập toàn bộ",
           description: "Mọi người không truy cập được product-alpha",
         }),
-        expectedSeverity: "SEV1",
+        expectedSeverity: "SEV2",
         expectedHotfixEligible: true,
       },
       {
@@ -510,7 +510,7 @@ describe("support-severity suggestion and human override contracts (P8-09A)", ()
       expect(en.reasons).toContain("kw_security_indicator");
     });
 
-    it("matches critical outage keywords in vi (with/without diacritics) and en", () => {
+    it("matches critical outage keywords in vi (with/without diacritics) and en, capped at SEV2 (D-2026-12-09-03)", () => {
       expect(
         suggestSeverity(
           makeBaseInput({
@@ -519,7 +519,7 @@ describe("support-severity suggestion and human override contracts (P8-09A)", ()
             description: "Toàn bộ hệ thống ngừng hoạt động hoàn toàn",
           }),
         ).suggested,
-      ).toBe("SEV1");
+      ).toBe("SEV2");
 
       expect(
         suggestSeverity(
@@ -529,7 +529,7 @@ describe("support-severity suggestion and human override contracts (P8-09A)", ()
             description: "Toan bo he thong ngung hoat dong hoan toan",
           }),
         ).suggested,
-      ).toBe("SEV1");
+      ).toBe("SEV2");
 
       expect(
         suggestSeverity(
@@ -539,7 +539,26 @@ describe("support-severity suggestion and human override contracts (P8-09A)", ()
             description: "Production down for all customers",
           }),
         ).suggested,
-      ).toBe("SEV1");
+      ).toBe("SEV2");
+    });
+
+    it("keywords alone never reach SEV1; structured signals still do (D-2026-12-09-03)", () => {
+      const kwOnly = suggestSeverity(
+        makeBaseInput({ kind: "bug", title: "Complete outage", description: "Production down for all customers" }),
+      );
+      expect(kwOnly.suggested).toBe("SEV2");
+      expect(kwOnly.reasons).toContain("kw_critical_outage");
+      const structured = suggestSeverity(
+        makeBaseInput({
+          kind: "bug",
+          title: "Complete outage",
+          description: "Production down for all customers",
+          production: true,
+          affected_users_estimate: 150,
+          workaround_available: false,
+        }),
+      );
+      expect(structured.suggested).toBe("SEV1");
     });
 
     it("never allows low-severity, FAQ, feature, or lower-tier bug keywords to downgrade structured signals", () => {

@@ -303,7 +303,7 @@ describe("evaluateGoNoGo (P10-05A)", () => {
     const input = makeInput({
       exceptions: [
         {
-          id: "EX-01",
+          id: "migrations_unknown",
           description: "Verified additive-only migration manually by Test User 01.",
           decided_by_github_user_id: DECIDER_ID,
           decision_ref: "D-2026-12-08-01",
@@ -315,7 +315,7 @@ describe("evaluateGoNoGo (P10-05A)", () => {
     expect(result).toEqual({
       verdict: "GO",
       reasons: [],
-      exceptions_applied: ["EX-01"],
+      exceptions_applied: ["migrations_unknown"],
       requiresHuman: true,
     });
   });
@@ -324,7 +324,7 @@ describe("evaluateGoNoGo (P10-05A)", () => {
     const inputBackup = makeInput({
       exceptions: [
         {
-          id: "EX-02",
+          id: "backup_plan_missing",
           description: "Backup snapshot verified prior to maintenance window.",
           decided_by_github_user_id: DECIDER_ID,
           decision_ref: "D-2026-12-08-02",
@@ -335,7 +335,7 @@ describe("evaluateGoNoGo (P10-05A)", () => {
     expect(evaluateGoNoGo(inputBackup)).toEqual({
       verdict: "GO",
       reasons: [],
-      exceptions_applied: ["EX-02"],
+      exceptions_applied: ["backup_plan_missing"],
       requiresHuman: true,
     });
 
@@ -355,6 +355,27 @@ describe("evaluateGoNoGo (P10-05A)", () => {
       verdict: "NO_GO",
       reasons: ["backup_plan_missing"],
       exceptions_applied: ["migrations_unknown"],
+      requiresHuman: true,
+    });
+  });
+
+  it("20b. free-form exception id waives nothing; one exception waives one reason (D-2026-12-09-05)", () => {
+    const input = makeInput({
+      exceptions: [
+        {
+          id: "EX-FREE",
+          description: "Free-form exception that names no reason code.",
+          decided_by_github_user_id: DECIDER_ID,
+          decision_ref: "D-2026-12-09-05",
+        },
+      ],
+    });
+    input.evidence.migrations_additive = null;
+    input.evidence.backup_plan_present = false;
+    expect(evaluateGoNoGo(input)).toEqual({
+      verdict: "NO_GO",
+      reasons: ["backup_plan_missing", "migrations_unknown"],
+      exceptions_applied: [],
       requiresHuman: true,
     });
   });
@@ -449,13 +470,13 @@ describe("evaluateGoNoGo (P10-05A)", () => {
       train: null,
       exceptions: [
         {
-          id: "EX-B",
+          id: "migrations_unknown",
           description: "Second exception description at least ten chars.",
           decided_by_github_user_id: DECIDER_ID,
           decision_ref: "D-2026-12-08-02",
         },
         {
-          id: "EX-A",
+          id: "backup_plan_missing",
           description: "First exception description at least ten chars.",
           decided_by_github_user_id: DECIDER_ID,
           decision_ref: "D-2026-12-08-01",
@@ -463,6 +484,7 @@ describe("evaluateGoNoGo (P10-05A)", () => {
       ],
     });
     inputA.evidence.migrations_additive = null;
+    inputA.evidence.backup_plan_present = false;
 
     const inputB = makeInput({
       ci: [...inputA.ci].reverse(),
@@ -470,12 +492,13 @@ describe("evaluateGoNoGo (P10-05A)", () => {
       exceptions: [...inputA.exceptions].reverse(),
     });
     inputB.evidence.migrations_additive = null;
+    inputB.evidence.backup_plan_present = false;
 
     const resA = evaluateGoNoGo(inputA);
     const resB = evaluateGoNoGo(inputB);
     expect(resA).toEqual(resB);
     expect(resA.reasons).toEqual([...resA.reasons].sort());
-    expect(resA.exceptions_applied).toEqual(["EX-A", "EX-B"]);
+    expect(resA.exceptions_applied).toEqual(["backup_plan_missing", "migrations_unknown"]);
   });
 
   it("24. rejects null bytes (\\u0000) across string fields and fails closed with requiresHuman: true", () => {
