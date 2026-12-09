@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ReleasePolicyV1_0_2, ReleasePolicyV1_0_3 } from "./release-policy";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
-  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
 } from "./release-policy.fixture";
 import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
@@ -169,7 +169,7 @@ describe("planReleaseTrain (P6-03)", () => {
 
   it("plans 1.0.3 multi-window train with currentWindow, nextWindow, and earlyDeployFrom tolerance", () => {
     const policy103 = structuredClone(
-      RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+      RELEASE_POLICY_V1_0_3_FIXTURE,
     ) as unknown as ReleasePolicyV1_0_3;
     policy103.release_train.early_deploy_tolerance_minutes = 15;
 

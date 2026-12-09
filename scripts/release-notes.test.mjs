@@ -68,7 +68,7 @@ function makeValidManifest(overrides = {}) {
     pull_requests: [101, 102, 103, 104, 105, 106, 107],
     migrations: ["0031_release_notes_meta"],
     rollback_plan: "Rollback to previous image digest via deploy.sh --rollback.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
     ...overrides,
   };
 }

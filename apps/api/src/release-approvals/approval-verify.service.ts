@@ -1,4 +1,5 @@
 import {
+  computeReleaseManifestDigest,
   decideApprovalReceipt,
   parseApprovalCommand,
   parseReleaseManifest,
@@ -281,7 +282,11 @@ export class ApprovalVerifyService {
         try {
           const parsedJson: unknown = JSON.parse(manRow.canonical_json);
           const parsedManifest = parseReleaseManifest(parsedJson);
-          if (parsedManifest.ok) {
+          if (
+            parsedManifest.ok &&
+            computeReleaseManifestDigest(parsedManifest.manifest) === manRow.digest &&
+            parsedManifest.manifest.target_sha === manRow.target_sha
+          ) {
             manifest = {
               id: manRow.id,
               target_sha: manRow.target_sha,

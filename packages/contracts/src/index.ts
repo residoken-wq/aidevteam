@@ -52,4 +52,6 @@ export * from "./support-duplicates";
 export * from "./support-severity";
 export * from "./support-status-feedback";
 export * from "./support-task-bridge";
+export * from "./doc-capture-plan";
+export * from "./doc-artifact";
 export * from "./support-kb-feedback";

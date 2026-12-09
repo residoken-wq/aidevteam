@@ -5,8 +5,8 @@ import {
   type EvaluateApprovalEligibilityInput,
 } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_2 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_3 } from "./release-policy";
+import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
 
 const APPROVER_ID = 900000001;
 const OTHER_APPROVER_ID = 900000002;
@@ -27,8 +27,8 @@ function makePolicy(overrides?: {
   reject_on_manifest_change?: boolean;
   reject_on_target_sha_change?: boolean;
   reject_on_expiry?: boolean;
-}): ReleasePolicyV1_0_2 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+}): ReleasePolicyV1_0_3 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
   const mutable = cloned as unknown as {
     owner_decision: { github_owner_user_id: number; github_owner_username: string };
     approval_channel: { allowed_approver_user_ids: number[] };
@@ -75,7 +75,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [101],
     migrations: [],
     rollback_plan: "Roll back to previous digest.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
     ...overrides,
   };
 }
