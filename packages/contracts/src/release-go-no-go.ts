@@ -203,10 +203,9 @@ function canExceptionWaiveReason(ex: GoNoGoException, reason: WaivableReason): b
   if (isNonWaivableIdentifier(ex.id)) {
     return false;
   }
-  if (WAIVABLE_REASON_SET.has(ex.id)) {
-    return ex.id === reason;
-  }
-  return true;
+  // D-2026-12-09-05: an exception waives exactly one reason, named by its id (e.g. `migrations_unknown`).
+  // A free-form id waives nothing.
+  return WAIVABLE_REASON_SET.has(ex.id) && ex.id === reason;
 }
 
 /**

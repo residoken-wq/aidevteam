@@ -3,9 +3,9 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Policy / Spec ID | `ai-dev-team-support-duplicate-detection` |
-| Trạng thái | `PROPOSED — REQUIRES_OWNER_APPROVAL` |
+| Trạng thái | `OWNER APPROVED` (D-2026-12-09-01) |
 | Phạm vi áp dụng | Hàm thuần trong [`packages/contracts/src/support-duplicates.ts`](../../packages/contracts/src/support-duplicates.ts) (`findDuplicateCandidates`, `groupDuplicateClusters`) |
-| Ngưỡng mặc định đề xuất | `DEFAULT_SUPPORT_DUPLICATE_MIN_SCORE = 0.6` (**`REQUIRES_OWNER_APPROVAL`**) |
+| Ngưỡng mặc định | `DEFAULT_SUPPORT_DUPLICATE_MIN_SCORE = 0.6` (Owner duyệt, D-2026-12-09-01) |
 | Ràng buộc PACE policy mục 6 | **Chỉ mang tính gợi ý.** Không tự động gộp, không tự động đóng ticket, không tự sửa trạng thái. Mọi kết quả đầu ra và từng gợi ý/cụm đều khoá cứng `requiresHuman: true` — con người (CSKH/Owner) là người quyết định cuối cùng. |
 
 > Tài liệu này mô tả giai đoạn thuần hàm từ vựng (`P8-07A`, **không** dùng AI/LLM, **không** gọi mạng, **không** truy cập DB/API/UI). Việc tích hợp vào API và trang quản trị ticket thuộc phạm vi task **P8-07B** sau khi Owner phê duyệt.

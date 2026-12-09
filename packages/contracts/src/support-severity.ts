@@ -24,7 +24,8 @@ export const SupportSeveritySchema = z.enum(SUPPORT_SEVERITIES);
 
 export const HOTFIX_ELIGIBLE_SEVERITIES = ["SEV1", "SEV2"] as const;
 
-export const SUPPORT_SLA_APPROVAL_STATUS = "REQUIRES_OWNER_APPROVAL" as const;
+/** Owner approved the default SLA targets on 09/12/2026 (D-2026-12-09-02). */
+export const SUPPORT_SLA_APPROVAL_STATUS = "OWNER_APPROVED" as const;
 
 export const SUPPORT_SEVERITY_OVERRIDE_REASON_MIN_CHARS = 10;
 export const SUPPORT_SEVERITY_OVERRIDE_REASON_MAX_CHARS = 500;
@@ -66,7 +67,7 @@ export const SupportSlaTargetSchema = z
 export type SupportSlaTarget = z.infer<typeof SupportSlaTargetSchema>;
 
 /**
- * Proposed default SLA targets per severity (REQUIRES_OWNER_APPROVAL).
+ * Default SLA targets per severity (Owner approved, D-2026-12-09-02).
  * See `docs/operations/SUPPORT_SEVERITY.md` for Owner approval questions.
  */
 export const DEFAULT_SUPPORT_SLA_TARGETS: Readonly<Record<SupportSeverity, SupportSlaTarget>> = {
@@ -301,9 +302,10 @@ export const SUPPORT_SEVERITY_RULES_TABLE: readonly SupportSeverityRuleDescripto
   },
   {
     id: "kw_critical_outage",
-    minSeverity: "SEV1",
+    minSeverity: "SEV2",
     source: "keyword",
-    description: "title/description matches critical outage keywords (vi/en, normalized)",
+    description:
+      "title/description matches critical outage keywords (vi/en, normalized); capped at SEV2 (D-2026-12-09-03): SEV1 needs structured signals",
   },
   {
     id: "kw_security_indicator",
@@ -347,7 +349,7 @@ export interface SupportSeverityKeywordRule {
 export const SUPPORT_SEVERITY_KEYWORD_RULES: readonly SupportSeverityKeywordRule[] = [
   {
     id: "kw_critical_outage",
-    minSeverity: "SEV1",
+    minSeverity: "SEV2",
     keywords: [
       "sập toàn bộ",
       "toàn bộ hệ thống",
