@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   computeReleaseManifestDigest,
-  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import type { Pool } from "pg";
@@ -49,10 +49,11 @@ function writeTempPolicy(
 ): string {
   const dir = makeTmpDir();
   const filePath = path.join(dir, filename);
-  const draft = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  const draft = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = OWNER_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [OWNER_ID];
+  (draft.release_train as Record<string, unknown>).execution_windows_local = ["00:00", "14:00"];
   mutator?.(draft);
   writeFileSync(filePath, stringify(draft), "utf8");
   return filePath;
@@ -107,7 +108,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [801],
     migrations: [],
     rollback_plan: "Roll back image digests.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
     ...overrides,
   };
 }
@@ -167,6 +168,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       orgSlug: "org-p612",
       projectSlug: "proj-p612",
       githubUserId: OWNER_ID,
+      window: "00:00",
       policyFilePath: policyPath,
     });
     if (trainOpen.status !== "opened") throw new Error("expected train opened");
@@ -176,6 +178,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       orgSlug: "org-p612",
       projectSlug: "proj-p612",
       trainDate,
+      trainWindow: "00:00",
       manifestDigest: trainManifestDigest,
       githubUserId: OWNER_ID,
     });
@@ -208,6 +211,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       orgSlug: "org-p612",
       projectSlug: "proj-p612-noapp",
       githubUserId: OWNER_ID,
+      window: "00:00",
       policyFilePath: policyPath,
     });
     if (unappOpen.status !== "opened") throw new Error("expected unapproved train opened");
@@ -215,6 +219,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       orgSlug: "org-p612",
       projectSlug: "proj-p612-noapp",
       trainDate: unappOpen.trainDate,
+      trainWindow: "00:00",
       manifestDigest: unapprovedTrainDigest,
       githubUserId: OWNER_ID,
     });
@@ -552,11 +557,11 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
     expect(attachHfToTrain.status).not.toBe(0);
 
     const secondTrainOpen = runAdminCli(
-      ["release", "train", "open", "org-p612", "proj-p612", String(OWNER_ID)],
+      ["release", "train", "open", "org-p612", "proj-p612", String(OWNER_ID), "--window", "00:00"],
       { APPROVAL_POLICY_FILE: policyPath },
     );
-    expect(secondTrainOpen.status).toBe(0);
-    expect(secondTrainOpen.stdout.trim()).toMatch(/^exists train=/);
+    expect(secondTrainOpen.status).toBe(1);
+    expect(secondTrainOpen.stdout.trim()).toBe("refused reason=train_window_already_exists");
 
     const trainRows = await pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM release_trains WHERE project_id = $1 AND train_date = $2::date",

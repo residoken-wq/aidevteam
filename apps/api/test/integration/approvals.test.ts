@@ -3,7 +3,7 @@ import { RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import {
   ApprovalQueuesResponseSchema,
-  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
   computeReleaseManifestDigest,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
@@ -480,9 +480,9 @@ describe("P6-06b GET /approvals/queues", () => {
       )
     ).rows[0]!.id;
 
-    const approverId = RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const approverId = RELEASE_POLICY_V1_0_3_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
 
-    // 1. Valid 1.0.2 manifest in Org A (fresh production approval within 120m TTL)
+    // 1. Valid 1.0.3 manifest in Org A (fresh production approval within 120m TTL)
     const validManifest: ReleaseManifestV1 = {
       manifest_version: 1,
       project_slug: projASlug,
@@ -494,7 +494,7 @@ describe("P6-06b GET /approvals/queues", () => {
       pull_requests: [101],
       migrations: [],
       rollback_plan: "Roll back to previous version.",
-      policy_version: "1.0.2",
+      policy_version: "1.0.3",
     };
     validManifestDigest = computeReleaseManifestDigest(validManifest);
 
@@ -527,7 +527,7 @@ describe("P6-06b GET /approvals/queues", () => {
       ],
     );
 
-    // 2. Expired 1.0.2 manifest in Org A (decided 4 hours ago > 120m TTL)
+    // 2. Expired 1.0.3 manifest in Org A (decided 4 hours ago > 120m TTL)
     const expiredManifest: ReleaseManifestV1 = {
       manifest_version: 1,
       project_slug: projASlug,
@@ -539,7 +539,7 @@ describe("P6-06b GET /approvals/queues", () => {
       pull_requests: [100],
       migrations: [],
       rollback_plan: "Roll back expired.",
-      policy_version: "1.0.2",
+      policy_version: "1.0.3",
     };
     expiredManifestDigest = computeReleaseManifestDigest(expiredManifest);
 
