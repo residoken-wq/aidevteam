@@ -1,15 +1,16 @@
-# Release governance policy 1.0.2 — có hiệu lực từ 05/12/2026 (D-2026-12-05-07).
-# Soạn bởi Claude từ các quyết định Owner đã ghi (bản gốc v1.0.2 SOURCE_MISSING); Owner duyệt bản nháp ở PR #118
-# và duyệt bản có hiệu lực ở PR kích hoạt. Bản 1.0.1 lưu ở policies/archive/approval-policy-v1.0.1.yaml.
+# Release governance policy 1.0.3 — có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-08-11).
+# Claude soạn từ 1.0.2 + quyết định D-2026-12-06-01 (thông báo email), D-2026-12-06-02 (digest manifest JSON),
+# D-2026-12-08-08 (train 2 khung giờ 09:00 và 14:00, tối đa 2 lô/ngày/project), D-2026-12-08-09 (deploy sớm tối đa 15 phút).
+# Owner duyệt nội dung bản nháp ở PR #129, #179, #181 và duyệt bản có hiệu lực ở PR kích hoạt. Bản 1.0.2 lưu ở policies/archive/approval-policy-v1.0.2.yaml.
 # Đây là cấu hình tham chiếu; không phải bằng chứng GitHub/CI đang enforce.
 policy_id: ai-dev-team-release-governance
-policy_version: 1.0.2
-supersedes: 1.0.1
-effective_date: '2026-12-05'
+policy_version: 1.0.3
+supersedes: 1.0.2
+effective_date: '2026-12-09'  # ngày Owner merge PR kích hoạt (#187, 09/12/2026)
 timezone: Asia/Ho_Chi_Minh
 owner_decision:
   confirmed: true
-  confirmed_on: '2026-12-05'
+  confirmed_on: '2026-12-09'
   release_train_frequency: daily
   sev1_sev2_requires_separate_owner_approval: true
   github_owner_username: residoken-wq
@@ -29,11 +30,15 @@ environments:
 release_train:
   enabled: true
   frequency: daily
-  execution_time_local: '14:00'  # D-2026-12-05-05
+  execution_windows_local:  # D-2026-12-08-08, thay execution_time_local '14:00' (D-2026-12-05-05)
+  - '09:00'
+  - '14:00'
+  max_batches_per_project_per_day: 2  # D-2026-12-08-08
+  early_deploy_tolerance_minutes: 15  # D-2026-12-08-09: deploy được sớm hơn mốc khung tối đa 15 phút
   applicable_severities:
   - SEV3
   - SEV4
-  batch_strategy: one_manifest_per_project_per_day
+  batch_strategy: one_manifest_per_project_per_window  # D-2026-12-08-08
   require_owner_approval_before_production: true
   allow_unapproved_items: false
   carry_over_unapproved_items: true
@@ -89,6 +94,8 @@ approval_channel:
   commands:
     uat: /approve-uat <release_manifest_digest>
     production: /approve-production <release_manifest_digest>
+  release_manifest_digest: json_canonical_sha256  # D-2026-12-06-02: digest manifest JSON chuẩn hoá (P6-02), không phải SHA-256 file .md
+  manifest_registered_before_approval: true        # D-2026-12-06-02: manifest nằm trong bảng release_manifests trước khi Owner comment
   command_must_be_exact: true          # chỉ một dòng, đúng cú pháp, không sửa sau khi gửi
   edited_comment_is_invalid: true
   approver_identity: github_numeric_user_id
@@ -138,11 +145,12 @@ github_controls:
 audit:
   append_only: true
   record_decisions_and_pipeline_evidence: true
-  notification_channels: []  # CHƯA CẤU HÌNH (D-OWN-11)
+  notification_channels:
+  - email  # D-2026-12-06-01; chỉ báo tin, không phải kênh duyệt
   notification_required_before_automated_verification: true  # O-08
 owner_absence:
   alternate_approver: null  # CHƯA CẤU HÌNH (D-OWN-12) -> fail closed, release dừng
 implementation:
-  policy_document_approved: true
+  policy_document_approved: false
   automation_enforced: false
-  notes: 'Policy 1.0.2 composed by Claude from recorded Owner decisions and approved by the Owner (PR 118 and the activation PR). Not enforced until policy acceptance tests (P6-12) pass.'
+  notes: 'Draft 1.0.3 composed by Claude from 1.0.2 and Owner decisions D-2026-12-06-01, D-2026-12-06-02. Not effective until approved and activated; not enforced until policy acceptance tests (P6-12) pass.'

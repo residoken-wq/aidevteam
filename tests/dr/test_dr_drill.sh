@@ -79,7 +79,7 @@ cat > "$TMP/manifest.json" <<'JSON'
   "pull_requests": [1],
   "migrations": ["0036_agent_runs_metrics_idx"],
   "rollback_plan": "Roll back container to previous approved digest.",
-  "policy_version": "1.0.2"
+  "policy_version": "1.0.3"
 }
 JSON
 

@@ -45,7 +45,7 @@ function makeManifest(projectSlug: string, version: string): ReleaseManifestV1 {
     pull_requests: [101],
     migrations: ["0037_notification_rules"],
     rollback_plan: "Roll back to previous digest.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
   };
 }
 

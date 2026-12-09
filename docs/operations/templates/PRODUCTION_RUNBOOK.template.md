@@ -1,7 +1,9 @@
-# Release `<VERSION>`: Production runbook (train `<YYYY-MM-DD>`, 14:00)
+# Release `<VERSION>`: Production runbook (train `<YYYY-MM-DD>`, khung `<HH:MM>`)
 
 > Người thao tác: Owner/người vận hành, trên VPS `192.168.250.40`. Claude **không** deploy và không thao tác trên production (`CLAUDE.md` §0, §2-1).
 > Thay mọi placeholder `<...>` từ `docs/releases/<VERSION>/RELEASE_MANIFEST.md` và `docs/releases/<VERSION>/manifest.json`. Không dán secret, token, mật khẩu hay `DATABASE_URL` vào chat, issue hay file này.
+>
+> **Mẫu cho Release Policy v1.0.3:** khung train `09:00` hoặc `14:00` (`Asia/Ho_Chi_Minh`), tối đa 1 lô/khung và 2 lô/ngày/project; deploy được sớm hơn mốc tối đa 15 phút (`docs/operations/RELEASE_POLICY.md`). Thay `<HH:MM>` bằng khung đã chọn.
 >
 > Quy tắc sao chép từ bài học Release 0.4 (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7):
 > - **Mỗi khối mã chỉ chứa đúng một lệnh** (tránh mất dòng cuối khi dán nhiều dòng vào terminal).
@@ -114,7 +116,13 @@
   ```bash
   sudo docker run --rm --network host --env-file /etc/aidevteam/app.env -v /tmp/aidevteam-src/docs/releases/<VERSION>/manifest.json:/tmp/manifest.json:ro <API_IMAGE> node node_modules/@aidevteam/db/dist/admin-cli.js release manifest create conix aidevteam /tmp/manifest.json <OPERATOR_GITHUB_USER_ID>
   ```
-  **Mong đợi:** in `digest=<MANIFEST_DIGEST> target_sha=<TARGET_SHA> created` (khớp tuyệt đối `manifest.json` và `RELEASE_MANIFEST.md` §1/§8). Nếu chạy theo luồng release train + gate tự động, mở/gắn manifest vào train của ngày trước bước B1.
+  **Mong đợi:** in `digest=<MANIFEST_DIGEST> target_sha=<TARGET_SHA> created` (khớp tuyệt đối `manifest.json` và `RELEASE_MANIFEST.md` §1/§8). Nếu chạy theo luồng release train + gate tự động, mở/gắn manifest vào train của ngày **đúng khung `<HH:MM>`** trước bước B1 (policy 1.0.3 có 2 khung nên `--window <HH:MM>` bắt buộc):
+  ```bash
+  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> node node_modules/@aidevteam/db/dist/admin-cli.js release train open conix aidevteam <OPERATOR_GITHUB_USER_ID> --window <HH:MM>
+  ```
+  ```bash
+  sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> node node_modules/@aidevteam/db/dist/admin-cli.js release train attach conix aidevteam <YYYY-MM-DD> <MANIFEST_DIGEST> <OPERATOR_GITHUB_USER_ID> --window <HH:MM>
+  ```
 
 ## B. Owner duyệt (trong vòng 120 phút trước bước C1)
 
@@ -125,12 +133,13 @@
   ```
 - [ ] **B2.** Claude đối chiếu qua GitHub API (author ID `228839459`, digest khớp `<MANIFEST_DIGEST>`, `created_at == updated_at`, còn trong TTL 120 phút) và lập bản ghi production `APPROVAL_RECORD.md` trước bước C1. Người vận hành copy link comment (`…/pull/<PR_MANIFEST>#issuecomment-<ID>`).
 
-## C. Release (một lệnh)
+## C. Release (một lệnh, không sớm hơn `<HH:MM>` − 15 phút)
 
 - [ ] **C1.** Chạy `release.sh` thật (bỏ `--dry-run`, thay URL approval thật từ B2; bỏ `--manual-approval` nếu dùng gate tự động):
   ```bash
   sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-<VERSION>.env --approval-ref "<APPROVAL_COMMENT_URL>" --manual-approval --skip-public-smoke
   ```
+  - Khi dùng gate tự động, `admin release gate` từ chối deploy sớm hơn `<HH:MM>` − 15 phút (`deploy_before_train_window`).
   - Dùng `--skip-public-smoke` khi VPS gặp hairpin timeout tới domain công khai; domain sẽ được kiểm tra từ ngoài VPS ở bước E1.
   - **Mong đợi:** exit `0`; khối tóm tắt cuối có `backup_file=…`, `backup_sha256=…`, `migrations_run=…`, `deploy_log_last: … result=OK`, `smoke_result: PASS …`, và `Evidence saved: /opt/aidevteam/evidence/<UTC>`.
 
