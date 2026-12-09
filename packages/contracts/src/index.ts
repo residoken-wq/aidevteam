@@ -36,6 +36,7 @@ export * from "./release-eligibility";
 export * from "./release-train";
 export * from "./hotfix";
 export * from "./deploy-gate";
+export * from "./release-go-no-go";
 export * from "./member";
 export * from "./planning";
 export * from "./manager";
