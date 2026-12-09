@@ -42,7 +42,7 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 | `prod_multi_users_no_workaround` | `production === true` AND `affected_users_estimate >= 10` AND `workaround_available === false` | `SEV2` | Ảnh hưởng nhiều người dùng trên production (≥ 10) không có workaround |
 | `prod_bug_no_workaround` | `kind === "bug"` AND `production === true` AND `workaround_available === false` | `SEV2` | Lỗi trên production không có workaround |
 | `multi_users_affected` | `affected_users_estimate >= 2` | `SEV3` | Ảnh hưởng từ 2 người dùng trở lên |
-| `kw_critical_outage` | Tiêu đề/mô tả khớp từ khoá sập hệ thống nghiêm trọng (vi/en) | `SEV1` | Chỉ nâng mức, không hạ mức |
+| `kw_critical_outage` | Tiêu đề/mô tả khớp từ khoá sập hệ thống nghiêm trọng (vi/en) | `SEV2` (tối đa; D-2026-12-09-03) | Chỉ nâng mức, không hạ mức |
 | `kw_security_indicator` | Tiêu đề/mô tả khớp từ khoá lộ dữ liệu / bảo mật (vi/en) | `SEV2` | Áp sàn `SEV2`, chỉ nâng mức |
 | `kw_data_loss_indicator` | Tiêu đề/mô tả khớp từ khoá mất/hỏng dữ liệu (vi/en) | `SEV2` | Áp sàn `SEV2`, chỉ nâng mức |
 | `kw_major_impact` | Tiêu đề/mô tả khớp từ khoá lỗi 500 / không đăng nhập / lỗi thanh toán (vi/en) | `SEV2` | Chỉ nâng mức, không hạ mức |
@@ -50,9 +50,9 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 
 ---
 
-## 3. Mục tiêu SLA đề xuất (`DEFAULT_SUPPORT_SLA_TARGETS`) — `REQUIRES_OWNER_APPROVAL`
+## 3. Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`) — Owner duyệt (D-2026-12-09-02)
 
-> **Trạng thái:** Đề xuất mặc định, **chờ Owner phê duyệt** (`SUPPORT_SLA_APPROVAL_STATUS = "REQUIRES_OWNER_APPROVAL"`). Chưa có hiệu lực cam kết với khách hàng cho tới khi Owner xác nhận.
+> **Trạng thái:** Owner duyệt ngày 09/12/2026 (D-2026-12-09-02); `SUPPORT_SLA_APPROVAL_STATUS = "OWNER_APPROVED"`.
 
 | Mức SEV | Phản hồi đầu tiên (`first_response_minutes`) | Chu kỳ cập nhật (`update_interval_minutes`) | Quy đổi tham khảo |
 |---|---|---|---|
@@ -85,6 +85,8 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 - Giới hạn của bước thuần hợp đồng (`P8-09A`): chưa có cấu hình SLA theo từng product/tenant, chưa có tính giờ làm việc (business hours) hay đếm ngược SLA tự động, và chưa lưu lịch sử override vào DB.
 
 ---
+
+> **Đã trả lời 09/12/2026:** SLA duyệt như mục 3 (D-2026-12-09-02); từ khoá chỉ nâng tối đa SEV2, SEV1 cần tín hiệu có cấu trúc (D-2026-12-09-03).
 
 ## 6. Câu hỏi cần Owner quyết định (`Owner cần kiểm tra`)
 

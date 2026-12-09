@@ -83,5 +83,7 @@ Trước khi gắn vào đề xuất, trích đoạn phản hồi (`excerpt`) đ
 
 ## 5. Câu hỏi cho Owner (`Owner cần kiểm tra`)
 
+> **Đã trả lời 09/12/2026 (D-2026-12-09-06):** tiếp tục chặn mọi chuỗi hex ≥ 32 ký tự (kể cả SHA commit) như nội dung giống secret.
+
 1. **Quyền đề xuất và quyền duyệt chỉnh sửa KB (P9-06B):** Ai được phép tạo đề xuất chỉnh sửa KB từ ticket (`org_admin`, `maintainer`, hoặc nhân viên CSKH được phân quyền), và ai được quyền duyệt/tạo revision KB mới từ đề xuất (`org_admin` hay cả `maintainer` / CSKH Lead)? Người tạo đề xuất có bị chặn tự duyệt đề xuất của chính mình (four-eyes principle) hay không?
 2. **Quyền hiển thị với vai trò `viewer`:** Các đề xuất chỉnh sửa KB (`proposal` + `untrusted_feedback_excerpt`) có được hiển thị ở chế độ chỉ đọc cho vai trò `viewer` trong Control Center hay chỉ hiển thị cho `maintainer` và `org_admin` (vì trích đoạn phản hồi có thể chứa thông tin ngữ cảnh sự cố trước khi được biên tập vào KB chính thức)?

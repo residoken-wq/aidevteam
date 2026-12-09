@@ -19,7 +19,7 @@ export const SUPPORT_DUPLICATE_PRODUCT_MAX_CHARS = 128;
 export const SUPPORT_DUPLICATE_RELEASE_MAX_CHARS = 128;
 export const SUPPORT_DUPLICATE_ID_MAX_CHARS = 128;
 
-/** Proposed default threshold; requires Owner approval (`REQUIRES_OWNER_APPROVAL`). */
+/** Default threshold approved by the Owner on 09/12/2026 (D-2026-12-09-01). */
 export const DEFAULT_SUPPORT_DUPLICATE_MIN_SCORE = 0.6;
 
 export const SUPPORT_DUPLICATE_TICKET_KINDS = ["bug", "question", "feature", "security"] as const;

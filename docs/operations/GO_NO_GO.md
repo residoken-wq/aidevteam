@@ -73,6 +73,8 @@ Mọi lỗi schema hoặc sai lệch dữ liệu đều fail-closed về `NO_GO`
 
 ## 4. Danh sách không được miễn (`NON_WAIVABLE_REASONS`) và quy tắc ngoại lệ
 
+> **D-2026-12-09-05:** mỗi exception miễn **đúng một** lý do, ghi bằng `id` là mã lý do (`migrations_unknown` hoặc `backup_plan_missing`) kèm `decision_ref` hợp lệ. Exception có `id` tự do không miễn gì. Muốn miễn cả hai lý do thì ghi hai exception.
+
 Hằng số `NON_WAIVABLE_REASONS` trong [`packages/contracts/src/release-go-no-go.ts`](../../packages/contracts/src/release-go-no-go.ts) khoá cứng các mã **không bao giờ được bỏ qua**, kể cả khi có bản ghi ngoại lệ:
 
 - Toàn vẹn manifest & đăng ký: `input_invalid`, `digest_mismatch`, `manifest_not_registered`, `registered_digest_mismatch`.
