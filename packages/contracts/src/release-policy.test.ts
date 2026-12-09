@@ -13,7 +13,7 @@ import {
 } from "./release-policy";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
-  RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
 } from "./release-policy.fixture";
 
 type PolicyDraft = Record<
@@ -32,10 +32,10 @@ type PolicyDraft = Record<
 >;
 
 function cloneFixture(): Record<string, unknown> {
-  return structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  return structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
 }
 
-function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_2 {
+function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_3 {
   const draft = cloneFixture();
   mutator?.(draft);
   const res = parseReleasePolicy(draft);
@@ -44,15 +44,15 @@ function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): R
   return res.policy;
 }
 
-describe("parseReleasePolicy (v1.0.2)", () => {
-  it("1. accepts the v1.0.2 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
-    expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.2");
-    expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2"]);
+describe("parseReleasePolicy (v1.0.3)", () => {
+  it("1. accepts the v1.0.3 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
+    expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.3");
+    expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2", "1.0.3"]);
     const res = parseReleasePolicy(cloneFixture());
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.version).toBe("1.0.2");
-      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_2_FIXTURE);
+      expect(res.version).toBe("1.0.3");
+      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_3_FIXTURE);
     }
   });
 
@@ -81,10 +81,13 @@ describe("parseReleasePolicy (v1.0.2)", () => {
     if (!r2.ok) expect(r2.reason).toBe("policy_version_missing");
   });
 
-  it.each(["1.0.1", "1.0.3", "2.0.0", "1.0.2 "])(
+  it.each(["1.0.1", "1.0.2", "2.0.0", "1.0.3 "])(
     "4. returns policy_version_unsupported for version %j (fail closed for non-effective versions)",
     (version) => {
-      const draft = cloneFixture();
+      const draft =
+        version === "1.0.2"
+          ? (structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>)
+          : cloneFixture();
       draft.policy_version = version;
       const res = parseReleasePolicy(draft);
       expect(res.ok).toBe(false);
@@ -130,14 +133,15 @@ describe("parseReleasePolicy (v1.0.2)", () => {
     if (!r6.ok) expect(r6.reason).toBe("policy_invalid");
   });
 
-  it("6. validates field types and bounds (execution_time_local, ttl_minutes, staging.used, alternate_approver, allowed_approver_user_ids, ISO dates)", () => {
+  it("6. validates field types and bounds (execution_windows_local, ttl_minutes, staging.used, alternate_approver, allowed_approver_user_ids, ISO dates)", () => {
     const invalidTime = cloneFixture();
-    (invalidTime.release_train as Record<string, unknown>).execution_time_local = "25:00";
+    (invalidTime.release_train as Record<string, unknown>).execution_windows_local = ["25:00"];
     expect(parseReleasePolicy(invalidTime)).toMatchObject({ ok: false, reason: "policy_invalid" });
 
-    const nullTime = cloneFixture();
-    (nullTime.release_train as Record<string, unknown>).execution_time_local = null;
-    expect(parseReleasePolicy(nullTime).ok).toBe(true);
+    const singleWindow = cloneFixture();
+    (singleWindow.release_train as Record<string, unknown>).execution_windows_local = ["14:00"];
+    (singleWindow.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
+    expect(parseReleasePolicy(singleWindow).ok).toBe(true);
 
     const invalidTtl = cloneFixture();
     (invalidTtl.approval_record as Record<string, unknown>).ttl_minutes = 0;
@@ -203,7 +207,7 @@ describe("parseReleasePolicy (v1.0.2)", () => {
   });
 });
 
-describe("parseReleasePolicy: pinned safety literals (v1.0.2)", () => {
+describe("parseReleasePolicy: pinned safety literals (v1.0.3)", () => {
   const weakenings: Array<[string, (d: Record<string, unknown>) => void]> = [
     ["policy_id='other-policy'", (d) => { d.policy_id = "other-policy"; }],
     ["owner_decision.sev1_sev2_requires_separate_owner_approval=false", (d) => { (d as PolicyDraft).owner_decision.sev1_sev2_requires_separate_owner_approval = false; }],
@@ -248,7 +252,7 @@ describe("parseReleasePolicy: pinned safety literals (v1.0.2)", () => {
   );
 });
 
-describe("evaluateReleaseGates (v1.0.2)", () => {
+describe("evaluateReleaseGates (v1.0.3)", () => {
   const allTrainGatesTrue = {
     pull_request_checks_passed: true,
     claude_review_status_passed: true,
@@ -260,11 +264,11 @@ describe("evaluateReleaseGates (v1.0.2)", () => {
     owner_approval_valid: true,
   };
 
-  it("evaluates all 8 v1.0.2 release_train gates without staging_verified and with no execution time blocker", () => {
+  it("evaluates all 8 v1.0.3 release_train gates without staging_verified and with no execution time blocker", () => {
     const policy = parseValidPolicy();
     const eligible = evaluateReleaseGates(policy, "release_train", allTrainGatesTrue);
     expect(eligible.eligible).toBe(true);
-    expect(eligible.policyVersion).toBe("1.0.2");
+    expect(eligible.policyVersion).toBe("1.0.3");
     expect(eligible.blockers).toEqual([]);
     expect(eligible.gates).toHaveLength(8);
     expect(eligible.gates.some((g) => g.gate === "staging_verified")).toBe(false);
@@ -290,11 +294,15 @@ describe("evaluateReleaseGates (v1.0.2)", () => {
     expect(withIgnoredStaging.ignoredEvidence).toEqual(["staging_verified"]);
   });
 
-  it("blocks release_train with train_execution_time_unset when execution_time_local is null", () => {
-    const nullTimePolicy = parseValidPolicy((d) => {
-      (d.release_train as Record<string, unknown>).execution_time_local = null;
-    });
-    const blocked = evaluateReleaseGates(nullTimePolicy, "release_train", allTrainGatesTrue);
+  it("blocks release_train with train_execution_time_unset when getTrainWindows returns null (legacy 1.0.2 null execution_time_local)", () => {
+    const nullTime102 = structuredClone(
+      RELEASE_POLICY_V1_0_2_FIXTURE,
+    ) as unknown as Record<string, unknown>;
+    (nullTime102.release_train as Record<string, unknown>).execution_time_local = null;
+    const parsed102 = parseReleasePolicy(nullTime102, { allowedVersions: ["1.0.2"] });
+    expect(parsed102.ok).toBe(true);
+    if (!parsed102.ok) throw new Error("expected valid 1.0.2 policy");
+    const blocked = evaluateReleaseGates(parsed102.policy, "release_train", allTrainGatesTrue);
     expect(blocked.eligible).toBe(false);
     expect(blocked.blockers).toContain("train_execution_time_unset");
     expect(blocked.gates.every((g) => g.status === "PASS")).toBe(true);
@@ -357,7 +365,7 @@ describe("evaluateReleaseGates (v1.0.2)", () => {
   });
 });
 
-describe("evaluatePostDeployGates (v1.0.2)", () => {
+describe("evaluatePostDeployGates (v1.0.3)", () => {
   it("evaluates release_train.post_deploy_gates and fails when uat_signed_off is missing or false", () => {
     const policy = parseValidPolicy();
 
@@ -366,7 +374,7 @@ describe("evaluatePostDeployGates (v1.0.2)", () => {
       uat_signed_off: true,
     });
     expect(ok.passed).toBe(true);
-    expect(ok.policyVersion).toBe("1.0.2");
+    expect(ok.policyVersion).toBe("1.0.3");
     expect(ok.blockers).toEqual([]);
     expect(ok.gates).toHaveLength(2);
 
@@ -395,7 +403,7 @@ describe("evaluatePostDeployGates (v1.0.2)", () => {
   });
 });
 
-describe("classifyHighRiskTriggers (v1.0.2)", () => {
+describe("classifyHighRiskTriggers (v1.0.3)", () => {
   it("classifies the 8 known triggers including payment_or_billing and multi_tenant_isolation, and fails closed on unknown triggers", () => {
     const policy = parseValidPolicy();
 
@@ -422,7 +430,7 @@ describe("classifyHighRiskTriggers (v1.0.2)", () => {
     const relaxedFlagPolicy = {
       ...policy,
       high_risk_changes: { ...policy.high_risk_changes, require_separate_owner_approval: false },
-    } as unknown as ReleasePolicyV1_0_2;
+    } as unknown as ReleasePolicyV1_0_3;
     expect(classifyHighRiskTriggers(relaxedFlagPolicy, ["unknown_new_trigger"])).toEqual({
       known: [],
       unknown: ["unknown_new_trigger"],
@@ -431,51 +439,60 @@ describe("classifyHighRiskTriggers (v1.0.2)", () => {
   });
 });
 
-describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B)", () => {
-  function loadDraft103(): Record<string, unknown> {
-    return structuredClone(RELEASE_POLICY_V1_0_3_DRAFT_FIXTURE) as unknown as Record<string, unknown>;
+describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
+  function clonePolicy103(): Record<string, unknown> {
+    return structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
   }
 
-  it("parses the 1.0.3 draft fixture with default tolerance 0", () => {
-    const draft = loadDraft103();
-    const res = parseReleasePolicyV1_0_3(draft);
+  it("parses the 1.0.3 fixture (early_deploy_tolerance_minutes=15) and defaults tolerance to 0 when omitted", () => {
+    const active = clonePolicy103();
+    const res = parseReleasePolicyV1_0_3(active);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.version).toBe("1.0.3");
       expect(res.policy.release_train.execution_windows_local).toEqual(["09:00", "14:00"]);
       expect(res.policy.release_train.max_batches_per_project_per_day).toBe(2);
       expect(res.policy.release_train.batch_strategy).toBe("one_manifest_per_project_per_window");
-      expect(res.policy.release_train.early_deploy_tolerance_minutes).toBe(0);
+      expect(res.policy.release_train.early_deploy_tolerance_minutes).toBe(15);
       expect(res.policy.approval_channel.release_manifest_digest).toBe("json_canonical_sha256");
       expect(res.policy.approval_channel.manifest_registered_before_approval).toBe(true);
       expect(res.policy.audit.notification_channels).toEqual(["email"]);
+      expect(res.policy.audit.notification_required_before_automated_verification).toBe(true);
       expect(getTrainWindows(res.policy)).toEqual(["09:00", "14:00"]);
     }
 
-    const withTol15 = loadDraft103();
-    (withTol15.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = 15;
-    const resTol = parseReleasePolicy(withTol15, { allowedVersions: ["1.0.2", "1.0.3"] });
+    const withoutTol = clonePolicy103();
+    delete (withoutTol.release_train as Record<string, unknown>).early_deploy_tolerance_minutes;
+    const resTol = parseReleasePolicy(withoutTol);
     expect(resTol.ok).toBe(true);
-    if (resTol.ok && resTol.policy.policy_version === "1.0.3") {
-      expect(resTol.policy.release_train.early_deploy_tolerance_minutes).toBe(15);
+    if (resTol.ok) {
+      expect(resTol.policy.release_train.early_deploy_tolerance_minutes).toBe(0);
     }
 
-    const singleWindow = loadDraft103();
+    const singleWindow = clonePolicy103();
     (singleWindow.release_train as Record<string, unknown>).execution_windows_local = ["14:00"];
     (singleWindow.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
     expect(parseReleasePolicyV1_0_3(singleWindow).ok).toBe(true);
   });
 
-  it("getTrainWindows handles 1.0.2 (including null) and 1.0.3 uniformly", () => {
-    const p102 = parseValidPolicy();
-    expect(getTrainWindows(p102)).toEqual(["14:00"]);
+  it("getTrainWindows handles legacy 1.0.2 (including null) and effective 1.0.3 uniformly", () => {
+    const r102 = parseReleasePolicy(RELEASE_POLICY_V1_0_2_FIXTURE, { allowedVersions: ["1.0.2"] });
+    expect(r102.ok).toBe(true);
+    if (r102.ok) {
+      expect(getTrainWindows(r102.policy as ReleasePolicyV1_0_2)).toEqual(["14:00"]);
+    }
 
-    const p102Null = parseValidPolicy((d) => {
-      (d.release_train as Record<string, unknown>).execution_time_local = null;
-    });
-    expect(getTrainWindows(p102Null)).toBeNull();
+    const p102NullDraft = structuredClone(
+      RELEASE_POLICY_V1_0_2_FIXTURE,
+    ) as unknown as Record<string, unknown>;
+    (p102NullDraft.release_train as Record<string, unknown>).execution_time_local = null;
+    const r102Null = parseReleasePolicy(p102NullDraft, { allowedVersions: ["1.0.2"] });
+    expect(r102Null.ok).toBe(true);
+    if (r102Null.ok) {
+      expect(getTrainWindows(r102Null.policy as ReleasePolicyV1_0_2)).toBeNull();
+    }
 
-    const r103 = parseReleasePolicyV1_0_3(loadDraft103());
+    const r103 = parseReleasePolicyV1_0_3(clonePolicy103());
     expect(r103.ok).toBe(true);
     if (r103.ok) {
       expect(getTrainWindows(r103.policy as ReleasePolicyV1_0_3)).toEqual(["09:00", "14:00"]);
@@ -582,7 +599,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B)", () => {
     ];
 
     for (const [label, mutate] of rejections) {
-      const draft = loadDraft103();
+      const draft = clonePolicy103();
       mutate(draft);
       const res = parseReleasePolicyV1_0_3(draft);
       expect(res.ok, label).toBe(false);
@@ -591,7 +608,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B)", () => {
       }
     }
 
-    const unknownVer = loadDraft103();
+    const unknownVer = clonePolicy103();
     unknownVer.policy_version = "1.0.4";
     expect(parseReleasePolicyV1_0_3(unknownVer)).toMatchObject({
       ok: false,

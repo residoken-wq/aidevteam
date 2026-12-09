@@ -62,7 +62,7 @@ function buildManifestObject(): ReleaseManifestV1 {
     pull_requests: [951],
     migrations: [],
     rollback_plan: "Roll back image digest.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
   };
 }
 

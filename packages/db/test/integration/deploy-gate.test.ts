@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   computeReleaseManifestDigest,
   RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import type { Pool } from "pg";
@@ -40,14 +41,19 @@ const tmpDirs: string[] = [];
 function writeTempPolicy(
   filename: string,
   mutator?: (draft: Record<string, unknown>) => void,
+  base: Record<string, unknown> = RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), "p6-08-"));
   tmpDirs.push(dir);
   const filePath = path.join(dir, filename);
-  const draft = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  const draft = structuredClone(base);
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = APPROVER_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [APPROVER_ID];
+  if (draft.policy_version === "1.0.3") {
+    // Use 00:00 so CLI wall-clock checks never fail regardless of local time of day.
+    (draft.release_train as Record<string, unknown>).execution_windows_local = ["00:00", "14:00"];
+  }
   mutator?.(draft);
   writeFileSync(filePath, stringify(draft), "utf8");
   return filePath;
@@ -68,7 +74,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [601],
     migrations: [],
     rollback_plan: "Roll back image digests.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
     ...overrides,
   };
 }
@@ -162,6 +168,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       orgSlug: "org-gate-a",
       projectSlug: "proj-gate",
       githubUserId: APPROVER_ID,
+      window: "00:00",
       policyFilePath: policyPath,
     });
     expect(trainRes.status).toBe("opened");
@@ -171,6 +178,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       orgSlug: "org-gate-a",
       projectSlug: "proj-gate",
       trainDate: trainRes.trainDate,
+      trainWindow: "00:00",
       manifestDigest: manifestADigest,
       githubUserId: APPROVER_ID,
     });
@@ -480,9 +488,11 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
     expect(missing.status).toBe(3);
     expect(missing.stdout.trim()).toBe("gate=refused reasons=policy_missing");
 
-    const oldPolicy = writeTempPolicy("policy-1.0.1.yaml", (draft) => {
-      draft.policy_version = "1.0.1";
-    });
+    const oldPolicy = writeTempPolicy(
+      "policy-1.0.2.yaml",
+      undefined,
+      RELEASE_POLICY_V1_0_2_FIXTURE as unknown as Record<string, unknown>,
+    );
     const unsupported = runGateCli(
       [
         "org-gate-a",
@@ -544,5 +554,118 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
         reasons: ["approval:no_approval", "train_missing"],
       },
     });
+  });
+
+  it("7. v1.0.3 gate blocks deploy earlier than window - 15 minutes and allows within tolerance", async () => {
+    const policy103Path = writeTempPolicy(
+      "policy-103-tol.yaml",
+      (draft) => {
+        (draft.release_train as Record<string, unknown>).execution_windows_local = ["09:00", "14:00"];
+        (draft.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = 15;
+      },
+      RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
+    );
+
+    await pool.query(
+      "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-gate-tol', 'Project Gate Tol')",
+      [orgBId],
+    );
+    const tolManifest = makeManifest({ project_slug: "proj-gate-tol", release_version: "0.7.2" });
+    const tolDigest = computeReleaseManifestDigest(tolManifest);
+    const createdTol = await createReleaseManifest(
+      pool,
+      "org-gate-b",
+      "proj-gate-tol",
+      tolManifest,
+      APPROVER_ID,
+    );
+
+    const fixedDateNow = new Date("2026-12-09T01:00:00.000Z"); // 08:00 +07 on 2026-12-09
+    // Open 14:00 as unattached first to also verify (manifest_id = $4) DESC NULLS LAST picks 09:00 attached row
+    const train1400 = await openReleaseTrain(pool, {
+      orgSlug: "org-gate-b",
+      projectSlug: "proj-gate-tol",
+      githubUserId: APPROVER_ID,
+      window: "14:00",
+      policyFilePath: policy103Path,
+      now: fixedDateNow,
+    });
+    expect(train1400.status).toBe("opened");
+
+    const train0900 = await openReleaseTrain(pool, {
+      orgSlug: "org-gate-b",
+      projectSlug: "proj-gate-tol",
+      githubUserId: APPROVER_ID,
+      window: "09:00",
+      policyFilePath: policy103Path,
+      now: fixedDateNow,
+    });
+    expect(train0900.status).toBe("opened");
+    if (train0900.status !== "opened") throw new Error("expected train opened");
+
+    await attachReleaseTrainManifest(pool, {
+      orgSlug: "org-gate-b",
+      projectSlug: "proj-gate-tol",
+      trainDate: train0900.trainDate,
+      trainWindow: "09:00",
+      manifestDigest: tolDigest,
+      githubUserId: APPROVER_ID,
+    });
+
+    await pool.query(
+      `INSERT INTO release_approvals (
+         org_id, project_id, manifest_id, environment, decision, target_sha,
+         release_manifest_digest, pipeline_run_id, approver_github_user_id,
+         source_comment_id, source_repo_id, source_comment_url, decided_at
+       ) SELECT $1, id, $2, 'production', 'approved', $3, $4, $5, $6, $7, $8, $9, $10::timestamptz
+         FROM projects WHERE org_id = $1 AND slug = 'proj-gate-tol'`,
+      [
+        orgBId,
+        createdTol.id,
+        TARGET_SHA,
+        tolDigest,
+        PIPELINE_RUN_ID,
+        APPROVER_ID,
+        900000809,
+        REPO_ID,
+        "https://github.com/example-org/example-repo/pull/609#issuecomment-900000809",
+        "2026-12-09T01:00:00.000Z",
+      ],
+    );
+
+    const tooEarly = await checkReleaseGate(pool, {
+      orgSlug: "org-gate-b",
+      projectSlug: "proj-gate-tol",
+      manifestDigest: tolDigest,
+      targetSha: TARGET_SHA,
+      pipelineRunId: PIPELINE_RUN_ID,
+      apiImage: API_REF,
+      webImage: WEB_REF,
+      policyFilePath: policy103Path,
+      now: new Date("2026-12-09T01:44:59.999Z"), // 08:44:59.999 +07 (< 09:00 - 15m)
+    });
+    expect(tooEarly).toEqual({
+      status: "checked",
+      result: {
+        ok: false,
+        reasons: ["deploy_before_train_window"],
+      },
+    });
+
+    const withinTolerance = await checkReleaseGate(pool, {
+      orgSlug: "org-gate-b",
+      projectSlug: "proj-gate-tol",
+      manifestDigest: tolDigest,
+      targetSha: TARGET_SHA,
+      pipelineRunId: PIPELINE_RUN_ID,
+      apiImage: API_REF,
+      webImage: WEB_REF,
+      policyFilePath: policy103Path,
+      now: new Date("2026-12-09T01:45:00.000Z"), // 08:45:00 +07 (== 09:00 - 15m)
+    });
+    expect(withinTolerance.status).toBe("checked");
+    if (withinTolerance.status === "checked") {
+      expect(withinTolerance.result.ok).toBe(true);
+    }
   });
 });

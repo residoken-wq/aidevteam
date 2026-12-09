@@ -1,10 +1,10 @@
 import {
   ApprovalQueuesResponseSchema,
-  RELEASE_POLICY_V1_0_2_FIXTURE,
+  RELEASE_POLICY_V1_0_3_FIXTURE,
   computeReleaseManifestDigest,
   type ParseReleasePolicyResult,
   type ReleaseManifestV1,
-  type ReleasePolicyV1_0_2,
+  type ReleasePolicyV1_0_3,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import { describe, expect, it } from "vitest";
@@ -42,7 +42,7 @@ describe("ApprovalQueuesService (unit)", () => {
     pull_requests: [1],
     migrations: [],
     rollback_plan: "Roll back to previous image.",
-    policy_version: "1.0.2",
+    policy_version: "1.0.3",
   };
   const digest = computeReleaseManifestDigest(manifest);
 
@@ -76,7 +76,7 @@ describe("ApprovalQueuesService (unit)", () => {
             release_manifest_digest: digest,
             pipeline_run_id: "900000001",
             approver_github_user_id: String(
-              RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0],
+              RELEASE_POLICY_V1_0_3_FIXTURE.approval_channel.allowed_approver_user_ids[0],
             ),
             decided_at: new Date("2026-12-06T06:30:00.000Z"),
           },
@@ -134,7 +134,7 @@ describe("ApprovalQueuesService (unit)", () => {
             release_manifest_digest: digest,
             pipeline_run_id: "900000001",
             approver_github_user_id: String(
-              RELEASE_POLICY_V1_0_2_FIXTURE.approval_channel.allowed_approver_user_ids[0],
+              RELEASE_POLICY_V1_0_3_FIXTURE.approval_channel.allowed_approver_user_ids[0],
             ),
             decided_at: new Date("2026-12-06T06:30:00.000Z"),
           },
@@ -142,12 +142,12 @@ describe("ApprovalQueuesService (unit)", () => {
       },
     ]);
 
-    const nullTtlPolicy = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as ReleasePolicyV1_0_2;
+    const nullTtlPolicy = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
     nullTtlPolicy.approval_record.ttl_minutes = null;
     const svc = new ApprovalQueuesService(
       pool,
       testConfig(),
-      makePolicyService({ ok: true, policy: nullTtlPolicy, version: "1.0.2" }),
+      makePolicyService({ ok: true, policy: nullTtlPolicy, version: "1.0.3" }),
     );
 
     const res = await svc.getQueuesForOrg(orgId, now);

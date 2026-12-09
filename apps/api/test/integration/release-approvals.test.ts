@@ -73,7 +73,7 @@ function buildManifestObject(projectSlug: string): ReleaseManifestV1 {
     pull_requests: [105],
     migrations: ["0032_release_approval_receipts"],
     rollback_plan: "Roll back to previous image digest.",
-    policy_version: "1.0.1",
+    policy_version: "1.0.3",
   };
 }
 
@@ -619,6 +619,106 @@ describe("Release Approval Verification Service Integration (P6-05 Phần D)", {
       [commentId],
     );
     expect(qRow.rows[0]).toEqual({ state: "rejected", reason: "manifest_not_found" });
+  });
+
+  it("5b: enforces manifest_registered_before_approval and json_canonical_sha256 (rejects unregistered or non-JSON digest)", async () => {
+    // 1. A comment referencing the SHA-256 of a markdown file (not registered in release_manifests) is rejected
+    const markdownSha256 = `sha256:${createHash("sha256").update("# Release Manifest\n").digest("hex")}`;
+    const commentIdUnreg = 7433253451;
+    await postIssueCommentWebhook({
+      repoId: LINKED_REPO_ID,
+      repoFullName: LINKED_REPO_FULL_NAME,
+      commentId: commentIdUnreg,
+      body: `/approve-production ${markdownSha256}`,
+    });
+    await new GithubSyncService(pool).processBatch(10);
+
+    const notifications: ApprovalNotificationEvent[] = [];
+    const verifyService = buildVerifyService({
+      fetchFn: fakeGithubFetch((id) =>
+        new Response(
+          JSON.stringify({
+            id,
+            html_url: `https://github.com/${LINKED_REPO_FULL_NAME}/pull/105#issuecomment-${id}`,
+            body: `/approve-production ${markdownSha256}`,
+            user: { id: OWNER_GITHUB_ID, type: "User" },
+            created_at: "2026-12-08T06:20:00Z",
+            updated_at: "2026-12-08T06:20:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+      notifications,
+    });
+    await verifyService.processBatch(10);
+
+    const qUnreg = await pool.query<{ state: string; reason: string }>(
+      "SELECT state, reason FROM release_approval_verifications WHERE comment_id = $1",
+      [commentIdUnreg],
+    );
+    expect(qUnreg.rows[0]).toEqual({ state: "rejected", reason: "manifest_not_found" });
+    const receiptsUnreg = await pool.query(
+      "SELECT 1 FROM release_approvals WHERE source_comment_id = $1",
+      [commentIdUnreg],
+    );
+    expect(receiptsUnreg.rowCount).toBe(0);
+
+    // 2. Even if a row existed in release_manifests with a digest != json_canonical_sha256, it is rejected fail-closed
+    const bogusDigest = `sha256:${"9".repeat(64)}`;
+    const manifestObj = buildManifestObject("proj-approval-svc");
+    await pool.query(
+      `INSERT INTO release_manifests (
+         org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        orgAId,
+        projectAId,
+        bogusDigest,
+        TARGET_SHA,
+        "0.3.9",
+        manifestObj.kind,
+        JSON.stringify({ ...manifestObj, release_version: "0.3.9" }),
+        OWNER_GITHUB_ID,
+      ],
+    );
+
+    const commentIdBogus = 7433253452;
+    await postIssueCommentWebhook({
+      repoId: LINKED_REPO_ID,
+      repoFullName: LINKED_REPO_FULL_NAME,
+      commentId: commentIdBogus,
+      body: `/approve-production ${bogusDigest}`,
+    });
+    await new GithubSyncService(pool).processBatch(10);
+
+    const verifyBogus = buildVerifyService({
+      fetchFn: fakeGithubFetch((id) =>
+        new Response(
+          JSON.stringify({
+            id,
+            html_url: `https://github.com/${LINKED_REPO_FULL_NAME}/pull/105#issuecomment-${id}`,
+            body: `/approve-production ${bogusDigest}`,
+            user: { id: OWNER_GITHUB_ID, type: "User" },
+            created_at: "2026-12-08T06:21:00Z",
+            updated_at: "2026-12-08T06:21:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+      notifications,
+    });
+    await verifyBogus.processBatch(10);
+
+    const qBogus = await pool.query<{ state: string; reason: string }>(
+      "SELECT state, reason FROM release_approval_verifications WHERE comment_id = $1",
+      [commentIdBogus],
+    );
+    expect(qBogus.rows[0]).toEqual({ state: "rejected", reason: "manifest_not_found" });
+    const receiptsBogus = await pool.query(
+      "SELECT 1 FROM release_approvals WHERE source_comment_id = $1",
+      [commentIdBogus],
+    );
+    expect(receiptsBogus.rowCount).toBe(0);
   });
 
   it("6: rejects unlinked repository as repo_not_linked", async () => {

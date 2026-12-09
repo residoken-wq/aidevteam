@@ -1,4 +1,4 @@
-import { RELEASE_POLICY_V1_0_2_FIXTURE } from "@aidevteam/contracts";
+import { RELEASE_POLICY_V1_0_3_FIXTURE } from "@aidevteam/contracts";
 import { createPool, migrateUp, openHotfix, seed, type Pool } from "@aidevteam/db";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ function writeTempPolicy(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "p7-07-esc-"));
   tmpDirs.push(dir);
   const filePath = path.join(dir, "policy.yaml");
-  const draft = structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>;
+  const draft = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = OWNER_GITHUB_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [OWNER_GITHUB_ID];
