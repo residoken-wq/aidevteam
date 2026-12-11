@@ -136,6 +136,8 @@
 | D-2026-12-09-05 | 09/12/2026 | **Go/no-go: mỗi exception miễn đúng một lý do**, ghi bằng `id` là mã lý do (`migrations_unknown` hoặc `backup_plan_missing`). Exception có `id` tự do không miễn gì. Digest/CI/manifest đã đăng ký vẫn không miễn được (P10-05A #196) | Owner (`residoken-wq`) | Trả lời trong phiên 09/12/2026 (AskUserQuestion: danh sách câu hỏi mở sau #185–#196) | OWNER APPROVED |
 | D-2026-12-09-06 | 09/12/2026 | **Phản hồi KB chứa chuỗi hex ≥ 32 ký tự tiếp tục bị chặn** (`secret_like_content`), kể cả SHA commit; fail closed (P9-06A #193) | Owner (`residoken-wq`) | Trả lời trong phiên 09/12/2026 (AskUserQuestion: danh sách câu hỏi mở sau #185–#196) | OWNER APPROVED |
 | D-2026-12-09-07 | 09/12/2026 | **Mức ảnh hưởng KI-001 (branch protection `main`), KI-010 (backup ngoài VPS), KI-014 (điều khoản agy, PAT cá nhân trên VPS) = Cao** (`docs/reports/KNOWN_ISSUES.md`, #190) | Owner (`residoken-wq`) | Trả lời trong phiên 09/12/2026 (AskUserQuestion: danh sách câu hỏi mở sau #185–#196) | OWNER APPROVED |
+| D-2026-12-11-01 | 11/12/2026 | **`maintainer` được tạo task kỹ thuật từ ticket CSKH** (cùng `org_admin`, theo `SUPPORT_TASK_BRIDGE_ALLOWED_ROLES`), chỉ khi người bấm xác nhận; `viewer` không được (P8-08B) | Owner (`residoken-wq`) | Trả lời trong phiên 11/12/2026 | OWNER APPROVED |
+| D-2026-12-11-02 | 11/12/2026 | **`maintainer` được xem ticket CSKH quản trị** (danh sách, chi tiết, gợi ý) qua permission mới `support_ticket:read` (`org_admin`, `maintainer`). `viewer` và `project_member` vẫn không xem vì ticket có thể chứa dữ liệu người dùng cuối | Owner (`residoken-wq`) | Trả lời trong phiên 11/12/2026 | OWNER APPROVED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 

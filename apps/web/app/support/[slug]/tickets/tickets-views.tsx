@@ -77,7 +77,7 @@ export function SupportTicketsForbiddenView({
       <h1>Ticket hỗ trợ {orgSlug ? `— ${orgSlug}` : ""}</h1>
       <p role="status" data-testid="tickets-forbidden-message">
         Bạn chưa có quyền xem ticket hỗ trợ trong tổ chức này (cần quyền{" "}
-        <code>support_product:write</code>).
+        <code>support_ticket:read</code>).
       </p>
     </div>
   );
@@ -103,7 +103,7 @@ export function SupportTicketsListView({
       </p>
       <h1>Ticket hỗ trợ — {product.display_name}</h1>
 
-      <SupportProductNav slug={slug} activeTab="tickets" canWrite={true} />
+      <SupportProductNav slug={slug} activeTab="tickets" canViewTickets={true} />
 
       <p role="status" className="banner-info" data-testid="tickets-readonly-note">
         Chế độ chỉ xem: thao tác phân loại và xử lý ticket thuộc phạm vi P8-05.
@@ -242,7 +242,7 @@ export function SupportTicketDetailView({
       </p>
       <h1>Chi tiết ticket — {ticket.title}</h1>
 
-      <SupportProductNav slug={slug} activeTab="tickets" canWrite={true} />
+      <SupportProductNav slug={slug} activeTab="tickets" canViewTickets={true} />
 
       <p role="status" className="banner-info" data-testid="ticket-pii-note">
         Nội dung đã được che PII tự động trước khi lưu trữ.

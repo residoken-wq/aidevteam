@@ -149,13 +149,14 @@ describe("SupportDetailView (P8-02C)", () => {
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
   });
 
-  it("shows KB link always and hides Ticket link when canWrite is false", () => {
+  it("shows KB link always and shows Ticket link only with canViewTickets (support_ticket:read)", () => {
     const readOnlyHtml = renderToStaticMarkup(
       createElement(SupportDetailView, {
         product: sampleProduct,
         environments: [],
         releasesByEnv: {},
         canWrite: false,
+        canViewTickets: false,
       }),
     );
 
@@ -169,7 +170,8 @@ describe("SupportDetailView (P8-02C)", () => {
         product: sampleProduct,
         environments: [],
         releasesByEnv: {},
-        canWrite: true,
+        canWrite: false,
+        canViewTickets: true,
       }),
     );
 

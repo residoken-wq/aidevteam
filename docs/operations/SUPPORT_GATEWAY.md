@@ -70,9 +70,9 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 | `POST /support/products/:id/kb/documents/:docId/approve` | `support_product:write` | Duyệt `draft → approved` (ghi `approved_by` từ session + audit) |
 | `POST /support/products/:id/kb/documents/:docId/archive` | `support_product:write` | Lưu trữ `approved → archived` (ghi audit) |
 | `GET /support/products/:id/kb/search` | `support_product:read` | Xem trước kết quả tra cứu KB cho admin (`q`, `environment`, `release_version`) |
-| `GET /support/products/:id/tickets` | `support_product:write` | Liệt kê ticket của product (`org_admin` only; lọc `status`, `limit`, `offset`; ghi audit `support_ticket.read`) |
-| `GET /support/products/:id/tickets/:ticketId` | `support_product:write` | Chi tiết một ticket của product (`org_admin` only; ghi audit `support_ticket.read`) |
-| `GET /support/products/:id/tickets/:ticketId/suggestions` | `support_product:write` | Bundle gợi ý chỉ đọc cho ticket (`P8-07B`, `org_admin` only; ghép tối đa 500 ticket cùng org+product; không ghi bảng nghiệp vụ; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets` | `support_ticket:read` | Liệt kê ticket của product (`org_admin`, `maintainer`; lọc `status`, `limit`, `offset`; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets/:ticketId` | `support_ticket:read` | Chi tiết một ticket của product (`org_admin`, `maintainer`; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets/:ticketId/suggestions` | `support_ticket:read` | Bundle gợi ý chỉ đọc cho ticket (`P8-07B`, `org_admin`, `maintainer`; ghép tối đa 500 ticket cùng org+product; không ghi bảng nghiệp vụ; ghi audit `support_ticket.read`) |
 
 > **RBAC (`REQUIRES_OWNER_APPROVAL`):** `support_product:read` gán cho `org_admin`, `maintainer`, `viewer`; `support_product:write` chỉ gán cho `org_admin`; `project_member` không có quyền trên Product Registry.
 
@@ -141,5 +141,5 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
    - `title` ≤ `200` ký tự, `description` ≤ `8000` ký tự; schema `.strict()` từ chối mọi trường ngữ cảnh giả mạo (`org_id`, `project_id`, `tenant_hash`, `end_user_ref`).
    - `title`, `description` và `evidence` đi qua `redactDeep()` trước khi lưu DB và trước khi ghi log; DTO trả về cho end user không chứa `tenant_hash`, `end_user_ref`, `org_id`, `project_id`.
    - 5 thuộc tính ngữ cảnh lấy hoàn toàn từ hội thoại phía server; `release_version` đi qua `resolveReleaseVersion`.
-4. **Quyền xem phía quản trị & audit:** `GET /support/products/:id/tickets*` hiện yêu cầu `support_product:write` (`org_admin` only; chờ Owner quyết định có mở cho `maintainer` hay không) và luôn ghi audit `support_ticket.read` (chỉ metadata, không chép nội dung ticket vào audit).
+4. **Quyền xem phía quản trị & audit:** `GET /support/products/:id/tickets*` yêu cầu `support_ticket:read` (`org_admin`, `maintainer`; Owner D-2026-12-11-02) và luôn ghi audit `support_ticket.read` (chỉ metadata, không chép nội dung ticket vào audit).
 5. **Retention:** `retention: CHƯA CẤU HÌNH, chưa có job xoá` (không có cột `expires_at` hay lịch xoá mặc định cho tới khi Owner phê duyệt ở P8-04B).

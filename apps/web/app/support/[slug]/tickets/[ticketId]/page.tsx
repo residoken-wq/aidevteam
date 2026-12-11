@@ -21,7 +21,7 @@ export default async function SupportTicketDetailPage({
   if (!SLUG_RE.test(slug) || !UUID_RE.test(ticketId)) notFound();
 
   const me = await apiGet<Me>("/auth/me");
-  if (!can(me, "support_product:write")) {
+  if (!can(me, "support_ticket:read")) {
     return <SupportTicketsForbiddenView slug={slug} orgSlug={me?.activeOrg?.slug ?? null} />;
   }
 

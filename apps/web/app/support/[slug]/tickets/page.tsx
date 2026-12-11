@@ -32,7 +32,7 @@ export default async function SupportTicketsPage({
   if (!SLUG_RE.test(slug)) notFound();
 
   const me = await apiGet<Me>("/auth/me");
-  if (!can(me, "support_product:write")) {
+  if (!can(me, "support_ticket:read")) {
     return <SupportTicketsForbiddenView slug={slug} orgSlug={me?.activeOrg?.slug ?? null} />;
   }
 
