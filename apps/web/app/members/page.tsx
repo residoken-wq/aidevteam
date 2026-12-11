@@ -3,7 +3,6 @@ import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { roleLabel } from "../../lib/roles";
 import { TableWrap } from "../components/ui";
-import { MobileCardList } from "../components/responsive-list";
 import { AssignRoleForm, MemberRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +26,7 @@ export default async function MembersPage() {
           {members.length === 0 ? (
             <p>Chưa có thành viên nào.</p>
           ) : (
-            <>
-              <TableWrap label="Danh sách thành viên tổ chức" desktopOnly>
+              <TableWrap label="Danh sách thành viên tổ chức" responsive>
                 <table>
                   <thead>
                     <tr>
@@ -41,11 +39,11 @@ export default async function MembersPage() {
                   <tbody>
                     {members.map((m) => (
                       <tr key={m.githubUserId} data-testid={`member-${m.githubUserId}`}>
-                        <td className="num">{m.githubUserId}</td>
-                        <td>{m.githubLogin ?? "—"}</td>
-                        <td>{m.roles.map(roleLabel).join(", ")}</td>
+                        <td data-label="GitHub ID" className="num">{m.githubUserId}</td>
+                        <td data-label="Login">{m.githubLogin ?? "—"}</td>
+                        <td data-label="Vai trò">{m.roles.map(roleLabel).join(", ")}</td>
                         {canWrite ? (
-                          <td>
+                          <td data-label="Thao tác">
                             <MemberRowActions githubUserId={m.githubUserId} roles={m.roles} />
                           </td>
                         ) : null}
@@ -54,21 +52,6 @@ export default async function MembersPage() {
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách thành viên tổ chức"
-                testId="members-mobile-list"
-                items={members.map((m) => ({
-                  key: String(m.githubUserId),
-                  testId: `member-${m.githubUserId}-card`,
-                  title: m.githubLogin ?? `ID ${m.githubUserId}`,
-                  badge: <span className="badge badge-info">{m.roles.map(roleLabel).join(", ") || "—"}</span>,
-                  fields: [
-                    { label: "GitHub ID", value: m.githubUserId },
-                  ],
-                  actions: canWrite ? <MemberRowActions githubUserId={m.githubUserId} roles={m.roles} /> : undefined,
-                }))}
-              />
-            </>
           )}
         </>
       )}

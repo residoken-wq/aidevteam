@@ -2,7 +2,6 @@ import type { Agent, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { TableWrap } from "../components/ui";
-import { MobileCardList } from "../components/responsive-list";
 import { AgentRowActions, CreateAgentForm } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -35,19 +34,18 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
           {data.items.length === 0 ? (
             <p>Chưa có agent nào.</p>
           ) : (
-            <>
-              <TableWrap label="Danh sách agent" desktopOnly>
+              <TableWrap label="Danh sách agent" responsive>
                 <table>
                   <thead>
                     <tr>
                       <th>Mã</th>
                       <th>Tên</th>
                       <th>Chức danh</th>
-                      <th>Model</th>
+                      <th className="col-secondary">Model</th>
                       <th>Tài khoản provider</th>
-                      <th>Báo cáo cho</th>
+                      <th className="col-secondary">Báo cáo cho</th>
                       <th className="num">Đang làm</th>
-                      <th>Năng lực</th>
+                      <th className="col-secondary">Năng lực</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
                     </tr>
@@ -55,17 +53,17 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                   <tbody>
                     {data.items.map((a) => (
                       <tr key={a.slug} data-testid={`agent-${a.slug}`}>
-                        <td>{a.slug}</td>
-                        <td>{a.name}</td>
-                        <td>{a.title ?? "—"}</td>
-                        <td>{a.model ? <code>{a.model}</code> : "—"}</td>
-                        <td>{a.providerAccountSlug ?? "—"}</td>
-                        <td>{a.reportsToSlug ?? "—"}</td>
-                        <td className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
-                        <td>{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
-                        <td>{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
+                        <td data-label="Mã">{a.slug}</td>
+                        <td data-label="Tên">{a.name}</td>
+                        <td data-label="Chức danh">{a.title ?? "—"}</td>
+                        <td data-label="Model" className="col-secondary">{a.model ? <code>{a.model}</code> : "—"}</td>
+                        <td data-label="Tài khoản provider">{a.providerAccountSlug ?? "—"}</td>
+                        <td data-label="Báo cáo cho" className="col-secondary">{a.reportsToSlug ?? "—"}</td>
+                        <td data-label="Đang làm" className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
+                        <td data-label="Năng lực" className="col-secondary">{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
+                        <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
                         {canWrite ? (
-                          <td>
+                          <td data-label="Thao tác">
                             {a.archivedAt ? null : (
                               <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} />
                             )}
@@ -76,41 +74,6 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách agent"
-                testId="agents-mobile-list"
-                items={data.items.map((a) => ({
-                  key: a.slug,
-                  testId: `agent-${a.slug}-card`,
-                  title: `${a.name} (${a.slug})`,
-                  badge: (
-                    <span className={a.archivedAt ? "badge badge-neutral" : a.enabled ? "badge badge-success" : "badge badge-warning"}>
-                      {a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Chức danh", value: a.title ?? "—" },
-                    { label: "Đang làm", value: `${a.activeTaskCount} / ${a.maxActiveTasks}` },
-                    { label: "Provider", value: a.providerAccountSlug ?? "—" },
-                  ],
-                  details: [
-                    { label: "Model", value: a.model ? <code>{a.model}</code> : "—" },
-                    { label: "Báo cáo cho", value: a.reportsToSlug ?? "—" },
-                    { label: "Năng lực", value: a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—" },
-                  ],
-                  actions:
-                    canWrite && !a.archivedAt ? (
-                      <AgentRowActions
-                        slug={a.slug}
-                        name={a.name}
-                        enabled={a.enabled}
-                        reportsTo={a.reportsToSlug}
-                        managers={activeAgents.filter((s) => s !== a.slug)}
-                      />
-                    ) : undefined,
-                }))}
-              />
-            </>
           )}
         </>
       )}

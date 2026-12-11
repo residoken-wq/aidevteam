@@ -9,7 +9,6 @@ import type {
 import Link from "next/link";
 import { TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
-import { MobileCardList } from "../../../components/responsive-list";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { CreateKbDraftForm, KbDocActions } from "./kb-actions";
 
@@ -173,8 +172,7 @@ export function SupportKbView({
         {documents.length === 0 ? (
           <p data-testid="kb-documents-empty">Chưa có tài liệu KB nào phù hợp.</p>
         ) : (
-          <>
-            <TableWrap label="Danh sách tài liệu Knowledge Base" desktopOnly>
+            <TableWrap label="Danh sách tài liệu Knowledge Base" responsive>
               <table>
                 <thead>
                   <tr>
@@ -183,34 +181,34 @@ export function SupportKbView({
                     <th>Tiêu đề</th>
                     <th>Trạng thái</th>
                     <th>Phạm vi phiên bản</th>
-                    <th className="num">Người duyệt (GitHub ID)</th>
-                    <th>Ngày</th>
+                    <th className="num col-secondary">Người duyệt (GitHub ID)</th>
+                    <th className="col-secondary">Ngày</th>
                     <th>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {documents.map((doc) => (
                     <tr key={doc.id} data-testid={`kb-doc-row-${doc.doc_key}-r${doc.revision}`}>
-                      <td>
+                      <td data-label="Mã tài liệu (doc_key)">
                         <code>{doc.doc_key}</code>
                       </td>
-                      <td className="num">#{doc.revision}</td>
-                      <td>{doc.title}</td>
-                      <td>
+                      <td data-label="Revision" className="num">#{doc.revision}</td>
+                      <td data-label="Tiêu đề">{doc.title}</td>
+                      <td data-label="Trạng thái">
                         <span className={KB_STATUS_BADGE[doc.status]}>
                           {KB_STATUS_LABELS[doc.status]}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Phạm vi phiên bản">
                         <code>
                           {formatVersionRange(doc.min_release_version, doc.max_release_version)}
                         </code>
                       </td>
-                      <td className="num">
+                      <td data-label="Người duyệt (GitHub ID)" className="num col-secondary">
                         {doc.approved_by !== null ? String(doc.approved_by) : "—"}
                       </td>
-                      <td>{formatUtcAndVn(doc.approved_at ?? doc.created_at)}</td>
-                      <td>
+                      <td data-label="Ngày" className="col-secondary">{formatUtcAndVn(doc.approved_at ?? doc.created_at)}</td>
+                      <td data-label="Thao tác">
                         <div className="cluster-sm">
                           <Link
                             href={buildKbHref(slug, {
@@ -232,49 +230,6 @@ export function SupportKbView({
                 </tbody>
               </table>
             </TableWrap>
-            <MobileCardList
-              ariaLabel="Danh sách tài liệu Knowledge Base"
-              testId="kb-documents-mobile-list"
-              items={documents.map((doc) => ({
-                key: doc.id,
-                testId: `kb-doc-card-${doc.doc_key}-r${doc.revision}`,
-                title: doc.title,
-                badge: <span className={KB_STATUS_BADGE[doc.status]}>{KB_STATUS_LABELS[doc.status]}</span>,
-                fields: [
-                  { label: "doc_key", value: <code>{doc.doc_key}</code> },
-                  { label: "Revision", value: `#${doc.revision}` },
-                  {
-                    label: "Phiên bản",
-                    value: <code>{formatVersionRange(doc.min_release_version, doc.max_release_version)}</code>,
-                  },
-                ],
-                details: [
-                  {
-                    label: "Người duyệt",
-                    value: doc.approved_by !== null ? String(doc.approved_by) : "—",
-                  },
-                  { label: "Ngày", value: formatUtcAndVn(doc.approved_at ?? doc.created_at) },
-                ],
-                actions: (
-                  <>
-                    <Link
-                      href={buildKbHref(slug, {
-                        status: statusFilter,
-                        doc: doc.id,
-                        q: searchQuery,
-                        release_version: searchReleaseVersion,
-                        environment: searchEnvironment,
-                      })}
-                      className="btn btn-secondary btn-sm"
-                    >
-                      Xem nội dung
-                    </Link>
-                    {canWrite ? <KbDocActions productId={product.id} doc={doc} /> : null}
-                  </>
-                ),
-              }))}
-            />
-          </>
         )}
       </section>
 

@@ -9,7 +9,6 @@ import type {
 import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
-import { MobileCardList } from "../../../components/responsive-list";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 
 export interface SupportTicketsListViewProps {
@@ -154,8 +153,7 @@ export function SupportTicketsListView({
       {items.length === 0 ? (
         <EmptyState testId="tickets-empty" title="Không có ticket nào phù hợp." />
       ) : (
-        <>
-          <TableWrap label="Danh sách ticket hỗ trợ" desktopOnly>
+          <TableWrap label="Danh sách ticket hỗ trợ" responsive>
             <table>
               <thead>
                 <tr>
@@ -163,14 +161,14 @@ export function SupportTicketsListView({
                   <th>Tiêu đề</th>
                   <th>Trạng thái</th>
                   <th>Phiên bản phát hành</th>
-                  <th>Ngày tạo</th>
+                  <th className="col-secondary">Ngày tạo</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((ticket) => (
                   <tr key={ticket.id} data-testid={`ticket-row-${ticket.id}`}>
-                    <td>{TICKET_KIND_LABELS[ticket.kind]}</td>
-                    <td>
+                    <td data-label="Loại">{TICKET_KIND_LABELS[ticket.kind]}</td>
+                    <td data-label="Tiêu đề">
                       <Link
                         href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
                         data-testid={`ticket-link-${ticket.id}`}
@@ -178,60 +176,23 @@ export function SupportTicketsListView({
                         {ticket.title}
                       </Link>
                     </td>
-                    <td>
+                    <td data-label="Trạng thái">
                       <span className={TICKET_STATUS_BADGE[ticket.status]}>
                         {TICKET_STATUS_LABELS[ticket.status]}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Phiên bản phát hành">
                       {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
                       {ticket.release_version_unverified ? (
                         <span className="badge badge-warning">chưa xác minh</span>
                       ) : null}
                     </td>
-                    <td>{formatUtcAndVn(ticket.created_at)}</td>
+                    <td data-label="Ngày tạo" className="col-secondary">{formatUtcAndVn(ticket.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </TableWrap>
-          <MobileCardList
-            ariaLabel="Danh sách ticket hỗ trợ"
-            testId="tickets-mobile-list"
-            items={items.map((ticket) => ({
-              key: ticket.id,
-              testId: `ticket-card-${ticket.id}`,
-              title: (
-                <Link href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}>
-                  {ticket.title}
-                </Link>
-              ),
-              badge: (
-                <span className={TICKET_STATUS_BADGE[ticket.status]}>
-                  {TICKET_STATUS_LABELS[ticket.status]}
-                </span>
-              ),
-              fields: [
-                { label: "Loại", value: TICKET_KIND_LABELS[ticket.kind] },
-                {
-                  label: "Phiên bản",
-                  value: ticket.release_version ? <code>{ticket.release_version}</code> : "—",
-                },
-              ],
-              details: [
-                { label: "Ngày tạo", value: formatUtcAndVn(ticket.created_at) },
-              ],
-              actions: (
-                <Link
-                  href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
-                  className="btn btn-secondary btn-sm"
-                >
-                  Xem chi tiết
-                </Link>
-              ),
-            }))}
-          />
-        </>
       )}
 
       <div className="pagination-nav" data-testid="tickets-pagination">
