@@ -1,4 +1,8 @@
-import type { SupportAdminTicket, SupportProduct } from "@aidevteam/contracts";
+import type {
+  SupportAdminTicket,
+  SupportProduct,
+  SupportTicketSuggestionsResponse,
+} from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../../lib/server-api";
 import { SupportTicketDetailView, SupportTicketsForbiddenView } from "../tickets-views";
@@ -29,5 +33,25 @@ export default async function SupportTicketDetailPage({
   );
   if (ticket === null) notFound();
 
-  return <SupportTicketDetailView product={product} ticket={ticket} />;
+  let suggestions: SupportTicketSuggestionsResponse | null = null;
+  let suggestionsUnavailable = false;
+  try {
+    suggestions = await apiGet<SupportTicketSuggestionsResponse>(
+      `/support/products/${encodeURIComponent(product.id)}/tickets/${encodeURIComponent(ticketId)}/suggestions`,
+    );
+    if (suggestions === null) {
+      suggestionsUnavailable = true;
+    }
+  } catch {
+    suggestionsUnavailable = true;
+  }
+
+  return (
+    <SupportTicketDetailView
+      product={product}
+      ticket={ticket}
+      suggestions={suggestions}
+      suggestionsUnavailable={suggestionsUnavailable}
+    />
+  );
 }

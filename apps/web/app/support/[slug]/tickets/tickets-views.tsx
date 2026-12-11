@@ -4,6 +4,7 @@ import type {
   SupportProduct,
   SupportTicketKind,
   SupportTicketStatus,
+  SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { TableWrap } from "../../../components/ui";
@@ -18,6 +19,8 @@ export interface SupportTicketsListViewProps {
 export interface SupportTicketDetailViewProps {
   product: SupportProduct;
   ticket: SupportAdminTicket;
+  suggestions?: SupportTicketSuggestionsResponse | null;
+  suggestionsUnavailable?: boolean;
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -226,6 +229,8 @@ export function SupportTicketsListView({
 export function SupportTicketDetailView({
   product,
   ticket,
+  suggestions = null,
+  suggestionsUnavailable = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
 
@@ -306,6 +311,109 @@ export function SupportTicketDetailView({
           </pre>
         )}
       </section>
+
+      {suggestionsUnavailable ? (
+        <p role="status" className="banner-info" data-testid="ticket-suggestions-unavailable">
+          Không thể tải gợi ý hỗ trợ cho ticket này (không đủ quyền hoặc tạm thời gián đoạn).
+        </p>
+      ) : suggestions ? (
+        <section className="section-block card stack-sm" data-testid="ticket-suggestions-panel">
+          <h2>Gợi ý (chỉ tham khảo, cần người xác nhận)</h2>
+          <p className="text-sm muted">
+            Tạo lúc {formatUtcAndVn(suggestions.generated_at)} — chỉ đọc, không tự động tạo task hay
+            gửi thông báo.
+          </p>
+
+          <div className="stack-xs" data-testid="suggestions-triage">
+            <h3>Phân loại (Triage)</h3>
+            <p>
+              Nhóm: <code>{suggestions.bundle.triage.category}</code> · Độ tin cậy:{" "}
+              <code>{suggestions.bundle.triage.confidence.toFixed(2)}</code> · Leo thang:{" "}
+              {suggestions.bundle.triage.escalate ? "Có" : "Không"}
+            </p>
+            {suggestions.bundle.triage.escalationReasons.length > 0 ? (
+              <p className="text-sm muted">
+                Lý do leo thang: {suggestions.bundle.triage.escalationReasons.join(", ")}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="stack-xs" data-testid="suggestions-duplicates">
+            <h3>Ticket có thể trùng</h3>
+            {suggestions.bundle.duplicates.candidates.length === 0 ? (
+              <p className="text-sm muted" data-testid="suggestions-duplicates-empty">
+                Không có ticket trùng phù hợp
+                {suggestions.bundle.duplicates.reasons.length > 0
+                  ? ` (${suggestions.bundle.duplicates.reasons.join(", ")})`
+                  : ""}
+                .
+              </p>
+            ) : (
+              <ul>
+                {suggestions.bundle.duplicates.candidates.map((cand) => (
+                  <li key={cand.id}>
+                    <Link
+                      href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(cand.id)}`}
+                    >
+                      {cand.id}
+                    </Link>{" "}
+                    — Điểm: <code>{cand.score.toFixed(2)}</code> · Lý do:{" "}
+                    {cand.reasons.join(", ")}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="stack-xs" data-testid="suggestions-severity">
+            <h3>Mức độ (SEV) &amp; SLA gợi ý</h3>
+            <p>
+              SEV gợi ý: <code>{suggestions.bundle.severity.suggested}</code> · SLA phản hồi đầu:{" "}
+              <code>{suggestions.bundle.severity.slaTargets.first_response_minutes} phút</code> · Cập
+              nhật định kỳ:{" "}
+              <code>{suggestions.bundle.severity.slaTargets.update_interval_minutes} phút</code>
+            </p>
+            {suggestions.bundle.severity.reasons.length > 0 ? (
+              <p className="text-sm muted">
+                Lý do: {suggestions.bundle.severity.reasons.join(", ")}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="stack-xs" data-testid="suggestions-task-draft">
+            <h3>Bản nháp task kỹ thuật</h3>
+            {suggestions.bundle.task_draft === null ? (
+              <p className="text-sm muted" data-testid="suggestions-task-draft-denied">
+                Không có bản nháp task ({suggestions.bundle.task_draft_denied_reason ?? "không đủ quyền"}).
+              </p>
+            ) : (
+              <div className="stack-xs">
+                <p>
+                  Tiêu đề: <strong>{suggestions.bundle.task_draft.title}</strong>
+                </p>
+                <p className="text-sm muted">
+                  Nhãn: {suggestions.bundle.task_draft.labels.join(", ")}
+                </p>
+                <pre className="code-block">{suggestions.bundle.task_draft.body}</pre>
+              </div>
+            )}
+          </div>
+
+          <div className="stack-xs" data-testid="suggestions-status-feedback">
+            <h3>Bản nháp thông báo người dùng cuối</h3>
+            <p className="text-sm muted">
+              Loại thông báo: <code>{suggestions.bundle.status_feedback.messageKind}</code> — Tiêu
+              đề: <strong>{suggestions.bundle.status_feedback.subject}</strong>
+            </p>
+            <pre className="code-block">{suggestions.bundle.status_feedback.body}</pre>
+            {suggestions.bundle.status_feedback.blocked.length > 0 ? (
+              <p className="text-sm muted">
+                Chặn tự động: {suggestions.bundle.status_feedback.blocked.join(", ")}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

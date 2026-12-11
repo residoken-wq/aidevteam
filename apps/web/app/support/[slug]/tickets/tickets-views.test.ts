@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  buildSupportSuggestionBundle,
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
   type SupportProduct,
+  type SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -177,5 +179,78 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
   it("never uses dangerouslySetInnerHTML in ticket views", () => {
     const src = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
     expect(src).not.toContain("dangerouslySetInnerHTML");
+  });
+
+  it("renders read-only suggestions panel without action buttons and escapes untrusted script strings (AC-2)", () => {
+    const candidateId = "66666666-6666-4666-8666-666666666661";
+    const bundle = buildSupportSuggestionBundle({
+      ticket: {
+        id: sampleTicket.id,
+        product: sampleProduct.product_slug,
+        kind: sampleTicket.kind,
+        status: sampleTicket.status,
+        title: sampleTicket.title,
+        description: sampleTicket.description,
+        has_evidence: true,
+        release_version: sampleTicket.release_version,
+        created_at: sampleTicket.created_at,
+      },
+      candidates: [
+        {
+          id: candidateId,
+          product: sampleProduct.product_slug,
+          title: sampleTicket.title,
+          description: sampleTicket.description,
+          kind: sampleTicket.kind,
+          release_version: sampleTicket.release_version,
+          status: "triaged",
+          created_at: "2026-12-06T01:00:00.000Z",
+        },
+      ],
+      requested_by: {
+        github_user_id: 900000001,
+        role: "org_admin",
+      },
+      locale: "vi",
+    });
+
+    const suggestions: SupportTicketSuggestionsResponse = {
+      ticket_id: sampleTicket.id,
+      generated_at: "2026-12-09T08:00:00.000Z",
+      bundle,
+      requiresHuman: true,
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: sampleTicket,
+        suggestions,
+      }),
+    );
+
+    expect(html).toContain("Gợi ý (chỉ tham khảo, cần người xác nhận)");
+    expect(html).toContain(`data-testid="ticket-suggestions-panel"`);
+    expect(html).toContain(candidateId);
+    expect(html).toContain(bundle.severity.suggested);
+    expect(html).toContain(bundle.status_feedback.messageKind);
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+  });
+
+  it("hides suggestions panel and renders short notice when suggestionsUnavailable is true", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: sampleTicket,
+        suggestions: null,
+        suggestionsUnavailable: true,
+      }),
+    );
+
+    expect(html).not.toContain(`data-testid="ticket-suggestions-panel"`);
+    expect(html).toContain(`data-testid="ticket-suggestions-unavailable"`);
   });
 });

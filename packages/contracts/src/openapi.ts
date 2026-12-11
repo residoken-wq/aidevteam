@@ -159,6 +159,7 @@ import {
   SupportEmbedTicketSchema,
   SupportTicketCreateSchema,
 } from "./support-ticket";
+import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1949,6 +1950,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "support_product:write",
     responses: {
       200: SupportAdminTicketSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}/suggestions",
+    summary: "Get read-only support suggestion bundle for a ticket (org_admin only, audited)",
+    permission: "support_product:write",
+    responses: {
+      200: SupportTicketSuggestionsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

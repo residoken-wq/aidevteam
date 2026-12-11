@@ -866,6 +866,12 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     // Org B product id is real; the ticket id is a fixed UUID because the widget gateway (ticket intake) is disabled in testConfig().
     resolvePath: (b) => `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001`,
   },
+  "GET /support/products/{id}/tickets/{ticketId}/suggestions": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/suggestions`,
+  },
 };
 
 export interface ProjectScopedCase {
