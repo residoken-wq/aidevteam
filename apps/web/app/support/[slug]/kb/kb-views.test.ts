@@ -130,6 +130,7 @@ describe("SupportKbView (P8-UI-01)", () => {
         orgSlug: "org-test-a",
         canRead: true,
         canWrite: true,
+        canViewTickets: true,
         product: sampleProduct,
         documents: [xssDoc, draftDoc],
         statusFilter: "",

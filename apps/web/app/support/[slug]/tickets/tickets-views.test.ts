@@ -32,9 +32,9 @@ import {
   truncateIdentityRef,
 } from "./tickets-views";
 
-function makeMe(role: "org_admin" | "viewer"): Me {
+function makeMe(role: "org_admin" | "maintainer" | "viewer"): Me {
   return {
-    githubUserId: role === "org_admin" ? 900000001 : 900000002,
+    githubUserId: role === "org_admin" ? 900000001 : role === "maintainer" ? 900000003 : 900000002,
     githubLogin: `test-${role}`,
     orgs: [{ slug: "org-test-a", roles: [role] }],
     activeOrg: {
@@ -144,7 +144,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).not.toContain("<script>");
   });
 
-  it("does not call product or ticket APIs on tickets list page when caller lacks support_product:write", async () => {
+  it("does not call product or ticket APIs on tickets list page when caller lacks support_ticket:read", async () => {
     mockApiGet.mockResolvedValueOnce(makeMe("viewer"));
 
     const element = await SupportTicketsPage({
@@ -159,7 +159,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).not.toContain("<table");
   });
 
-  it("does not call product or ticket APIs on ticket detail page when caller lacks support_product:write", async () => {
+  it("does not call product or ticket APIs on ticket detail page when caller lacks support_ticket:read", async () => {
     mockApiGet.mockResolvedValueOnce(makeMe("viewer"));
 
     const element = await SupportTicketDetailPage({
@@ -174,6 +174,23 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
     expect(html).toContain("Bạn chưa có quyền xem ticket hỗ trợ");
     expect(html).not.toContain("Evidence");
+  });
+
+  it("lets maintainer (support_ticket:read, D-2026-12-11-02) open the tickets list page", async () => {
+    mockApiGet.mockResolvedValueOnce(makeMe("maintainer"));
+    mockApiGet.mockResolvedValueOnce(sampleProduct);
+    mockApiGet.mockResolvedValueOnce({ items: [], limit: 50, offset: 0 });
+
+    const element = await SupportTicketsPage({
+      params: Promise.resolve({ slug: "demo-project" }),
+      searchParams: Promise.resolve({}),
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
+    expect(mockApiGet.mock.calls.length).toBeGreaterThan(1);
+    expect(html).not.toContain("Bạn chưa có quyền xem ticket hỗ trợ");
+    expect(html).toContain('data-testid="support-nav-tickets"');
   });
 
   it("never uses dangerouslySetInnerHTML in ticket views", () => {

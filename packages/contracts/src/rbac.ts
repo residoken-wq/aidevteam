@@ -26,6 +26,7 @@ export const PERMISSIONS = [
   "member:write",
   "support_product:read",
   "support_product:write",
+  "support_ticket:read",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -54,6 +55,8 @@ const MAINTAINER: Permission[] = [
   "worker:write",
   "task:write",
   "dispatch:execute",
+  // D-2026-12-11-02: maintainer (and org_admin via inheritance) may read support tickets; viewer may not.
+  "support_ticket:read",
 ];
 
 const PROJECT_MEMBER: Permission[] = [

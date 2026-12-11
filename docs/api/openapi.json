@@ -21204,7 +21204,7 @@
     },
     "/support/products/{id}/tickets": {
       "get": {
-        "summary": "List support tickets for a product (org_admin only, audited)",
+        "summary": "List support tickets for a product (org_admin, maintainer; audited)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -21405,7 +21405,7 @@
             }
           }
         },
-        "x-permission": "support_product:write",
+        "x-permission": "support_ticket:read",
         "parameters": [
           {
             "name": "id",
@@ -21455,7 +21455,7 @@
     },
     "/support/products/{id}/tickets/{ticketId}": {
       "get": {
-        "summary": "Get a single support ticket for a product (org_admin only, audited)",
+        "summary": "Get a single support ticket for a product (org_admin, maintainer; audited)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -21622,7 +21622,7 @@
             }
           }
         },
-        "x-permission": "support_product:write",
+        "x-permission": "support_ticket:read",
         "parameters": [
           {
             "name": "id",
@@ -21645,7 +21645,7 @@
     },
     "/support/products/{id}/tickets/{ticketId}/suggestions": {
       "get": {
-        "summary": "Get read-only support suggestion bundle for a ticket (org_admin only, audited)",
+        "summary": "Get read-only support suggestion bundle for a ticket (org_admin, maintainer; audited)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -22146,7 +22146,7 @@
             }
           }
         },
-        "x-permission": "support_product:write",
+        "x-permission": "support_ticket:read",
         "parameters": [
           {
             "name": "id",

@@ -16,6 +16,7 @@ export interface SupportKbViewProps {
   orgSlug: string | null;
   canRead: boolean;
   canWrite: boolean;
+  canViewTickets?: boolean;
   product: SupportProduct | null;
   documents: readonly SupportKbDocument[];
   statusFilter: SupportKbDocumentStatus | "";
@@ -80,6 +81,7 @@ export function SupportKbView({
   orgSlug,
   canRead,
   canWrite,
+  canViewTickets = false,
   product,
   documents,
   statusFilter,
@@ -111,7 +113,7 @@ export function SupportKbView({
       </p>
       <h1>Tài liệu Knowledge Base — {product.display_name}</h1>
 
-      <SupportProductNav slug={product.project_slug} activeTab="kb" canWrite={canWrite} />
+      <SupportProductNav slug={product.project_slug} activeTab="kb" canViewTickets={canViewTickets} />
 
       {canWrite ? (
         <section className="section-block stack-sm" data-testid="kb-create-section">

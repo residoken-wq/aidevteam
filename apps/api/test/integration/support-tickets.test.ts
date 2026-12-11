@@ -629,7 +629,7 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       .expect(404);
   });
 
-  it("enforces admin RBAC (viewer/maintainer/project_member -> 403, org_admin -> 200) and writes support_ticket.read audit without ticket content", async () => {
+  it("enforces admin RBAC (viewer/project_member -> 403, maintainer/org_admin -> 200) and writes support_ticket.read audit without ticket content", async () => {
     const token = signIdentityToken(validClaims({ sub: "usr_rbac_01" }), FAKE_SECRET_STG);
     const hs = await handshake(stgPkA1, token);
 
@@ -648,8 +648,8 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
         .expect(201)
     ).body;
 
-    // viewer, maintainer, project_member -> 403 on both list and detail
-    for (const actor of ["viewer_a", "maintainer_a", "pm_a"]) {
+    // viewer, project_member -> 403 on both list and detail (support_ticket:read, D-2026-12-11-02)
+    for (const actor of ["viewer_a", "pm_a"]) {
       await api()
         .get(`/support/products/${prodA1Id}/tickets`)
         .set("Cookie", as(actor))
@@ -660,6 +660,17 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
         .set("Cookie", as(actor))
         .expect(403);
     }
+
+    // maintainer -> 200 on both list and detail (D-2026-12-11-02)
+    const maintainerList = await api()
+      .get(`/support/products/${prodA1Id}/tickets`)
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
+    expect(maintainerList.body.items.map((t: { id: string }) => t.id)).toContain(created.id);
+    await api()
+      .get(`/support/products/${prodA1Id}/tickets/${created.id}`)
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
 
     const auditBefore = Number(
       (
@@ -867,13 +878,20 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
       .expect(401);
 
-    // 403 viewer / maintainer / project_member
-    for (const actor of ["viewer_a", "maintainer_a", "pm_a"]) {
+    // 403 viewer / project_member
+    for (const actor of ["viewer_a", "pm_a"]) {
       await api()
         .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
         .set("Cookie", as(actor))
         .expect(403);
     }
+
+    // 200 maintainer (D-2026-12-11-02)
+    const maintainerSuggestions = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${mainTicket.id}/suggestions`)
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
+    expect(maintainerSuggestions.body.ticket_id).toBe(mainTicket.id);
 
     // 404 cross-org (admin_b on prodA1, admin_a on prodB)
     await api()

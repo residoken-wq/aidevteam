@@ -11,14 +11,15 @@ import { SupportTicketsService } from "./support-tickets.service";
 
 /**
  * Operator endpoints for viewing support tickets (P8-04A).
- * Restricted to support_product:write (org_admin only) while maintainer access awaits Owner approval.
+ * Requires support_ticket:read (org_admin, maintainer — Owner decision D-2026-12-11-02); viewer and
+ * project_member are denied because tickets may contain end-user data.
  * Org scope comes strictly from session (getOrg); cross-org products/tickets return 404.
  */
 @Controller("support/products/:id/tickets")
 export class SupportTicketsController {
   constructor(private readonly ticketsService: SupportTicketsService) {}
 
-  @RequirePermission("support_product:write")
+  @RequirePermission("support_ticket:read")
   @Get()
   async listTickets(
     @Req() req: Request,
@@ -35,7 +36,7 @@ export class SupportTicketsController {
     );
   }
 
-  @RequirePermission("support_product:write")
+  @RequirePermission("support_ticket:read")
   @Get(":ticketId")
   async getTicket(
     @Req() req: Request,
@@ -52,7 +53,7 @@ export class SupportTicketsController {
     );
   }
 
-  @RequirePermission("support_product:write")
+  @RequirePermission("support_ticket:read")
   @Get(":ticketId/suggestions")
   async getTicketSuggestions(
     @Req() req: Request,
