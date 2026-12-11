@@ -1,4 +1,5 @@
 import type {
+  Project,
   SupportEnvironment,
   SupportProduct,
   SupportProductEnvironmentListResponse,
@@ -8,7 +9,7 @@ import type {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../lib/server-api";
-import { SupportDetailView } from "../support-views";
+import { SupportCreateView, SupportDetailView } from "../support-views";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +36,16 @@ export default async function SupportProductDetailPage({
     );
   }
 
+  const canWrite = can(me, "support_product:write");
+
   const product = await apiGet<SupportProduct>(`/projects/${slug}/support-product`);
-  if (product === null) notFound();
+  if (product === null) {
+    // P8-UI-02: writers get a create form for an existing active project; everyone else keeps the 404.
+    if (!canWrite) notFound();
+    const projects = await apiGet<{ items: Project[] }>("/projects?archived=false");
+    if (!projects?.items.some((p) => p.slug === slug)) notFound();
+    return <SupportCreateView projectSlug={slug} />;
+  }
 
   const envList = await apiGet<SupportProductEnvironmentListResponse>(
     `/projects/${slug}/support-product/environments`,
@@ -55,7 +64,6 @@ export default async function SupportProductDetailPage({
     Record<SupportEnvironment, readonly SupportProductRelease[]>
   >;
 
-  const canWrite = can(me, "support_product:write");
   const canViewTickets = can(me, "support_ticket:read");
 
   return (
