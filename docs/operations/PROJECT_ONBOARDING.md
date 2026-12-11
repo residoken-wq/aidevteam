@@ -19,7 +19,7 @@
 | `claude-review` trên PR | ❌ | ❌ | Cần `worker-main`, `ANTHROPIC_API_KEY` và Owner quyết định chi phí |
 | CSKH: support product, environment, KB, release | ✅ (API + một phần UI) | ✅ | — |
 | Widget CSKH nhúng vào `tramdungcamxuc.com` | Cờ `SUPPORT_GATEWAY_ENABLED` tắt | Bật được nếu Owner duyệt | Cần Owner quyết định mục 7.0 |
-| Xem ticket | ✅ `org_admin` | ✅ | `maintainer` chỉ xem được khi PR #201 merge và được release |
+| Xem ticket | ✅ `org_admin` | ✅ `org_admin`, `maintainer` | `maintainer` xem được từ 0.5 (`support_ticket:read`, PR #201 đã merge, D-2026-12-11-02) |
 | Panel gợi ý cho ticket (P8-07B) | ❌ | ✅ (PR #199) | Chỉ gợi ý, người quyết định |
 
 **Kết luận thẳng:** ngày 12/12, Owner dùng được **quản lý task thủ công** (Kanban, contract, sprint) và **CSKH** (sau 0.5, khi đã bật gateway). Phần GitHub tự động (đồng bộ PR/check, tạo issue, `claude-review`) và agent chạy code thật **chưa chạy được trên production**. Nếu cần phần GitHub, phải có một release thay đổi `deploy/compose.yaml` (thêm service worker và mount key). File này thuộc `deploy/**` nên Owner phải review.
@@ -83,7 +83,7 @@ Không ghi tên hay email người thật. Lấy **GitHub user ID số** (không
 | Role | Dùng cho | Quyền chính |
 |---|---|---|
 | `org_admin` | Owner | Mọi quyền, gồm `project:assign`, `member:write`, `provider_account:license`, `audit:read`, `support_product:write` (tạo product CSKH, duyệt KB, **xem ticket**) |
-| `maintainer` | Dev chính của `tdcx` | `project:write`, `task:write`, `agent:write`, `worker:write`, `dispatch:execute`. **Không** xem được ticket (chờ PR #201) |
+| `maintainer` | Dev chính của `tdcx` | `project:write`, `task:write`, `agent:write`, `worker:write`, `dispatch:execute`. xem ticket từ 0.5 (`support_ticket:read`, D-2026-12-11-02) |
 | `viewer` | Người chỉ cần xem | Đọc dashboard, project, task, run, support product |
 | `project_member` | Người chỉ làm trong project được gán | `task:write`, `dispatch:execute` trong project được gán (mục 3.2) |
 
@@ -303,7 +303,7 @@ await fetch("/api/projects/tdcx/support-product/environments/production/releases
 
 | Việc | Trang | Quyền |
 |---|---|---|
-| Danh sách và chi tiết ticket | `/support/tdcx/tickets`, `/support/tdcx/tickets/[ticketId]` | `org_admin` (`support_product:write`). PR #201 (chưa merge) thêm `support_ticket:read` cho `maintainer` |
+| Danh sách và chi tiết ticket | `/support/tdcx/tickets`, `/support/tdcx/tickets/[ticketId]` | `support_ticket:read`: `org_admin`, `maintainer` (từ 0.5; trên 0.4 chỉ `org_admin` qua `support_product:write`) |
 | Panel gợi ý: phân loại, trùng lặp, SEV, bản nháp task, bản nháp phản hồi | Trang chi tiết ticket | **Cần 0.5**. Chỉ gợi ý (`requiresHuman: true`); **không** tự tạo task hay gửi phản hồi (PACE mục 6) |
 | Chuyển ticket thành task | Làm tay: tạo task ở `/projects/tdcx/tasks` | Chưa có nút tự động (P8-08B chưa làm) |
 
@@ -363,7 +363,7 @@ Các route đã có trong `apps/web/app`:
 | D-1 | Lưu `secret_ref` và secret HMAC của TDCX trên VPS Control Center (trái với ràng buộc §5.2 của Release 0.1) | Owner quyết định |
 | D-2 | Bật `SUPPORT_GATEWAY_ENABLED` trên production | Owner quyết định (đã tắt ngày 08/12) |
 | D-3 | Thời hạn lưu giữ hội thoại và ticket chứa dữ liệu người dùng thật | `CHƯA CẤU HÌNH` |
-| D-4 | `maintainer` xem ticket (PR #201) | Chờ review và merge |
+| D-4 | `maintainer` xem ticket (PR #201) | Đã quyết (D-2026-12-11-02), đã merge, có hiệu lực từ 0.5 |
 | D-5 | Bật Claude Manager: `CLAUDE_MANAGER_MONTHLY_BUDGET_USD`, `ANTHROPIC_API_KEY` | `CHƯA CẤU HÌNH`. Quyết định chi phí |
 | D-6 | Origin staging của `tramdungcamxuc.com`; có dùng `www` hay không | `CHƯA CẤU HÌNH` / `UNVERIFIED` |
 | D-7 | Cách phân phối `@aidevteam/support-sdk` cho team `tdcx` | `UNVERIFIED` |
