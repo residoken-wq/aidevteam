@@ -8,39 +8,16 @@ import { RequirePermission } from "../rbac/decorators";
 import { verifyProjectScope } from "../rbac/project-scope";
 import { DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
+import { createTaskInTx, findTaskById, TASK_SELECT, type TaskRow } from "./task-create";
 
-interface Row {
-  id: string;
-  number: number;
-  project_slug: string;
-  title: string;
-  description: string | null;
-  status: Task["status"];
-  priority: Task["priority"];
-  agent_id: string | null;
-  agent_slug: string | null;
-  cancel_reason: string | null;
-  epic_slug: string | null;
-  sprint_number: number | null;
-  required_capabilities: string[];
-  created_at: Date;
-  updated_at: Date;
-}
+type Row = TaskRow;
 
 interface ProjectRef {
   id: string;
   archived: boolean;
 }
 
-const SELECT = `SELECT t.id, t.number, p.slug AS project_slug, t.title, t.description, t.status, t.priority,
-                       t.agent_id, a.slug AS agent_slug,
-                       t.cancel_reason, e.slug AS epic_slug, s.number AS sprint_number,
-                       t.required_capabilities, t.created_at, t.updated_at
-                  FROM tasks t
-                  JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
-                  LEFT JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
-                  LEFT JOIN epics e ON e.id = t.epic_id AND e.project_id = t.project_id
-                  LEFT JOIN sprints s ON s.id = t.sprint_id AND s.project_id = t.project_id`;
+const SELECT = TASK_SELECT;
 
 const toDto = (r: Row): Task => ({
   number: r.number,
@@ -103,33 +80,25 @@ export class TasksController {
     const org = getOrg(req);
     const row = await this.tx(async (c) => {
       const project = await this.writableProject(c, req, projectSlug);
-      // Serialise numbering per project; the unique (project_id, number) constraint is the backstop.
-      await c.query("SELECT pg_advisory_xact_lock(hashtext('tasks:' || $1::text))", [project.id]);
       const agentId = input.agentSlug
         ? await this.validateAndAssignAgent(c, org.orgId, input.agentSlug, input.requiredCapabilities ?? [])
         : null;
       const epicId = input.epicSlug ? await this.epicId(c, org.orgId, project.id, input.epicSlug) : null;
       const sprintId = input.sprintNumber !== undefined ? await this.sprintId(c, org.orgId, project.id, input.sprintNumber) : null;
-      const r = await c.query<{ id: string }>(
-        `INSERT INTO tasks (org_id, project_id, number, title, description, priority, agent_id, epic_id, sprint_id, required_capabilities, created_by_user_id)
-         SELECT $1, $2, COALESCE(MAX(number), 0) + 1, $3, $4, $5, $6, $7, $8, $9, $10 FROM tasks WHERE project_id = $2
-         RETURNING id`,
-        [
-          org.orgId,
-          project.id,
-          input.title,
-          input.description ?? null,
-          input.priority ?? "medium",
-          agentId,
-          epicId,
-          sprintId,
-          input.requiredCapabilities ?? [],
-          getAuth(req).userId,
-        ],
-      );
-      const created = await this.findById(c, org.orgId, r.rows[0]!.id);
-      await this.audit(c, req, "task.created", created, {});
-      return created;
+      const auth = getAuth(req);
+      return createTaskInTx(c, {
+        orgId: org.orgId,
+        projectId: project.id,
+        userId: auth.userId,
+        githubUserId: auth.githubUserId,
+        title: input.title,
+        description: input.description ?? null,
+        priority: input.priority ?? "medium",
+        agentId,
+        epicId,
+        sprintId,
+        requiredCapabilities: input.requiredCapabilities ?? [],
+      });
     });
     return toDto(row);
   }
@@ -396,8 +365,7 @@ export class TasksController {
   }
 
   private async findById(c: PoolClient | Pool, orgId: string, id: string): Promise<Row> {
-    const r = await c.query<Row>(`${SELECT} WHERE t.org_id = $1 AND t.id = $2`, [orgId, id]);
-    return r.rows[0]!;
+    return findTaskById(c, orgId, id);
   }
 
   private async tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {

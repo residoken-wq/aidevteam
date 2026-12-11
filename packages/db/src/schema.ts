@@ -1540,6 +1540,37 @@ export const supportTickets = pgTable(
       t.endUserRef,
       t.createdAt,
     ),
+    unique("support_tickets_id_org_unique").on(t.id, t.orgId),
+  ],
+);
+
+export const supportTicketTaskLinks = pgTable(
+  "support_ticket_task_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    taskId: uuid("task_id").notNull(),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_ticket_task_links_org_ticket_unique").on(t.orgId, t.ticketId),
+    foreignKey({
+      name: "support_ticket_task_links_ticket_same_org_fk",
+      columns: [t.ticketId, t.orgId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId],
+    }),
+    foreignKey({
+      name: "support_ticket_task_links_task_same_org_fk",
+      columns: [t.taskId, t.orgId],
+      foreignColumns: [tasks.id, tasks.orgId],
+    }),
+    index("support_ticket_task_links_org_task_idx").on(t.orgId, t.taskId),
   ],
 );
 
@@ -1584,6 +1615,7 @@ export const allTables = {
   support_product_releases: supportProductReleases,
   support_products: supportProducts,
   support_tenants: supportTenants,
+  support_ticket_task_links: supportTicketTaskLinks,
   support_tickets: supportTickets,
   support_token_nonces: supportTokenNonces,
   task_comments: taskComments,
