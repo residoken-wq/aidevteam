@@ -5,8 +5,16 @@ import type {
   SupportProductRelease,
   SupportProductStatus,
 } from "@aidevteam/contracts";
+import { SupportEnvironmentSchema } from "@aidevteam/contracts";
 import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
+import {
+  CreateSupportEnvironmentForm,
+  CreateSupportProductForm,
+  EditSupportEnvironmentForm,
+  EditSupportProductForm,
+  RegisterSupportReleaseForm,
+} from "./support-config-forms";
 
 export interface SupportProductWithEnvCount {
   product: SupportProduct;
@@ -18,6 +26,8 @@ export interface SupportListViewProps {
   canRead: boolean;
   items: readonly SupportProductWithEnvCount[] | null;
   showArchived: boolean;
+  /** P8-UI-02: active projects without a support product, shown only to support_product:write callers. */
+  projectsWithoutProduct?: readonly { slug: string; name: string }[] | null;
 }
 
 export interface SupportDetailViewProps {
@@ -106,14 +116,16 @@ function SupportGatewayBanner() {
 }
 
 /**
- * Read-only list view for Support Product Registry (P8-02C).
- * Contains no write forms or mutation buttons.
+ * List view for Support Product Registry (P8-02C).
+ * Contains no write forms or mutation buttons; writers (P8-UI-02) additionally get links to
+ * set up a support product for projects that do not have one yet.
  */
 export function SupportListView({
   orgSlug,
   canRead,
   items,
   showArchived,
+  projectsWithoutProduct = null,
 }: SupportListViewProps) {
   return (
     <div className="stack">
@@ -188,6 +200,19 @@ export function SupportListView({
                 </table>
               </TableWrap>
           )}
+          {projectsWithoutProduct && projectsWithoutProduct.length > 0 ? (
+            <section className="section-block card stack-sm" data-testid="support-setup-section">
+              <h2>Dự án chưa có sản phẩm hỗ trợ</h2>
+              <ul className="list-plain">
+                {projectsWithoutProduct.map((p) => (
+                  <li key={p.slug} data-testid={`support-setup-${p.slug}`}>
+                    <code>{p.slug}</code> — {p.name}:{" "}
+                    <Link href={`/support/${encodeURIComponent(p.slug)}`}>Tạo sản phẩm hỗ trợ</Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </>
       )}
     </div>
@@ -195,15 +220,42 @@ export function SupportListView({
 }
 
 /**
- * Read-only detail view for a single Support Product, its environments, and releases (P8-02C).
+ * Shown on /support/[slug] when the project exists but has no support product yet and the
+ * caller has support_product:write (P8-UI-02). Readers keep the 404 behaviour.
+ */
+export function SupportCreateView({ projectSlug }: { projectSlug: string }) {
+  return (
+    <div className="stack">
+      <p>
+        <Link href="/support">← Hỗ trợ khách hàng</Link>
+      </p>
+      <h1>Hỗ trợ khách hàng — dự án {projectSlug}</h1>
+
+      <SupportGatewayBanner />
+
+      <p role="status" data-testid="support-product-missing">
+        Dự án <code>{projectSlug}</code> chưa có sản phẩm hỗ trợ.
+      </p>
+      <CreateSupportProductForm projectSlug={projectSlug} />
+    </div>
+  );
+}
+
+/**
+ * Detail view for a single Support Product, its environments, and releases (P8-02C).
+ * Read-only unless canWrite (support_product:write, P8-UI-02) and the product is not archived.
  * Secret references are never rendered in HTML — only configured/unconfigured status is shown.
  */
 export function SupportDetailView({
   product,
   environments,
   releasesByEnv,
+  canWrite = false,
   canViewTickets = false,
 }: SupportDetailViewProps) {
+  const showForms = canWrite && product.status !== "archived";
+  const configured = new Set(environments.map((e) => e.environment));
+  const availableEnvironments = SupportEnvironmentSchema.options.filter((e) => !configured.has(e));
   return (
     <div className="stack">
       <PageHeader
@@ -243,6 +295,7 @@ export function SupportDetailView({
           <dt>Cập nhật lần cuối</dt>
           <dd>{formatUtcAndVn(product.updated_at)}</dd>
         </dl>
+        {showForms ? <EditSupportProductForm product={product} /> : null}
       </section>
 
       <section className="section-block" data-testid="support-environments-section">
@@ -299,6 +352,17 @@ export function SupportDetailView({
             </table>
           </TableWrap>
         )}
+        {showForms ? (
+          <div className="stack" data-testid="support-env-forms">
+            {environments.map((env) => (
+              <EditSupportEnvironmentForm key={env.id} projectSlug={product.project_slug} environment={env} />
+            ))}
+            <CreateSupportEnvironmentForm
+              projectSlug={product.project_slug}
+              availableEnvironments={availableEnvironments}
+            />
+          </div>
+        ) : null}
       </section>
 
       <section className="section-block stack" data-testid="support-releases-section">
@@ -349,6 +413,9 @@ export function SupportDetailView({
                     </table>
                   </TableWrap>
                 )}
+                {showForms ? (
+                  <RegisterSupportReleaseForm projectSlug={product.project_slug} environment={env.environment} />
+                ) : null}
               </div>
             );
           })

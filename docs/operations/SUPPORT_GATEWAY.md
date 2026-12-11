@@ -72,9 +72,12 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 | `GET /support/products/:id/kb/search` | `support_product:read` | Xem trước kết quả tra cứu KB cho admin (`q`, `environment`, `release_version`) |
 | `GET /support/products/:id/tickets` | `support_ticket:read` | Liệt kê ticket của product (`org_admin`, `maintainer`; lọc `status`, `limit`, `offset`; ghi audit `support_ticket.read`) |
 | `GET /support/products/:id/tickets/:ticketId` | `support_ticket:read` | Chi tiết một ticket của product (`org_admin`, `maintainer`; ghi audit `support_ticket.read`) |
-| `GET /support/products/:id/tickets/:ticketId/suggestions` | `support_ticket:read` | Bundle gợi ý chỉ đọc cho ticket (`P8-07B`, `org_admin`, `maintainer`; ghép tối đa 500 ticket cùng org+product; không ghi bảng nghiệp vụ; ghi audit `support_ticket.read`) |
+| `GET /support/products/:id/tickets/:ticketId/suggestions` | `support_ticket:read` | Bundle gợi ý chỉ đọc cho ticket (`P8-07B`, `org_admin`, `maintainer`; ghép tối đa 500 ticket cùng org+product; kèm `linked_task`; không ghi bảng nghiệp vụ; ghi audit `support_ticket.read`) |
+| `POST /support/products/:id/tickets/:ticketId/task` | `support_ticket:read` + `task:write` trên project của ticket (`org_admin`, `maintainer`; D-2026-12-11-01) | Tạo 1 task kỹ thuật từ ticket khi người dùng xác nhận (`confirm: true`); idempotent qua `support_ticket_task_links`; chặn ticket security (`422`); redact nội dung; ghi audit `support_ticket.task_created` (`P8-08B`) |
 
 > **RBAC (`REQUIRES_OWNER_APPROVAL`):** `support_product:read` gán cho `org_admin`, `maintainer`, `viewer`; `support_product:write` chỉ gán cho `org_admin`; `project_member` không có quyền trên Product Registry.
+
+> **Giao diện web (P8-UI-02):** các route ghi `POST/PATCH/DELETE /projects/:slug/support-product`, `POST /projects/:slug/support-product/environments`, `PATCH/DELETE /projects/:slug/support-product/environments/:env` và `POST /projects/:slug/support-product/environments/:env/releases` đã có form trên `/support` và `/support/:slug` cho người có `support_product:write` (xem `docs/ux/UX_FLOWS.md` F-08b). Ô `identity_verification_secret_ref` chỉ nhận tham chiếu, không bao giờ điền sẵn giá trị đang lưu.
 
 ### 4.2 Phía widget công khai (chỉ mở khi `SUPPORT_GATEWAY_ENABLED=true`)
 

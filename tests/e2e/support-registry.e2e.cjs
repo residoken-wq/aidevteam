@@ -131,7 +131,7 @@ function createOtherOrgUserSession() {
       assert.ok(relRes.ok() || relRes.status() === 409, `create release: ${relRes.status()}`);
     });
 
-    await step("org_admin sees nav link, support list, detail, and no secret_ref or write controls", async () => {
+    await step("org_admin sees nav link, support list, detail, config forms and no secret_ref", async () => {
       await adminPage.goto(`${BASE}/`);
       const navMain = adminPage.getByRole("navigation", { name: "Điều hướng chính" });
       const navLink = navMain.getByRole("link", { name: "Hỗ trợ khách hàng" });
@@ -177,8 +177,14 @@ function createOtherOrgUserSession() {
         "secret_ref name must not appear in detail HTML",
       );
 
-      assert.equal(await adminPage.locator("main form").count(), 0);
-      assert.equal(await adminPage.locator("main button").count(), 0);
+      // P8-UI-02: writers (support_product:write) get config forms; secret_ref inputs are never prefilled.
+      await adminPage.getByTestId("support-product-edit-form").waitFor();
+      await adminPage.getByTestId("support-env-edit-form-staging").waitFor();
+      await adminPage.getByTestId("support-release-create-form-staging").waitFor();
+      const secretInputs = adminPage.locator('main input[name="identity_verification_secret_ref"]');
+      for (let i = 0; i < (await secretInputs.count()); i++) {
+        assert.equal(await secretInputs.nth(i).inputValue(), "", "secret_ref input must not be prefilled");
+      }
     });
 
     await step("a11y checks on /support and /support/[slug]: lang=vi, single h1, skip link", async () => {
