@@ -1,7 +1,7 @@
 import type { Project } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../../lib/server-api";
-import { TableWrap } from "../../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../../components/ui";
 import { CreateProjectForm, ProjectRowActions } from "../project-forms";
 
 export const dynamic = "force-dynamic";
@@ -14,20 +14,35 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-      <h1>Dự án {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+      <PageHeader
+        title={`Dự án${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+        subtitle="Quản lý danh sách dự án, bảng Kanban và cấu hình tích hợp."
+        actions={
+          showArchived ? (
+            <Link href="/projects" className="btn btn-secondary btn-sm">
+              Ẩn dự án đã lưu trữ
+            </Link>
+          ) : (
+            <Link href="/projects?archived=true" className="btn btn-secondary btn-sm">
+              Hiện cả dự án đã lưu trữ
+            </Link>
+          )
+        }
+      />
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem dự án trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? <CreateProjectForm /> : null}
-          <p>
-            {showArchived ? <Link href="/projects">Ẩn dự án đã lưu trữ</Link> : <Link href="/projects?archived=true">Hiện cả dự án đã lưu trữ</Link>}
-          </p>
+          {canWrite ? (
+            <section className="card">
+              <CreateProjectForm />
+            </section>
+          ) : null}
           {data.items.length === 0 ? (
-            <p>Chưa có dự án nào.</p>
+            <EmptyState
+              title="Chưa có dự án nào."
+              description="Tạo dự án mới để bắt đầu quản lý task và lượt chạy."
+            />
           ) : (
             <TableWrap label="Danh sách dự án">
               <table>

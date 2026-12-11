@@ -7,11 +7,69 @@ import type { NavItem } from "../lib/nav";
 import { roleLabel } from "../lib/roles";
 import { isEmbedPath } from "../lib/security-headers";
 import type { Me } from "../lib/server-api";
+import { IconMenu, IconPanelLeft, IconUser, IconX, NavIcon } from "./components/icons";
 import { NavLink } from "./nav-link";
+
+export interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const MAIN_NAV_GROUPS: Array<{ title: string; hrefs: string[] }> = [
+  { title: "Tổng quan", hrefs: ["/dashboard"] },
+  { title: "Công việc", hrefs: ["/projects", "/tasks"] },
+  { title: "Agent & Worker", hrefs: ["/agents", "/provider-accounts", "/workers"] },
+  { title: "Release & Duyệt", hrefs: ["/runs", "/approvals"] },
+  { title: "Hỗ trợ KH", hrefs: ["/support"] },
+  { title: "Quản trị", hrefs: ["/members"] },
+];
+
+const BOTTOM_NAV_TARGETS: Array<{ href: string; shortLabel: string }> = [
+  { href: "/dashboard", shortLabel: "Tổng quan" },
+  { href: "/tasks", shortLabel: "Task" },
+  { href: "/approvals", shortLabel: "Duyệt" },
+  { href: "/support", shortLabel: "Hỗ trợ" },
+];
+
+export function groupMainNavItems(main: NavItem[]): NavGroup[] {
+  const byHref = new Map(main.map((item) => [item.href, item]));
+  const assigned = new Set<string>();
+  const groups: NavGroup[] = [];
+
+  for (const def of MAIN_NAV_GROUPS) {
+    const items: NavItem[] = [];
+    for (const href of def.hrefs) {
+      const found = byHref.get(href);
+      if (found) {
+        items.push(found);
+        assigned.add(href);
+      }
+    }
+    if (items.length > 0) {
+      groups.push({ title: def.title, items });
+    }
+  }
+
+  const remaining = main.filter((item) => !assigned.has(item.href));
+  if (remaining.length > 0) {
+    groups.push({ title: "Khác", items: remaining });
+  }
+
+  return groups;
+}
+
+export function getBottomNavItems(main: NavItem[]): Array<{ href: string; label: string }> {
+  const allowedHrefs = new Set(main.map((item) => item.href));
+  return BOTTOM_NAV_TARGETS.filter((t) => allowedHrefs.has(t.href)).map((t) => ({
+    href: t.href,
+    label: t.shortLabel,
+  }));
+}
 
 function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
-  const selector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  const selector =
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
   return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter(
     (el) => el.offsetParent !== null || getComputedStyle(el).position === "fixed",
   );
@@ -30,6 +88,7 @@ export function ShellClient({
 }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tabletExpanded, setTabletExpanded] = useState(false);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -120,6 +179,16 @@ export function ShellClient({
     return <>{children}</>;
   }
 
+  const mainGroups = groupMainNavItems(main);
+  const bottomItems = getBottomNavItems(main);
+  const sidebarClassName = [
+    "app-sidebar",
+    drawerOpen ? "is-open" : "",
+    tabletExpanded ? "is-tablet-expanded" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div className="app-shell">
       <a href="#main-content" className="skip-link">
@@ -143,20 +212,21 @@ export function ShellClient({
               }
             }}
           >
-            ☰
+            <IconMenu size={20} />
           </button>
           <Link href="/" className="app-brand">
             AI Dev Team Control Center
           </Link>
           {me.activeOrg ? (
-            <span className="app-org-info">
+            <span className="app-org-info" data-testid="header-active-org">
               {me.activeOrg.slug} ({me.activeOrg.roles.map(roleLabel).join(", ")})
             </span>
           ) : null}
         </div>
         <div className="app-header-right">
-          <Link href="/profile" className="app-user-info">
-            {me.githubLogin ?? `GitHub #${me.githubUserId}`}
+          <Link href="/profile" className="app-user-info cluster-sm">
+            <IconUser size={16} />
+            <span>{me.githubLogin ?? `GitHub #${me.githubUserId}`}</span>
           </Link>
           <form method="post" action="/auth/logout" className="logout-form">
             <button type="submit" className="logout-button">
@@ -175,7 +245,7 @@ export function ShellClient({
         <aside
           id="app-sidebar-nav"
           ref={sidebarRef}
-          className={drawerOpen ? "app-sidebar is-open" : "app-sidebar"}
+          className={sidebarClassName}
           aria-label="Thanh điều hướng"
         >
           <div className="sidebar-mobile-header">
@@ -183,35 +253,66 @@ export function ShellClient({
             <button
               ref={closeBtnRef}
               type="button"
-              className="btn-secondary"
+              className="btn-secondary btn-sm"
               data-testid="mobile-nav-close"
               aria-label="Đóng menu điều hướng"
               onClick={() => closeDrawer(true)}
             >
-              Đóng
+              <IconX size={16} />
+              <span>Đóng</span>
             </button>
           </div>
-          {main.length > 0 ? (
+          <div className="sidebar-tablet-header">
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              data-testid="tablet-nav-expand"
+              aria-expanded={tabletExpanded}
+              aria-label={tabletExpanded ? "Thu gọn thanh điều hướng" : "Mở rộng thanh điều hướng"}
+              title={tabletExpanded ? "Thu gọn thanh điều hướng" : "Mở rộng thanh điều hướng"}
+              onClick={() => setTabletExpanded((prev) => !prev)}
+            >
+              <IconPanelLeft size={18} />
+            </button>
+          </div>
+          {mainGroups.length > 0 ? (
             <nav aria-label="Điều hướng chính" className="nav-main">
-              <ul className="nav-list">
-                {main.map((item) => (
-                  <li key={item.href} className="nav-item">
-                    <NavLink href={item.href} onNavigate={() => closeDrawer(false)}>
-                      {item.label}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
+              {mainGroups.map((group) => (
+                <div key={group.title} className="nav-group">
+                  <div className="nav-section-title">{group.title}</div>
+                  <ul className="nav-list">
+                    {group.items.map((item) => (
+                      <li key={item.href} className="nav-item">
+                        <NavLink
+                          href={item.href}
+                          title={item.label}
+                          ariaLabel={item.label}
+                          onNavigate={() => closeDrawer(false)}
+                        >
+                          <NavIcon href={item.href} className="nav-icon" size={18} />
+                          <span className="nav-label">{item.label}</span>
+                        </NavLink>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </nav>
           ) : null}
           {platform.length > 0 ? (
             <nav aria-label="Quản trị nền tảng" className="nav-platform">
-              <div className="nav-section-title">Quản trị nền tảng</div>
+              <div className="nav-section-title">Quản trị</div>
               <ul className="nav-list">
                 {platform.map((item) => (
                   <li key={item.href} className="nav-item">
-                    <NavLink href={item.href} onNavigate={() => closeDrawer(false)}>
-                      {item.label}
+                    <NavLink
+                      href={item.href}
+                      title={item.label}
+                      ariaLabel={item.label}
+                      onNavigate={() => closeDrawer(false)}
+                    >
+                      <NavIcon href={item.href} className="nav-icon" size={18} />
+                      <span className="nav-label">{item.label}</span>
                     </NavLink>
                   </li>
                 ))}
@@ -223,6 +324,33 @@ export function ShellClient({
           {children}
         </main>
       </div>
+      {(bottomItems.length > 0 || main.length > 0 || platform.length > 0) ? (
+        <nav aria-label="Điều hướng nhanh" className="mobile-bottom-nav" data-testid="mobile-bottom-nav">
+          {bottomItems.map((item) => (
+            <NavLink
+              key={item.href}
+              href={item.href}
+              className="mobile-bottom-nav-item"
+              ariaLabel={item.label}
+            >
+              <NavIcon href={item.href} size={18} />
+              <span className="mobile-bottom-nav-label">{item.label}</span>
+            </NavLink>
+          ))}
+          <button
+            type="button"
+            className="mobile-bottom-nav-item"
+            data-testid="mobile-bottom-nav-more"
+            aria-expanded={drawerOpen}
+            aria-controls="app-sidebar-nav"
+            aria-label="Thêm mục điều hướng"
+            onClick={() => setDrawerOpen((prev) => !prev)}
+          >
+            <IconMenu size={18} />
+            <span className="mobile-bottom-nav-label">Thêm</span>
+          </button>
+        </nav>
+      ) : null}
     </div>
   );
 }

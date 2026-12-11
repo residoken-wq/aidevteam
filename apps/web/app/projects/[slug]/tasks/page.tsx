@@ -2,6 +2,7 @@ import type { Agent, Epic, Project, ProjectTaskDependencies, Sprint, Task, TaskD
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { PageHeader } from "../../../components/ui";
 import { Board } from "./board";
 
 export const dynamic = "force-dynamic";
@@ -74,11 +75,15 @@ export default async function TasksPage({
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/projects">← Dự án</Link>
-      </p>
-      <h1>Task — {project?.name ?? slug}</h1>
-      <nav aria-label="Project tabs" className="tabs-nav">
+      <PageHeader
+        title={`Task — ${project?.name ?? slug}`}
+        actions={
+          <Link href="/projects" className="btn btn-secondary btn-sm">
+            ← Dự án
+          </Link>
+        }
+      />
+      <nav aria-label="Project tabs" className="tabs">
         <strong>Task</strong>
         <Link href={`/projects/${slug}/planning`}>
           Kế hoạch

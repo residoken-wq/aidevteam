@@ -172,6 +172,40 @@ async function assertRouteLayout(page, route) {
         await assertRouteLayout(page, route);
       }
     });
+
+    await step("UX-02 mobile 375x812: bottom nav visible, sidebar hidden, no horizontal overflow", async () => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.goto(`${BASE}/dashboard`);
+      await page.locator("h1").waitFor();
+
+      const bottomNav = page.getByTestId("mobile-bottom-nav");
+      assert.equal(await bottomNav.isVisible(), true, "Mobile bottom nav must be visible at 375x812");
+
+      const sidebar = page.locator("#app-sidebar-nav");
+      assert.equal(await sidebar.isVisible(), false, "Sidebar must be hidden by default at 375x812");
+
+      const noOverflow = await page.evaluate(() => {
+        return globalThis.document.scrollingElement.scrollWidth <= globalThis.window.innerWidth;
+      });
+      assert.equal(noOverflow, true, "Must not overflow horizontally at 375x812");
+
+      // Clicking "Thêm" in bottom nav opens drawer
+      await page.getByTestId("mobile-bottom-nav-more").click();
+      assert.equal(await sidebar.isVisible(), true, "Drawer must open when clicking bottom nav 'Thêm'");
+      await page.keyboard.press("Escape");
+    });
+
+    await step("UX-02 desktop 1280x800: sidebar visible, bottom nav hidden", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(`${BASE}/dashboard`);
+      await page.locator("h1").waitFor();
+
+      const sidebar = page.locator("#app-sidebar-nav");
+      assert.equal(await sidebar.isVisible(), true, "Sidebar must be visible at 1280x800");
+
+      const bottomNav = page.getByTestId("mobile-bottom-nav");
+      assert.equal(await bottomNav.isVisible(), false, "Mobile bottom nav must be hidden at 1280x800");
+    });
   } finally {
     await browser.close();
   }

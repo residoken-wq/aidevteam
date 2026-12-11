@@ -1,7 +1,7 @@
 import type { Dashboard } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -11,46 +11,63 @@ export default async function DashboardPage() {
 
   return (
     <div className="stack">
-      <p className="cluster">
-        <Link href="/">← Trang chủ</Link> · <Link href="/portfolio" data-testid="link-portfolio">Danh mục dự án</Link> ·{" "}
-        <Link href="/metrics">Số liệu thực thi run</Link>
-        {can(me, "provider_account:read") ? (
+      <PageHeader
+        title={`Tổng quan${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+        subtitle="Theo dõi dự án, agent, worker và các lượt chạy gần nhất."
+        actions={
           <>
-            {" · "}
-            <Link href="/usage" data-testid="link-usage-analytics">
-              Phân tích usage &amp; chi phí ước tính
+            <Link href="/portfolio" data-testid="link-portfolio" className="btn btn-secondary btn-sm">
+              Danh mục dự án
             </Link>
+            <Link href="/metrics" className="btn btn-secondary btn-sm">
+              Số liệu thực thi run
+            </Link>
+            {can(me, "provider_account:read") ? (
+              <Link href="/usage" data-testid="link-usage-analytics" className="btn btn-secondary btn-sm">
+                Phân tích usage &amp; chi phí ước tính
+              </Link>
+            ) : null}
           </>
-        ) : null}
-      </p>
-      <h1>Tổng quan {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+        }
+      />
 
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tổng quan trong tổ chức này.</p>
       ) : (
         <div className="stack">
           <div className="grid">
-            <section className="card-compact">
-              <h2>Dự án</h2>
-              <p>
-                Dự án đang dùng: <strong data-testid="stat-projects-active" className="tabular-nums">{data.projects.active}</strong>
-              </p>
+            <section className="kpi-card">
+              <span className="kpi-label">Dự án đang dùng</span>
+              <strong data-testid="stat-projects-active" className="kpi-value">
+                {data.projects.active}
+              </strong>
+              <span className="kpi-meta">Dự án đang hoạt động</span>
             </section>
 
-            <section className="card-compact">
-              <h2>Agent</h2>
-              <p>
-                Đang bật: <strong data-testid="stat-agents-enabled" className="tabular-nums">{data.agents.enabled}</strong> · Đã tắt:{" "}
-                <strong data-testid="stat-agents-disabled" className="tabular-nums">{data.agents.disabled}</strong>
-              </p>
+            <section className="kpi-card">
+              <span className="kpi-label">Agent</span>
+              <strong data-testid="stat-agents-enabled" className="kpi-value">
+                {data.agents.enabled}
+              </strong>
+              <span className="kpi-meta">
+                Đang bật · Đã tắt:{" "}
+                <strong data-testid="stat-agents-disabled" className="tabular-nums">
+                  {data.agents.disabled}
+                </strong>
+              </span>
             </section>
 
-            <section className="card-compact">
-              <h2>Worker</h2>
-              <p>
-                Đang bật: <strong data-testid="stat-workers-enabled" className="tabular-nums">{data.workers.enabled}</strong> · Đã tắt:{" "}
-                <strong data-testid="stat-workers-disabled" className="tabular-nums">{data.workers.disabled}</strong>
-              </p>
+            <section className="kpi-card">
+              <span className="kpi-label">Worker</span>
+              <strong data-testid="stat-workers-enabled" className="kpi-value">
+                {data.workers.enabled}
+              </strong>
+              <span className="kpi-meta">
+                Đang bật · Đã tắt:{" "}
+                <strong data-testid="stat-workers-disabled" className="tabular-nums">
+                  {data.workers.disabled}
+                </strong>
+              </span>
             </section>
           </div>
 
@@ -110,10 +127,14 @@ export default async function DashboardPage() {
             </TableWrap>
           </section>
 
-          <section>
+          <section className="card">
             <h2>Lượt chạy gần nhất</h2>
             {data.recentRuns.length === 0 ? (
-              <p data-testid="empty-recent-runs">Chưa có dữ liệu</p>
+              <EmptyState
+                testId="empty-recent-runs"
+                title="Chưa có dữ liệu"
+                description="Các lượt chạy mới sẽ hiển thị tại đây khi worker bắt đầu thực thi."
+              />
             ) : (
               <TableWrap label="Danh sách lượt chạy gần nhất">
                 <table>

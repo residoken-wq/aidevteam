@@ -7,7 +7,7 @@ import type {
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
-import { TableWrap } from "../../../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
@@ -99,10 +99,14 @@ export function SupportTicketsListView({
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/support">← Hỗ trợ khách hàng</Link>
-      </p>
-      <h1>Ticket hỗ trợ — {product.display_name}</h1>
+      <PageHeader
+        title={`Ticket hỗ trợ — ${product.display_name}`}
+        actions={
+          <Link href="/support" className="btn btn-secondary btn-sm">
+            ← Hỗ trợ khách hàng
+          </Link>
+        }
+      />
 
       <SupportProductNav slug={slug} activeTab="tickets" canViewTickets={true} />
 
@@ -114,7 +118,7 @@ export function SupportTicketsListView({
         method="get"
         action={`/support/${encodeURIComponent(slug)}/tickets`}
         aria-label="Lọc ticket hỗ trợ"
-        className="form-inline"
+        className="toolbar"
         data-testid="tickets-filter-form"
       >
         <label className="field">
@@ -143,7 +147,7 @@ export function SupportTicketsListView({
       </form>
 
       {items.length === 0 ? (
-        <p data-testid="tickets-empty">Không có ticket nào phù hợp.</p>
+        <EmptyState testId="tickets-empty" title="Không có ticket nào phù hợp." />
       ) : (
         <TableWrap label="Danh sách ticket hỗ trợ">
           <table>

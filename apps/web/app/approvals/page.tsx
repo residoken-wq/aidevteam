@@ -6,7 +6,7 @@ import type {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 import { ApprovalQueuesSections } from "./approval-queues";
 import { CopyCommandButton } from "./copy-command-button";
 
@@ -30,14 +30,22 @@ export default async function ApprovalsPage() {
 
   return (
     <div className="stack">
-      <p className="cluster">
-        <Link href="/">← Trang chủ</Link>
-        <Link href="/releases/calendar">Lịch release &amp; approval →</Link>
-        {can(me, "audit:read") ? (
-          <Link href="/audit">Trình duyệt audit &amp; xuất biên nhận →</Link>
-        ) : null}
-      </p>
-      <h1>Duyệt release {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+      <PageHeader
+        title={`Duyệt release${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+        subtitle="Theo dõi các release manifest chờ duyệt và hàng đợi phê duyệt."
+        actions={
+          <>
+            <Link href="/releases/calendar" className="btn btn-secondary btn-sm">
+              Lịch release &amp; approval →
+            </Link>
+            {can(me, "audit:read") ? (
+              <Link href="/audit" className="btn btn-secondary btn-sm">
+                Trình duyệt audit &amp; xuất biên nhận →
+              </Link>
+            ) : null}
+          </>
+        }
+      />
 
       <p role="status" className="banner-info">
         <strong>Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.</strong>
@@ -50,7 +58,7 @@ export default async function ApprovalsPage() {
           <section className="section-block" data-testid="pending-releases-section">
             <h2>Release chờ duyệt</h2>
             {pending.items.length === 0 ? (
-              <p>Chưa có release manifest</p>
+              <EmptyState title="Chưa có release manifest" />
             ) : (
               <div className="stack">
                 {pending.items.map((rel) => (

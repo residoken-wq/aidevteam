@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { IconInbox } from "./icons";
 
 /**
  * Accessible horizontal scroll container for data tables (UX-01).
@@ -8,6 +9,55 @@ export function TableWrap({ label, children }: { label: string; children: ReactN
   return (
     <div className="table-wrap" tabIndex={0} role="region" aria-label={label}>
       {children}
+    </div>
+  );
+}
+
+/**
+ * Standard v2 page header with title, optional subtitle, and right-aligned actions.
+ */
+export function PageHeader({
+  title,
+  subtitle,
+  actions,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="page-header">
+      <div className="page-header-main">
+        <h1>{title}</h1>
+        {subtitle ? <p className="page-header-subtitle">{subtitle}</p> : null}
+      </div>
+      {actions ? <div className="page-header-actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * Standard v2 empty state with icon, short title/message, and optional CTA.
+ */
+export function EmptyState({
+  title,
+  description,
+  action,
+  testId,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <div className="empty-state" data-testid={testId}>
+      <div className="empty-state-icon">
+        <IconInbox size={28} />
+      </div>
+      <p className="empty-state-title">{title}</p>
+      {description ? <p className="empty-state-desc">{description}</p> : null}
+      {action ? <div className="empty-state-action">{action}</div> : null}
     </div>
   );
 }
