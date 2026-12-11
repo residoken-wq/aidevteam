@@ -94,3 +94,7 @@ Chỉ hai mã trong `WAIVABLE_REASONS` (`migrations_unknown`, `backup_plan_missi
 
 1. **Q1 — Điều kiện bổ sung trong bảng kiểm:** Ngoài các kiểm tra hiện có (`manifest` digest + đăng ký, `ci`, `build-image`, rollback/backup, migration, high-risk, release train), Owner có muốn bổ sung điều kiện nào khác trước khi comment `/approve-*` không (ví dụ: trạng thái job `e2e` trên PR cuối cùng, kết quả kiểm tra `ruleset:evidence` / `branch_protection`, hoặc kiểm tra cờ tính năng trong `app.env`)?
 2. **Q2 — Thẩm quyền ghi ngoại lệ (`decided_by_github_user_id`):** Ai được phép ký ngoại lệ trong `exceptions`: chỉ mình Owner (`owner_decision.github_owner_user_id`), hay bao gồm cả `owner_absence.alternate_approver` / `org_admin` trong allowlist?
+
+## 6. Tham chiếu
+
+- Mẫu tổng hợp đánh giá RC cho pilot: [`docs/operations/RC_EVALUATION.md`](RC_EVALUATION.md).
