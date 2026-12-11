@@ -108,7 +108,7 @@
 
 - [ ] **A7. Dry-run `release.sh`.** URL approval giả nhưng đúng định dạng, đặt trong ngoặc kép:
   ```bash
-  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.5.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/<PR manifest>#issuecomment-1" --manual-approval --dry-run
+  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.5.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/209#issuecomment-1" --manual-approval --dry-run
   ```
   **Mong đợi:**
   - đủ `==> [1/8]` … `[8/8]`, có dòng `MANUAL APPROVAL MODE: gate not run (policy phase 1)`;
