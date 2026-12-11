@@ -8,6 +8,7 @@ import type {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { TableWrap } from "../../../components/ui";
+import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { CreateKbDraftForm, KbDocActions } from "./kb-actions";
 
@@ -125,107 +126,110 @@ export function SupportKbView({
       <section className="section-block stack-sm" data-testid="kb-documents-section">
         <h2>Danh sách tài liệu (bản mới nhất mỗi doc_key)</h2>
 
-        <form
-          method="get"
-          action={`/support/${encodeURIComponent(slug)}/kb`}
-          aria-label="Lọc tài liệu KB"
-          className="form-inline"
-          data-testid="kb-filter-form"
-        >
-          {searchQuery ? <input type="hidden" name="q" value={searchQuery} /> : null}
-          {searchReleaseVersion ? (
-            <input type="hidden" name="release_version" value={searchReleaseVersion} />
-          ) : null}
-          {searchEnvironment ? (
-            <input type="hidden" name="environment" value={searchEnvironment} />
-          ) : null}
+        <FilterToolbar activeCount={statusFilter ? 1 : 0} testId="kb-filter-toolbar">
+          <form
+            method="get"
+            action={`/support/${encodeURIComponent(slug)}/kb`}
+            aria-label="Lọc tài liệu KB"
+            className="toolbar"
+            data-testid="kb-filter-form"
+          >
+            {searchQuery ? <input type="hidden" name="q" value={searchQuery} /> : null}
+            {searchReleaseVersion ? (
+              <input type="hidden" name="release_version" value={searchReleaseVersion} />
+            ) : null}
+            {searchEnvironment ? (
+              <input type="hidden" name="environment" value={searchEnvironment} />
+            ) : null}
 
-          <label className="field">
-            Trạng thái{" "}
-            <select name="status" defaultValue={statusFilter}>
-              <option value="">(Tất cả)</option>
-              <option value="draft">Bản nháp (draft)</option>
-              <option value="approved">Đã duyệt (approved)</option>
-              <option value="archived">Đã lưu trữ (archived)</option>
-            </select>
-          </label>
-          <button type="submit" className="btn-secondary">
-            Lọc
-          </button>
-          {statusFilter ? (
-            <Link
-              href={buildKbHref(slug, {
-                q: searchQuery,
-                release_version: searchReleaseVersion,
-                environment: searchEnvironment,
-              })}
-            >
-              Xoá lọc
-            </Link>
-          ) : null}
-        </form>
+            <label className="field">
+              Trạng thái{" "}
+              <select name="status" defaultValue={statusFilter}>
+                <option value="">(Tất cả)</option>
+                <option value="draft">Bản nháp (draft)</option>
+                <option value="approved">Đã duyệt (approved)</option>
+                <option value="archived">Đã lưu trữ (archived)</option>
+              </select>
+            </label>
+            <button type="submit" className="btn-secondary">
+              Lọc
+            </button>
+            {statusFilter ? (
+              <Link
+                href={buildKbHref(slug, {
+                  q: searchQuery,
+                  release_version: searchReleaseVersion,
+                  environment: searchEnvironment,
+                })}
+                className="btn btn-secondary"
+              >
+                Xoá lọc
+              </Link>
+            ) : null}
+          </form>
+        </FilterToolbar>
 
         {documents.length === 0 ? (
           <p data-testid="kb-documents-empty">Chưa có tài liệu KB nào phù hợp.</p>
         ) : (
-          <TableWrap label="Danh sách tài liệu Knowledge Base">
-            <table>
-              <thead>
-                <tr>
-                  <th>Mã tài liệu (doc_key)</th>
-                  <th>Revision</th>
-                  <th>Tiêu đề</th>
-                  <th>Trạng thái</th>
-                  <th>Phạm vi phiên bản</th>
-                  <th>Người duyệt (GitHub ID)</th>
-                  <th>Ngày</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {documents.map((doc) => (
-                  <tr key={doc.id} data-testid={`kb-doc-row-${doc.doc_key}-r${doc.revision}`}>
-                    <td>
-                      <code>{doc.doc_key}</code>
-                    </td>
-                    <td className="tabular-nums">#{doc.revision}</td>
-                    <td>{doc.title}</td>
-                    <td>
-                      <span className={KB_STATUS_BADGE[doc.status]}>
-                        {KB_STATUS_LABELS[doc.status]}
-                      </span>
-                    </td>
-                    <td>
-                      <code>
-                        {formatVersionRange(doc.min_release_version, doc.max_release_version)}
-                      </code>
-                    </td>
-                    <td className="tabular-nums">
-                      {doc.approved_by !== null ? String(doc.approved_by) : "—"}
-                    </td>
-                    <td>{formatUtcAndVn(doc.approved_at ?? doc.created_at)}</td>
-                    <td>
-                      <div className="cluster-sm">
-                        <Link
-                          href={buildKbHref(slug, {
-                            status: statusFilter,
-                            doc: doc.id,
-                            q: searchQuery,
-                            release_version: searchReleaseVersion,
-                            environment: searchEnvironment,
-                          })}
-                          data-testid={`kb-view-${doc.id}`}
-                        >
-                          Xem nội dung
-                        </Link>
-                        {canWrite ? <KbDocActions productId={product.id} doc={doc} /> : null}
-                      </div>
-                    </td>
+            <TableWrap label="Danh sách tài liệu Knowledge Base" responsive>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã tài liệu (doc_key)</th>
+                    <th className="num">Revision</th>
+                    <th>Tiêu đề</th>
+                    <th>Trạng thái</th>
+                    <th>Phạm vi phiên bản</th>
+                    <th className="num col-secondary">Người duyệt (GitHub ID)</th>
+                    <th className="col-secondary">Ngày</th>
+                    <th>Thao tác</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableWrap>
+                </thead>
+                <tbody>
+                  {documents.map((doc) => (
+                    <tr key={doc.id} data-testid={`kb-doc-row-${doc.doc_key}-r${doc.revision}`}>
+                      <td data-label="Mã tài liệu (doc_key)">
+                        <code>{doc.doc_key}</code>
+                      </td>
+                      <td data-label="Revision" className="num">#{doc.revision}</td>
+                      <td data-label="Tiêu đề">{doc.title}</td>
+                      <td data-label="Trạng thái">
+                        <span className={KB_STATUS_BADGE[doc.status]}>
+                          {KB_STATUS_LABELS[doc.status]}
+                        </span>
+                      </td>
+                      <td data-label="Phạm vi phiên bản">
+                        <code>
+                          {formatVersionRange(doc.min_release_version, doc.max_release_version)}
+                        </code>
+                      </td>
+                      <td data-label="Người duyệt (GitHub ID)" className="num col-secondary">
+                        {doc.approved_by !== null ? String(doc.approved_by) : "—"}
+                      </td>
+                      <td data-label="Ngày" className="col-secondary">{formatUtcAndVn(doc.approved_at ?? doc.created_at)}</td>
+                      <td data-label="Thao tác">
+                        <div className="cluster-sm">
+                          <Link
+                            href={buildKbHref(slug, {
+                              status: statusFilter,
+                              doc: doc.id,
+                              q: searchQuery,
+                              release_version: searchReleaseVersion,
+                              environment: searchEnvironment,
+                            })}
+                            data-testid={`kb-view-${doc.id}`}
+                          >
+                            Xem nội dung
+                          </Link>
+                          {canWrite ? <KbDocActions productId={product.id} doc={doc} /> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
         )}
       </section>
 

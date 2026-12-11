@@ -206,6 +206,61 @@ async function assertRouteLayout(page, route) {
       const bottomNav = page.getByTestId("mobile-bottom-nav");
       assert.equal(await bottomNav.isVisible(), false, "Mobile bottom nav must be hidden at 1280x800");
     });
+
+    await step("UX-03 mobile 375x812: responsive tables render as cards without duplicate testIds and kanban scrolls cleanly", async () => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      const listRoutes = ["/projects", "/tasks", "/runs", "/members"];
+      for (const route of listRoutes) {
+        await assertRouteLayout(page, route);
+        const cardCheck = await page.evaluate(() => {
+          const doc = globalThis.document;
+          const legacyDual = doc.querySelectorAll(".table-desktop-only, .mobile-card-list").length;
+          const responsiveWraps = Array.from(doc.querySelectorAll(".table-wrap-responsive"));
+          const allCardsFlex = responsiveWraps.every((wrap) => {
+            const row = wrap.querySelector("tbody tr");
+            return !row || globalThis.getComputedStyle(row).display === "flex";
+          });
+          const testIds = Array.from(doc.querySelectorAll("[data-testid]")).map((el) =>
+            el.getAttribute("data-testid"),
+          );
+          const duplicateTestIds = testIds.filter((id, idx) => testIds.indexOf(id) !== idx);
+          return {
+            legacyDual,
+            responsiveWrapCount: responsiveWraps.length,
+            allCardsFlex,
+            duplicateTestIds,
+          };
+        });
+        assert.equal(cardCheck.legacyDual, 0, `Dual table/card markup must not exist on ${route}`);
+        assert.equal(
+          cardCheck.duplicateTestIds.length,
+          0,
+          `Duplicate data-testid on ${route}: ${JSON.stringify(cardCheck.duplicateTestIds)}`,
+        );
+        if (cardCheck.responsiveWrapCount > 0) {
+          assert.equal(cardCheck.allCardsFlex, true, `Responsive table rows must render as flex cards on ${route}`);
+        }
+      }
+
+      // Check Kanban board at 375x812 if a project link is available
+      await page.goto(`${BASE}/projects`);
+      await page.locator("h1").waitFor();
+      const firstProjectLink = page.locator('a[href^="/projects/"][href$="/tasks"]').first();
+      if ((await firstProjectLink.count()) > 0) {
+        await firstProjectLink.click();
+        await page.getByTestId("kanban-board-container").waitFor();
+        const kanbanCheck = await page.evaluate(() => {
+          const doc = globalThis.document;
+          const win = globalThis.window;
+          const overflow = doc.scrollingElement.scrollWidth > win.innerWidth + 1;
+          const col = doc.querySelector(".kanban-col");
+          const snap = col ? globalThis.getComputedStyle(col).scrollSnapAlign : "";
+          return { overflow, snap };
+        });
+        assert.equal(kanbanCheck.overflow, false, "Kanban page must not overflow horizontally at 375x812");
+        assert.equal(kanbanCheck.snap, "start", "Kanban columns must use scroll-snap-align: start on mobile");
+      }
+    });
   } finally {
     await browser.close();
   }

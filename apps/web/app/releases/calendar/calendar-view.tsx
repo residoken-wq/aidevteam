@@ -9,6 +9,7 @@ import {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { TableWrap } from "../../components/ui";
+import { FilterToolbar } from "../../components/filter-toolbar";
 
 function monthIndex(ym: string): number {
   const [y, m] = ym.split("-").map(Number);
@@ -121,41 +122,43 @@ export function ReleaseCalendarView({
             )}
           </nav>
 
-          <form
-            method="get"
-            action="/releases/calendar"
-            data-testid="calendar-project-filter"
- className="cluster mb-4"
-          >
-            <input type="hidden" name="month" value={data.month} />
-            <label htmlFor="calendar-project-select">
-              <strong>Dự án:</strong>
-            </label>
-            <select
-              id="calendar-project-select"
-              name="project"
-              defaultValue={selectedProject}
+          <FilterToolbar activeCount={selectedProject ? 1 : 0} testId="calendar-filter-toolbar">
+            <form
+              method="get"
+              action="/releases/calendar"
+              data-testid="calendar-project-filter"
+              className="toolbar"
             >
-              <option value="">Tất cả dự án</option>
-              {projects.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.name} ({p.slug})
-                </option>
-              ))}
-            </select>
-            <button type="submit">Lọc</button>
-            {selectedProject ? (
-              <Link href={`/releases/calendar?month=${encodeURIComponent(data.month)}`}>
-                Xóa lọc dự án
-              </Link>
-            ) : null}
-          </form>
+              <input type="hidden" name="month" value={data.month} />
+              <label htmlFor="calendar-project-select" className="field">
+                <strong>Dự án:</strong>
+                <select
+                  id="calendar-project-select"
+                  name="project"
+                  defaultValue={selectedProject}
+                >
+                  <option value="">Tất cả dự án</option>
+                  {projects.map((p) => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name} ({p.slug})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="btn-primary">Lọc</button>
+              {selectedProject ? (
+                <Link href={`/releases/calendar?month=${encodeURIComponent(data.month)}`} className="btn btn-secondary">
+                  Xóa lọc dự án
+                </Link>
+              ) : null}
+            </form>
+          </FilterToolbar>
 
-          <TableWrap label="Lưới lịch release theo tháng">
-<table
-            data-testid="release-calendar-grid"
- className="table-fixed"
-          >
+          <TableWrap label="Lưới lịch release theo tháng" responsive>
+            <table
+              data-testid="release-calendar-grid"
+              className="table-fixed"
+            >
             <thead>
               <tr>
                 <th scope="col">Thứ 2</th>
@@ -184,6 +187,7 @@ export function ReleaseCalendarView({
                       <td
                         key={cell.date}
                         data-testid={`calendar-day-${cell.date}`}
+                        data-label={["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"][cIdx]}
                         className="calendar-cell"
                       >
                         <div>
@@ -232,7 +236,7 @@ export function ReleaseCalendarView({
               ))}
             </tbody>
           </table>
-</TableWrap>
+          </TableWrap>
         </>
       )}
     </div>

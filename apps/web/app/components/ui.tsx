@@ -5,9 +5,22 @@ import { IconInbox } from "./icons";
  * Accessible horizontal scroll container for data tables (UX-01).
  * Works in both Server and Client Components.
  */
-export function TableWrap({ label, children }: { label: string; children: ReactNode }) {
+export function TableWrap({
+  label,
+  responsive = false,
+  children,
+}: {
+  label: string;
+  responsive?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="table-wrap" tabIndex={0} role="region" aria-label={label}>
+    <div
+      className={responsive ? "table-wrap table-wrap-responsive" : "table-wrap"}
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+    >
       {children}
     </div>
   );

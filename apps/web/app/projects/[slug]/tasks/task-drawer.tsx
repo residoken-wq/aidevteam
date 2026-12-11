@@ -171,7 +171,7 @@ export function TaskDrawer({
           onClick={onClose}
           aria-label="Đóng ngăn chi tiết"
           data-testid="drawer-close-btn"
-          className="btn-secondary"
+          className="btn-secondary task-drawer-close"
         >
           Đóng (Esc)
         </button>

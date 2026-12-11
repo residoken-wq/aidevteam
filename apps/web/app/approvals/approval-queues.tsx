@@ -68,7 +68,7 @@ export function ApprovalQueuesSections({
         {queues.trains.length === 0 ? (
           <p>Chưa có train nào trong 14 ngày</p>
         ) : (
-          <TableWrap label="Danh sách release train">
+          <TableWrap label="Danh sách release train" responsive>
             <table>
               <thead>
                 <tr>
@@ -76,7 +76,7 @@ export function ApprovalQueuesSections({
                   <th>Ngày train</th>
                   <th>Khung giờ</th>
                   <th>Trạng thái</th>
-                  <th>Manifest digest</th>
+                  <th className="col-secondary">Manifest digest</th>
                   <th>PR manifest</th>
                 </tr>
               </thead>
@@ -85,16 +85,16 @@ export function ApprovalQueuesSections({
                   const prUrl = safeGithubHttpsUrl(train.manifest_pr_url);
                   return (
                     <tr key={`${train.project_slug}-${train.train_date}-${train.train_window}`}>
-                      <td>{train.project_slug}</td>
-                      <td>{train.train_date}</td>
-                      <td>{train.train_window}</td>
-                      <td>
+                      <td data-label="Project">{train.project_slug}</td>
+                      <td data-label="Ngày train">{train.train_date}</td>
+                      <td data-label="Khung giờ">{train.train_window}</td>
+                      <td data-label="Trạng thái">
                         {TRAIN_STATE_LABELS[train.state]} ({train.state})
                       </td>
-                      <td>
+                      <td data-label="Manifest digest" className="col-secondary">
                         {train.manifest_digest ? <code>{train.manifest_digest}</code> : "—"}
                       </td>
-                      <td>
+                      <td data-label="PR manifest">
                         {prUrl ? (
                           <a href={prUrl} rel="noopener noreferrer" target="_blank">
                             Xem PR trên GitHub
@@ -117,7 +117,7 @@ export function ApprovalQueuesSections({
         {queues.hotfixes.length === 0 ? (
           <p>Không có hotfix nào đang mở</p>
         ) : (
-          <TableWrap label="Danh sách hotfix đang mở">
+          <TableWrap label="Danh sách hotfix đang mở" responsive>
             <table>
               <thead>
                 <tr>
@@ -125,9 +125,9 @@ export function ApprovalQueuesSections({
                   <th>Incident</th>
                   <th>Mức độ</th>
                   <th>Trạng thái</th>
-                  <th>Manifest digest</th>
-                  <th>Thời điểm mở</th>
-                  <th>Sự kiện mới nhất</th>
+                  <th className="col-secondary">Manifest digest</th>
+                  <th className="col-secondary">Thời điểm mở</th>
+                  <th className="col-secondary">Sự kiện mới nhất</th>
                   <th>Giải trình</th>
                   <th>Bằng chứng</th>
                 </tr>
@@ -137,13 +137,13 @@ export function ApprovalQueuesSections({
                   const prUrl = safeGithubHttpsUrl(hf.manifest_pr_url);
                   return (
                     <tr key={`${hf.project_slug}-${hf.incident_id}`}>
-                      <td>{hf.project_slug}</td>
-                      <td>
+                      <td data-label="Project">{hf.project_slug}</td>
+                      <td data-label="Incident">
                         <code>{hf.incident_id}</code>
                       </td>
-                      <td>{hf.severity}</td>
-                      <td>{hf.state}</td>
-                      <td>
+                      <td data-label="Mức độ">{hf.severity}</td>
+                      <td data-label="Trạng thái">{hf.state}</td>
+                      <td data-label="Manifest digest" className="col-secondary">
                         {hf.manifest_digest ? (
                           <>
                             <code>{hf.manifest_digest}</code>
@@ -160,14 +160,14 @@ export function ApprovalQueuesSections({
                           "—"
                         )}
                       </td>
-                      <td>{hf.opened_at}</td>
-                      <td>
+                      <td data-label="Thời điểm mở" className="col-secondary">{hf.opened_at}</td>
+                      <td data-label="Sự kiện mới nhất" className="col-secondary">
                         {hf.latest_event
                           ? `${hf.latest_event.to_state} (${hf.latest_event.recorded_at})`
                           : "—"}
                       </td>
-                      <td>{hf.has_justification ? "Có" : "Không"}</td>
-                      <td>{hf.has_evidence ? "Có" : "Không"}</td>
+                      <td data-label="Giải trình">{hf.has_justification ? "Có" : "Không"}</td>
+                      <td data-label="Bằng chứng">{hf.has_evidence ? "Có" : "Không"}</td>
                     </tr>
                   );
                 })}
@@ -185,14 +185,14 @@ export function ApprovalQueuesSections({
         {queues.approval_windows.length === 0 ? (
           <p>Chưa có biên nhận approval nào trong cửa sổ theo dõi</p>
         ) : (
-          <TableWrap label="Danh sách hạn hiệu lực approval">
+          <TableWrap label="Danh sách hạn hiệu lực approval" responsive>
             <table>
               <thead>
                 <tr>
                   <th>Project</th>
                   <th>Release</th>
                   <th>Môi trường</th>
-                  <th>Digest</th>
+                  <th className="col-secondary">Digest</th>
                   <th>Trạng thái hiệu lực</th>
                   <th>Đếm ngược / Hạn</th>
                   <th>Lý do</th>
@@ -203,22 +203,22 @@ export function ApprovalQueuesSections({
                   const isExpired = win.reasons.includes("approval_expired");
                   return (
                     <tr key={`${win.manifest_id}-${win.environment}`}>
-                      <td>{win.project_slug}</td>
-                      <td>
+                      <td data-label="Project">{win.project_slug}</td>
+                      <td data-label="Release">
                         v{win.release_version} ({win.kind})
                       </td>
-                      <td>{win.environment}</td>
-                      <td>
+                      <td data-label="Môi trường">{win.environment}</td>
+                      <td data-label="Digest" className="col-secondary">
                         <code>{win.digest}</code>
                       </td>
-                      <td>
+                      <td data-label="Trạng thái hiệu lực">
                         {win.eligible
                           ? "Hợp lệ"
                           : isExpired
                             ? "Hết hạn"
                             : "Không hợp lệ"}
                       </td>
-                      <td>
+                      <td data-label="Đếm ngược / Hạn">
                         {win.eligible && win.expires_at ? (
                           <ApprovalCountdown expiresAt={win.expires_at} initialNowMs={nowMs} />
                         ) : isExpired ? (
@@ -227,7 +227,7 @@ export function ApprovalQueuesSections({
                           "—"
                         )}
                       </td>
-                      <td>
+                      <td data-label="Lý do">
                         {win.reasons.length === 0
                           ? "—"
                           : win.reasons.map((r) => WINDOW_REASON_LABELS[r] ?? r).join(", ")}

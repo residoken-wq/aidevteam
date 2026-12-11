@@ -44,32 +44,32 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
               description="Tạo dự án mới để bắt đầu quản lý task và lượt chạy."
             />
           ) : (
-            <TableWrap label="Danh sách dự án">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <th>Tên</th>
-                    <th>Mô tả</th>
-                    <th>Trạng thái</th>
-                    {canWrite ? <th>Thao tác</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((p) => (
-                    <tr key={p.slug} data-testid={`project-${p.slug}`}>
-                      <td>
-                        <Link href={`/projects/${p.slug}/tasks`}>{p.slug}</Link>
-                      </td>
-                      <td>{p.name}</td>
-                      <td>{p.description ?? ""}</td>
-                      <td>{p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
-                      {canWrite ? <td>{p.archivedAt ? null : <ProjectRowActions slug={p.slug} name={p.name} />}</td> : null}
+              <TableWrap label="Danh sách dự án" responsive>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Tên</th>
+                      <th className="col-secondary">Mô tả</th>
+                      <th>Trạng thái</th>
+                      {canWrite ? <th>Thao tác</th> : null}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+                  </thead>
+                  <tbody>
+                    {data.items.map((p) => (
+                      <tr key={p.slug} data-testid={`project-${p.slug}`}>
+                        <td data-label="Mã">
+                          <Link href={`/projects/${p.slug}/tasks`}>{p.slug}</Link>
+                        </td>
+                        <td data-label="Tên">{p.name}</td>
+                        <td data-label="Mô tả" className="col-secondary">{p.description ?? ""}</td>
+                        <td data-label="Trạng thái">{p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
+                        {canWrite ? <td data-label="Thao tác">{p.archivedAt ? null : <ProjectRowActions slug={p.slug} name={p.name} />}</td> : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
           )}
         </>
       )}

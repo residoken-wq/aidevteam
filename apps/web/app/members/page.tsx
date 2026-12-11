@@ -26,32 +26,32 @@ export default async function MembersPage() {
           {members.length === 0 ? (
             <p>Chưa có thành viên nào.</p>
           ) : (
-            <TableWrap label="Danh sách thành viên tổ chức">
-              <table>
-                <thead>
-                  <tr>
-                    <th>GitHub ID</th>
-                    <th>Login</th>
-                    <th>Vai trò</th>
-                    {canWrite ? <th>Thao tác</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {members.map((m) => (
-                    <tr key={m.githubUserId} data-testid={`member-${m.githubUserId}`}>
-                      <td>{m.githubUserId}</td>
-                      <td>{m.githubLogin ?? "—"}</td>
-                      <td>{m.roles.map(roleLabel).join(", ")}</td>
-                      {canWrite ? (
-                        <td>
-                          <MemberRowActions githubUserId={m.githubUserId} roles={m.roles} />
-                        </td>
-                      ) : null}
+              <TableWrap label="Danh sách thành viên tổ chức" responsive>
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="num">GitHub ID</th>
+                      <th>Login</th>
+                      <th>Vai trò</th>
+                      {canWrite ? <th>Thao tác</th> : null}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+                  </thead>
+                  <tbody>
+                    {members.map((m) => (
+                      <tr key={m.githubUserId} data-testid={`member-${m.githubUserId}`}>
+                        <td data-label="GitHub ID" className="num">{m.githubUserId}</td>
+                        <td data-label="Login">{m.githubLogin ?? "—"}</td>
+                        <td data-label="Vai trò">{m.roles.map(roleLabel).join(", ")}</td>
+                        {canWrite ? (
+                          <td data-label="Thao tác">
+                            <MemberRowActions githubUserId={m.githubUserId} roles={m.roles} />
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
           )}
         </>
       )}

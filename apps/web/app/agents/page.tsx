@@ -34,46 +34,46 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
           {data.items.length === 0 ? (
             <p>Chưa có agent nào.</p>
           ) : (
-            <TableWrap label="Danh sách agent">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <th>Tên</th>
-                    <th>Chức danh</th>
-                    <th>Model</th>
-                    <th>Tài khoản provider</th>
-                    <th>Báo cáo cho</th>
-                    <th>Đang làm</th>
-                    <th>Năng lực</th>
-                    <th>Trạng thái</th>
-                    {canWrite ? <th>Thao tác</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((a) => (
-                    <tr key={a.slug} data-testid={`agent-${a.slug}`}>
-                      <td>{a.slug}</td>
-                      <td>{a.name}</td>
-                      <td>{a.title ?? "—"}</td>
-                      <td>{a.model ? <code>{a.model}</code> : "—"}</td>
-                      <td>{a.providerAccountSlug ?? "—"}</td>
-                      <td>{a.reportsToSlug ?? "—"}</td>
-                      <td>Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
-                      <td>{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
-                      <td>{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
-                      {canWrite ? (
-                        <td>
-                          {a.archivedAt ? null : (
-                            <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} />
-                          )}
-                        </td>
-                      ) : null}
+              <TableWrap label="Danh sách agent" responsive>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Tên</th>
+                      <th>Chức danh</th>
+                      <th className="col-secondary">Model</th>
+                      <th>Tài khoản provider</th>
+                      <th className="col-secondary">Báo cáo cho</th>
+                      <th className="num">Đang làm</th>
+                      <th className="col-secondary">Năng lực</th>
+                      <th>Trạng thái</th>
+                      {canWrite ? <th>Thao tác</th> : null}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+                  </thead>
+                  <tbody>
+                    {data.items.map((a) => (
+                      <tr key={a.slug} data-testid={`agent-${a.slug}`}>
+                        <td data-label="Mã">{a.slug}</td>
+                        <td data-label="Tên">{a.name}</td>
+                        <td data-label="Chức danh">{a.title ?? "—"}</td>
+                        <td data-label="Model" className="col-secondary">{a.model ? <code>{a.model}</code> : "—"}</td>
+                        <td data-label="Tài khoản provider">{a.providerAccountSlug ?? "—"}</td>
+                        <td data-label="Báo cáo cho" className="col-secondary">{a.reportsToSlug ?? "—"}</td>
+                        <td data-label="Đang làm" className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
+                        <td data-label="Năng lực" className="col-secondary">{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
+                        <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
+                        {canWrite ? (
+                          <td data-label="Thao tác">
+                            {a.archivedAt ? null : (
+                              <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} />
+                            )}
+                          </td>
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
           )}
         </>
       )}

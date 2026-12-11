@@ -36,43 +36,43 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
           {data.items.length === 0 ? (
             <p>Chưa có tài khoản provider nào.</p>
           ) : (
-            <TableWrap label="Danh sách tài khoản provider">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <th>Tên</th>
-                    <th>Provider</th>
-                    <th>Tham chiếu secret</th>
-                    <th>Giấy phép</th>
-                    <th>Trạng thái</th>
-                    {canWrite ? <th>Thao tác</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((a) => (
-                    <tr key={a.slug} data-testid={`pa-${a.slug}`}>
-                      <td>{a.slug}</td>
-                      <td>{a.name}</td>
-                      <td>{a.provider}</td>
-                      <td>
-                        <code>{a.secretRef}</code>
-                      </td>
-                      <td>
-                        <div className="cluster-sm">
-                          <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
-                          {canLicense && !a.archivedAt ? (
-                            <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} />
-                          ) : null}
-                        </div>
-                      </td>
-                      <td>{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
-                      {canWrite ? <td>{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+              <TableWrap label="Danh sách tài khoản provider" responsive>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã</th>
+                      <th>Tên</th>
+                      <th>Provider</th>
+                      <th className="col-secondary">Tham chiếu secret</th>
+                      <th>Giấy phép</th>
+                      <th>Trạng thái</th>
+                      {canWrite ? <th>Thao tác</th> : null}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+                  </thead>
+                  <tbody>
+                    {data.items.map((a) => (
+                      <tr key={a.slug} data-testid={`pa-${a.slug}`}>
+                        <td data-label="Mã">{a.slug}</td>
+                        <td data-label="Tên">{a.name}</td>
+                        <td data-label="Provider">{a.provider}</td>
+                        <td data-label="Tham chiếu secret" className="col-secondary">
+                          <code>{a.secretRef}</code>
+                        </td>
+                        <td data-label="Giấy phép">
+                          <div className="cluster-sm">
+                            <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
+                            {canLicense && !a.archivedAt ? (
+                              <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} />
+                            ) : null}
+                          </div>
+                        </td>
+                        <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
+                        {canWrite ? <td data-label="Thao tác">{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
           )}
         </>
       )}

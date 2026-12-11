@@ -86,8 +86,19 @@ Tất cả cặp màu chữ/nền chính được kiểm tra tự động bằng
 - Mọi control đều có `<label>` / `aria-label` rõ ràng; thông báo lỗi gắn `id` + `role="alert"` và nối với control qua `aria-describedby`.
 
 ### 4.3 Kanban & Tải trang mượt
-- Trên `< 768px`, `.kanban-board` hiển thị các cột rộng `82vw` cuộn ngang với `scroll-snap-type: x mandatory` và `scroll-snap-align: start`. Trên desktop giữ nguyên kéo thả (`draggable` / `onDrop`) và `MoveControl`.
+- Trên `< 768px`, `.kanban-board` hiển thị các cột rộng `85vw` cuộn ngang với `scroll-snap-type: x mandatory` và `scroll-snap-align: start`. Trên desktop giữ nguyên kéo thả (`draggable` / `onDrop`) và `MoveControl`.
+- Ngăn chi tiết task (`.task-drawer`) hiển thị toàn màn hình (`100vw × 100dvh`) trên mobile với nút đóng `.task-drawer-close` đạt tối thiểu `44×44px` và chừa `env(safe-area-inset-bottom)`.
 - Các route nhóm chính (`dashboard`, `projects`, `tasks`, `projects/[slug]/tasks`, `runs`, `approvals`, `agents`, `metrics`, `usage`) có `loading.tsx` dùng `PageSkeleton` thuần CSS để phản hồi chuyển trang tức thì mà không gây layout shift.
+
+### 4.4 Bảng responsive trên Mobile (`<TableWrap responsive>`, `UX-03` / `UX-03B`)
+- Các trang danh sách (`projects`, `tasks`, `runs`, `agents`, `workers`, `provider-accounts`, `members`, `approvals`, `releases/calendar`, `support`, `kb`, `tickets`) dùng **một** `<TableWrap responsive>` duy nhất cho cả desktop (`>= 768px`) và mobile (`< 768px`).
+- Dưới `768px`, `thead` ẩn bằng kỹ thuật visually-hidden để giữ ngữ nghĩa, mỗi `tr` hiển thị thành một card, và mỗi `td` hiện nhãn cột qua `td[data-label]:not([data-label=""])::before { content: attr(data-label) }`. Cột phụ dùng `.col-secondary` để ẩn trên mobile.
+- Tuyệt đối không nhân bản DOM (không render đồng thời bảng desktop và danh sách thẻ mobile) để tránh trùng `data-testid` và link trong DOM.
+
+### 4.5 Toolbar lọc (`FilterToolbar`) & Form dài (`UX-03`)
+- `<FilterToolbar>` gom bộ lọc thành một hàng `.toolbar` trên desktop và thu gọn thành nút **"Bộ lọc"** (kèm badge số lượng filter đang bật, vùng chạm ≥ 44px) trên mobile.
+- Form trên mobile tự động xếp 1 cột, nhãn phía trên (`.field`), hint (`.field-hint`) và lỗi (`.field-error`) ngay dưới trường; form dài dùng `.sticky-form-actions` để giữ nút chính dính phía trên bottom nav (chừa `env(safe-area-inset-bottom)`).
+- Trang chi tiết ticket dùng `.detail-dl` xếp chồng gọn trên mobile và `.code-block-scroll` (`max-height: 22rem; overflow: auto`) cho JSON evidence để không tràn trang.
 
 ## Quy tắc `loading.tsx` và mã 404
 
