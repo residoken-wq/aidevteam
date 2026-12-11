@@ -9,9 +9,11 @@ export function AssignRoleForm() {
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setSuccess(null);
     const form = e.currentTarget;
     const d = new FormData(form);
     const githubUserId = Number(d.get("githubUserId"));
@@ -23,6 +25,7 @@ export function AssignRoleForm() {
     });
     if (!r.ok) return setError(r.error);
     setError(null);
+    setSuccess("Đã gán vai trò.");
     form.reset();
     router.refresh();
   }
@@ -43,6 +46,7 @@ export function AssignRoleForm() {
       </label>
       <button type="submit" className="btn-primary">Gán vai trò</button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
+      {success ? <p role="status" className="alert-success">{success}</p> : null}
     </form>
   );
 }

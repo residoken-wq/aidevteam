@@ -76,6 +76,11 @@ export default async function TasksPage({
   return (
     <div className="stack">
       <PageHeader
+        breadcrumbs={[
+          { label: "Tổng quan", href: "/dashboard" },
+          { label: "Dự án", href: "/projects" },
+          { label: project?.name ?? slug },
+        ]}
         title={`Task — ${project?.name ?? slug}`}
         actions={
           <Link href="/projects" className="btn btn-secondary btn-sm">

@@ -1,7 +1,8 @@
 import type { Project } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../../lib/server-api";
-import { EmptyState, PageHeader, TableWrap } from "../../components/ui";
+import { EmptyState, TableWrap } from "../../components/ui";
+import { PageWithCreate } from "../../components/collapsible-create";
 import { CreateProjectForm, ProjectRowActions } from "../project-forms";
 
 export const dynamic = "force-dynamic";
@@ -13,35 +14,36 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const canWrite = can(me, "project:write");
 
   return (
-    <div className="stack">
-      <PageHeader
-        title={`Dự án${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
-        subtitle="Quản lý danh sách dự án, bảng Kanban và cấu hình tích hợp."
-        actions={
-          showArchived ? (
-            <Link href="/projects" className="btn btn-secondary btn-sm">
-              Ẩn dự án đã lưu trữ
-            </Link>
-          ) : (
-            <Link href="/projects?archived=true" className="btn btn-secondary btn-sm">
-              Hiện cả dự án đã lưu trữ
-            </Link>
-          )
-        }
-      />
+    <PageWithCreate
+      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Dự án" }]}
+      title={`Dự án${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+      subtitle="Quản lý danh sách dự án, bảng Kanban và cấu hình tích hợp."
+      createForm={data !== null && canWrite ? <CreateProjectForm /> : undefined}
+      actions={
+        showArchived ? (
+          <Link href="/projects" className="btn btn-secondary btn-sm">
+            Ẩn dự án đã lưu trữ
+          </Link>
+        ) : (
+          <Link href="/projects?archived=true" className="btn btn-secondary btn-sm">
+            Hiện cả dự án đã lưu trữ
+          </Link>
+        )
+      }
+    >
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem dự án trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? (
-            <section className="card">
-              <CreateProjectForm />
-            </section>
-          ) : null}
           {data.items.length === 0 ? (
             <EmptyState
+              testId="empty-projects"
               title="Chưa có dự án nào."
-              description="Tạo dự án mới để bắt đầu quản lý task và lượt chạy."
+              description={
+                canWrite
+                  ? "Tạo dự án mới bằng biểu mẫu ở trên để bắt đầu quản lý task và lượt chạy."
+                  : "Chưa có dự án nào trong tổ chức này."
+              }
             />
           ) : (
               <TableWrap label="Danh sách dự án" responsive>
@@ -73,6 +75,6 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           )}
         </>
       )}
-    </div>
+    </PageWithCreate>
   );
 }

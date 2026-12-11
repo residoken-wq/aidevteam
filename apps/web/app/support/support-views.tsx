@@ -118,6 +118,7 @@ export function SupportListView({
   return (
     <div className="stack">
       <PageHeader
+        breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Hỗ trợ khách hàng" }]}
         title={`Hỗ trợ khách hàng${orgSlug ? ` — ${orgSlug}` : ""}`}
         subtitle="Danh mục sản phẩm hỗ trợ, môi trường phát hành và tài liệu KB."
         actions={
@@ -142,7 +143,11 @@ export function SupportListView({
       ) : (
         <>
           {items.length === 0 ? (
-            <EmptyState title="Chưa có sản phẩm hỗ trợ nào." />
+            <EmptyState
+              testId="support-products-empty"
+              title="Chưa có sản phẩm hỗ trợ nào."
+              description="Sản phẩm hỗ trợ được liên kết từ dự án trong tổ chức."
+            />
           ) : (
               <TableWrap label="Danh sách sản phẩm hỗ trợ" responsive>
                 <table>

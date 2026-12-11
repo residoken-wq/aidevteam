@@ -8,6 +8,7 @@ export function CreateProjectForm() {
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -16,6 +17,7 @@ export function CreateProjectForm() {
     const data = new FormData(form);
     const description = String(data.get("description") ?? "");
     setBusy(true);
+    setSuccess(null);
     const r = await sendJson("POST", "/api/projects", {
       slug: String(data.get("slug") ?? ""),
       name: String(data.get("name") ?? ""),
@@ -24,6 +26,7 @@ export function CreateProjectForm() {
     setBusy(false);
     if (!r.ok) return setError(r.error);
     setError(null);
+    setSuccess("Đã tạo dự án.");
     form.reset();
     router.refresh();
   }
@@ -43,6 +46,7 @@ export function CreateProjectForm() {
         {busy ? "Đang tạo..." : "Tạo dự án"}
       </button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
+      {success ? <p role="status" className="alert-success">{success}</p> : null}
     </form>
   );
 }

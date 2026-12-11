@@ -7,7 +7,8 @@ import type {
   SupportProductEnvironment,
 } from "@aidevteam/contracts";
 import Link from "next/link";
-import { TableWrap } from "../../../components/ui";
+import { EmptyState, TableWrap } from "../../../components/ui";
+import { PageWithCreate } from "../../../components/collapsible-create";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { CreateKbDraftForm, KbDocActions } from "./kb-actions";
@@ -108,20 +109,29 @@ export function SupportKbView({
   }
 
   return (
-    <div className="stack">
-      <p>
-        <Link href="/support">← Hỗ trợ khách hàng</Link>
-      </p>
-      <h1>Tài liệu Knowledge Base — {product.display_name}</h1>
-
+    <PageWithCreate
+      breadcrumbs={[
+        { label: "Tổng quan", href: "/dashboard" },
+        { label: "Hỗ trợ khách hàng", href: "/support" },
+        { label: product.display_name, href: `/support/${encodeURIComponent(slug)}` },
+        { label: "Knowledge Base" },
+      ]}
+      title={`Tài liệu Knowledge Base — ${product.display_name}`}
+      actions={
+        <Link href="/support" className="btn btn-secondary btn-sm">
+          ← Hỗ trợ khách hàng
+        </Link>
+      }
+      createForm={
+        canWrite ? (
+          <div className="stack-sm" data-testid="kb-create-section">
+            <h2>Tạo bản nháp mới</h2>
+            <CreateKbDraftForm productId={product.id} />
+          </div>
+        ) : undefined
+      }
+    >
       <SupportProductNav slug={product.project_slug} activeTab="kb" canViewTickets={canViewTickets} />
-
-      {canWrite ? (
-        <section className="section-block stack-sm" data-testid="kb-create-section">
-          <h2>Tạo bản nháp mới</h2>
-          <CreateKbDraftForm productId={product.id} />
-        </section>
-      ) : null}
 
       <section className="section-block stack-sm" data-testid="kb-documents-section">
         <h2>Danh sách tài liệu (bản mới nhất mỗi doc_key)</h2>
@@ -170,7 +180,15 @@ export function SupportKbView({
         </FilterToolbar>
 
         {documents.length === 0 ? (
-          <p data-testid="kb-documents-empty">Chưa có tài liệu KB nào phù hợp.</p>
+          <EmptyState
+            testId="kb-documents-empty"
+            title="Chưa có tài liệu KB nào phù hợp."
+            description={
+              canWrite
+                ? "Tạo bản nháp tài liệu KB mới bằng biểu mẫu ở trên hoặc xóa bộ lọc."
+                : "Chưa có tài liệu Knowledge Base nào phù hợp."
+            }
+          />
         ) : (
             <TableWrap label="Danh sách tài liệu Knowledge Base" responsive>
               <table>
@@ -364,6 +382,6 @@ export function SupportKbView({
           </div>
         ) : null}
       </section>
-    </div>
+    </PageWithCreate>
   );
 }
