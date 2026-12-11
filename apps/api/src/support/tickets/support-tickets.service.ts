@@ -10,6 +10,10 @@ import {
   SupportEmbedTicketListQuerySchema,
   SupportTicketCreateSchema,
   SupportTicketSuggestionsResponseSchema,
+  SupportTicketTaskCreateResponseSchema,
+  SupportTicketTaskCreateSchema,
+  triageSupportReport,
+  type Permission,
   type SupportAdminTicket,
   type SupportAdminTicketListResponse,
   type SupportEmbedTicket,
@@ -19,9 +23,11 @@ import {
   type SupportTicketKind,
   type SupportTicketStatus,
   type SupportTicketSuggestionsResponse,
+  type SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import {
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -33,6 +39,8 @@ import { z } from "zod";
 import { writeAudit } from "../../audit";
 import type { AppConfig } from "../../config";
 import { RateLimitService } from "../../rate-limit";
+import { verifyProjectScope } from "../../rbac/project-scope";
+import { createTaskInTx } from "../../tasks/task-create";
 import { APP_CONFIG, DB_POOL } from "../../tokens";
 import { parseOr422 } from "../../validation";
 import {
@@ -554,6 +562,18 @@ export class SupportTicketsService {
       locale: "vi",
     });
 
+    const linkRes = await this.pool.query<{ project_slug: string; number: number }>(
+      `SELECT p.slug AS project_slug, t.number
+         FROM support_ticket_task_links l
+         JOIN tasks t ON t.id = l.task_id AND t.org_id = l.org_id
+         JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+        WHERE l.org_id = $1 AND l.ticket_id = $2`,
+      [orgId, row.id],
+    );
+    const linkedTask = linkRes.rows[0]
+      ? { project_slug: linkRes.rows[0].project_slug, number: linkRes.rows[0].number }
+      : null;
+
     await writeAudit(this.pool, {
       action: "support_ticket.read",
       orgId,
@@ -575,8 +595,180 @@ export class SupportTicketsService {
       ticket_id: row.id,
       generated_at: new Date().toISOString(),
       bundle,
+      linked_task: linkedTask,
       requiresHuman: true,
     });
+  }
+
+  async createTaskFromTicket(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      roles: readonly string[];
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketTaskCreateResponse> {
+    const input = parseOr422(SupportTicketTaskCreateSchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string; product_slug: string; project_id: string | null }>(
+        "SELECT id, product_slug, project_id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+      if (!product.project_id) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "ticket_has_no_project",
+          issues: [{ path: "ticket", message: "ticket_has_no_project" }],
+        });
+      }
+
+      await verifyProjectScope({
+        pool: client,
+        orgId,
+        userId: actor.userId,
+        roles: actor.roles,
+        requiredAccess: "write",
+        projectId: product.project_id,
+      });
+
+      const projArchivedRes = await client.query<{ archived: boolean }>(
+        "SELECT archived_at IS NOT NULL AS archived FROM projects WHERE org_id = $1 AND id = $2",
+        [orgId, product.project_id],
+      );
+      if (projArchivedRes.rows[0]?.archived) {
+        throw new ConflictException({ statusCode: 409, message: "project_archived" });
+      }
+
+      const ticketRes = await client.query<{
+        id: string;
+        project_id: string | null;
+        kind: SupportTicketKind;
+        title: string;
+        description: string;
+        evidence: Record<string, unknown> | null;
+      }>(
+        `SELECT id, project_id, kind, title, description, evidence
+           FROM support_tickets
+          WHERE org_id = $1 AND product_id = $2 AND id = $3
+            FOR UPDATE`,
+        [orgId, product.id, ticketId],
+      );
+      const ticket = ticketRes.rows[0];
+      if (!ticket) {
+        throw new NotFoundException();
+      }
+      if (!ticket.project_id) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "ticket_has_no_project",
+          issues: [{ path: "ticket", message: "ticket_has_no_project" }],
+        });
+      }
+
+      const triage = triageSupportReport({
+        text: `${ticket.title}\n${ticket.description}`,
+        hasEvidence: ticket.evidence !== null,
+        product: product.product_slug,
+        locale: "vi",
+      });
+      if ((ticket.kind as string) === "security" || triage.category === "security") {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "security_ticket_requires_manual_handling",
+          issues: [{ path: "ticket", message: "security_ticket_requires_manual_handling" }],
+        });
+      }
+
+      const existingLinkRes = await client.query<{ task_id: string; number: number; project_slug: string }>(
+        `SELECT l.task_id, t.number, p.slug AS project_slug
+           FROM support_ticket_task_links l
+           JOIN tasks t ON t.id = l.task_id AND t.org_id = l.org_id
+           JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+          WHERE l.org_id = $1 AND l.ticket_id = $2`,
+        [orgId, ticket.id],
+      );
+      const existing = existingLinkRes.rows[0];
+      if (existing) {
+        await client.query("COMMIT");
+        return SupportTicketTaskCreateResponseSchema.parse({
+          ticket_id: ticket.id,
+          task: {
+            project_slug: existing.project_slug,
+            number: existing.number,
+            id: existing.task_id,
+          },
+          created: false,
+        });
+      }
+
+      const redactedTitle = redactDeep(input.title) as string;
+      const redactedBody = redactDeep(input.body) as string;
+
+      const createdTask = await createTaskInTx(client, {
+        orgId,
+        projectId: ticket.project_id,
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        title: redactedTitle,
+        description: redactedBody,
+      });
+
+      await client.query(
+        `INSERT INTO support_ticket_task_links (org_id, ticket_id, task_id, created_by_user_id)
+         VALUES ($1, $2, $3, $4)`,
+        [orgId, ticket.id, createdTask.id, actor.userId],
+      );
+
+      await writeAudit(client, {
+        action: "support_ticket.task_created",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: ticket.id,
+        metadata: {
+          productId: product.id,
+          ticketId: ticket.id,
+          taskId: createdTask.id,
+          projectSlug: createdTask.project_slug,
+          taskNumber: createdTask.number,
+        },
+      });
+
+      await client.query("COMMIT");
+      return SupportTicketTaskCreateResponseSchema.parse({
+        ticket_id: ticket.id,
+        task: {
+          project_slug: createdTask.project_slug,
+          number: createdTask.number,
+          id: createdTask.id,
+        },
+        created: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   private async requireProduct(

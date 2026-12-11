@@ -9,6 +9,7 @@ import type {
 import Link from "next/link";
 import { TableWrap } from "../../../components/ui";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
 export interface SupportTicketsListViewProps {
   product: SupportProduct;
@@ -382,19 +383,37 @@ export function SupportTicketDetailView({
 
           <div className="stack-xs" data-testid="suggestions-task-draft">
             <h3>Bản nháp task kỹ thuật</h3>
-            {suggestions.bundle.task_draft === null ? (
+            {suggestions.linked_task !== null ? (
+              <p data-testid="suggestions-linked-task">
+                Đã liên kết task:{" "}
+                <Link
+                  href={`/projects/${encodeURIComponent(suggestions.linked_task.project_slug)}/tasks/${suggestions.linked_task.number}`}
+                  data-testid="suggestions-linked-task-link"
+                >
+                  {suggestions.linked_task.project_slug}#{suggestions.linked_task.number}
+                </Link>
+              </p>
+            ) : (ticket.kind as string) === "security" ||
+              suggestions.bundle.triage.category === "security" ? (
+              <p className="text-sm muted" data-testid="suggestions-task-draft-security">
+                Ticket bảo mật yêu cầu xử lý thủ công — không tạo task tự động từ ticket này.
+              </p>
+            ) : suggestions.bundle.task_draft === null ? (
               <p className="text-sm muted" data-testid="suggestions-task-draft-denied">
                 Không có bản nháp task ({suggestions.bundle.task_draft_denied_reason ?? "không đủ quyền"}).
               </p>
             ) : (
               <div className="stack-xs">
-                <p>
-                  Tiêu đề: <strong>{suggestions.bundle.task_draft.title}</strong>
-                </p>
                 <p className="text-sm muted">
                   Nhãn: {suggestions.bundle.task_draft.labels.join(", ")}
                 </p>
-                <pre className="code-block">{suggestions.bundle.task_draft.body}</pre>
+                <CreateTaskFromTicketForm
+                  productId={product.id}
+                  ticketId={ticket.id}
+                  initialTitle={suggestions.bundle.task_draft.title}
+                  initialBody={suggestions.bundle.task_draft.body}
+                  labels={suggestions.bundle.task_draft.labels}
+                />
               </div>
             )}
           </div>

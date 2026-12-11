@@ -16,6 +16,10 @@ const { mockApiGet } = vi.hoisted(() => ({
   mockApiGet: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
 vi.mock("../../../../lib/server-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../../lib/server-api")>();
   return {
@@ -193,12 +197,14 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).toContain('data-testid="support-nav-tickets"');
   });
 
-  it("never uses dangerouslySetInnerHTML in ticket views", () => {
-    const src = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
-    expect(src).not.toContain("dangerouslySetInnerHTML");
+  it("never uses dangerouslySetInnerHTML in ticket views or task actions", () => {
+    const viewsSrc = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
+    const actionsSrc = fs.readFileSync(path.resolve(__dirname, "ticket-task-actions.tsx"), "utf-8");
+    expect(viewsSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(actionsSrc).not.toContain("dangerouslySetInnerHTML");
   });
 
-  it("renders read-only suggestions panel without action buttons and escapes untrusted script strings (AC-2)", () => {
+  it("renders suggestions panel with disabled create-task button until confirmed and escapes untrusted script strings (P8-08B AC-3)", () => {
     const candidateId = "66666666-6666-4666-8666-666666666661";
     const bundle = buildSupportSuggestionBundle({
       ticket: {
@@ -235,6 +241,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
       ticket_id: sampleTicket.id,
       generated_at: "2026-12-09T08:00:00.000Z",
       bundle,
+      linked_task: null,
       requiresHuman: true,
     };
 
@@ -251,10 +258,95 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).toContain(candidateId);
     expect(html).toContain(bundle.severity.suggested);
     expect(html).toContain(bundle.status_feedback.messageKind);
-    expect(html).not.toContain("<button");
-    expect(html).not.toContain("<form");
+    expect(html).toContain(`data-testid="create-task-form"`);
+    expect(html).toContain("Tôi đã đọc và xác nhận tạo task");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*data-testid="create-task-submit"/);
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;alert(2)&lt;/script&gt;");
+  });
+
+  it("renders linked task link without form when ticket already has a linked task (P8-08B AC-3)", () => {
+    const bundle = buildSupportSuggestionBundle({
+      ticket: {
+        id: sampleTicket.id,
+        product: sampleProduct.product_slug,
+        kind: sampleTicket.kind,
+        status: sampleTicket.status,
+        title: "Normal bug",
+        description: "Normal description",
+        has_evidence: false,
+        release_version: sampleTicket.release_version,
+        created_at: sampleTicket.created_at,
+      },
+      candidates: [],
+      requested_by: { github_user_id: 900000001, role: "org_admin" },
+      locale: "vi",
+    });
+
+    const suggestions: SupportTicketSuggestionsResponse = {
+      ticket_id: sampleTicket.id,
+      generated_at: "2026-12-09T08:00:00.000Z",
+      bundle,
+      linked_task: { project_slug: "demo-project", number: 42 },
+      requiresHuman: true,
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: sampleTicket,
+        suggestions,
+      }),
+    );
+
+    expect(html).toContain(`data-testid="suggestions-linked-task"`);
+    expect(html).toContain(`href="/projects/demo-project/tasks/42"`);
+    expect(html).not.toContain(`data-testid="create-task-form"`);
+    expect(html).not.toContain("<form");
+  });
+
+  it("renders manual-handling reason without form for security tickets (P8-08B AC-3)", () => {
+    const secTicket: SupportAdminTicket = {
+      ...sampleTicket,
+      title: "Security vulnerability CVE XSS token leak",
+      description: "Potential security breach exposing session token.",
+    };
+    const bundle = buildSupportSuggestionBundle({
+      ticket: {
+        id: secTicket.id,
+        product: sampleProduct.product_slug,
+        kind: secTicket.kind,
+        status: secTicket.status,
+        title: secTicket.title,
+        description: secTicket.description,
+        has_evidence: true,
+        release_version: secTicket.release_version,
+        created_at: secTicket.created_at,
+      },
+      candidates: [],
+      requested_by: { github_user_id: 900000001, role: "org_admin" },
+      locale: "vi",
+    });
+
+    const suggestions: SupportTicketSuggestionsResponse = {
+      ticket_id: secTicket.id,
+      generated_at: "2026-12-09T08:00:00.000Z",
+      bundle,
+      linked_task: null,
+      requiresHuman: true,
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: secTicket,
+        suggestions,
+      }),
+    );
+
+    expect(html).toContain(`data-testid="suggestions-task-draft-security"`);
+    expect(html).not.toContain(`data-testid="create-task-form"`);
+    expect(html).not.toContain("<form");
   });
 
   it("hides suggestions panel and renders short notice when suggestionsUnavailable is true", () => {

@@ -482,6 +482,11 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     // Support ticket admin routes
     await check404("get", `/support/products/${supportProdBId}/tickets`);
     await check404("get", `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000`);
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/task`,
+      { confirm: true, title: "Cross-org", body: "Cross-org" },
+    );
   });
 
   it("admin_a list endpoints never leak Org B resources", async () => {
@@ -769,6 +774,17 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
         doc_key: "faq-strict-test",
         title: "Strict KB Doc",
         body_markdown: "Valid body content.",
+      },
+    },
+    {
+      name: "POST /support/products/{id}/tickets/{ticketId}/task",
+      method: "post",
+      path: "/support/products/00000000-0000-0000-0000-000000000000/tickets/00000000-0000-0000-0000-000000000000/task",
+      actor: "admin_a",
+      validBody: {
+        confirm: true,
+        title: "Strict task title",
+        body: "Strict task body.",
       },
     },
   ];
