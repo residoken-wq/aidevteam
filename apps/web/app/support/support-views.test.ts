@@ -5,8 +5,13 @@ import type {
 } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { SupportDetailView, SupportListView } from "./support-views";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: () => undefined }),
+}));
+
+import { SupportCreateView, SupportDetailView, SupportListView } from "./support-views";
 
 const SECRET_REF_FIXTURE = "env:AIDEV_SECRET_SUPPORT_TEST_ONLY";
 const FULL_DIGEST = `sha256:${"a".repeat(64)}`;
@@ -178,5 +183,109 @@ describe("SupportDetailView (P8-02C)", () => {
     expect(writeHtml).toContain('href="/support/demo-project/kb"');
     expect(writeHtml).toContain('href="/support/demo-project/tickets"');
     expect(writeHtml).toContain("Ticket");
+  });
+});
+
+describe("Support config forms (P8-UI-02)", () => {
+  function render(props: Partial<Parameters<typeof SupportDetailView>[0]> = {}): string {
+    return renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: sampleEnvs,
+        releasesByEnv: sampleReleases,
+        ...props,
+      }),
+    );
+  }
+
+  it("renders product, environment and release forms for a writer", () => {
+    const html = render({ canWrite: true });
+
+    expect(html).toContain('data-testid="support-product-edit-form"');
+    expect(html).toContain('data-testid="support-product-archive"');
+    expect(html).toContain('data-testid="support-env-edit-form-staging"');
+    expect(html).toContain('data-testid="support-env-edit-form-production"');
+    expect(html).toContain('data-testid="support-env-delete-staging"');
+    expect(html).toContain('data-testid="support-release-create-form-staging"');
+    expect(html).toContain('data-testid="support-release-create-form-production"');
+    // Both environments already configured → no "add environment" form.
+    expect(html).not.toContain('data-testid="support-env-create-form"');
+    expect(html).toContain("https://staging.example.com");
+  });
+
+  it("offers only unconfigured environments in the add-environment form", () => {
+    const html = render({ canWrite: true, environments: [sampleEnvs[0]!] });
+
+    expect(html).toContain('data-testid="support-env-create-form"');
+    expect(html).toContain('<option value="production"');
+    expect(html).not.toContain('<option value="staging"');
+    expect(html).toContain("Chỉ nhập tham chiếu dạng env:AIDEV_SECRET_");
+    expect(html).toContain("không nhập secret");
+  });
+
+  it("never renders or prefills the identity_verification_secret_ref value for a writer", () => {
+    const html = render({ canWrite: true });
+
+    expect(html).not.toContain(SECRET_REF_FIXTURE);
+    expect(html).not.toContain("AIDEV_SECRET_SUPPORT_TEST_ONLY");
+    expect(html).toContain("Đã cấu hình");
+    expect(html).toContain("Chưa cấu hình");
+    expect(html).not.toMatch(/name="identity_verification_secret_ref"[^>]*value=/);
+  });
+
+  it("renders no forms or buttons for a reader (no support_product:write)", () => {
+    const html = render({ canWrite: false });
+
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<input");
+  });
+
+  it("renders no forms for an archived product even for a writer", () => {
+    const html = render({ canWrite: true, product: { ...sampleProduct, status: "archived" } });
+
+    expect(html).not.toContain("<form");
+    expect(html).not.toContain("<button");
+  });
+
+  it("shows the create form when the project has no support product (writer view)", () => {
+    const html = renderToStaticMarkup(createElement(SupportCreateView, { projectSlug: "tdcx-demo" }));
+
+    expect(html).toContain('data-testid="support-product-missing"');
+    expect(html).toContain('data-testid="support-product-create-form"');
+    expect(html).toContain('name="product_slug"');
+    expect(html).toContain('name="display_name"');
+    expect(html).toContain('value="tdcx-demo"');
+  });
+
+  it("lists projects without a support product with a setup link, and no forms", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportListView, {
+        orgSlug: "org-test-a",
+        canRead: true,
+        items: [{ product: sampleProduct, environmentCount: 2 }],
+        showArchived: false,
+        projectsWithoutProduct: [{ slug: "new-project", name: "Dự án Test 01" }],
+      }),
+    );
+
+    expect(html).toContain('data-testid="support-setup-new-project"');
+    expect(html).toContain('href="/support/new-project"');
+    expect(html).toContain("Tạo sản phẩm hỗ trợ");
+    expect(html).not.toContain("<form");
+  });
+
+  it("does not render the setup section when projectsWithoutProduct is null (reader)", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportListView, {
+        orgSlug: "org-test-a",
+        canRead: true,
+        items: [],
+        showArchived: false,
+        projectsWithoutProduct: null,
+      }),
+    );
+
+    expect(html).not.toContain('data-testid="support-setup-section"');
   });
 });
