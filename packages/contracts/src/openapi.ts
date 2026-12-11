@@ -1932,8 +1932,8 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "GET",
     path: "/support/products/{id}/tickets",
-    summary: "List support tickets for a product (org_admin only, audited)",
-    permission: "support_product:write",
+    summary: "List support tickets for a product (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
     query: SupportAdminTicketListQuerySchema,
     responses: {
       200: SupportAdminTicketListResponseSchema,
@@ -1946,8 +1946,8 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "GET",
     path: "/support/products/{id}/tickets/{ticketId}",
-    summary: "Get a single support ticket for a product (org_admin only, audited)",
-    permission: "support_product:write",
+    summary: "Get a single support ticket for a product (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
     responses: {
       200: SupportAdminTicketSchema,
       401: ErrorResponseSchema,
@@ -1958,8 +1958,8 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "GET",
     path: "/support/products/{id}/tickets/{ticketId}/suggestions",
-    summary: "Get read-only support suggestion bundle for a ticket (org_admin only, audited)",
-    permission: "support_product:write",
+    summary: "Get read-only support suggestion bundle for a ticket (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
     responses: {
       200: SupportTicketSuggestionsResponseSchema,
       401: ErrorResponseSchema,

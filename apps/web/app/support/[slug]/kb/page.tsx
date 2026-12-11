@@ -45,6 +45,7 @@ export default async function SupportKbPage({
   const me = await apiGet<Me>("/auth/me");
   const canRead = can(me, "support_product:read");
   const canWrite = can(me, "support_product:write");
+  const canViewTickets = can(me, "support_ticket:read");
 
   if (!canRead) {
     return (
@@ -100,6 +101,7 @@ export default async function SupportKbPage({
       orgSlug={me?.activeOrg?.slug ?? null}
       canRead={canRead}
       canWrite={canWrite}
+      canViewTickets={canViewTickets}
       product={product}
       documents={documents}
       statusFilter={statusFilter}

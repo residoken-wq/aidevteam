@@ -25,6 +25,7 @@ export interface SupportDetailViewProps {
   environments: readonly SupportProductEnvironment[];
   releasesByEnv: Partial<Record<SupportEnvironment, readonly SupportProductRelease[]>>;
   canWrite?: boolean;
+  canViewTickets?: boolean;
 }
 
 const PRODUCT_STATUS_LABELS: Record<SupportProductStatus, string> = {
@@ -53,11 +54,11 @@ export function formatUtcAndVn(iso: string): string {
 export function SupportProductNav({
   slug,
   activeTab,
-  canWrite,
+  canViewTickets,
 }: {
   slug: string;
   activeTab: "overview" | "kb" | "tickets";
-  canWrite: boolean;
+  canViewTickets: boolean;
 }) {
   const encodedSlug = encodeURIComponent(slug);
   return (
@@ -78,7 +79,7 @@ export function SupportProductNav({
       >
         Tài liệu KB
       </Link>
-      {canWrite ? (
+      {canViewTickets ? (
         <Link
           href={`/support/${encodedSlug}/tickets`}
           className={activeTab === "tickets" ? "active-link" : undefined}
@@ -190,7 +191,7 @@ export function SupportDetailView({
   product,
   environments,
   releasesByEnv,
-  canWrite = false,
+  canViewTickets = false,
 }: SupportDetailViewProps) {
   return (
     <div className="stack">
@@ -199,7 +200,7 @@ export function SupportDetailView({
       </p>
       <h1>Sản phẩm hỗ trợ — {product.display_name}</h1>
 
-      <SupportProductNav slug={product.project_slug} activeTab="overview" canWrite={canWrite} />
+      <SupportProductNav slug={product.project_slug} activeTab="overview" canViewTickets={canViewTickets} />
 
       <SupportGatewayBanner />
 

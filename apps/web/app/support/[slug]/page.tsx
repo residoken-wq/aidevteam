@@ -56,6 +56,7 @@ export default async function SupportProductDetailPage({
   >;
 
   const canWrite = can(me, "support_product:write");
+  const canViewTickets = can(me, "support_ticket:read");
 
   return (
     <SupportDetailView
@@ -63,6 +64,7 @@ export default async function SupportProductDetailPage({
       environments={environments}
       releasesByEnv={releasesByEnv}
       canWrite={canWrite}
+      canViewTickets={canViewTickets}
     />
   );
 }
