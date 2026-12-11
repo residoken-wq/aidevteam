@@ -872,6 +872,17 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) =>
       `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/suggestions`,
   },
+  "POST /support/products/{id}/tickets/{ticketId}/task": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/task`,
+    body: () => ({
+      confirm: true,
+      title: "Cross-org probe task",
+      body: "Cross-org isolation regression test payload.",
+    }),
+  },
 };
 
 export interface ProjectScopedCase {

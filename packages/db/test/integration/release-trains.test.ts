@@ -721,8 +721,11 @@ describe("0042_release_train_windows migration up/down/up & multi-row down guard
       [orgId, projId, ALLOWLISTED_USER_ID],
     );
 
+    const idx42 = all.findIndex((m) => m.version === "0042");
+    const stepsDown = all.length - idx42;
+
     // Down migration must fail clearly and NOT delete any rows
-    await expect(migrateDown(pool, 1)).rejects.toThrow(
+    await expect(migrateDown(pool, stepsDown)).rejects.toThrow(
       /multiple windows for the same \(project_id, train_date\)/,
     );
     const countAfterBlockedDown = await pool.query<{ n: number }>(
@@ -747,15 +750,15 @@ describe("0042_release_train_windows migration up/down/up & multi-row down guard
       [org2, proj2, ALLOWLISTED_USER_ID],
     );
 
-    const downVersions = await migrateDown(pool, 1);
-    expect(downVersions).toEqual(["0042"]);
+    const downVersions = await migrateDown(pool, stepsDown);
+    expect(downVersions[downVersions.length - 1]).toBe("0042");
     const colDown = await pool.query<{ exists: boolean }>(
       "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'release_trains' AND column_name = 'train_window') AS exists",
     );
     expect(colDown.rows[0]!.exists).toBe(false);
 
     const reUp = await migrateUp(pool);
-    expect(reUp).toEqual(["0042"]);
+    expect(reUp).toEqual(all.slice(idx42).map((m) => m.version));
     const backfilled = await pool.query<{ train_window: string }>(
       "SELECT train_window FROM release_trains WHERE project_id = $1",
       [proj2],

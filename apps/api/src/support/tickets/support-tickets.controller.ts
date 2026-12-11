@@ -2,9 +2,10 @@ import type {
   SupportAdminTicket,
   SupportAdminTicketListResponse,
   SupportTicketSuggestionsResponse,
+  SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
-import { Controller, Get, Param, Query, Req } from "@nestjs/common";
-import type { Request } from "express";
+import { Body, Controller, Get, Param, Post, Query, Req, Res } from "@nestjs/common";
+import type { Request, Response } from "express";
 import { getAuth, getOrg } from "../../rbac/auth-context";
 import { RequirePermission } from "../../rbac/decorators";
 import { SupportTicketsService } from "./support-tickets.service";
@@ -72,5 +73,32 @@ export class SupportTicketsController {
       productId,
       ticketId,
     );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/task")
+  async createTaskFromTicket(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketTaskCreateResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    const result = await this.ticketsService.createTaskFromTicket(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+    res.status(result.created ? 201 : 200);
+    return result;
   }
 }

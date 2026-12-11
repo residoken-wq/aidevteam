@@ -1,5 +1,6 @@
 import {
   SupportTicketSuggestionsResponseSchema,
+  SupportTicketTaskCreateResponseSchema,
 } from "@aidevteam/contracts";
 import type { INestApplication } from "@nestjs/common";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
@@ -10,6 +11,9 @@ import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import { testConfig } from "../helpers";
+
+// Fake token assembled at runtime so secret scanners do not flag the fixture.
+const FAKE_GITHUB_PAT = "ghp_" + "1234567890abcdef1234567890abcdef123456";
 
 const ORIGIN = "https://cc.example.com";
 const FAKE_SECRET_STG = ["fake", "support", "ticket", "hmac", "secret", "01"].join("-");
@@ -963,5 +967,248 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     );
     expect(auditRes.rows[0]?.metadata?.mode).toBe("suggestions");
     expect(JSON.stringify(auditRes.rows)).not.toContain(secretMarker);
+  });
+
+  it("creates a linked task on human confirmation (201), is idempotent (200), handles parallel races, redacts PII/tokens, and enforces RBAC/security/isolation (P8-08B)", async () => {
+    const stgPkB = (
+      await pool.query<{ publishable_key_id: string }>(
+        "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging'",
+        [prodBId],
+      )
+    ).rows[0]!.publishable_key_id;
+
+    const tA = signIdentityToken(validClaims({ sub: "usr_p808b_01" }), FAKE_SECRET_STG);
+    const hsA = await handshake(stgPkA1, tA);
+    const tB = signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_p808b_02" }), FAKE_SECRET_STG);
+    const hsB = await handshake(stgPkB, tB);
+
+    const normalTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Cannot export PDF report",
+          description: "Export PDF returns 500 on staging.",
+        })
+        .expect(201)
+    ).body;
+
+    const parallelTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Parallel race test ticket",
+          description: "Two concurrent clicks should produce exactly one task.",
+        })
+        .expect(201)
+    ).body;
+
+    const securityTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Security vulnerability CVE XSS token leak",
+          description: "Potential security breach exposing session token.",
+        })
+        .expect(201)
+    ).body;
+
+    const otherOrgTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsB.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Other org ticket",
+          description: "Belongs to org B.",
+        })
+        .expect(201)
+    ).body;
+
+    const maintainerTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Maintainer creates task",
+          description: "Maintainer may create an engineering task (D-2026-12-11-01).",
+        })
+        .expect(201)
+    ).body;
+
+    const validPayload = {
+      confirm: true,
+      title: "Fix PDF export 500 for Test User 01",
+      body: `Contact test-user-01@example.com with token ${FAKE_GITHUB_PAT}`,
+      labels: ["from-support", "kind:bug"],
+    };
+
+    // 401 unauthenticated
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .send(validPayload)
+      .expect(401);
+
+    // 403 CSRF origin mismatch
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(403);
+
+    // 403 viewer / project_member
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send(validPayload)
+        .expect(403);
+    }
+
+    // 201 maintainer (support_ticket:read + task:write, D-2026-12-11-01)
+    const maintainerCreated = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${maintainerTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send(validPayload)
+      .expect(201);
+    expect(maintainerCreated.body.created).toBe(true);
+    expect(maintainerCreated.body.ticket_id).toBe(maintainerTicket.id);
+
+    // 404 cross-org and cross-product
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send(validPayload)
+      .expect(404);
+    await api()
+      .post(`/support/products/${prodBId}/tickets/${otherOrgTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(404);
+    await api()
+      .post(`/support/products/${prodA2Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(404);
+
+    // 422 confirm missing / false / unknown field
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ title: "No confirm", body: "Missing confirm" })
+      .expect(422);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ confirm: false, title: "False confirm", body: "Confirm false" })
+      .expect(422);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ ...validPayload, extra_field: "nope" })
+      .expect(422);
+
+    // 422 security ticket rejected
+    const secErr = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${securityTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(422);
+    expect(secErr.body.message).toBe("security_ticket_requires_manual_handling");
+
+    // 201 org_admin with task:write creates task, link, and audit; redacts email and token
+    const createdRes = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(201);
+
+    const createdDto = SupportTicketTaskCreateResponseSchema.parse(createdRes.body);
+    expect(createdDto.created).toBe(true);
+    expect(createdDto.ticket_id).toBe(normalTicket.id);
+    expect(createdDto.task.project_slug).toBe("demo-erp");
+
+    const taskRow = (
+      await pool.query<{ title: string; description: string; project_id: string }>(
+        "SELECT title, description, project_id FROM tasks WHERE id = $1 AND org_id = $2",
+        [createdDto.task.id, orgAId],
+      )
+    ).rows[0]!;
+    expect(taskRow).toBeDefined();
+    expect(taskRow.description).not.toContain("test-user-01@example.com");
+    expect(taskRow.description).not.toContain(FAKE_GITHUB_PAT);
+
+    // GET suggestions now includes linked_task
+    const suggAfter = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const suggDto = SupportTicketSuggestionsResponseSchema.parse(suggAfter.body);
+    expect(suggDto.linked_task).toEqual({
+      project_slug: createdDto.task.project_slug,
+      number: createdDto.task.number,
+    });
+
+    // Audit recorded without ticket content
+    const auditTaskRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.task_created' AND target_id = $2`,
+      [orgAId, normalTicket.id],
+    );
+    expect(auditTaskRes.rows).toHaveLength(1);
+    expect(auditTaskRes.rows[0]!.metadata.taskId).toBe(createdDto.task.id);
+    expect(JSON.stringify(auditTaskRes.rows)).not.toContain("Cannot export PDF report");
+
+    // Second call -> 200 created: false, same task, no duplicate
+    const secondRes = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${normalTicket.id}/task`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPayload)
+      .expect(200);
+    const secondDto = SupportTicketTaskCreateResponseSchema.parse(secondRes.body);
+    expect(secondDto.created).toBe(false);
+    expect(secondDto.task.id).toBe(createdDto.task.id);
+
+    // 2 parallel requests -> exactly 1 task and 1 link created
+    const [r1, r2] = await Promise.all([
+      api()
+        .post(`/support/products/${prodA1Id}/tickets/${parallelTicket.id}/task`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ confirm: true, title: "Parallel task", body: "Parallel body" }),
+      api()
+        .post(`/support/products/${prodA1Id}/tickets/${parallelTicket.id}/task`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ confirm: true, title: "Parallel task", body: "Parallel body" }),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([200, 201]);
+    expect(r1.body.task.id).toBe(r2.body.task.id);
+    const linkCount = (
+      await pool.query<{ n: string }>(
+        "SELECT count(*)::text AS n FROM support_ticket_task_links WHERE org_id = $1 AND ticket_id = $2",
+        [orgAId, parallelTicket.id],
+      )
+    ).rows[0]!.n;
+    expect(Number(linkCount)).toBe(1);
   });
 });

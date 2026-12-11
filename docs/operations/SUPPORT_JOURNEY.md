@@ -98,8 +98,8 @@
 
 ## 5. Việc còn thiếu trước khi chạy pilot thật (`P8-11` — chờ Owner)
 
-1. **Tầng API & DB tích hợp (`P8-05B`..`P8-10B`):** Đã có endpoint chỉ đọc `GET /support/products/:id/tickets/:ticketId/suggestions` (`P8-07B`, ghép bundle từ PostgreSQL thật, không ghi bảng nghiệp vụ). Còn thiếu: lưu quyết định override SEV, endpoint chuyển `task_draft` thành task thật, và hàng đợi/audit gửi thông báo trạng thái.
-2. **Giao diện người vận hành (Web UI):** Đã có panel gợi ý chỉ đọc trên trang chi tiết ticket (`P8-07B`). Còn thiếu: nút xác nhận SEV, tạo task thật từ bản nháp, nhập bằng chứng xác minh sau deploy, và duyệt gửi thông báo.
+1. **Tầng API & DB tích hợp (`P8-05B`..`P8-10B`):** Đã có endpoint chỉ đọc `GET /support/products/:id/tickets/:ticketId/suggestions` (`P8-07B`) và endpoint xác nhận tạo task `POST /support/products/:id/tickets/:ticketId/task` (`P8-08B`, yêu cầu `confirm: true`, `support_product:write` + `task:write` trên project, idempotent qua `support_ticket_task_links`, chặn ticket bảo mật). Còn thiếu: lưu quyết định override SEV và hàng đợi/audit gửi thông báo trạng thái.
+2. **Giao diện người vận hành (Web UI):** Đã có panel gợi ý trên trang chi tiết ticket (`P8-07B`) và form xác nhận tạo task (`P8-08B`, checkbox bắt buộc trước khi bật nút). Còn thiếu: nút xác nhận SEV, nhập bằng chứng xác minh sau deploy, và duyệt gửi thông báo.
 3. **Dữ liệu sản phẩm & môi trường pilot thật:** Chưa cấu hình Product Registry thật, `allowed_origins`, `identity_verification_secret_ref`, danh sách release thực tế, và tài liệu KB đã duyệt cho sản phẩm pilot (chỉ thực hiện sau khi Owner cung cấp thông tin và phê duyệt các ngưỡng ở mục 4).
 
 ---

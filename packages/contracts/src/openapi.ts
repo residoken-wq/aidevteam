@@ -160,6 +160,10 @@ import {
   SupportTicketCreateSchema,
 } from "./support-ticket";
 import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
+import {
+  SupportTicketTaskCreateResponseSchema,
+  SupportTicketTaskCreateSchema,
+} from "./support-ticket-task";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1965,6 +1969,22 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/task",
+    summary: "Create a linked engineering task from a support ticket upon human confirmation (org_admin or maintainer with task:write, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketTaskCreateSchema,
+    responses: {
+      200: SupportTicketTaskCreateResponseSchema,
+      201: SupportTicketTaskCreateResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 
