@@ -24,9 +24,11 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setSuccess(null);
     const form = e.currentTarget;
     const d = new FormData(form);
     const opt = (k: string) => {
@@ -54,6 +56,7 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
     });
     if (!r.ok) return setError(r.error);
     setError(null);
+    setSuccess("Đã tạo agent.");
     form.reset();
     router.refresh();
   }
@@ -85,6 +88,7 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
       </label>
       <button type="submit" className="btn-primary">Tạo agent</button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
+      {success ? <p role="status" className="alert-success">{success}</p> : null}
     </form>
   );
 }

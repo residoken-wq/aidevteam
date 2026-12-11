@@ -1,8 +1,8 @@
 import type { Member } from "@aidevteam/contracts";
-import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { roleLabel } from "../../lib/roles";
-import { TableWrap } from "../components/ui";
+import { EmptyState, TableWrap } from "../components/ui";
+import { PageWithCreate } from "../components/collapsible-create";
 import { MobileCardList } from "../components/responsive-list";
 import { AssignRoleForm, MemberRowActions } from "./forms";
 
@@ -14,18 +14,26 @@ export default async function MembersPage() {
   const canWrite = can(me, "member:write");
 
   return (
-    <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-      <h1>Thành viên {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+    <PageWithCreate
+      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Thành viên" }]}
+      title={`Thành viên${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+      subtitle="Quản lý vai trò thành viên trong tổ chức."
+      createForm={members !== null && canWrite ? <AssignRoleForm /> : undefined}
+    >
       {members === null ? (
         <p role="status">Bạn chưa có quyền xem thành viên trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? <AssignRoleForm /> : null}
           {members.length === 0 ? (
-            <p>Chưa có thành viên nào.</p>
+            <EmptyState
+              testId="empty-members"
+              title="Chưa có thành viên nào."
+              description={
+                canWrite
+                  ? "Gán vai trò cho thành viên bằng GitHub User ID ở biểu mẫu phía trên."
+                  : "Chưa có thành viên nào trong tổ chức này."
+              }
+            />
           ) : (
             <>
               <TableWrap label="Danh sách thành viên tổ chức" desktopOnly>
@@ -72,6 +80,6 @@ export default async function MembersPage() {
           )}
         </>
       )}
-    </div>
+    </PageWithCreate>
   );
 }

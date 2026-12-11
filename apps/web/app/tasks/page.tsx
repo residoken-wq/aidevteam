@@ -86,6 +86,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
   return (
     <div className="stack">
       <PageHeader
+        breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Tìm task" }]}
         title={`Tìm task${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
         subtitle="Tra cứu và lọc task theo dự án, trạng thái, độ ưu tiên hoặc agent."
       />

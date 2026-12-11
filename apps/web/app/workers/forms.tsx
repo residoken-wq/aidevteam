@@ -8,9 +8,11 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setSuccess(null);
     const form = e.currentTarget;
     const d = new FormData(form);
     const description = String(d.get("description") ?? "");
@@ -25,6 +27,7 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
     });
     if (!r.ok) return setError(r.error);
     setError(null);
+    setSuccess("Đã tạo worker.");
     form.reset();
     router.refresh();
   }
@@ -61,6 +64,7 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
         <small className="muted">Đường dẫn tuyệt đối, tối thiểu 2 cấp, không trùng/lồng với worker đang hoạt động, không nằm trong thư mục hệ thống.</small>
       </p>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
+      {success ? <p role="status" className="alert-success">{success}</p> : null}
     </form>
   );
 }

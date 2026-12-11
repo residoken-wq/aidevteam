@@ -27,6 +27,7 @@ import {
 } from "../../../../lib/scroll-storage";
 import { TaskDrawer } from "./task-drawer";
 import { FilterToolbar } from "../../../components/filter-toolbar";
+import { EmptyState } from "../../../components/ui";
 
 const LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -84,6 +85,7 @@ export function Board({
   const [tasks, setTasks] = useState(initial);
   const [deps, setDeps] = useState<Record<number, TaskDependencies>>(initialDeps);
   const [error, setError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(true);
 
   // Client-side filter states
   const [priorityFilter, setPriorityFilter] = useState(currentPriority ?? "");
@@ -469,12 +471,38 @@ export function Board({
       </FilterToolbar>
 
       {canWrite ? (
-        <CreateTaskForm
-          projectSlug={projectSlug}
-          agents={agents}
-          epics={epics}
-          sprints={sprints}
-          onBeforeRefresh={recordScrollForRefresh}
+        <div className="stack-sm">
+          <div className="cluster-between">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-expanded={createOpen}
+              onClick={() => setCreateOpen((prev) => !prev)}
+              data-testid="toggle-create-task-panel"
+            >
+              {createOpen ? "Ẩn biểu mẫu" : "Mở biểu mẫu"}
+            </button>
+          </div>
+          {createOpen ? (
+            <CreateTaskForm
+              projectSlug={projectSlug}
+              agents={agents}
+              epics={epics}
+              sprints={sprints}
+              onBeforeRefresh={recordScrollForRefresh}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {tasks.length === 0 ? (
+        <EmptyState
+          testId="empty-project-tasks"
+          title="Chưa có task nào trong dự án."
+          description={
+            canWrite
+              ? "Tạo task đầu tiên ở biểu mẫu phía trên để bắt đầu bảng Kanban."
+              : "Chưa có task nào được tạo trong dự án này."
+          }
         />
       ) : null}
       {error ? <p role="alert" className="alert-error">{error}</p> : null}

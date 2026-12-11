@@ -100,6 +100,22 @@ Tất cả cặp màu chữ/nền chính được kiểm tra tự động bằng
 - Form trên mobile tự động xếp 1 cột, nhãn phía trên (`.field`), hint (`.field-hint`) và lỗi (`.field-error`) ngay dưới trường; form dài dùng `.sticky-form-actions` để giữ nút chính dính phía trên bottom nav (chừa `env(safe-area-inset-bottom)`).
 - Trang chi tiết ticket dùng `.detail-dl` xếp chồng gọn trên mobile và `.code-block-scroll` (`max-height: 22rem; overflow: auto`) cho JSON evidence để không tràn trang.
 
+---
+
+## 5. Dashboard, Breadcrumb, Khối Tạo & Empty State (`UX-04`)
+
+- **Dashboard (`DashboardView`):**
+  - Hàng KPI gọn (`kpi-open-tasks`, `kpi-runs-status`, `kpi-pending-approvals`, dự án/agent/worker). Chỉ hiển thị số liệu khi API trả về dữ liệu khác `null` (ẩn KPI khi API trả `null` do thiếu quyền hoặc chưa có).
+  - Khối **"Việc cần làm của tôi"** (`dashboard-todo-section`): liên kết sâu tới `/inbox`, `/approvals`, `/tasks`, `/support` tùy theo quyền và dữ liệu API hiện có.
+  - Khối **"Hoạt động gần đây"** (`dashboard-recent-activity`): hiển thị `recentRuns` từ `/dashboard`.
+- **PageHeader thống nhất & Khối gập tạo mới (`PageWithCreate`):**
+  - `<PageHeader>` hỗ trợ `breadcrumbs` (`<nav aria-label="Breadcrumb" className="breadcrumb">`).
+  - Các trang có biểu mẫu tạo (`projects`, `agents`, `workers`, `provider-accounts`, `members`, `support/[slug]/kb`, `projects/[slug]/tasks`) dùng khối gập (`PageWithCreate` / nút `Ẩn biểu mẫu` / `Mở biểu mẫu` với `aria-expanded`), mặc định mở để không phá vỡ luồng E2E hiện có.
+- **EmptyState có hướng dẫn theo quyền:**
+  - Dùng `<EmptyState>` cho trạng thái trống trên mọi trang danh sách (`projects`, `tasks`, `agents`, `workers`, `provider-accounts`, `members`, `support`, `kb`, `tickets`). Chỉ hiển thị mô tả hướng dẫn tạo / CTA khi người dùng có quyền ghi tương ứng.
+- **Phản hồi thao tác nhất quán:**
+  - Thông báo lỗi dùng `role="alert"` (`.alert-error`); thông báo thành công dùng `role="status"` (`.alert-success`).
+
 ## Quy tắc `loading.tsx` và mã 404
 
 - **Không** đặt `loading.tsx` bọc lên route có gọi `notFound()`. Khi có loading boundary, Next.js stream phản hồi với status 200 trước khi trang gọi `notFound()`, nên mã 404 bị mất. Các E2E chống lộ sự tồn tại tài nguyên (`project-github`, `run-control`) sẽ FAIL.

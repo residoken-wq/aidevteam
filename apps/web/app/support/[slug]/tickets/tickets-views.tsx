@@ -101,6 +101,12 @@ export function SupportTicketsListView({
   return (
     <div className="stack">
       <PageHeader
+        breadcrumbs={[
+          { label: "Tổng quan", href: "/dashboard" },
+          { label: "Hỗ trợ khách hàng", href: "/support" },
+          { label: product.display_name, href: `/support/${encodeURIComponent(slug)}` },
+          { label: "Ticket" },
+        ]}
         title={`Ticket hỗ trợ — ${product.display_name}`}
         actions={
           <Link href="/support" className="btn btn-secondary btn-sm">
@@ -152,7 +158,22 @@ export function SupportTicketsListView({
       </FilterToolbar>
 
       {items.length === 0 ? (
-        <EmptyState testId="tickets-empty" title="Không có ticket nào phù hợp." />
+        <EmptyState
+          testId="tickets-empty"
+          title="Không có ticket nào phù hợp."
+          description={
+            statusFilter
+              ? "Thử xóa bộ lọc trạng thái để xem tất cả ticket."
+              : "Ticket mới từ khách hàng sẽ hiển thị tại đây."
+          }
+          action={
+            statusFilter ? (
+              <Link href={buildTicketsHref(slug, { limit })} className="btn btn-secondary btn-sm">
+                Xoá lọc
+              </Link>
+            ) : undefined
+          }
+        />
       ) : (
         <>
           <TableWrap label="Danh sách ticket hỗ trợ" desktopOnly>

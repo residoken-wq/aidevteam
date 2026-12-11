@@ -1,7 +1,8 @@
 import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { EmptyState, TableWrap } from "../components/ui";
+import { PageWithCreate } from "../components/collapsible-create";
 import { MobileCardList } from "../components/responsive-list";
 import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
 
@@ -21,21 +22,39 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
   const canLicense = can(me, "provider_account:license");
 
   return (
-    <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-      <h1>Tài khoản provider {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+    <PageWithCreate
+      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Tài khoản provider" }]}
+      title={`Tài khoản provider${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+      subtitle="Quản lý tài khoản provider, tham chiếu secret và trạng thái giấy phép."
+      createForm={
+        data !== null && canWrite ? <CreateProviderAccountForm /> : undefined
+      }
+      actions={
+        showArchived ? (
+          <Link href="/provider-accounts" className="btn btn-secondary btn-sm">
+            Ẩn mục đã lưu trữ
+          </Link>
+        ) : (
+          <Link href="/provider-accounts?archived=true" className="btn btn-secondary btn-sm">
+            Hiện cả mục đã lưu trữ
+          </Link>
+        )
+      }
+    >
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? <CreateProviderAccountForm /> : null}
-          <p>
-            {showArchived ? <Link href="/provider-accounts">Ẩn mục đã lưu trữ</Link> : <Link href="/provider-accounts?archived=true">Hiện cả mục đã lưu trữ</Link>}
-          </p>
           {data.items.length === 0 ? (
-            <p>Chưa có tài khoản provider nào.</p>
+            <EmptyState
+              testId="empty-provider-accounts"
+              title="Chưa có tài khoản provider nào."
+              description={
+                canWrite
+                  ? "Thêm tài khoản provider với secret_ref ở biểu mẫu phía trên để gắn cho agent."
+                  : "Chưa có tài khoản provider nào trong tổ chức này."
+              }
+            />
           ) : (
             <>
               <TableWrap label="Danh sách tài khoản provider" desktopOnly>
@@ -107,6 +126,6 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
           )}
         </>
       )}
-    </div>
+    </PageWithCreate>
   );
 }

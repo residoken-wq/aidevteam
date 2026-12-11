@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { IconInbox } from "./icons";
 
 /**
@@ -26,14 +27,21 @@ export function TableWrap({
   );
 }
 
+export interface BreadcrumbItem {
+  label: string;
+  href?: string;
+}
+
 /**
- * Standard v2 page header with title, optional subtitle, and right-aligned actions.
+ * Standard v2 page header with optional breadcrumbs, title, optional subtitle, and right-aligned actions.
  */
 export function PageHeader({
+  breadcrumbs,
   title,
   subtitle,
   actions,
 }: {
+  breadcrumbs?: BreadcrumbItem[];
   title: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
@@ -41,6 +49,26 @@ export function PageHeader({
   return (
     <div className="page-header">
       <div className="page-header-main">
+        {breadcrumbs && breadcrumbs.length > 0 ? (
+          <nav aria-label="Breadcrumb" className="breadcrumb">
+            <ol className="breadcrumb-list">
+              {breadcrumbs.map((item, idx) => (
+                <li key={`${item.label}-${idx}`} className="breadcrumb-item">
+                  {idx > 0 ? (
+                    <span className="breadcrumb-sep" aria-hidden="true">
+                      /
+                    </span>
+                  ) : null}
+                  {item.href ? (
+                    <Link href={item.href}>{item.label}</Link>
+                  ) : (
+                    <span aria-current="page">{item.label}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </nav>
+        ) : null}
         <h1>{title}</h1>
         {subtitle ? <p className="page-header-subtitle">{subtitle}</p> : null}
       </div>
