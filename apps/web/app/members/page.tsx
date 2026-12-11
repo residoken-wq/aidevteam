@@ -1,5 +1,6 @@
 import type { Member } from "@aidevteam/contracts";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
 import { roleLabel } from "../../lib/roles";
 import { EmptyState, TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
@@ -14,7 +15,7 @@ export default async function MembersPage() {
 
   return (
     <PageWithCreate
-      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Thành viên" }]}
+      breadcrumbs={[...homeCrumb(me), { label: "Thành viên" }]}
       title={`Thành viên${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý vai trò thành viên trong tổ chức."
       createForm={members !== null && canWrite ? <AssignRoleForm /> : undefined}

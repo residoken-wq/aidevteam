@@ -1,6 +1,7 @@
 import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
 import { EmptyState, TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
@@ -22,7 +23,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
 
   return (
     <PageWithCreate
-      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Tài khoản provider" }]}
+      breadcrumbs={[...homeCrumb(me), { label: "Tài khoản provider" }]}
       title={`Tài khoản provider${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý tài khoản provider, tham chiếu secret và trạng thái giấy phép."
       createForm={

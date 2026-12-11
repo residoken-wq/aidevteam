@@ -1,6 +1,7 @@
 import type { Project } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../../lib/server-api";
+import { apiGet, can, type Me } from "../../../lib/server-api";
+import { homeCrumb } from "../../../lib/nav";
 import { EmptyState, TableWrap } from "../../components/ui";
 import { PageWithCreate } from "../../components/collapsible-create";
 import { CreateProjectForm, ProjectRowActions } from "../project-forms";
@@ -15,7 +16,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
 
   return (
     <PageWithCreate
-      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Dự án" }]}
+      breadcrumbs={[...homeCrumb(me), { label: "Dự án" }]}
       title={`Dự án${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý danh sách dự án, bảng Kanban và cấu hình tích hợp."
       createForm={data !== null && canWrite ? <CreateProjectForm /> : undefined}

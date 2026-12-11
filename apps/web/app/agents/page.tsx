@@ -1,6 +1,7 @@
 import type { Agent, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
 import { EmptyState, TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { AgentRowActions, CreateAgentForm } from "./forms";
@@ -21,7 +22,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
 
   return (
     <PageWithCreate
-      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Agent" }]}
+      breadcrumbs={[...homeCrumb(me), { label: "Agent" }]}
       title={`Agent${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý cấu hình agent, phân cấp báo cáo và tài khoản provider."
       createForm={

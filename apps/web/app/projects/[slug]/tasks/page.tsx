@@ -1,7 +1,8 @@
 import type { Agent, Epic, Project, ProjectTaskDependencies, Sprint, Task, TaskDependencies, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { homeCrumb } from "../../../../lib/nav";
 import { PageHeader } from "../../../components/ui";
 import { Board } from "./board";
 
@@ -77,7 +78,7 @@ export default async function TasksPage({
     <div className="stack">
       <PageHeader
         breadcrumbs={[
-          { label: "Tổng quan", href: "/dashboard" },
+          ...homeCrumb(me),
           { label: "Dự án", href: "/projects" },
           { label: project?.name ?? slug },
         ]}

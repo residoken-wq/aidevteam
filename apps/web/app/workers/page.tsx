@@ -1,6 +1,7 @@
 import type { Project, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
 import { EmptyState, TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { CreateWorkerForm, WorkerRowActions } from "./forms";
@@ -17,7 +18,7 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
 
   return (
     <PageWithCreate
-      breadcrumbs={[{ label: "Tổng quan", href: "/dashboard" }, { label: "Worker" }]}
+      breadcrumbs={[...homeCrumb(me), { label: "Worker" }]}
       title={`Worker${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Release 0.1 chỉ có worker loại mock; chưa chạy agent thật."
       createForm={
