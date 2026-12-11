@@ -7,16 +7,16 @@ import { IconInbox } from "./icons";
  */
 export function TableWrap({
   label,
-  desktopOnly = false,
+  responsive = false,
   children,
 }: {
   label: string;
-  desktopOnly?: boolean;
+  responsive?: boolean;
   children: ReactNode;
 }) {
   return (
     <div
-      className={desktopOnly ? "table-wrap table-desktop-only" : "table-wrap"}
+      className={responsive ? "table-wrap table-wrap-responsive" : "table-wrap"}
       tabIndex={0}
       role="region"
       aria-label={label}

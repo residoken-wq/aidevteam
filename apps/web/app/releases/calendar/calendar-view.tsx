@@ -10,7 +10,6 @@ import {
 import Link from "next/link";
 import { TableWrap } from "../../components/ui";
 import { FilterToolbar } from "../../components/filter-toolbar";
-import { MobileCardList } from "../../components/responsive-list";
 
 function monthIndex(ym: string): number {
   const [y, m] = ym.split("-").map(Number);
@@ -155,11 +154,11 @@ export function ReleaseCalendarView({
             </form>
           </FilterToolbar>
 
-          <TableWrap label="Lưới lịch release theo tháng" desktopOnly>
-<table
-            data-testid="release-calendar-grid"
- className="table-fixed"
-          >
+          <TableWrap label="Lưới lịch release theo tháng" responsive>
+            <table
+              data-testid="release-calendar-grid"
+              className="table-fixed"
+            >
             <thead>
               <tr>
                 <th scope="col">Thứ 2</th>
@@ -188,6 +187,7 @@ export function ReleaseCalendarView({
                       <td
                         key={cell.date}
                         data-testid={`calendar-day-${cell.date}`}
+                        data-label={["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"][cIdx]}
                         className="calendar-cell"
                       >
                         <div>
@@ -237,69 +237,6 @@ export function ReleaseCalendarView({
             </tbody>
           </table>
           </TableWrap>
-          <MobileCardList
-            ariaLabel="Lịch release theo ngày"
-            testId="calendar-mobile-list"
-            items={(data.days ?? [])
-              .filter(
-                (day) =>
-                  day.trains.length > 0 ||
-                  day.manifests.length > 0 ||
-                  day.approvals.length > 0 ||
-                  day.hotfixes.length > 0,
-              )
-              .map((day) => ({
-                key: day.date,
-                title: <code>{day.date}</code>,
-                badge: (
-                  <span className="badge badge-info tabular-nums">
-                    {day.trains.length + day.manifests.length + day.approvals.length + day.hotfixes.length} sự kiện
-                  </span>
-                ),
-                fields: [
-                  { label: "Train", value: day.trains.length },
-                  { label: "Manifest", value: day.manifests.length },
-                  { label: "Approval", value: day.approvals.length },
-                ],
-                details: [
-                  {
-                    label: "Chi tiết sự kiện",
-                    value: (
-                      <ul className="calendar-list">
-                        {day.trains.map((t, i) => (
-                          <li key={`m-train-${i}`}>
-                            <Link href="/approvals">
-                              Train: {t.project_slug} [{t.train_window}] ({t.state})
-                            </Link>
-                          </li>
-                        ))}
-                        {day.manifests.map((m, i) => (
-                          <li key={`m-manifest-${i}`}>
-                            <Link href="/approvals">
-                              Manifest: {m.project_slug} v{m.release_version} ({m.kind})
-                            </Link>
-                          </li>
-                        ))}
-                        {day.approvals.map((a, i) => (
-                          <li key={`m-approval-${i}`}>
-                            <Link href="/approvals">
-                              Approval: {a.project_slug} [{a.environment}] {a.decision}
-                            </Link>
-                          </li>
-                        ))}
-                        {day.hotfixes.map((h, i) => (
-                          <li key={`m-hotfix-${i}`}>
-                            <Link href={`/projects/${encodeURIComponent(h.project_slug)}/tasks`}>
-                              Hotfix: {h.incident_id} ({h.severity} · {h.state})
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    ),
-                  },
-                ],
-              }))}
-          />
         </>
       )}
     </div>

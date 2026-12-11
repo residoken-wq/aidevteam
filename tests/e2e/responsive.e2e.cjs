@@ -207,26 +207,38 @@ async function assertRouteLayout(page, route) {
       assert.equal(await bottomNav.isVisible(), false, "Mobile bottom nav must be hidden at 1280x800");
     });
 
-    await step("UX-03 mobile 375x812: list pages show card-list without horizontal overflow and kanban scrolls cleanly", async () => {
+    await step("UX-03 mobile 375x812: responsive tables render as cards without duplicate testIds and kanban scrolls cleanly", async () => {
       await page.setViewportSize({ width: 375, height: 812 });
       const listRoutes = ["/projects", "/tasks", "/runs", "/members"];
       for (const route of listRoutes) {
         await assertRouteLayout(page, route);
         const cardCheck = await page.evaluate(() => {
           const doc = globalThis.document;
-          const desktopTables = Array.from(doc.querySelectorAll(".table-desktop-only"));
-          const anyDesktopVisible = desktopTables.some((el) => globalThis.getComputedStyle(el).display !== "none");
-          const mobileLists = Array.from(doc.querySelectorAll(".mobile-card-list"));
-          const allMobileVisible = mobileLists.every((el) => globalThis.getComputedStyle(el).display !== "none");
+          const legacyDual = doc.querySelectorAll(".table-desktop-only, .mobile-card-list").length;
+          const responsiveWraps = Array.from(doc.querySelectorAll(".table-wrap-responsive"));
+          const allCardsFlex = responsiveWraps.every((wrap) => {
+            const row = wrap.querySelector("tbody tr");
+            return !row || globalThis.getComputedStyle(row).display === "flex";
+          });
+          const testIds = Array.from(doc.querySelectorAll("[data-testid]")).map((el) =>
+            el.getAttribute("data-testid"),
+          );
+          const duplicateTestIds = testIds.filter((id, idx) => testIds.indexOf(id) !== idx);
           return {
-            anyDesktopVisible,
-            mobileListCount: mobileLists.length,
-            allMobileVisible,
+            legacyDual,
+            responsiveWrapCount: responsiveWraps.length,
+            allCardsFlex,
+            duplicateTestIds,
           };
         });
-        assert.equal(cardCheck.anyDesktopVisible, false, `Desktop table must be hidden on mobile for ${route}`);
-        if (cardCheck.mobileListCount > 0) {
-          assert.equal(cardCheck.allMobileVisible, true, `Mobile card list must be visible on ${route}`);
+        assert.equal(cardCheck.legacyDual, 0, `Dual table/card markup must not exist on ${route}`);
+        assert.equal(
+          cardCheck.duplicateTestIds.length,
+          0,
+          `Duplicate data-testid on ${route}: ${JSON.stringify(cardCheck.duplicateTestIds)}`,
+        );
+        if (cardCheck.responsiveWrapCount > 0) {
+          assert.equal(cardCheck.allCardsFlex, true, `Responsive table rows must render as flex cards on ${route}`);
         }
       }
 

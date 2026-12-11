@@ -2,7 +2,6 @@ import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { TableWrap } from "../components/ui";
-import { MobileCardList } from "../components/responsive-list";
 import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -37,15 +36,14 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
           {data.items.length === 0 ? (
             <p>Chưa có tài khoản provider nào.</p>
           ) : (
-            <>
-              <TableWrap label="Danh sách tài khoản provider" desktopOnly>
+              <TableWrap label="Danh sách tài khoản provider" responsive>
                 <table>
                   <thead>
                     <tr>
                       <th>Mã</th>
                       <th>Tên</th>
                       <th>Provider</th>
-                      <th>Tham chiếu secret</th>
+                      <th className="col-secondary">Tham chiếu secret</th>
                       <th>Giấy phép</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
@@ -54,13 +52,13 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                   <tbody>
                     {data.items.map((a) => (
                       <tr key={a.slug} data-testid={`pa-${a.slug}`}>
-                        <td>{a.slug}</td>
-                        <td>{a.name}</td>
-                        <td>{a.provider}</td>
-                        <td>
+                        <td data-label="Mã">{a.slug}</td>
+                        <td data-label="Tên">{a.name}</td>
+                        <td data-label="Provider">{a.provider}</td>
+                        <td data-label="Tham chiếu secret" className="col-secondary">
                           <code>{a.secretRef}</code>
                         </td>
-                        <td>
+                        <td data-label="Giấy phép">
                           <div className="cluster-sm">
                             <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
                             {canLicense && !a.archivedAt ? (
@@ -68,42 +66,13 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                             ) : null}
                           </div>
                         </td>
-                        <td>{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
-                        {canWrite ? <td>{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+                        <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
+                        {canWrite ? <td data-label="Thao tác">{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách tài khoản provider"
-                testId="provider-accounts-mobile-list"
-                items={data.items.map((a) => ({
-                  key: a.slug,
-                  testId: `pa-${a.slug}-card`,
-                  title: `${a.name} (${a.slug})`,
-                  badge: (
-                    <span className={a.archivedAt ? "badge badge-neutral" : a.licenseStatus === "approved" ? "badge badge-success" : a.licenseStatus === "prohibited" ? "badge badge-danger" : "badge badge-warning"}>
-                      {LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Provider", value: a.provider },
-                    { label: "Trạng thái", value: a.archivedAt ? "Đã lưu trữ" : "Đang dùng" },
-                  ],
-                  details: [
-                    { label: "Tham chiếu secret", value: <code>{a.secretRef}</code> },
-                  ],
-                  actions:
-                    !a.archivedAt && (canLicense || canWrite) ? (
-                      <>
-                        {canLicense ? <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} /> : null}
-                        {canWrite ? <ProviderAccountRowActions slug={a.slug} name={a.name} /> : null}
-                      </>
-                    ) : undefined,
-                }))}
-              />
-            </>
           )}
         </>
       )}

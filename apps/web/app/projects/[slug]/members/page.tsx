@@ -3,7 +3,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
 import { TableWrap } from "../../../components/ui";
-import { MobileCardList } from "../../../components/responsive-list";
 import { AssignProjectMemberForm, ProjectMemberRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -48,26 +47,25 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
           {members === null || members.length === 0 ? (
             <p>Chưa có thành viên nào được giao dự án này.</p>
           ) : (
-            <>
-              <TableWrap label="Danh sách thành viên dự án" desktopOnly>
+              <TableWrap label="Danh sách thành viên dự án" responsive>
                 <table>
                   <thead>
                     <tr>
                       <th className="num">GitHub ID</th>
                       <th>Login</th>
                       <th>Quyền truy cập</th>
-                      <th>Ngày giao</th>
+                      <th className="col-secondary">Ngày giao</th>
                       <th>Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
                     {members.map((m) => (
                       <tr key={m.githubUserId} data-testid={`project-member-${m.githubUserId}`}>
-                        <td className="num">{m.githubUserId}</td>
-                        <td>{m.githubLogin ?? "—"}</td>
-                        <td>{m.access === "write" ? "Chỉnh sửa / Dispatch (write)" : "Chỉ xem (read)"}</td>
-                        <td>{m.createdAt}</td>
-                        <td>
+                        <td data-label="GitHub ID" className="num">{m.githubUserId}</td>
+                        <td data-label="Login">{m.githubLogin ?? "—"}</td>
+                        <td data-label="Quyền truy cập">{m.access === "write" ? "Chỉnh sửa / Dispatch (write)" : "Chỉ xem (read)"}</td>
+                        <td data-label="Ngày giao" className="col-secondary">{m.createdAt}</td>
+                        <td data-label="Thao tác">
                           <ProjectMemberRowActions slug={slug} githubUserId={m.githubUserId} />
                         </td>
                       </tr>
@@ -75,27 +73,6 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách thành viên dự án"
-                testId="project-members-mobile-list"
-                items={members.map((m) => ({
-                  key: String(m.githubUserId),
-                  testId: `project-member-${m.githubUserId}-card`,
-                  title: m.githubLogin ?? `ID ${m.githubUserId}`,
-                  badge: (
-                    <span className={m.access === "write" ? "badge badge-info" : "badge badge-neutral"}>
-                      {m.access === "write" ? "write" : "read"}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "GitHub ID", value: m.githubUserId },
-                    { label: "Quyền", value: m.access === "write" ? "Chỉnh sửa / Dispatch" : "Chỉ xem" },
-                  ],
-                  details: [{ label: "Ngày giao", value: m.createdAt }],
-                  actions: <ProjectMemberRowActions slug={slug} githubUserId={m.githubUserId} />,
-                }))}
-              />
-            </>
           )}
         </>
       )}

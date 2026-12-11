@@ -1,6 +1,5 @@
 import type { ApprovalQueuesResponse, ReleaseTrainState } from "@aidevteam/contracts";
 import { TableWrap } from "../components/ui";
-import { MobileCardList } from "../components/responsive-list";
 import { ApprovalCountdown } from "./approval-countdown";
 
 const TRAIN_STATE_LABELS: Record<ReleaseTrainState, string> = {
@@ -69,77 +68,47 @@ export function ApprovalQueuesSections({
         {queues.trains.length === 0 ? (
           <p>Chưa có train nào trong 14 ngày</p>
         ) : (
-          <>
-            <TableWrap label="Danh sách release train" desktopOnly>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Ngày train</th>
-                    <th>Khung giờ</th>
-                    <th>Trạng thái</th>
-                    <th>Manifest digest</th>
-                    <th>PR manifest</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queues.trains.map((train) => {
-                    const prUrl = safeGithubHttpsUrl(train.manifest_pr_url);
-                    return (
-                      <tr key={`${train.project_slug}-${train.train_date}-${train.train_window}`}>
-                        <td>{train.project_slug}</td>
-                        <td>{train.train_date}</td>
-                        <td>{train.train_window}</td>
-                        <td>
-                          {TRAIN_STATE_LABELS[train.state]} ({train.state})
-                        </td>
-                        <td>
-                          {train.manifest_digest ? <code>{train.manifest_digest}</code> : "—"}
-                        </td>
-                        <td>
-                          {prUrl ? (
-                            <a href={prUrl} rel="noopener noreferrer" target="_blank">
-                              Xem PR trên GitHub
-                            </a>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </TableWrap>
-            <MobileCardList
-              ariaLabel="Danh sách release train"
-              testId="release-trains-mobile-list"
-              items={queues.trains.map((train) => {
-                const prUrl = safeGithubHttpsUrl(train.manifest_pr_url);
-                return {
-                  key: `${train.project_slug}-${train.train_date}-${train.train_window}`,
-                  title: `${train.project_slug} (${train.train_date})`,
-                  badge: (
-                    <span className={train.state === "cancelled" ? "badge badge-neutral" : "badge badge-info"}>
-                      {TRAIN_STATE_LABELS[train.state]}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Khung giờ", value: train.train_window },
-                    { label: "Trạng thái", value: train.state },
-                  ],
-                  details: [
-                    { label: "Manifest digest", value: train.manifest_digest ? <code>{train.manifest_digest}</code> : "—" },
-                  ],
-                  actions: prUrl ? (
-                    <a href={prUrl} rel="noopener noreferrer" target="_blank" className="btn btn-secondary btn-sm">
-                      Xem PR trên GitHub
-                    </a>
-                  ) : undefined,
-                };
-              })}
-            />
-          </>
+          <TableWrap label="Danh sách release train" responsive>
+            <table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Ngày train</th>
+                  <th>Khung giờ</th>
+                  <th>Trạng thái</th>
+                  <th className="col-secondary">Manifest digest</th>
+                  <th>PR manifest</th>
+                </tr>
+              </thead>
+              <tbody>
+                {queues.trains.map((train) => {
+                  const prUrl = safeGithubHttpsUrl(train.manifest_pr_url);
+                  return (
+                    <tr key={`${train.project_slug}-${train.train_date}-${train.train_window}`}>
+                      <td data-label="Project">{train.project_slug}</td>
+                      <td data-label="Ngày train">{train.train_date}</td>
+                      <td data-label="Khung giờ">{train.train_window}</td>
+                      <td data-label="Trạng thái">
+                        {TRAIN_STATE_LABELS[train.state]} ({train.state})
+                      </td>
+                      <td data-label="Manifest digest" className="col-secondary">
+                        {train.manifest_digest ? <code>{train.manifest_digest}</code> : "—"}
+                      </td>
+                      <td data-label="PR manifest">
+                        {prUrl ? (
+                          <a href={prUrl} rel="noopener noreferrer" target="_blank">
+                            Xem PR trên GitHub
+                          </a>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
 
@@ -148,99 +117,63 @@ export function ApprovalQueuesSections({
         {queues.hotfixes.length === 0 ? (
           <p>Không có hotfix nào đang mở</p>
         ) : (
-          <>
-            <TableWrap label="Danh sách hotfix đang mở" desktopOnly>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Incident</th>
-                    <th>Mức độ</th>
-                    <th>Trạng thái</th>
-                    <th>Manifest digest</th>
-                    <th>Thời điểm mở</th>
-                    <th>Sự kiện mới nhất</th>
-                    <th>Giải trình</th>
-                    <th>Bằng chứng</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queues.hotfixes.map((hf) => {
-                    const prUrl = safeGithubHttpsUrl(hf.manifest_pr_url);
-                    return (
-                      <tr key={`${hf.project_slug}-${hf.incident_id}`}>
-                        <td>{hf.project_slug}</td>
-                        <td>
-                          <code>{hf.incident_id}</code>
-                        </td>
-                        <td>{hf.severity}</td>
-                        <td>{hf.state}</td>
-                        <td>
-                          {hf.manifest_digest ? (
-                            <>
-                              <code>{hf.manifest_digest}</code>
-                              {prUrl ? (
-                                <>
-                                  {" "}
-                                  <a href={prUrl} rel="noopener noreferrer" target="_blank">
-                                    PR
-                                  </a>
-                                </>
-                              ) : null}
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td>{hf.opened_at}</td>
-                        <td>
-                          {hf.latest_event
-                            ? `${hf.latest_event.to_state} (${hf.latest_event.recorded_at})`
-                            : "—"}
-                        </td>
-                        <td>{hf.has_justification ? "Có" : "Không"}</td>
-                        <td>{hf.has_evidence ? "Có" : "Không"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </TableWrap>
-            <MobileCardList
-              ariaLabel="Danh sách hotfix đang mở"
-              testId="open-hotfixes-mobile-list"
-              items={queues.hotfixes.map((hf) => {
-                const prUrl = safeGithubHttpsUrl(hf.manifest_pr_url);
-                return {
-                  key: `${hf.project_slug}-${hf.incident_id}`,
-                  title: (
-                    <>
-                      <code>{hf.incident_id}</code> · {hf.project_slug}
-                    </>
-                  ),
-                  badge: <span className="badge badge-danger">{hf.severity}</span>,
-                  fields: [
-                    { label: "Trạng thái", value: hf.state },
-                    { label: "Giải trình", value: hf.has_justification ? "Có" : "Không" },
-                    { label: "Bằng chứng", value: hf.has_evidence ? "Có" : "Không" },
-                  ],
-                  details: [
-                    { label: "Manifest digest", value: hf.manifest_digest ? <code>{hf.manifest_digest}</code> : "—" },
-                    { label: "Thời điểm mở", value: hf.opened_at },
-                    {
-                      label: "Sự kiện mới nhất",
-                      value: hf.latest_event ? `${hf.latest_event.to_state} (${hf.latest_event.recorded_at})` : "—",
-                    },
-                  ],
-                  actions: prUrl ? (
-                    <a href={prUrl} rel="noopener noreferrer" target="_blank" className="btn btn-secondary btn-sm">
-                      Xem PR
-                    </a>
-                  ) : undefined,
-                };
-              })}
-            />
-          </>
+          <TableWrap label="Danh sách hotfix đang mở" responsive>
+            <table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Incident</th>
+                  <th>Mức độ</th>
+                  <th>Trạng thái</th>
+                  <th className="col-secondary">Manifest digest</th>
+                  <th className="col-secondary">Thời điểm mở</th>
+                  <th className="col-secondary">Sự kiện mới nhất</th>
+                  <th>Giải trình</th>
+                  <th>Bằng chứng</th>
+                </tr>
+              </thead>
+              <tbody>
+                {queues.hotfixes.map((hf) => {
+                  const prUrl = safeGithubHttpsUrl(hf.manifest_pr_url);
+                  return (
+                    <tr key={`${hf.project_slug}-${hf.incident_id}`}>
+                      <td data-label="Project">{hf.project_slug}</td>
+                      <td data-label="Incident">
+                        <code>{hf.incident_id}</code>
+                      </td>
+                      <td data-label="Mức độ">{hf.severity}</td>
+                      <td data-label="Trạng thái">{hf.state}</td>
+                      <td data-label="Manifest digest" className="col-secondary">
+                        {hf.manifest_digest ? (
+                          <>
+                            <code>{hf.manifest_digest}</code>
+                            {prUrl ? (
+                              <>
+                                {" "}
+                                <a href={prUrl} rel="noopener noreferrer" target="_blank">
+                                  PR
+                                </a>
+                              </>
+                            ) : null}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td data-label="Thời điểm mở" className="col-secondary">{hf.opened_at}</td>
+                      <td data-label="Sự kiện mới nhất" className="col-secondary">
+                        {hf.latest_event
+                          ? `${hf.latest_event.to_state} (${hf.latest_event.recorded_at})`
+                          : "—"}
+                      </td>
+                      <td data-label="Giải trình">{hf.has_justification ? "Có" : "Không"}</td>
+                      <td data-label="Bằng chứng">{hf.has_evidence ? "Có" : "Không"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
 
@@ -252,102 +185,59 @@ export function ApprovalQueuesSections({
         {queues.approval_windows.length === 0 ? (
           <p>Chưa có biên nhận approval nào trong cửa sổ theo dõi</p>
         ) : (
-          <>
-            <TableWrap label="Danh sách hạn hiệu lực approval" desktopOnly>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Project</th>
-                    <th>Release</th>
-                    <th>Môi trường</th>
-                    <th>Digest</th>
-                    <th>Trạng thái hiệu lực</th>
-                    <th>Đếm ngược / Hạn</th>
-                    <th>Lý do</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {queues.approval_windows.map((win) => {
-                    const isExpired = win.reasons.includes("approval_expired");
-                    return (
-                      <tr key={`${win.manifest_id}-${win.environment}`}>
-                        <td>{win.project_slug}</td>
-                        <td>
-                          v{win.release_version} ({win.kind})
-                        </td>
-                        <td>{win.environment}</td>
-                        <td>
-                          <code>{win.digest}</code>
-                        </td>
-                        <td>
-                          {win.eligible
-                            ? "Hợp lệ"
-                            : isExpired
-                              ? "Hết hạn"
-                              : "Không hợp lệ"}
-                        </td>
-                        <td>
-                          {win.eligible && win.expires_at ? (
-                            <ApprovalCountdown expiresAt={win.expires_at} initialNowMs={nowMs} />
-                          ) : isExpired ? (
-                            <strong>Hết hạn</strong>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td>
-                          {win.reasons.length === 0
-                            ? "—"
-                            : win.reasons.map((r) => WINDOW_REASON_LABELS[r] ?? r).join(", ")}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </TableWrap>
-            <MobileCardList
-              ariaLabel="Danh sách hạn hiệu lực approval"
-              testId="approval-windows-mobile-list"
-              items={queues.approval_windows.map((win) => {
-                const isExpired = win.reasons.includes("approval_expired");
-                return {
-                  key: `${win.manifest_id}-${win.environment}`,
-                  title: `${win.project_slug} · v${win.release_version}`,
-                  badge: (
-                    <span className={win.eligible ? "badge badge-success" : isExpired ? "badge badge-danger" : "badge badge-warning"}>
-                      {win.eligible ? "Hợp lệ" : isExpired ? "Hết hạn" : "Không hợp lệ"}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Môi trường", value: win.environment },
-                    { label: "Loại", value: win.kind },
-                    {
-                      label: "Đếm ngược / Hạn",
-                      value:
-                        win.eligible && win.expires_at ? (
+          <TableWrap label="Danh sách hạn hiệu lực approval" responsive>
+            <table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Release</th>
+                  <th>Môi trường</th>
+                  <th className="col-secondary">Digest</th>
+                  <th>Trạng thái hiệu lực</th>
+                  <th>Đếm ngược / Hạn</th>
+                  <th>Lý do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {queues.approval_windows.map((win) => {
+                  const isExpired = win.reasons.includes("approval_expired");
+                  return (
+                    <tr key={`${win.manifest_id}-${win.environment}`}>
+                      <td data-label="Project">{win.project_slug}</td>
+                      <td data-label="Release">
+                        v{win.release_version} ({win.kind})
+                      </td>
+                      <td data-label="Môi trường">{win.environment}</td>
+                      <td data-label="Digest" className="col-secondary">
+                        <code>{win.digest}</code>
+                      </td>
+                      <td data-label="Trạng thái hiệu lực">
+                        {win.eligible
+                          ? "Hợp lệ"
+                          : isExpired
+                            ? "Hết hạn"
+                            : "Không hợp lệ"}
+                      </td>
+                      <td data-label="Đếm ngược / Hạn">
+                        {win.eligible && win.expires_at ? (
                           <ApprovalCountdown expiresAt={win.expires_at} initialNowMs={nowMs} />
                         ) : isExpired ? (
                           <strong>Hết hạn</strong>
                         ) : (
                           "—"
-                        ),
-                    },
-                  ],
-                  details: [
-                    { label: "Digest", value: <code>{win.digest}</code> },
-                    {
-                      label: "Lý do",
-                      value:
-                        win.reasons.length === 0
+                        )}
+                      </td>
+                      <td data-label="Lý do">
+                        {win.reasons.length === 0
                           ? "—"
-                          : win.reasons.map((r) => WINDOW_REASON_LABELS[r] ?? r).join(", "),
-                    },
-                  ],
-                };
-              })}
-            />
-          </>
+                          : win.reasons.map((r) => WINDOW_REASON_LABELS[r] ?? r).join(", ")}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableWrap>
         )}
       </section>
     </>

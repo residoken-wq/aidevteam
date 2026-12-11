@@ -2,7 +2,6 @@ import type { Project, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { TableWrap } from "../components/ui";
-import { MobileCardList } from "../components/responsive-list";
 import { CreateWorkerForm, WorkerRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -33,15 +32,14 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
           {data.items.length === 0 ? (
             <p>Chưa có worker nào.</p>
           ) : (
-            <>
-              <TableWrap label="Danh sách worker" desktopOnly>
+              <TableWrap label="Danh sách worker" responsive>
                 <table>
                   <thead>
                     <tr>
                       <th>Mã</th>
                       <th>Tên</th>
                       <th>Loại</th>
-                      <th>Thư mục làm việc</th>
+                      <th className="col-secondary">Thư mục làm việc</th>
                       <th>Dự án</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
@@ -50,46 +48,20 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
                   <tbody>
                     {data.items.map((w) => (
                       <tr key={w.slug} data-testid={`worker-${w.slug}`}>
-                        <td>{w.slug}</td>
-                        <td>{w.name}</td>
-                        <td>{w.type}</td>
-                        <td>
+                        <td data-label="Mã">{w.slug}</td>
+                        <td data-label="Tên">{w.name}</td>
+                        <td data-label="Loại">{w.type}</td>
+                        <td data-label="Thư mục làm việc" className="col-secondary">
                           <code>{w.workspacePath}</code>
                         </td>
-                        <td>{w.projectSlug ?? "—"}</td>
-                        <td>{w.archivedAt ? "Đã lưu trữ" : w.enabled ? "Đang bật" : "Đã tắt"}</td>
-                        {canWrite ? <td>{w.archivedAt ? null : <WorkerRowActions slug={w.slug} name={w.name} enabled={w.enabled} />}</td> : null}
+                        <td data-label="Dự án">{w.projectSlug ?? "—"}</td>
+                        <td data-label="Trạng thái">{w.archivedAt ? "Đã lưu trữ" : w.enabled ? "Đang bật" : "Đã tắt"}</td>
+                        {canWrite ? <td data-label="Thao tác">{w.archivedAt ? null : <WorkerRowActions slug={w.slug} name={w.name} enabled={w.enabled} />}</td> : null}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách worker"
-                testId="workers-mobile-list"
-                items={data.items.map((w) => ({
-                  key: w.slug,
-                  testId: `worker-${w.slug}-card`,
-                  title: `${w.name} (${w.slug})`,
-                  badge: (
-                    <span className={w.archivedAt ? "badge badge-neutral" : w.enabled ? "badge badge-success" : "badge badge-warning"}>
-                      {w.archivedAt ? "Đã lưu trữ" : w.enabled ? "Đang bật" : "Đã tắt"}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Loại", value: w.type },
-                    { label: "Dự án", value: w.projectSlug ?? "—" },
-                  ],
-                  details: [
-                    { label: "Thư mục làm việc", value: <code>{w.workspacePath}</code> },
-                  ],
-                  actions:
-                    canWrite && !w.archivedAt ? (
-                      <WorkerRowActions slug={w.slug} name={w.name} enabled={w.enabled} />
-                    ) : undefined,
-                }))}
-              />
-            </>
           )}
         </>
       )}

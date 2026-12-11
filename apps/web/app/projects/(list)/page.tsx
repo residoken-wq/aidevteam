@@ -2,7 +2,6 @@ import type { Project } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../../lib/server-api";
 import { EmptyState, PageHeader, TableWrap } from "../../components/ui";
-import { MobileCardList } from "../../components/responsive-list";
 import { CreateProjectForm, ProjectRowActions } from "../project-forms";
 
 export const dynamic = "force-dynamic";
@@ -45,14 +44,13 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
               description="Tạo dự án mới để bắt đầu quản lý task và lượt chạy."
             />
           ) : (
-            <>
-              <TableWrap label="Danh sách dự án" desktopOnly>
+              <TableWrap label="Danh sách dự án" responsive>
                 <table>
                   <thead>
                     <tr>
                       <th>Mã</th>
                       <th>Tên</th>
-                      <th>Mô tả</th>
+                      <th className="col-secondary">Mô tả</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
                     </tr>
@@ -60,45 +58,18 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                   <tbody>
                     {data.items.map((p) => (
                       <tr key={p.slug} data-testid={`project-${p.slug}`}>
-                        <td>
+                        <td data-label="Mã">
                           <Link href={`/projects/${p.slug}/tasks`}>{p.slug}</Link>
                         </td>
-                        <td>{p.name}</td>
-                        <td>{p.description ?? ""}</td>
-                        <td>{p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
-                        {canWrite ? <td>{p.archivedAt ? null : <ProjectRowActions slug={p.slug} name={p.name} />}</td> : null}
+                        <td data-label="Tên">{p.name}</td>
+                        <td data-label="Mô tả" className="col-secondary">{p.description ?? ""}</td>
+                        <td data-label="Trạng thái">{p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
+                        {canWrite ? <td data-label="Thao tác">{p.archivedAt ? null : <ProjectRowActions slug={p.slug} name={p.name} />}</td> : null}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </TableWrap>
-              <MobileCardList
-                ariaLabel="Danh sách dự án"
-                testId="projects-mobile-list"
-                items={data.items.map((p) => ({
-                  key: p.slug,
-                  testId: `project-${p.slug}-card`,
-                  title: <Link href={`/projects/${p.slug}/tasks`}>{p.name}</Link>,
-                  badge: (
-                    <span className={p.archivedAt ? "badge badge-neutral" : "badge badge-success"}>
-                      {p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}
-                    </span>
-                  ),
-                  fields: [
-                    { label: "Mã", value: <code>{p.slug}</code> },
-                  ],
-                  details: p.description ? [{ label: "Mô tả", value: p.description }] : undefined,
-                  actions: (
-                    <>
-                      <Link href={`/projects/${p.slug}/tasks`} className="btn btn-secondary btn-sm">
-                        Mở Kanban
-                      </Link>
-                      {canWrite && !p.archivedAt ? <ProjectRowActions slug={p.slug} name={p.name} /> : null}
-                    </>
-                  ),
-                }))}
-              />
-            </>
           )}
         </>
       )}
