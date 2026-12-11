@@ -92,3 +92,21 @@ Tài liệu: https://docs.github.com/en/apps/creating-github-apps/registering-a-
   - xoay key khi nghi lộ: GitHub cho phép tạo key mới rồi xoá key cũ;
   - P5-02 chống replay bằng dedupe delivery ID và hash body.
 - **Liên quan R-11:** tài khoản Owner chưa bật 2FA. Ai chiếm được tài khoản Owner thì cũng chiếm được App.
+
+## 6. Bật trên production: key và service `worker` (OPS-09)
+
+`deploy/compose.yaml` có service `worker` (chạy `dist/worker-main.js`) và mount key GitHub App **chỉ đọc** vào `api` và `worker` tại `/run/secrets/github_app_private_key`. Khi chưa cấu hình, compose mount `/dev/null` và mọi vòng GitHub đều tắt.
+
+Người vận hành làm trên VPS (Claude không làm; không dán nội dung key vào chat, issue hay repo):
+
+1. Tạo file key rỗng đúng quyền (container chạy user `node`, uid 1000), rồi tự chép nội dung `.pem` tải từ GitHub vào:
+   ```bash
+   sudo install -o 1000 -g 1000 -m 600 /dev/null /etc/aidevteam/github-app.pem
+   ```
+2. `host.env`: `GITHUB_APP_PRIVATE_KEY_HOST_FILE=/etc/aidevteam/github-app.pem`.
+3. `app.env`: `GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, rồi bật từng cờ cần dùng (`GITHUB_WEBHOOK_ENABLED` + `GITHUB_WEBHOOK_SECRET`, `GITHUB_SYNC_ENABLED`, `GITHUB_RECONCILE_ENABLED`, …) theo `.env.example`. Cờ nào bật mà thiếu biến bắt buộc thì `api`/`worker` dừng khi khởi động và log tên biến thiếu.
+4. Deploy release có OPS-09 bằng quy trình thường (`deploy/release.sh`), sau đó kiểm tra `docker compose … ps` thấy `worker` ở trạng thái `running` và log `worker` không có lỗi cấu hình.
+
+Ghi chú:
+- Với mọi cờ tắt, `worker` chỉ xử lý run mock; không có run nào được xếp hàng khi `MOCK_WORKER_ENABLED=false`.
+- `worker` mount cùng file mật khẩu SMTP với `notifier`; hai bên lấy hàng đợi outbox bằng `FOR UPDATE SKIP LOCKED` nên không gửi trùng.

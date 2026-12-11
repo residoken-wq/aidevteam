@@ -77,6 +77,8 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 
 > **RBAC (`REQUIRES_OWNER_APPROVAL`):** `support_product:read` gán cho `org_admin`, `maintainer`, `viewer`; `support_product:write` chỉ gán cho `org_admin`; `project_member` không có quyền trên Product Registry.
 
+> **Giao diện web (P8-UI-02):** các route ghi `POST/PATCH/DELETE /projects/:slug/support-product`, `POST /projects/:slug/support-product/environments`, `PATCH/DELETE /projects/:slug/support-product/environments/:env` và `POST /projects/:slug/support-product/environments/:env/releases` đã có form trên `/support` và `/support/:slug` cho người có `support_product:write` (xem `docs/ux/UX_FLOWS.md` F-08b). Ô `identity_verification_secret_ref` chỉ nhận tham chiếu, không bao giờ điền sẵn giá trị đang lưu.
+
 ### 4.2 Phía widget công khai (chỉ mở khi `SUPPORT_GATEWAY_ENABLED=true`)
 
 | Method & Path | Xác thực | Ghi chú |
