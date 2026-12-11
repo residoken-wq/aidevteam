@@ -1,7 +1,9 @@
 import type { Project, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
+import { EmptyState, TableWrap } from "../components/ui";
+import { PageWithCreate } from "../components/collapsible-create";
 import { CreateWorkerForm, WorkerRowActions } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -15,22 +17,39 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
   const projectSlugs = projects.map((p) => p.slug);
 
   return (
-    <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-      <h1>Worker {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
-      <p>
-        <small className="muted">Release 0.1 chỉ có worker loại <code>mock</code>; chưa chạy agent thật.</small>
-      </p>
+    <PageWithCreate
+      breadcrumbs={[...homeCrumb(me), { label: "Worker" }]}
+      title={`Worker${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+      subtitle="Release 0.1 chỉ có worker loại mock; chưa chạy agent thật."
+      createForm={
+        data !== null && canWrite ? <CreateWorkerForm projects={projectSlugs} /> : undefined
+      }
+      actions={
+        showArchived ? (
+          <Link href="/workers" className="btn btn-secondary btn-sm">
+            Ẩn mục đã lưu trữ
+          </Link>
+        ) : (
+          <Link href="/workers?archived=true" className="btn btn-secondary btn-sm">
+            Hiện cả mục đã lưu trữ
+          </Link>
+        )
+      }
+    >
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem worker trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? <CreateWorkerForm projects={projectSlugs} /> : null}
-          <p>{showArchived ? <Link href="/workers">Ẩn mục đã lưu trữ</Link> : <Link href="/workers?archived=true">Hiện cả mục đã lưu trữ</Link>}</p>
           {data.items.length === 0 ? (
-            <p>Chưa có worker nào.</p>
+            <EmptyState
+              testId="empty-workers"
+              title="Chưa có worker nào."
+              description={
+                canWrite
+                  ? "Đăng ký worker mock ở biểu mẫu phía trên để chạy thử luồng dispatch task."
+                  : "Chưa có worker nào trong tổ chức này."
+              }
+            />
           ) : (
               <TableWrap label="Danh sách worker" responsive>
                 <table>
@@ -65,6 +84,6 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
           )}
         </>
       )}
-    </div>
+    </PageWithCreate>
   );
 }

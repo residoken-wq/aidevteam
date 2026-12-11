@@ -1,7 +1,8 @@
 import type { Agent, Project, ProjectStatsResponse, TaskSearchResponse } from "@aidevteam/contracts";
 import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 import { FilterToolbar } from "../components/filter-toolbar";
 
@@ -85,6 +86,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
   return (
     <div className="stack">
       <PageHeader
+        breadcrumbs={[...homeCrumb(me), { label: "Tìm task" }]}
         title={`Tìm task${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
         subtitle="Tra cứu và lọc task theo dự án, trạng thái, độ ưu tiên hoặc agent."
       />

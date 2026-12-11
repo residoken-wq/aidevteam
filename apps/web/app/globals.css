@@ -1748,3 +1748,76 @@ dialog {
   justify-content: space-between;
   gap: var(--space-2);
 }
+
+/* UX-04: Breadcrumbs, Dashboard Todo List, Collapsible Create Panel */
+.breadcrumb {
+  margin-bottom: var(--space-1);
+}
+
+.breadcrumb-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.breadcrumb-item a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.breadcrumb-item a:hover {
+  color: var(--link-color);
+  text-decoration: underline;
+}
+
+.breadcrumb-sep {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.todo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.todo-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+}
+
+.todo-link {
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.todo-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xs);
+}
+
+.collapsible-create-panel {
+  border-left: 3px solid var(--link-color);
+}

@@ -1,6 +1,6 @@
 import { ROLE_PERMISSIONS } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
-import { navItems, navSections } from "./nav";
+import { homeCrumb, navItems, navSections } from "./nav";
 import type { Me } from "./server-api";
 
 function fakeMe(opts: {
@@ -185,5 +185,22 @@ describe("navSections", () => {
       "Hỗ trợ khách hàng",
     ]);
     expect(sections.platform.map((i) => i.label)).toEqual(["Quản trị tổ chức"]);
+  });
+});
+
+describe("homeCrumb", () => {
+  it("links to the dashboard for roles with dashboard:read", () => {
+    const me = fakeMe({ roles: ["viewer"], permissions: Array.from(ROLE_PERMISSIONS.viewer) });
+    expect(homeCrumb(me)).toEqual([{ label: "Tổng quan", href: "/dashboard" }]);
+  });
+
+  it("returns no crumb for project_member, who cannot open the dashboard", () => {
+    const me = fakeMe({ roles: ["project_member"], permissions: Array.from(ROLE_PERMISSIONS.project_member) });
+    expect(homeCrumb(me)).toEqual([]);
+  });
+
+  it("returns no crumb without a session or active org", () => {
+    expect(homeCrumb(null)).toEqual([]);
+    expect(homeCrumb(fakeMe({ hasActiveOrg: false }))).toEqual([]);
   });
 });

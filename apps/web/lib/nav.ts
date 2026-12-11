@@ -59,3 +59,11 @@ export function navSections(me: Me | null): { main: NavItem[]; platform: NavItem
     platform: all.filter((i) => i.section === "platform"),
   };
 }
+
+/**
+ * Root breadcrumb pointing at the dashboard, only for users who can open it.
+ * project_member has no `dashboard:read`, so a link there would be a dead end.
+ */
+export function homeCrumb(me: Me | null): { label: string; href: string }[] {
+  return me?.activeOrg && can(me, "dashboard:read") ? [{ label: "Tổng quan", href: "/dashboard" }] : [];
+}

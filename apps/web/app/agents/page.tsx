@@ -1,7 +1,9 @@
 import type { Agent, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { apiGet, can, type Me } from "../../lib/server-api";
+import { homeCrumb } from "../../lib/nav";
+import { EmptyState, TableWrap } from "../components/ui";
+import { PageWithCreate } from "../components/collapsible-create";
 import { AgentRowActions, CreateAgentForm } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -19,20 +21,49 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   const activeAgents = (data?.items ?? []).filter((a) => !a.archivedAt).map((a) => a.slug);
 
   return (
-    <div className="stack">
-      <p className="cluster">
-        <Link href="/">← Trang chủ</Link> · <Link href="/agents/chart">Sơ đồ tổ chức</Link> ·{" "}
-        <Link href="/agents/monitor">Giám sát trạng thái</Link>
-      </p>
-      <h1>Agent {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+    <PageWithCreate
+      breadcrumbs={[...homeCrumb(me), { label: "Agent" }]}
+      title={`Agent${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+      subtitle="Quản lý cấu hình agent, phân cấp báo cáo và tài khoản provider."
+      createForm={
+        data !== null && canWrite ? (
+          <CreateAgentForm accounts={accounts} managers={activeAgents} />
+        ) : undefined
+      }
+      actions={
+        <>
+          <Link href="/agents/chart" className="btn btn-secondary btn-sm">
+            Sơ đồ tổ chức
+          </Link>
+          <Link href="/agents/monitor" className="btn btn-secondary btn-sm">
+            Giám sát trạng thái
+          </Link>
+          {showArchived ? (
+            <Link href="/agents" className="btn btn-secondary btn-sm">
+              Ẩn mục đã lưu trữ
+            </Link>
+          ) : (
+            <Link href="/agents?archived=true" className="btn btn-secondary btn-sm">
+              Hiện cả mục đã lưu trữ
+            </Link>
+          )}
+        </>
+      }
+    >
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem agent trong tổ chức này.</p>
       ) : (
         <>
-          {canWrite ? <CreateAgentForm accounts={accounts} managers={activeAgents} /> : null}
-          <p>{showArchived ? <Link href="/agents">Ẩn mục đã lưu trữ</Link> : <Link href="/agents?archived=true">Hiện cả mục đã lưu trữ</Link>}</p>
           {data.items.length === 0 ? (
-            <p>Chưa có agent nào.</p>
+            <EmptyState
+              testId="empty-agents"
+              title="Chưa có agent nào."
+              description={
+                canWrite
+                  ? "Tạo agent mới bằng biểu mẫu ở trên để phân công và thực thi task."
+                  : "Chưa có agent nào trong tổ chức này."
+              }
+            />
           ) : (
               <TableWrap label="Danh sách agent" responsive>
                 <table>
@@ -77,6 +108,6 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
           )}
         </>
       )}
-    </div>
+    </PageWithCreate>
   );
 }
