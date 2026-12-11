@@ -206,6 +206,49 @@ async function assertRouteLayout(page, route) {
       const bottomNav = page.getByTestId("mobile-bottom-nav");
       assert.equal(await bottomNav.isVisible(), false, "Mobile bottom nav must be hidden at 1280x800");
     });
+
+    await step("UX-03 mobile 375x812: list pages show card-list without horizontal overflow and kanban scrolls cleanly", async () => {
+      await page.setViewportSize({ width: 375, height: 812 });
+      const listRoutes = ["/projects", "/tasks", "/runs", "/members"];
+      for (const route of listRoutes) {
+        await assertRouteLayout(page, route);
+        const cardCheck = await page.evaluate(() => {
+          const doc = globalThis.document;
+          const desktopTables = Array.from(doc.querySelectorAll(".table-desktop-only"));
+          const anyDesktopVisible = desktopTables.some((el) => globalThis.getComputedStyle(el).display !== "none");
+          const mobileLists = Array.from(doc.querySelectorAll(".mobile-card-list"));
+          const allMobileVisible = mobileLists.every((el) => globalThis.getComputedStyle(el).display !== "none");
+          return {
+            anyDesktopVisible,
+            mobileListCount: mobileLists.length,
+            allMobileVisible,
+          };
+        });
+        assert.equal(cardCheck.anyDesktopVisible, false, `Desktop table must be hidden on mobile for ${route}`);
+        if (cardCheck.mobileListCount > 0) {
+          assert.equal(cardCheck.allMobileVisible, true, `Mobile card list must be visible on ${route}`);
+        }
+      }
+
+      // Check Kanban board at 375x812 if a project link is available
+      await page.goto(`${BASE}/projects`);
+      await page.locator("h1").waitFor();
+      const firstProjectLink = page.locator('a[href^="/projects/"][href$="/tasks"]').first();
+      if ((await firstProjectLink.count()) > 0) {
+        await firstProjectLink.click();
+        await page.getByTestId("kanban-board-container").waitFor();
+        const kanbanCheck = await page.evaluate(() => {
+          const doc = globalThis.document;
+          const win = globalThis.window;
+          const overflow = doc.scrollingElement.scrollWidth > win.innerWidth + 1;
+          const col = doc.querySelector(".kanban-col");
+          const snap = col ? globalThis.getComputedStyle(col).scrollSnapAlign : "";
+          return { overflow, snap };
+        });
+        assert.equal(kanbanCheck.overflow, false, "Kanban page must not overflow horizontally at 375x812");
+        assert.equal(kanbanCheck.snap, "start", "Kanban columns must use scroll-snap-align: start on mobile");
+      }
+    });
   } finally {
     await browser.close();
   }

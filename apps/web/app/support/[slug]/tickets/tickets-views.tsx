@@ -8,6 +8,8 @@ import type {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
+import { FilterToolbar } from "../../../components/filter-toolbar";
+import { MobileCardList } from "../../../components/responsive-list";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 
 export interface SupportTicketsListViewProps {
@@ -113,81 +115,123 @@ export function SupportTicketsListView({
         Chế độ chỉ xem: thao tác phân loại và xử lý ticket thuộc phạm vi P8-05.
       </p>
 
-      <form
-        method="get"
-        action={`/support/${encodeURIComponent(slug)}/tickets`}
-        aria-label="Lọc ticket hỗ trợ"
-        className="toolbar"
-        data-testid="tickets-filter-form"
-      >
-        <label className="field">
-          Trạng thái{" "}
-          <select name="status" defaultValue={statusFilter}>
-            <option value="">(Tất cả)</option>
-            <option value="open">Mở (open)</option>
-            <option value="triaged">Đã phân loại (triaged)</option>
-            <option value="closed">Đã đóng (closed)</option>
-          </select>
-        </label>
-        <label className="field">
-          Số dòng / trang{" "}
-          <select name="limit" defaultValue={String(limit)}>
-            <option value="20">20</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-          </select>
-        </label>
-        <button type="submit" className="btn-secondary">
-          Lọc
-        </button>
-        {statusFilter ? (
-          <Link href={buildTicketsHref(slug, { limit })}>Xoá lọc</Link>
-        ) : null}
-      </form>
+      <FilterToolbar activeCount={statusFilter ? 1 : 0} testId="tickets-filter-toolbar">
+        <form
+          method="get"
+          action={`/support/${encodeURIComponent(slug)}/tickets`}
+          aria-label="Lọc ticket hỗ trợ"
+          className="toolbar"
+          data-testid="tickets-filter-form"
+        >
+          <label className="field">
+            Trạng thái{" "}
+            <select name="status" defaultValue={statusFilter}>
+              <option value="">(Tất cả)</option>
+              <option value="open">Mở (open)</option>
+              <option value="triaged">Đã phân loại (triaged)</option>
+              <option value="closed">Đã đóng (closed)</option>
+            </select>
+          </label>
+          <label className="field">
+            Số dòng / trang{" "}
+            <select name="limit" defaultValue={String(limit)}>
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+          <button type="submit" className="btn-secondary">
+            Lọc
+          </button>
+          {statusFilter ? (
+            <Link href={buildTicketsHref(slug, { limit })} className="btn btn-secondary">
+              Xoá lọc
+            </Link>
+          ) : null}
+        </form>
+      </FilterToolbar>
 
       {items.length === 0 ? (
         <EmptyState testId="tickets-empty" title="Không có ticket nào phù hợp." />
       ) : (
-        <TableWrap label="Danh sách ticket hỗ trợ">
-          <table>
-            <thead>
-              <tr>
-                <th>Loại</th>
-                <th>Tiêu đề</th>
-                <th>Trạng thái</th>
-                <th>Phiên bản phát hành</th>
-                <th>Ngày tạo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((ticket) => (
-                <tr key={ticket.id} data-testid={`ticket-row-${ticket.id}`}>
-                  <td>{TICKET_KIND_LABELS[ticket.kind]}</td>
-                  <td>
-                    <Link
-                      href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
-                      data-testid={`ticket-link-${ticket.id}`}
-                    >
-                      {ticket.title}
-                    </Link>
-                  </td>
-                  <td>
-                    <span className={TICKET_STATUS_BADGE[ticket.status]}>
-                      {TICKET_STATUS_LABELS[ticket.status]}
-                    </span>
-                  </td>
-                  <td>
-                    {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
-                    {ticket.release_version_unverified ? (
-                      <span className="badge badge-warning">chưa xác minh</span>
-                    ) : null}
-                  </td>
-                  <td>{formatUtcAndVn(ticket.created_at)}</td>
+        <>
+          <TableWrap label="Danh sách ticket hỗ trợ" desktopOnly>
+            <table>
+              <thead>
+                <tr>
+                  <th>Loại</th>
+                  <th>Tiêu đề</th>
+                  <th>Trạng thái</th>
+                  <th>Phiên bản phát hành</th>
+                  <th>Ngày tạo</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableWrap>
+              </thead>
+              <tbody>
+                {items.map((ticket) => (
+                  <tr key={ticket.id} data-testid={`ticket-row-${ticket.id}`}>
+                    <td>{TICKET_KIND_LABELS[ticket.kind]}</td>
+                    <td>
+                      <Link
+                        href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
+                        data-testid={`ticket-link-${ticket.id}`}
+                      >
+                        {ticket.title}
+                      </Link>
+                    </td>
+                    <td>
+                      <span className={TICKET_STATUS_BADGE[ticket.status]}>
+                        {TICKET_STATUS_LABELS[ticket.status]}
+                      </span>
+                    </td>
+                    <td>
+                      {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
+                      {ticket.release_version_unverified ? (
+                        <span className="badge badge-warning">chưa xác minh</span>
+                      ) : null}
+                    </td>
+                    <td>{formatUtcAndVn(ticket.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableWrap>
+          <MobileCardList
+            ariaLabel="Danh sách ticket hỗ trợ"
+            testId="tickets-mobile-list"
+            items={items.map((ticket) => ({
+              key: ticket.id,
+              testId: `ticket-card-${ticket.id}`,
+              title: (
+                <Link href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}>
+                  {ticket.title}
+                </Link>
+              ),
+              badge: (
+                <span className={TICKET_STATUS_BADGE[ticket.status]}>
+                  {TICKET_STATUS_LABELS[ticket.status]}
+                </span>
+              ),
+              fields: [
+                { label: "Loại", value: TICKET_KIND_LABELS[ticket.kind] },
+                {
+                  label: "Phiên bản",
+                  value: ticket.release_version ? <code>{ticket.release_version}</code> : "—",
+                },
+              ],
+              details: [
+                { label: "Ngày tạo", value: formatUtcAndVn(ticket.created_at) },
+              ],
+              actions: (
+                <Link
+                  href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
+                  className="btn btn-secondary btn-sm"
+                >
+                  Xem chi tiết
+                </Link>
+              ),
+            }))}
+          />
+        </>
       )}
 
       <div className="pagination-nav" data-testid="tickets-pagination">
@@ -254,7 +298,7 @@ export function SupportTicketDetailView({
 
       <section className="section-block card stack-sm" data-testid="ticket-metadata">
         <h2>Thông tin ticket</h2>
-        <dl>
+        <dl className="detail-dl">
           <dt>Loại</dt>
           <dd>{TICKET_KIND_LABELS[ticket.kind]}</dd>
           <dt>Tiêu đề</dt>
@@ -310,7 +354,7 @@ export function SupportTicketDetailView({
         {ticket.evidence === null ? (
           <p data-testid="ticket-evidence-empty">Không có dữ liệu evidence đính kèm.</p>
         ) : (
-          <pre className="code-block" data-testid="ticket-evidence">
+          <pre className="code-block code-block-scroll" data-testid="ticket-evidence">
             {JSON.stringify(ticket.evidence, null, 2)}
           </pre>
         )}

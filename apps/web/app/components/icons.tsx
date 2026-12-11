@@ -178,6 +178,22 @@ export function IconUser(props: IconProps) {
   );
 }
 
+export function IconFilter(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z" />
+    </SvgBase>
+  );
+}
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M6 9l6 6 6-6" />
+    </SvgBase>
+  );
+}
+
 export function NavIcon({ href, size = 18, className }: { href: string; size?: number; className?: string }) {
   switch (href) {
     case "/dashboard":

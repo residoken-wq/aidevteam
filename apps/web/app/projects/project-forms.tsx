@@ -40,7 +40,7 @@ export function CreateProjectForm() {
         Mô tả <input name="description" maxLength={2000} />
       </label>
       <button type="submit" disabled={busy} className="btn-primary">
-        Tạo dự án
+        {busy ? "Đang tạo..." : "Tạo dự án"}
       </button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>

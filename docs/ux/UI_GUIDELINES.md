@@ -86,8 +86,19 @@ Tất cả cặp màu chữ/nền chính được kiểm tra tự động bằng
 - Mọi control đều có `<label>` / `aria-label` rõ ràng; thông báo lỗi gắn `id` + `role="alert"` và nối với control qua `aria-describedby`.
 
 ### 4.3 Kanban & Tải trang mượt
-- Trên `< 768px`, `.kanban-board` hiển thị các cột rộng `82vw` cuộn ngang với `scroll-snap-type: x mandatory` và `scroll-snap-align: start`. Trên desktop giữ nguyên kéo thả (`draggable` / `onDrop`) và `MoveControl`.
+- Trên `< 768px`, `.kanban-board` hiển thị các cột rộng `85vw` cuộn ngang với `scroll-snap-type: x mandatory` và `scroll-snap-align: start`. Trên desktop giữ nguyên kéo thả (`draggable` / `onDrop`) và `MoveControl`.
+- Ngăn chi tiết task (`.task-drawer`) hiển thị toàn màn hình (`100vw × 100dvh`) trên mobile với nút đóng `.task-drawer-close` đạt tối thiểu `44×44px` và chừa `env(safe-area-inset-bottom)`.
 - Các route nhóm chính (`dashboard`, `projects`, `tasks`, `projects/[slug]/tasks`, `runs`, `approvals`, `agents`, `metrics`, `usage`) có `loading.tsx` dùng `PageSkeleton` thuần CSS để phản hồi chuyển trang tức thì mà không gây layout shift.
+
+### 4.4 Bảng → Thẻ trên Mobile (`MobileCardList`, `UX-03`)
+- Các trang danh sách (`projects`, `tasks`, `runs`, `agents`, `workers`, `provider-accounts`, `members`, `approvals`, `releases/calendar`, `support`, `kb`, `tickets`) dùng `<TableWrap desktopOnly>` cho desktop (`>= 768px`, header dính khi cuộn, cột số `.num` căn phải, hàng hover) và `<MobileCardList>` cho mobile (`< 768px`).
+- Mỗi `.mobile-card` hiển thị tiêu đề, 2–3 thuộc tính chính, badge trạng thái, hành động chính và thuộc tính phụ ẩn sau `<details><summary>Chi tiết</summary>`.
+- Không dùng trùng `data-testid` giữa `<tr>` của bảng desktop và `<li>` của `.mobile-card-list`.
+
+### 4.5 Toolbar lọc (`FilterToolbar`) & Form dài (`UX-03`)
+- `<FilterToolbar>` gom bộ lọc thành một hàng `.toolbar` trên desktop và thu gọn thành nút **"Bộ lọc"** (kèm badge số lượng filter đang bật, vùng chạm ≥ 44px) trên mobile.
+- Form trên mobile tự động xếp 1 cột, nhãn phía trên (`.field`), hint (`.field-hint`) và lỗi (`.field-error`) ngay dưới trường; form dài dùng `.sticky-form-actions` để giữ nút chính dính phía trên bottom nav (chừa `env(safe-area-inset-bottom)`).
+- Trang chi tiết ticket dùng `.detail-dl` xếp chồng gọn trên mobile và `.code-block-scroll` (`max-height: 22rem; overflow: auto`) cho JSON evidence để không tràn trang.
 
 ## Quy tắc `loading.tsx` và mã 404
 

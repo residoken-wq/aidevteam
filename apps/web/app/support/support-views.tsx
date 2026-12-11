@@ -7,6 +7,7 @@ import type {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
+import { MobileCardList } from "../components/responsive-list";
 
 export interface SupportProductWithEnvCount {
   product: SupportProduct;
@@ -144,44 +145,77 @@ export function SupportListView({
           {items.length === 0 ? (
             <EmptyState title="Chưa có sản phẩm hỗ trợ nào." />
           ) : (
-            <TableWrap label="Danh sách sản phẩm hỗ trợ">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Dự án</th>
-                    <th>Mã sản phẩm</th>
-                    <th>Tên</th>
-                    <th>Trạng thái</th>
-                    <th>Số environment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map(({ product, environmentCount }) => (
-                    <tr key={product.id} data-testid={`support-product-${product.project_slug}`}>
-                      <td>
-                        <Link href={`/support/${encodeURIComponent(product.project_slug)}`}>
-                          <code>{product.project_slug}</code>
-                        </Link>
-                      </td>
-                      <td>
-                        <code>{product.product_slug}</code>
-                      </td>
-                      <td>
-                        <Link href={`/support/${encodeURIComponent(product.project_slug)}`}>
-                          {product.display_name}
-                        </Link>
-                      </td>
-                      <td>
-                        <span className={PRODUCT_STATUS_BADGE[product.status]}>
-                          {PRODUCT_STATUS_LABELS[product.status]} ({product.status})
-                        </span>
-                      </td>
-                      <td className="tabular-nums">{environmentCount ?? "—"}</td>
+            <>
+              <TableWrap label="Danh sách sản phẩm hỗ trợ" desktopOnly>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Dự án</th>
+                      <th>Mã sản phẩm</th>
+                      <th>Tên</th>
+                      <th>Trạng thái</th>
+                      <th className="num">Số environment</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+                  </thead>
+                  <tbody>
+                    {items.map(({ product, environmentCount }) => (
+                      <tr key={product.id} data-testid={`support-product-${product.project_slug}`}>
+                        <td>
+                          <Link href={`/support/${encodeURIComponent(product.project_slug)}`}>
+                            <code>{product.project_slug}</code>
+                          </Link>
+                        </td>
+                        <td>
+                          <code>{product.product_slug}</code>
+                        </td>
+                        <td>
+                          <Link href={`/support/${encodeURIComponent(product.project_slug)}`}>
+                            {product.display_name}
+                          </Link>
+                        </td>
+                        <td>
+                          <span className={PRODUCT_STATUS_BADGE[product.status]}>
+                            {PRODUCT_STATUS_LABELS[product.status]} ({product.status})
+                          </span>
+                        </td>
+                        <td className="num">{environmentCount ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableWrap>
+              <MobileCardList
+                ariaLabel="Danh sách sản phẩm hỗ trợ"
+                testId="support-products-mobile-list"
+                items={items.map(({ product, environmentCount }) => ({
+                  key: product.id,
+                  testId: `support-product-${product.project_slug}-card`,
+                  title: (
+                    <Link href={`/support/${encodeURIComponent(product.project_slug)}`}>
+                      {product.display_name}
+                    </Link>
+                  ),
+                  badge: (
+                    <span className={PRODUCT_STATUS_BADGE[product.status]}>
+                      {PRODUCT_STATUS_LABELS[product.status]}
+                    </span>
+                  ),
+                  fields: [
+                    { label: "Dự án", value: <code>{product.project_slug}</code> },
+                    { label: "Mã sản phẩm", value: <code>{product.product_slug}</code> },
+                    { label: "Environments", value: environmentCount ?? "—" },
+                  ],
+                  actions: (
+                    <Link
+                      href={`/support/${encodeURIComponent(product.project_slug)}`}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      Chi tiết
+                    </Link>
+                  ),
+                }))}
+              />
+            </>
           )}
         </>
       )}

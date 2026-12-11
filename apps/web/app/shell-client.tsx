@@ -84,7 +84,7 @@ export function ShellClient({
   me: Me;
   main: NavItem[];
   platform: NavItem[];
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);

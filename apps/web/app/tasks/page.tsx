@@ -3,6 +3,8 @@ import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
+import { FilterToolbar } from "../components/filter-toolbar";
+import { MobileCardList } from "../components/responsive-list";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +76,13 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
   const hasNext = offset + limit < total;
   const nextOffset = offset + limit;
 
+  const activeFilterCount =
+    (q.trim() ? 1 : 0) +
+    (project.trim() ? 1 : 0) +
+    (agent.trim() ? 1 : 0) +
+    (priority.trim() ? 1 : 0) +
+    selectedStatuses.length;
+
   return (
     <div className="stack">
       <PageHeader
@@ -89,49 +98,76 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
         ) : statsResults.items.length === 0 ? (
           <p>Chưa có dự án nào.</p>
         ) : (
-          <TableWrap label="Thống kê task theo dự án">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Dự án</th>
-                  <th scope="col">BACKLOG</th>
-                  <th scope="col">TODO</th>
-                  <th scope="col">IN_PROGRESS</th>
-                  <th scope="col">IN_REVIEW</th>
-                  <th scope="col">DONE</th>
-                  <th scope="col">CANCELLED</th>
-                  <th scope="col">Tổng</th>
-                </tr>
-              </thead>
-              <tbody>
-                {statsResults.items.map((ps) => (
-                  <tr key={ps.projectSlug} data-testid={`stats-row-${ps.projectSlug}`}>
-                    <td>
-                      <Link href={`/projects/${ps.projectSlug}/tasks`} title={`Xem Kanban dự án ${ps.projectName}`}>
-                        {ps.projectName} ({ps.projectSlug})
-                      </Link>
-                    </td>
-                    <td>{ps.counts.BACKLOG}</td>
-                    <td>{ps.counts.TODO}</td>
-                    <td>{ps.counts.IN_PROGRESS}</td>
-                    <td>{ps.counts.IN_REVIEW}</td>
-                    <td>{ps.counts.DONE}</td>
-                    <td>{ps.counts.CANCELLED}</td>
-                    <td>
-                      <strong>{ps.total}</strong>
-                    </td>
+          <>
+            <TableWrap label="Thống kê task theo dự án" desktopOnly>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Dự án</th>
+                    <th scope="col" className="num">BACKLOG</th>
+                    <th scope="col" className="num">TODO</th>
+                    <th scope="col" className="num">IN_PROGRESS</th>
+                    <th scope="col" className="num">IN_REVIEW</th>
+                    <th scope="col" className="num">DONE</th>
+                    <th scope="col" className="num">CANCELLED</th>
+                    <th scope="col" className="num">Tổng</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableWrap>
+                </thead>
+                <tbody>
+                  {statsResults.items.map((ps) => (
+                    <tr key={ps.projectSlug} data-testid={`stats-row-${ps.projectSlug}`}>
+                      <td>
+                        <Link href={`/projects/${ps.projectSlug}/tasks`} title={`Xem Kanban dự án ${ps.projectName}`}>
+                          {ps.projectName} ({ps.projectSlug})
+                        </Link>
+                      </td>
+                      <td className="num">{ps.counts.BACKLOG}</td>
+                      <td className="num">{ps.counts.TODO}</td>
+                      <td className="num">{ps.counts.IN_PROGRESS}</td>
+                      <td className="num">{ps.counts.IN_REVIEW}</td>
+                      <td className="num">{ps.counts.DONE}</td>
+                      <td className="num">{ps.counts.CANCELLED}</td>
+                      <td className="num">
+                        <strong>{ps.total}</strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+            <MobileCardList
+              ariaLabel="Thống kê task theo dự án"
+              testId="project-stats-mobile-list"
+              items={statsResults.items.map((ps) => ({
+                key: ps.projectSlug,
+                testId: `stats-card-${ps.projectSlug}`,
+                title: (
+                  <Link href={`/projects/${ps.projectSlug}/tasks`}>
+                    {ps.projectName} ({ps.projectSlug})
+                  </Link>
+                ),
+                badge: <span className="badge badge-neutral tabular-nums">Tổng: {ps.total}</span>,
+                fields: [
+                  { label: "Đang làm", value: ps.counts.IN_PROGRESS },
+                  { label: "Chờ review", value: ps.counts.IN_REVIEW },
+                  { label: "Hoàn thành", value: ps.counts.DONE },
+                ],
+                details: [
+                  { label: "BACKLOG", value: ps.counts.BACKLOG },
+                  { label: "TODO", value: ps.counts.TODO },
+                  { label: "CANCELLED", value: ps.counts.CANCELLED },
+                ],
+              }))}
+            />
+          </>
         )}
       </section>
 
       {/* 2. Form lọc task */}
       <section className="section-block card">
         <h2>Bộ lọc tìm kiếm</h2>
-        <form method="GET" action="/tasks" role="search" aria-label="Tìm kiếm task" data-testid="task-search-form" className="stack">
+        <FilterToolbar activeCount={activeFilterCount} testId="tasks-filter-toolbar">
+          <form method="GET" action="/tasks" role="search" aria-label="Tìm kiếm task" data-testid="task-search-form" className="stack">
           <div className="field">
             <label htmlFor="search-q" className="font-bold">
               Từ khóa tiêu đề:
@@ -220,6 +256,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
             </Link>
           </div>
         </form>
+        </FilterToolbar>
       </section>
 
       {/* 3. Bảng kết quả + phân trang */}
@@ -244,40 +281,69 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
                 }
               />
             ) : (
-              <TableWrap label="Kết quả tìm kiếm task">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Dự án</th>
-                      <th scope="col">Mã</th>
-                      <th scope="col">Tiêu đề</th>
-                      <th scope="col">Trạng thái</th>
-                      <th scope="col">Ưu tiên</th>
-                      <th scope="col">Agent</th>
-                      <th scope="col">Cập nhật</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {searchResults.items.map((t) => (
-                      <tr key={`${t.projectSlug}-${t.number}`} data-testid={`task-row-${t.projectSlug}-${t.number}`}>
-                        <td>
-                          <Link href={`/projects/${t.projectSlug}/tasks`}>{t.projectName}</Link>
-                        </td>
-                        <td>
-                          <Link href={`/projects/${t.projectSlug}/tasks`} title={`Xem task #${t.number} trên Kanban`}>
-                            #{t.number}
-                          </Link>
-                        </td>
-                        <td>{t.title}</td>
-                        <td>{t.status}</td>
-                        <td>{t.priority}</td>
-                        <td>{t.agentSlug ?? "—"}</td>
-                        <td>{new Date(t.updatedAt).toLocaleString("vi-VN")}</td>
+              <>
+                <TableWrap label="Kết quả tìm kiếm task" desktopOnly>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Dự án</th>
+                        <th scope="col">Mã</th>
+                        <th scope="col">Tiêu đề</th>
+                        <th scope="col">Trạng thái</th>
+                        <th scope="col">Ưu tiên</th>
+                        <th scope="col">Agent</th>
+                        <th scope="col">Cập nhật</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableWrap>
+                    </thead>
+                    <tbody>
+                      {searchResults.items.map((t) => (
+                        <tr key={`${t.projectSlug}-${t.number}`} data-testid={`task-row-${t.projectSlug}-${t.number}`}>
+                          <td>
+                            <Link href={`/projects/${t.projectSlug}/tasks`}>{t.projectName}</Link>
+                          </td>
+                          <td>
+                            <Link href={`/projects/${t.projectSlug}/tasks`} title={`Xem task #${t.number} trên Kanban`}>
+                              #{t.number}
+                            </Link>
+                          </td>
+                          <td>{t.title}</td>
+                          <td>{t.status}</td>
+                          <td>{t.priority}</td>
+                          <td>{t.agentSlug ?? "—"}</td>
+                          <td>{new Date(t.updatedAt).toLocaleString("vi-VN")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableWrap>
+                <MobileCardList
+                  ariaLabel="Kết quả tìm kiếm task"
+                  testId="tasks-mobile-list"
+                  items={searchResults.items.map((t) => ({
+                    key: `${t.projectSlug}-${t.number}`,
+                    testId: `task-card-${t.projectSlug}-${t.number}`,
+                    title: (
+                      <Link href={`/projects/${t.projectSlug}/tasks/${t.number}`}>
+                        #{t.number} {t.title}
+                      </Link>
+                    ),
+                    badge: <span className="badge badge-info">{t.status}</span>,
+                    fields: [
+                      { label: "Dự án", value: t.projectName },
+                      { label: "Ưu tiên", value: t.priority },
+                      { label: "Agent", value: t.agentSlug ?? "—" },
+                    ],
+                    details: [
+                      { label: "Cập nhật", value: new Date(t.updatedAt).toLocaleString("vi-VN") },
+                    ],
+                    actions: (
+                      <Link href={`/projects/${t.projectSlug}/tasks`} className="btn btn-secondary btn-sm">
+                        Mở Kanban
+                      </Link>
+                    ),
+                  }))}
+                />
+              </>
             )}
 
             {/* Phân trang */}

@@ -26,6 +26,7 @@ import {
   type ScrollPosition,
 } from "../../../../lib/scroll-storage";
 import { TaskDrawer } from "./task-drawer";
+import { FilterToolbar } from "../../../components/filter-toolbar";
 
 const LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -378,15 +379,22 @@ export function Board({
   ).sort();
 
   const activeDrawerTask = tasks.find((t) => t.number === selectedTaskNumber) ?? null;
+  const activeFilterCount =
+    (currentEpic ? 1 : 0) +
+    (currentSprint ? 1 : 0) +
+    (priorityFilter ? 1 : 0) +
+    (agentFilter ? 1 : 0) +
+    (qFilter.trim() ? 1 : 0);
 
   return (
     <div className="stack">
-      <form
-        method="get"
-        aria-label="Bộ lọc task"
-        onSubmit={onFilterSubmit}
-        className="form-inline"
-      >
+      <FilterToolbar activeCount={activeFilterCount} testId="kanban-filter-toolbar">
+        <form
+          method="get"
+          aria-label="Bộ lọc task"
+          onSubmit={onFilterSubmit}
+          className="toolbar"
+        >
         <label htmlFor="kanban-filter-epic" className="field">
           Epic:{" "}
           <select id="kanban-filter-epic" name="epic" defaultValue={currentEpic ?? ""}>
@@ -458,6 +466,7 @@ export function Board({
           </Link>
         ) : null}
       </form>
+      </FilterToolbar>
 
       {canWrite ? (
         <CreateTaskForm
@@ -692,6 +701,7 @@ function CreateTaskForm({
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -707,6 +717,7 @@ function CreateTaskForm({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+    setBusy(true);
     const r = await sendJson("POST", `/api/projects/${encodeURIComponent(projectSlug)}/tasks`, {
       title: String(d.get("title") ?? ""),
       priority: String(d.get("priority") ?? "medium"),
@@ -716,6 +727,7 @@ function CreateTaskForm({
       ...(sprintNumber !== undefined ? { sprintNumber } : {}),
       ...(requiredCapabilities.length > 0 ? { requiredCapabilities } : {}),
     });
+    setBusy(false);
     if (!r.ok) return setError(r.error);
     setError(null);
     form.reset();
@@ -780,11 +792,15 @@ function CreateTaskForm({
           Năng lực yêu cầu (cách nhau bởi dấu phẩy) <input name="requiredCapabilities" placeholder="backend, nodejs" />
         </label>
       </div>
-      <div className="cluster">
+      <div className="stack">
         <label className="field input-md">
           Mô tả <textarea name="description" maxLength={10000} rows={3} />
         </label>
-        <button type="submit" className="btn-primary">Tạo task</button>
+        <div className="sticky-form-actions">
+          <button type="submit" disabled={busy} className="btn-primary">
+            {busy ? "Đang tạo..." : "Tạo task"}
+          </button>
+        </div>
       </div>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>

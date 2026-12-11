@@ -9,6 +9,8 @@ import {
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { TableWrap } from "../../components/ui";
+import { FilterToolbar } from "../../components/filter-toolbar";
+import { MobileCardList } from "../../components/responsive-list";
 
 function monthIndex(ym: string): number {
   const [y, m] = ym.split("-").map(Number);
@@ -121,37 +123,39 @@ export function ReleaseCalendarView({
             )}
           </nav>
 
-          <form
-            method="get"
-            action="/releases/calendar"
-            data-testid="calendar-project-filter"
- className="cluster mb-4"
-          >
-            <input type="hidden" name="month" value={data.month} />
-            <label htmlFor="calendar-project-select">
-              <strong>Dự án:</strong>
-            </label>
-            <select
-              id="calendar-project-select"
-              name="project"
-              defaultValue={selectedProject}
+          <FilterToolbar activeCount={selectedProject ? 1 : 0} testId="calendar-filter-toolbar">
+            <form
+              method="get"
+              action="/releases/calendar"
+              data-testid="calendar-project-filter"
+              className="toolbar"
             >
-              <option value="">Tất cả dự án</option>
-              {projects.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.name} ({p.slug})
-                </option>
-              ))}
-            </select>
-            <button type="submit">Lọc</button>
-            {selectedProject ? (
-              <Link href={`/releases/calendar?month=${encodeURIComponent(data.month)}`}>
-                Xóa lọc dự án
-              </Link>
-            ) : null}
-          </form>
+              <input type="hidden" name="month" value={data.month} />
+              <label htmlFor="calendar-project-select" className="field">
+                <strong>Dự án:</strong>
+                <select
+                  id="calendar-project-select"
+                  name="project"
+                  defaultValue={selectedProject}
+                >
+                  <option value="">Tất cả dự án</option>
+                  {projects.map((p) => (
+                    <option key={p.slug} value={p.slug}>
+                      {p.name} ({p.slug})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="btn-primary">Lọc</button>
+              {selectedProject ? (
+                <Link href={`/releases/calendar?month=${encodeURIComponent(data.month)}`} className="btn btn-secondary">
+                  Xóa lọc dự án
+                </Link>
+              ) : null}
+            </form>
+          </FilterToolbar>
 
-          <TableWrap label="Lưới lịch release theo tháng">
+          <TableWrap label="Lưới lịch release theo tháng" desktopOnly>
 <table
             data-testid="release-calendar-grid"
  className="table-fixed"
@@ -232,7 +236,70 @@ export function ReleaseCalendarView({
               ))}
             </tbody>
           </table>
-</TableWrap>
+          </TableWrap>
+          <MobileCardList
+            ariaLabel="Lịch release theo ngày"
+            testId="calendar-mobile-list"
+            items={(data.days ?? [])
+              .filter(
+                (day) =>
+                  day.trains.length > 0 ||
+                  day.manifests.length > 0 ||
+                  day.approvals.length > 0 ||
+                  day.hotfixes.length > 0,
+              )
+              .map((day) => ({
+                key: day.date,
+                title: <code>{day.date}</code>,
+                badge: (
+                  <span className="badge badge-info tabular-nums">
+                    {day.trains.length + day.manifests.length + day.approvals.length + day.hotfixes.length} sự kiện
+                  </span>
+                ),
+                fields: [
+                  { label: "Train", value: day.trains.length },
+                  { label: "Manifest", value: day.manifests.length },
+                  { label: "Approval", value: day.approvals.length },
+                ],
+                details: [
+                  {
+                    label: "Chi tiết sự kiện",
+                    value: (
+                      <ul className="calendar-list">
+                        {day.trains.map((t, i) => (
+                          <li key={`m-train-${i}`}>
+                            <Link href="/approvals">
+                              Train: {t.project_slug} [{t.train_window}] ({t.state})
+                            </Link>
+                          </li>
+                        ))}
+                        {day.manifests.map((m, i) => (
+                          <li key={`m-manifest-${i}`}>
+                            <Link href="/approvals">
+                              Manifest: {m.project_slug} v{m.release_version} ({m.kind})
+                            </Link>
+                          </li>
+                        ))}
+                        {day.approvals.map((a, i) => (
+                          <li key={`m-approval-${i}`}>
+                            <Link href="/approvals">
+                              Approval: {a.project_slug} [{a.environment}] {a.decision}
+                            </Link>
+                          </li>
+                        ))}
+                        {day.hotfixes.map((h, i) => (
+                          <li key={`m-hotfix-${i}`}>
+                            <Link href={`/projects/${encodeURIComponent(h.project_slug)}/tasks`}>
+                              Hotfix: {h.incident_id} ({h.severity} · {h.state})
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    ),
+                  },
+                ],
+              }))}
+          />
         </>
       )}
     </div>
