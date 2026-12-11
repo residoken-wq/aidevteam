@@ -6,7 +6,7 @@ import type {
   SupportProductStatus,
 } from "@aidevteam/contracts";
 import Link from "next/link";
-import { TableWrap } from "../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 
 export interface SupportProductWithEnvCount {
   product: SupportProduct;
@@ -117,10 +117,23 @@ export function SupportListView({
 }: SupportListViewProps) {
   return (
     <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-      <h1>Hỗ trợ khách hàng {orgSlug ? `— ${orgSlug}` : ""}</h1>
+      <PageHeader
+        title={`Hỗ trợ khách hàng${orgSlug ? ` — ${orgSlug}` : ""}`}
+        subtitle="Danh mục sản phẩm hỗ trợ, môi trường phát hành và tài liệu KB."
+        actions={
+          canRead && items !== null ? (
+            showArchived ? (
+              <Link href="/support" className="btn btn-secondary btn-sm">
+                Ẩn mục đã lưu trữ
+              </Link>
+            ) : (
+              <Link href="/support?archived=true" className="btn btn-secondary btn-sm">
+                Hiện cả mục đã lưu trữ
+              </Link>
+            )
+          ) : null
+        }
+      />
 
       <SupportGatewayBanner />
 
@@ -128,15 +141,8 @@ export function SupportListView({
         <p role="status">Bạn chưa có quyền xem sản phẩm hỗ trợ trong tổ chức này.</p>
       ) : (
         <>
-          <p>
-            {showArchived ? (
-              <Link href="/support">Ẩn mục đã lưu trữ</Link>
-            ) : (
-              <Link href="/support?archived=true">Hiện cả mục đã lưu trữ</Link>
-            )}
-          </p>
           {items.length === 0 ? (
-            <p>Chưa có sản phẩm hỗ trợ nào.</p>
+            <EmptyState title="Chưa có sản phẩm hỗ trợ nào." />
           ) : (
             <TableWrap label="Danh sách sản phẩm hỗ trợ">
               <table>
@@ -195,10 +201,14 @@ export function SupportDetailView({
 }: SupportDetailViewProps) {
   return (
     <div className="stack">
-      <p>
-        <Link href="/support">← Hỗ trợ khách hàng</Link>
-      </p>
-      <h1>Sản phẩm hỗ trợ — {product.display_name}</h1>
+      <PageHeader
+        title={`Sản phẩm hỗ trợ — ${product.display_name}`}
+        actions={
+          <Link href="/support" className="btn btn-secondary btn-sm">
+            ← Hỗ trợ khách hàng
+          </Link>
+        }
+      />
 
       <SupportProductNav slug={product.project_slug} activeTab="overview" canViewTickets={canViewTickets} />
 

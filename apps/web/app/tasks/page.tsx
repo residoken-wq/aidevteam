@@ -2,7 +2,7 @@ import type { Agent, Project, ProjectStatsResponse, TaskSearchResponse } from "@
 import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
-import { TableWrap } from "../components/ui";
+import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -76,11 +76,10 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/">← Trang chủ</Link>
-      </p>
-
-      <h1>Tìm task {me?.activeOrg ? `— ${me.activeOrg.slug}` : ""}</h1>
+      <PageHeader
+        title={`Tìm task${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
+        subtitle="Tra cứu và lọc task theo dự án, trạng thái, độ ưu tiên hoặc agent."
+      />
 
       {/* 1. Khối thống kê theo project */}
       <section data-testid="project-stats-section" className="section-block">
@@ -235,7 +234,15 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
             </p>
 
             {searchResults.items.length === 0 ? (
-              <p>Không tìm thấy task nào phù hợp.</p>
+              <EmptyState
+                title="Không tìm thấy task nào phù hợp."
+                description="Thử thay đổi bộ lọc hoặc xóa điều kiện tìm kiếm."
+                action={
+                  <Link href="/tasks" className="btn btn-secondary btn-sm">
+                    Xóa bộ lọc
+                  </Link>
+                }
+              />
             ) : (
               <TableWrap label="Kết quả tìm kiếm task">
                 <table>
