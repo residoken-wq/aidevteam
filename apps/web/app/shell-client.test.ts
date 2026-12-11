@@ -95,11 +95,7 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     const { main, platform } = navSections(me);
 
     const html = renderToStaticMarkup(
-      createElement(
-        ShellClient,
-        { me, main, platform },
-        createElement("div", null, "Page body"),
-      ),
+      createElement(ShellClient, { me, main, platform, children: createElement("div", null, "Page body") }),
     );
 
     expect(html).toContain('data-testid="mobile-bottom-nav"');
