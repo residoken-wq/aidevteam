@@ -1,4 +1,8 @@
-import type { SupportAdminTicket, SupportAdminTicketListResponse } from "@aidevteam/contracts";
+import type {
+  SupportAdminTicket,
+  SupportAdminTicketListResponse,
+  SupportTicketSuggestionsResponse,
+} from "@aidevteam/contracts";
 import { Controller, Get, Param, Query, Req } from "@nestjs/common";
 import type { Request } from "express";
 import { getAuth, getOrg } from "../../rbac/auth-context";
@@ -43,6 +47,27 @@ export class SupportTicketsController {
     return this.ticketsService.getAdminTicket(
       org.orgId,
       { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      ticketId,
+    );
+  }
+
+  @RequirePermission("support_product:write")
+  @Get(":ticketId/suggestions")
+  async getTicketSuggestions(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketSuggestionsResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.getTicketSuggestions(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+      },
       productId,
       ticketId,
     );

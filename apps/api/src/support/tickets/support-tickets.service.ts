@@ -1,19 +1,24 @@
 import {
+  buildSupportSuggestionBundle,
   redactDeep,
   resolveReleaseVersion,
+  SUPPORT_DUPLICATE_MAX_TICKETS,
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_EVIDENCE_MAX_BYTES,
   SUPPORT_TICKET_TITLE_MAX_CHARS,
   SupportAdminTicketListQuerySchema,
   SupportEmbedTicketListQuerySchema,
   SupportTicketCreateSchema,
+  SupportTicketSuggestionsResponseSchema,
   type SupportAdminTicket,
   type SupportAdminTicketListResponse,
   type SupportEmbedTicket,
   type SupportEmbedTicketListResponse,
   type SupportEnvironment,
+  type SupportTaskBridgeRole,
   type SupportTicketKind,
   type SupportTicketStatus,
+  type SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import {
@@ -101,6 +106,12 @@ const toAdminTicketDto = (r: TicketRow): SupportAdminTicket => ({
   status: r.status,
   created_at: r.created_at.toISOString(),
 });
+
+function resolveSupportTaskBridgeRole(roles: readonly string[]): SupportTaskBridgeRole {
+  if (roles.includes("org_admin")) return "org_admin";
+  if (roles.includes("maintainer")) return "maintainer";
+  return "viewer";
+}
 
 @Injectable()
 export class SupportTicketsService {
@@ -466,17 +477,127 @@ export class SupportTicketsService {
     return toAdminTicketDto(row);
   }
 
-  private async requireProductId(orgId: string, productId: string): Promise<string> {
+  async getTicketSuggestions(
+    orgId: string,
+    actor: { userId: string; githubUserId: number; roles: readonly string[] },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportTicketSuggestionsResponse> {
+    const product = await this.requireProduct(orgId, productId);
+    if (!UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const r = await this.pool.query<TicketRow>(
+      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+              t.status, t.created_at
+         FROM support_tickets t
+         JOIN support_product_environments e
+           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+        WHERE t.org_id = $1
+          AND t.product_id = $2
+          AND t.id = $3`,
+      [orgId, product.id, ticketId],
+    );
+    const row = r.rows[0];
+    if (!row) {
+      throw new NotFoundException();
+    }
+
+    const candidateRes = await this.pool.query<{
+      id: string;
+      title: string;
+      description: string;
+      kind: SupportTicketKind;
+      release_version: string | null;
+      status: SupportTicketStatus;
+      created_at: Date;
+    }>(
+      `SELECT t.id, t.title, t.description, t.kind, t.release_version, t.status, t.created_at
+         FROM support_tickets t
+        WHERE t.org_id = $1
+          AND t.product_id = $2
+          AND t.id <> $3
+        ORDER BY t.created_at DESC
+        LIMIT $4`,
+      [orgId, product.id, row.id, SUPPORT_DUPLICATE_MAX_TICKETS],
+    );
+
+    const bundle = buildSupportSuggestionBundle({
+      ticket: {
+        id: row.id,
+        product: product.product_slug,
+        kind: row.kind,
+        title: row.title,
+        description: row.description,
+        release_version: row.release_version,
+        status: row.status,
+        has_evidence: row.evidence !== null,
+        created_at: row.created_at.toISOString(),
+      },
+      candidates: candidateRes.rows.map((c) => ({
+        id: c.id,
+        product: product.product_slug,
+        title: c.title,
+        description: c.description,
+        kind: c.kind,
+        release_version: c.release_version,
+        status: c.status,
+        created_at: c.created_at.toISOString(),
+      })),
+      requested_by: {
+        github_user_id: actor.githubUserId,
+        role: resolveSupportTaskBridgeRole(actor.roles),
+      },
+      locale: "vi",
+    });
+
+    await writeAudit(this.pool, {
+      action: "support_ticket.read",
+      orgId,
+      actorUserId: actor.userId,
+      actorGithubUserId: actor.githubUserId,
+      targetType: "support_ticket",
+      targetId: row.id,
+      metadata: {
+        mode: "suggestions",
+        productId: product.id,
+        ticketId: row.id,
+        kind: row.kind,
+        status: row.status,
+        candidateCount: candidateRes.rows.length,
+      },
+    });
+
+    return SupportTicketSuggestionsResponseSchema.parse({
+      ticket_id: row.id,
+      generated_at: new Date().toISOString(),
+      bundle,
+      requiresHuman: true,
+    });
+  }
+
+  private async requireProduct(
+    orgId: string,
+    productId: string,
+  ): Promise<{ id: string; product_slug: string }> {
     if (!UuidSchema.safeParse(productId).success) {
       throw new NotFoundException();
     }
-    const r = await this.pool.query<{ id: string }>(
-      "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+    const r = await this.pool.query<{ id: string; product_slug: string }>(
+      "SELECT id, product_slug FROM support_products WHERE org_id = $1 AND id = $2",
       [orgId, productId],
     );
     if (!r.rows[0]) {
       throw new NotFoundException();
     }
-    return r.rows[0].id;
+    return r.rows[0];
+  }
+
+  private async requireProductId(orgId: string, productId: string): Promise<string> {
+    const product = await this.requireProduct(orgId, productId);
+    return product.id;
   }
 }
