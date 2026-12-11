@@ -45,6 +45,10 @@ services:
     networks: [internal]
     ports:
       - "127.0.0.1:${API_PORT:-3001}:3001"
+    volumes:
+      # GitHub App private key (OPS-09). Host path from host.env; falls back to /dev/null while GitHub
+      # integration is off. app.env sets GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key.
+      - ${GITHUB_APP_PRIVATE_KEY_HOST_FILE:-/dev/null}:/run/secrets/github_app_private_key:ro
 
   web:
     <<: *hardening
@@ -59,6 +63,22 @@ services:
       - /app/apps/web/.next/cache:uid=1000,gid=1000,mode=0700
     ports:
       - "${WEB_PUBLISH_ADDR:-127.0.0.1}:${WEB_PUBLISH_PORT:-3301}:3000"
+    depends_on:
+      - api
+
+  # Background loops (OPS-09): run queue (mock runner only), GitHub sync/reconcile, claude-review,
+  # approval comment verification. Each loop starts only when its own flag in app.env is true, so with
+  # every flag off this service only processes mock runs (none are queued while MOCK_WORKER_ENABLED=false).
+  worker:
+    <<: *hardening
+    image: ${IMAGE_API:?IMAGE_API must be set by deploy.sh (digest reference)}
+    command: ["node", "dist/worker-main.js"]
+    networks: [internal]
+    volumes:
+      - ${GITHUB_APP_PRIVATE_KEY_HOST_FILE:-/dev/null}:/run/secrets/github_app_private_key:ro
+      # Same SMTP file as notifier: approval verification queues e-mail via the shared outbox
+      # (rows are claimed with FOR UPDATE SKIP LOCKED, so two consumers never send twice).
+      - ${SMTP_PASSWORD_HOST_FILE:-/dev/null}:/run/secrets/smtp_password:ro
     depends_on:
       - api
 

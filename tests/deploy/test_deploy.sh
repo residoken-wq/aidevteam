@@ -106,6 +106,30 @@ check_compose "notifier mounts smtp password ro with /dev/null fallback" "$NOTIF
 check_compose "notifier exposes no ports"                    "$NOTIFIER_BLOCK"  lacks '^[[:space:]]*ports:'
 check_compose "host.env.example defines empty SMTP_PASSWORD_HOST_FILE" "$(cat "$HOST_ENV_EXAMPLE")" has '^SMTP_PASSWORD_HOST_FILE=[[:space:]]*$'
 
+# ---------- worker service + GitHub App key mount (OPS-09) ----------
+service_block() { # service name -> its block under services:
+  awk -v svc="$1" '
+    /^services:/ { in_services=1; next }
+    in_services && /^[^[:space:]#]/ { exit }
+    in_services && $0 ~ "^  " svc ":[[:space:]]*$" { in_svc=1; print; next }
+    in_svc && /^  [a-zA-Z0-9_-]+:/ { exit }
+    in_svc { print }
+  ' "$COMPOSE_YAML"
+}
+WORKER_BLOCK="$(service_block worker)"
+API_BLOCK="$(service_block api)"
+KEY_MOUNT='\$\{GITHUB_APP_PRIVATE_KEY_HOST_FILE:-/dev/null\}:/run/secrets/github_app_private_key:ro'
+check_compose "compose defines worker service"               "$WORKER_BLOCK" has   '^  worker:'
+check_compose "worker reuses hardening anchor"               "$WORKER_BLOCK" has   '<<:[[:space:]]*\*hardening'
+check_compose "worker uses IMAGE_API"                        "$WORKER_BLOCK" has   'IMAGE_API'
+check_compose "worker runs dist/worker-main.js"              "$WORKER_BLOCK" has   'dist/worker-main\.js'
+check_compose "worker joins internal network"                "$WORKER_BLOCK" has   'networks:.*internal'
+check_compose "worker exposes no ports"                      "$WORKER_BLOCK" lacks '^[[:space:]]*ports:'
+check_compose "worker mounts GitHub App key ro"              "$WORKER_BLOCK" has   "$KEY_MOUNT"
+check_compose "worker mounts smtp password ro"               "$WORKER_BLOCK" has   '\$\{SMTP_PASSWORD_HOST_FILE:-/dev/null\}:/run/secrets/smtp_password:ro'
+check_compose "api mounts GitHub App key ro"                 "$API_BLOCK"    has   "$KEY_MOUNT"
+check_compose "host.env.example defines empty GITHUB_APP_PRIVATE_KEY_HOST_FILE" "$(cat "$HOST_ENV_EXAMPLE")" has '^GITHUB_APP_PRIVATE_KEY_HOST_FILE=[[:space:]]*$'
+
 # ---------- separate stacks on one VPS (OPS-01: staging next to production) ----------
 ARGS=(--image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "$HEALTH" --dry-run)
 COMPOSE_PROJECT= DEPLOY_DIR=/opt/aidevteam expect "default project name"          0 "--project-name aidevteam " "${ARGS[@]}"

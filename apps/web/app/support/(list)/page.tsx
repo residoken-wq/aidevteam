@@ -1,4 +1,5 @@
 import type {
+  Project,
   SupportProductEnvironmentListResponse,
   SupportProductListResponse,
 } from "@aidevteam/contracts";
@@ -37,12 +38,30 @@ export default async function SupportProductsPage({
           }),
         );
 
+  // P8-UI-02: writers see active projects that have no support product yet (archived products still occupy the project).
+  let projectsWithoutProduct: { slug: string; name: string }[] | null = null;
+  if (canRead && can(me, "support_product:write")) {
+    const [projects, allProducts] = await Promise.all([
+      apiGet<{ items: Project[] }>("/projects?archived=false"),
+      showArchived
+        ? Promise.resolve(data)
+        : apiGet<SupportProductListResponse>("/support/products?limit=100&include_archived=true"),
+    ]);
+    if (projects && allProducts) {
+      const taken = new Set(allProducts.items.map((p) => p.project_slug));
+      projectsWithoutProduct = projects.items
+        .filter((p) => !taken.has(p.slug))
+        .map((p) => ({ slug: p.slug, name: p.name }));
+    }
+  }
+
   return (
     <SupportListView
       orgSlug={me?.activeOrg?.slug ?? null}
       canRead={canRead}
       items={items}
       showArchived={showArchived}
+      projectsWithoutProduct={projectsWithoutProduct}
     />
   );
 }

@@ -7,6 +7,8 @@
 > - **Teams / chat / email không phải kênh duyệt** (`chat_or_notification_is_approval: false`). Duyệt chỉ hợp lệ qua comment `/approve-production <digest>` hoặc `/approve-uat <digest>` trên PR manifest từ GitHub user ID hợp lệ (`228839459`).
 > - Không tự ý sửa `app.env`, `.pgpass`, hoặc in giá trị secret/payload outbox ra log, chat, issue.
 
+- **Xem thêm:** [PROJECT_ONBOARDING.md](./PROJECT_ONBOARDING.md) — hướng dẫn đưa một project thật vào Control Center (OPS-04).
+
 ---
 
 ## 1. Bảng thang báo động (Escalation Matrix)
