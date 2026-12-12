@@ -142,6 +142,10 @@
   - Khi dùng gate tự động, `admin release gate` từ chối deploy sớm hơn `<HH:MM>` − 15 phút (`deploy_before_train_window`).
   - Dùng `--skip-public-smoke` khi VPS gặp hairpin timeout tới domain công khai; domain sẽ được kiểm tra từ ngoài VPS ở bước E1.
   - **Mong đợi:** exit `0`; khối tóm tắt cuối có `backup_file=…`, `backup_sha256=…`, `migrations_run=…`, `deploy_log_last: … result=OK`, `smoke_result: PASS …`, và `Evidence saved: /opt/aidevteam/evidence/<UTC>`.
+  - Terminal hay cắt mất đầu khối tóm tắt khi dán. Gửi Claude bản đầy đủ bằng lệnh dưới, thay `<UTC>` bằng tên thư mục in ở dòng `Evidence saved:` (file này không chứa secret):
+    ```bash
+    sudo cat /opt/aidevteam/evidence/<UTC>/summary.txt
+    ```
 
 Nếu có lỗi ở bất kỳ bước nào, giữ nguyên trạng thái và gom bằng chứng ngay (chỉ đọc, không đọc `app.env`/`.pgpass`):
 ```bash
@@ -171,7 +175,11 @@ sudo /opt/aidevteam/collect-evidence.sh
   ```bash
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=20 notifier 2>&1 | grep -E 'notifier' | tail -3
   ```
-  **Mong đợi:** `api`, `web`, `notifier` đều `running`; `policy_loaded version=<POLICY_VERSION>`; `notifier idle: email disabled` (hoặc `notifier started` nếu bật email).
+  Kiểm tra log khởi động của `worker` (OPS-09):
+  ```bash
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 worker 2>&1 | grep -E 'worker started|loop started|error' | tail -5
+  ```
+  **Mong đợi:** `api`, `web`, `notifier`, `worker` đều `running`; `policy_loaded version=<POLICY_VERSION>`; `notifier idle: email disabled` (hoặc `notifier started` nếu bật email); `worker started: …`, và chỉ có dòng `loop started` cho cờ đã bật. Worker chạy `MockRunner`: run kết thúc `SUCCESS` với tóm tắt `mock run`, không phải code chạy thật.
 
 - [ ] **D2. Header bảo mật của `api` (FIX-03).**
   ```bash
@@ -192,6 +200,10 @@ sudo /opt/aidevteam/collect-evidence.sh
   curl -sSI https://aicenter.conix.cloud/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
   ```
   **Mong đợi:** `200` hoặc redirect về `/login` cùng domain, đủ HSTS, `X-Content-Type-Options`, CSP.
+  Trên Windows PowerShell (không có `grep`):
+  ```powershell
+  curl.exe -sSI https://aicenter.conix.cloud/ | Select-String -Pattern '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
+  ```
 
 - [ ] **E2. UAT trên production** tại `https://aicenter.conix.cloud`, chỉ dùng dữ liệu giả `Test …` (chi tiết mục kiểm theo `docs/releases/next/UAT_CHECKLIST.md` và phạm vi `RELEASE_MANIFEST.md`).
 
@@ -215,5 +227,9 @@ Gửi Claude **khối tóm tắt** `release.sh` in ở bước C1 cùng kết qu
 - [ ] **G2. Dừng `notifier` nếu image bản trước chưa có `dist/notifier-main.js`** (tránh container `notifier` restart liên tục):
   ```bash
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
+  ```
+- [ ] **G3. Dừng `worker`** khi Owner không muốn worker chạy, hoặc worker restart liên tục (api/web không bị ảnh hưởng):
+  ```bash
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop worker
   ```
 - **Không** chạy `migrate down` trên production. Nếu dữ liệu bị hỏng, tạo DB mới rỗng và khôi phục file backup bước C1 bằng `/opt/aidevteam/restore.sh --file <BACKUP_FILE> --target-db <EMPTY_DB> --yes` sau khi Owner phê duyệt.

@@ -29,6 +29,7 @@ services:
   api: {}
   web: {}
   notifier: {}
+  worker: {}
 EOF
 
 cat > "$TMP/deploy/host.env" <<EOF
@@ -159,7 +160,7 @@ out="$(PATH="$TMP/bin:$PATH" \
 
 all_ok=1
 [ "$rc" -eq 0 ] || all_ok=0
-for req in meta.txt deploy.log compose-ps.txt api.log web.log notifier.log health.txt release.env release.prev.env; do
+for req in meta.txt deploy.log compose-ps.txt api.log web.log notifier.log worker.log health.txt release.env release.prev.env; do
   [ -f "$OUT1/$req" ] || { all_ok=0; echo "missing $req"; }
 done
 check_perms "$OUT1" || { all_ok=0; echo "bad perms"; }
@@ -193,8 +194,10 @@ fi
 if grep -qF "api log line ok" "$OUT1/api.log" \
   && ! grep -qF "SMTP_PASSWORD" "$OUT1/api.log" \
   && ! grep -qF "API_TOKEN" "$OUT1/web.log" \
-  && grep -qF "notifier log line ok" "$OUT1/notifier.log"; then
-  ok "Test 4: container logs filter out sensitive KEY=VALUE lines"
+  && grep -qF "notifier log line ok" "$OUT1/notifier.log" \
+  && grep -qF "worker log line ok" "$OUT1/worker.log" \
+  && ! grep -qF "SMTP_PASSWORD" "$OUT1/worker.log"; then
+  ok "Test 4: container logs (api, web, notifier, worker) filter out sensitive KEY=VALUE lines"
 else
   bad "Test 4: container log filtering failed" "$(cat "$OUT1/api.log")"
 fi
