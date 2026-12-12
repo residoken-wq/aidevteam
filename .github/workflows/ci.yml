@@ -101,6 +101,7 @@ jobs:
           bash tests/deploy/test_smoke.sh
           bash tests/deploy/test_release.sh
           bash tests/deploy/test_runner.sh
+          bash tests/deploy/test_remote_worker.sh
           bash tests/backup/test_offsite_encrypt.sh
 
       - name: CI script tests

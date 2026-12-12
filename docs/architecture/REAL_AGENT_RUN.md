@@ -56,7 +56,7 @@ Nguyên tắc giữ nguyên:
 | **D6-4a** | Worker API `/worker-api/v1`: đăng ký instance, heartbeat, claim (kèm contract đã duyệt), complete. Xác thực bằng token worker (server chỉ lưu SHA-256) | `apps/api/**`, `packages/contracts` | Không (Q3 đã chọn API) |
 | **D6-4b** | API theo từng run (mục 3.2) cho runner: (1) cấp token GitHub ngắn hạn chỉ cho repo của run (sync/push); (2) gọi Claude ở Control Center (API key không rời Control Center); (3) mở PR draft ở Control Center | `apps/api/**` | Không |
 | **D6-4c** | (mục 3.3) Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
-| **D6-4d** | Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
+| **D6-4d** | (mục 3.5) Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
 | **D6-5** | (mục 3.4) Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
 
@@ -147,6 +147,25 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - xác nhận `--runtime runsc` thật sự được dùng (checklist mục 4 của `RUNNER_ISOLATION.md`).
 - **Lưu ý cho D6-4d:** worker chạy trên **host** VPS runner (đúng đề xuất ở `RUNNER_ISOLATION.md` bước 5) và cần gọi Docker. User được gọi Docker có quyền tương đương root trên VPS runner. Chấp nhận được vì VPS này chỉ giữ token worker và token GitHub ngắn hạn, không giữ secret của Control Center. Code của dự án chỉ chạy trong container `runsc`.
 
+### 3.5 Triển khai worker trên VPS runner (D6-4d)
+
+- **Mô hình:** worker chạy như **service systemd trên host** VPS runner (`deploy/runner/aidevteam-remote-worker.service`), dưới user hệ thống `aidevrunner` thuộc nhóm `docker`. Đây đúng là đề xuất ở `RUNNER_ISOLATION.md` bước 5: agent nằm trên host, chỉ gọi ra ngoài; Control Center không mở kết nối vào VPS runner. Code dự án chỉ chạy trong container `runsc` (D6-5).
+- **Cài đặt:** operator chạy `deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:…` bằng root. Script:
+  - kiểm tra `docker`, `git`, `systemctl` và runtime `runsc` đã đăng ký;
+  - tạo user `aidevrunner`; tạo thư mục `/srv/aidevteam-runner/{repos,worktrees}` (0750);
+  - lấy `/app` và `node` từ **image api do CI build**, ghim theo digest; image này đã có `dist/remote-worker-main.js`. Bản cài nằm ở `/opt/aidevteam-runner/releases/<digest12>`, symlink `current` trỏ tới;
+  - cài unit systemd. File env mẫu chỉ được chép khi chưa có, và script **không** đọc file env;
+  - **không** chạm vào file token, **không** start service.
+- **Unit systemd:** `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, chỉ ghi được `/srv/aidevteam-runner`. SIGTERM để worker chạy nốt các run (`TimeoutStopSec=1000`). Env lấy từ `/etc/aidevteam-runner/remote-worker.env` (mẫu: `deploy/runner/remote-worker.env.example`, không chứa secret). Token nằm ở `/etc/aidevteam-runner/worker-token` (0400).
+- **Image test** (`deploy/runner/Dockerfile`): base ghim digest giống image api; có `git` và pnpm `10.34.9` chuẩn bị sẵn (theo `packageManager`); user 10001.
+- **Test:** `bash tests/deploy/test_remote_worker.sh` (thêm vào CI): kiểm validation, dry-run, unit và file env mẫu. Unit test bảo đảm file env mẫu parse được bằng chính `loadRemoteWorkerConfig`.
+- **Còn mở, cần Owner (Q2, Q6, Q7):**
+  1. **Q2:** OS và phiên bản của VPS runner, IP, cấu hình. `node` lấy từ image `bookworm` (glibc). Host cần glibc tương thích, ví dụ Debian 12 hoặc Ubuntu 22.04+ (**UNVERIFIED** cho tới khi biết OS).
+  2. **Q6:** VPS runner kéo image api từ ghcr bằng gì. Ngoại lệ D-2026-12-02-04 (PAT `read:packages`) **chỉ áp dụng cho VPS production**, nên VPS runner cần một quyết định riêng: dùng token riêng, hoặc chép image qua `docker save`/`load` từ máy được phép kéo.
+  3. **Q7:** image test chưa được CI build và đẩy lên registry (`build-image.yml` mới build `apps/*/Dockerfile`). **Đề xuất:** thêm `deploy/runner/Dockerfile` vào workflow để có digest chính thức. Việc này sửa workflow nên cần Owner duyệt.
+  4. **Firewall egress của host** cho worker: chỉ cần tới Control Center (HTTPS), `github.com` (git qua HTTPS) và registry. `deploy/runner-firewall.sh` hiện chỉ lọc **container** (DOCKER-USER, INPUT); allowlist egress cho host chưa làm.
+  5. **Quyền trên worktree khi bật `userns-remap`:** unit dùng `UMask=0027`, nên container test (UID trên host = gốc subuid + 10001) **không đọc được** worktree. Hướng đề xuất (chưa kiểm chứng): worker cấp ACL cho UID đã remap trên worktree trước khi test (`setfacl`), cùng ACL mặc định để worker xoá được file do container tạo. Vì vậy giữ `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi kiểm xong trên VPS thật.
+
 ## 4. Câu hỏi cho Owner
 
 - **Q1 — Quyền Contents: Read & write cho App `conixaicenter`.** → **Owner duyệt 12/12/2026 (D-2026-12-12-13).** Cần để đẩy branch `ai/*` (D6-3). Ràng buộc đề xuất:
@@ -162,6 +181,8 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
 
   **Đề xuất (b):** runner chạy code không tin cậy, nên không nên giữ credential DB. Đổi lại phải làm thêm API claim/heartbeat/complete, khoảng 1 PR nữa.
 - **Q5 — Token ghi repo nằm ở runner (D6-4b).** → **Owner chọn phương án đề xuất (D-2026-12-12-15).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác (runner gửi git bundle về để Control Center tự đẩy) không làm.
+- **Q6 — VPS runner kéo image từ ghcr bằng gì (D6-4d).** PAT `read:packages` theo D-2026-12-02-04 chỉ dành cho VPS production. **Đề xuất:** một PAT classic riêng, chỉ có `read:packages`, có hạn, chỉ lưu trên VPS runner. Nếu không, operator dùng `docker save`/`load` từ máy được phép kéo.
+- **Q7 — CI build image test (D6-4d).** **Đề xuất:** thêm `deploy/runner/Dockerfile` vào `build-image.yml` để image test có digest chính thức trên ghcr.
 - **Q4 — Model và chi phí.** Adapter dùng `claude-opus-5-5`, effort `high`, tối đa 32.000 token output mỗi lần gọi. Ngân sách chung `CLAUDE_MANAGER_MONTHLY_BUDGET_USD=50` (D-2026-12-12-06); vượt thì run fail (`budget_exceeded`). Không đổi gì nếu Owner không có ý kiến khác.
 
 ## 5. Rủi ro chính
