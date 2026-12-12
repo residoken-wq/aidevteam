@@ -79,7 +79,7 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 ### 4.1 Lưu quyết định SEV của con người (P8-09B)
 
 - Endpoint: `POST /support/products/{id}/tickets/{ticketId}/severity`, body `.strict()` gồm `severity` và `reason` (10..500 ký tự sau `trim`). Client **không** được gửi `github_user_id`: người quyết định lấy từ session (GitHub user ID số).
-- Quyền: `support_ticket:read` **và** `task:write`, tức `org_admin` và `maintainer`. `viewer`, `project_member` nhận 403. Khác org, khác product hoặc ticket không tồn tại trả 404. Có kiểm tra CSRF Origin như mọi API ghi. Cách chọn quyền này giống D-2026-12-11-01 (maintainer được tạo task từ ticket), nhưng **câu hỏi 2 ở mục 6 vẫn chờ Owner quyết định** (`REQUIRES_OWNER_APPROVAL`).
+- Quyền: `support_ticket:read` **và** `task:write`, tức `org_admin` và `maintainer`. `viewer`, `project_member` nhận 403. Khác org, khác product hoặc ticket không tồn tại trả 404. Có kiểm tra CSRF Origin như mọi API ghi. Owner đã duyệt ngày 12/12/2026 (D-2026-12-12-01).
 - Server tự tính lại gợi ý (`suggestSeverity` qua bundle P8-11A) rồi gọi `applyHumanSeverityOverride`. Client không gửi được giá trị `suggested`.
 - **Sàn SEV cho ticket bảo mật** (fail closed): ticket có `kind = security` hoặc triage `category = security` chỉ được chọn `SEV1`/`SEV2`; giá trị khác bị từ chối 422 `security_ticket_severity_floor`.
 - `reason` đi qua bộ redact (token, email, SĐT, CCCD) trước khi lưu và trả về.
@@ -106,5 +106,5 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 ## 6. Câu hỏi cần Owner quyết định (`Owner cần kiểm tra`)
 
 1. **Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`):** Owner có đồng ý với các ngưỡng đề xuất ở mục 3 (`SEV1: 15/30 phút`, `SEV2: 60/120 phút`, `SEV3: 240/1440 phút`, `SEV4: 1440/4320 phút`) hay muốn điều chỉnh lại trước khi tích hợp ở P8-09B?
-2. **Quyền human override mức SEV (P8-09B đang cho `org_admin` + `maintainer`, chờ Owner xác nhận):** Chỉ `org_admin` được quyền xác nhận/override mức SEV của ticket hay `maintainer` (hoặc vai trò CSKH Lead tương ứng) cũng được phép?
+2. **Quyền human override mức SEV** (*đã trả lời 12/12/2026, D-2026-12-12-01: `org_admin` và `maintainer`*)**:** Chỉ `org_admin` được quyền xác nhận/override mức SEV của ticket hay `maintainer` (hoặc vai trò CSKH Lead tương ứng) cũng được phép?
 3. **Phạm vi sử dụng `SEV3`/`SEV4`:** Tuyến hỗ trợ CSKH có dùng đủ 4 mức `SEV1..SEV4` (trong đó `SEV3`/`SEV4` gom theo release train chuẩn, còn `SEV1`/`SEV2` mới đủ điều kiện trình Owner xem xét hotfix theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7), hay chỉ gắn nhãn `SEV1`/`SEV2` cho sự cố nghiêm trọng?
