@@ -115,7 +115,7 @@ Mỗi lần chạy (sau khi `worker` khởi động 60 giây, rồi theo chu k�
 
 | Dữ liệu | Điều kiện xoá | Ghi chú |
 |---|---|---|
-| `support_tickets` | `created_at < cutoff` **và `status = 'closed'`**. Ticket `open`, `triaged` được giữ dù cũ bao lâu (D-2026-12-12-11) | Liên kết ticket → task xoá trước; quyết định SEV xoá theo (cascade). **Task kỹ thuật không bị xoá** (nội dung đã che PII khi tạo) |
+| `support_tickets` | `status = 'closed'` **và `closed_at < cutoff`** (90 ngày tính từ lúc đóng, D-2026-12-12-12). Ticket `open`, `triaged` được giữ dù cũ bao lâu (D-2026-12-12-11). `closed_at` do trigger DB ghi khi ticket chuyển sang `closed` và xoá khi mở lại; ticket đã đóng trước migration 0045 nhận `closed_at` = thời điểm chạy migration | Liên kết ticket → task xoá trước; quyết định SEV xoá theo (cascade). **Task kỹ thuật không bị xoá** (nội dung đã che PII khi tạo) |
 | `support_messages` | `created_at < cutoff` | Hội thoại còn hoạt động chỉ mất các tin nhắn cũ |
 | `support_conversations` | `updated_at < cutoff` và không còn tin nhắn hay ticket nào trỏ tới | Hội thoại của ticket đang mở được giữ |
 
@@ -180,4 +180,4 @@ Phải có đúng một trong `--dry-run` hoặc `--yes-delete-data`; `--days N`
    - `title`, `description` và `evidence` đi qua `redactDeep()` trước khi lưu DB và trước khi ghi log; DTO trả về cho end user không chứa `tenant_hash`, `end_user_ref`, `org_id`, `project_id`.
    - 5 thuộc tính ngữ cảnh lấy hoàn toàn từ hội thoại phía server; `release_version` đi qua `resolveReleaseVersion`.
 4. **Quyền xem phía quản trị & audit:** `GET /support/products/:id/tickets*` yêu cầu `support_ticket:read` (`org_admin`, `maintainer`; Owner D-2026-12-11-02) và luôn ghi audit `support_ticket.read` (chỉ metadata, không chép nội dung ticket vào audit).
-5. **Retention:** ticket đã đóng, 90 ngày theo `created_at` (D-2026-12-12-04, D-2026-12-12-11); ticket đang mở được giữ. Job xoá ở mục 5.1.
+5. **Retention:** ticket đã đóng, 90 ngày tính từ `closed_at` (D-2026-12-12-04, D-2026-12-12-11, D-2026-12-12-12); ticket đang mở được giữ. Job xoá ở mục 5.1.
