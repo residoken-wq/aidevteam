@@ -160,9 +160,9 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
 - **Image test** (`deploy/runner/Dockerfile`): base ghim digest giống image api; có `git` và pnpm `10.34.9` chuẩn bị sẵn (theo `packageManager`); user 10001.
 - **Test:** `bash tests/deploy/test_remote_worker.sh` (thêm vào CI): kiểm validation, dry-run, unit và file env mẫu. Unit test bảo đảm file env mẫu parse được bằng chính `loadRemoteWorkerConfig`.
 - **Còn mở, cần Owner (Q2, Q6, Q7):**
-  1. **Q2:** OS và phiên bản của VPS runner, IP, cấu hình. `node` lấy từ image `bookworm` (glibc). Host cần glibc tương thích, ví dụ Debian 12 hoặc Ubuntu 22.04+ (**UNVERIFIED** cho tới khi biết OS).
-  2. **Q6:** VPS runner kéo image api từ ghcr bằng gì. Ngoại lệ D-2026-12-02-04 (PAT `read:packages`) **chỉ áp dụng cho VPS production**, nên VPS runner cần một quyết định riêng: dùng token riêng, hoặc chép image qua `docker save`/`load` từ máy được phép kéo.
-  3. **Q7:** image test chưa được CI build và đẩy lên registry (`build-image.yml` mới build `apps/*/Dockerfile`). **Đề xuất:** thêm `deploy/runner/Dockerfile` vào workflow để có digest chính thức. Việc này sửa workflow nên cần Owner duyệt.
+  1. **Q2** (→ D-2026-12-12-16: Ubuntu; IP giữ ngoài repo public; phiên bản Ubuntu còn `CHƯA CẤU HÌNH`): OS và phiên bản của VPS runner, IP, cấu hình. `node` lấy từ image `bookworm` (glibc). Host cần glibc tương thích, ví dụ Debian 12 hoặc Ubuntu 22.04+ (**UNVERIFIED** cho tới khi biết OS).
+  2. **Q6** (→ D-2026-12-12-17: PAT riêng `read:packages`): VPS runner kéo image api từ ghcr bằng gì. Ngoại lệ D-2026-12-02-04 (PAT `read:packages`) **chỉ áp dụng cho VPS production**, nên VPS runner cần một quyết định riêng: dùng token riêng, hoặc chép image qua `docker save`/`load` từ máy được phép kéo.
+  3. **Q7** (→ D-2026-12-12-18: CI build `aidevteam-runner`): image test chưa được CI build và đẩy lên registry (`build-image.yml` mới build `apps/*/Dockerfile`). **Đề xuất:** thêm `deploy/runner/Dockerfile` vào workflow để có digest chính thức. Việc này sửa workflow nên cần Owner duyệt.
   4. **Firewall egress của host** cho worker: chỉ cần tới Control Center (HTTPS), `github.com` (git qua HTTPS) và registry. `deploy/runner-firewall.sh` hiện chỉ lọc **container** (DOCKER-USER, INPUT); allowlist egress cho host chưa làm.
   5. **Quyền trên worktree khi bật `userns-remap`:** unit dùng `UMask=0027`, nên container test (UID trên host = gốc subuid + 10001) **không đọc được** worktree. Hướng đề xuất (chưa kiểm chứng): worker cấp ACL cho UID đã remap trên worktree trước khi test (`setfacl`), cùng ACL mặc định để worker xoá được file do container tạo. Vì vậy giữ `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi kiểm xong trên VPS thật.
 
@@ -174,15 +174,15 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - cấp cho đúng repo sản phẩm, không cấp cho cả 5 repo nếu GitHub cho chọn.
 
   Đổi quyền App thì GitHub bắt chủ cài đặt chấp nhận lại; việc này Owner làm.
-- **Q2 — VPS runner** (P4-06 phương án B): thông số, IP, chi phí đang `CHƯA CẤU HÌNH`. Nếu chưa có VPS, có cho D6-1..D6-3 tạm chạy trong service `worker` trên VPS production không? Lý do có thể cho: các bước này không chạy code của repo sản phẩm. **Đề xuất: không.** Giữ đúng D-6 và chờ VPS runner, vì worker trên VPS production chạm chung mạng với DB production.
+- **Q2 — VPS runner** (P4-06 phương án B) → **Owner trả lời (D-2026-12-12-16): Ubuntu, IP đã cung cấp (giữ ngoài repo public).** thông số, IP, chi phí đang `CHƯA CẤU HÌNH`. Nếu chưa có VPS, có cho D6-1..D6-3 tạm chạy trong service `worker` trên VPS production không? Lý do có thể cho: các bước này không chạy code của repo sản phẩm. **Đề xuất: không.** Giữ đúng D-6 và chờ VPS runner, vì worker trên VPS production chạm chung mạng với DB production.
 - **Q3 — Kết nối runner ↔ Control Center.** → **Owner chọn (b) API (D-2026-12-12-14).** Hai phương án:
   - **(a)** worker trên VPS runner nối thẳng PostgreSQL bằng role DB riêng, quyền hẹp, qua mạng riêng (WireGuard);
   - **(b)** worker gọi API Control Center qua HTTPS bằng token worker riêng, không giữ credential DB.
 
   **Đề xuất (b):** runner chạy code không tin cậy, nên không nên giữ credential DB. Đổi lại phải làm thêm API claim/heartbeat/complete, khoảng 1 PR nữa.
 - **Q5 — Token ghi repo nằm ở runner (D6-4b).** → **Owner chọn phương án đề xuất (D-2026-12-12-15).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác (runner gửi git bundle về để Control Center tự đẩy) không làm.
-- **Q6 — VPS runner kéo image từ ghcr bằng gì (D6-4d).** PAT `read:packages` theo D-2026-12-02-04 chỉ dành cho VPS production. **Đề xuất:** một PAT classic riêng, chỉ có `read:packages`, có hạn, chỉ lưu trên VPS runner. Nếu không, operator dùng `docker save`/`load` từ máy được phép kéo.
-- **Q7 — CI build image test (D6-4d).** **Đề xuất:** thêm `deploy/runner/Dockerfile` vào `build-image.yml` để image test có digest chính thức trên ghcr.
+- **Q6 — VPS runner kéo image từ ghcr bằng gì (D6-4d).** → **Owner đồng ý đề xuất (D-2026-12-12-17).** PAT `read:packages` theo D-2026-12-02-04 chỉ dành cho VPS production. **Đề xuất:** một PAT classic riêng, chỉ có `read:packages`, có hạn, chỉ lưu trên VPS runner. Nếu không, operator dùng `docker save`/`load` từ máy được phép kéo.
+- **Q7 — CI build image test (D6-4d).** → **Owner đồng ý (D-2026-12-12-18).** **Đề xuất:** thêm `deploy/runner/Dockerfile` vào `build-image.yml` để image test có digest chính thức trên ghcr.
 - **Q4 — Model và chi phí.** Adapter dùng `claude-opus-5-5`, effort `high`, tối đa 32.000 token output mỗi lần gọi. Ngân sách chung `CLAUDE_MANAGER_MONTHLY_BUDGET_USD=50` (D-2026-12-12-06); vượt thì run fail (`budget_exceeded`). Không đổi gì nếu Owner không có ý kiến khác.
 
 ## 5. Rủi ro chính
