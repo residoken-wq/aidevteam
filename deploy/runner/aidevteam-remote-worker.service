@@ -1,0 +1,45 @@
+# D-6 slice D6-4d: remote coding worker on the HOST of the runner VPS (not in a container).
+# Installed by deploy/runner/install-remote-worker.sh. See docs/architecture/REAL_AGENT_RUN.md §3.5.
+#
+# - Talks to Control Center only through the Worker API (D-2026-12-12-14); no DATABASE_URL, no GitHub App key,
+#   no ANTHROPIC_API_KEY on this host.
+# - The worker token is read from WORKER_API_TOKEN_FILE (0400, owned by the service user), never from the environment.
+# - Repository code runs only in gVisor containers started by the worker (D6-5). The service user is in the
+#   `docker` group, which is root-equivalent on this VPS (accepted in REAL_AGENT_RUN.md §3.4).
+
+[Unit]
+Description=AI Dev Team remote coding worker (D-6)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=aidevrunner
+Group=aidevrunner
+SupplementaryGroups=docker
+EnvironmentFile=/etc/aidevteam-runner/remote-worker.env
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/aidevteam-runner/current/app
+ExecStart=/opt/aidevteam-runner/current/node /opt/aidevteam-runner/current/app/dist/remote-worker-main.js
+Restart=on-failure
+RestartSec=10
+# SIGTERM drains running runs (WorkerProcess.stop); keep longer than RUNNER_TIMEOUT_MS (default 900 s).
+KillSignal=SIGTERM
+TimeoutStopSec=1000
+
+# Hardening (systemd.exec). Writes only under the runner data directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/aidevteam-runner
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

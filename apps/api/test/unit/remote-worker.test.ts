@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadRemoteWorkerConfig, readWorkerToken } from "../../src/remote-worker-config";
 import { RemoteRunQueue } from "../../src/runs/remote/remote-worker";
@@ -191,6 +193,20 @@ describe("remote worker config (D6-4c)", () => {
     expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_IMAGE: undefined })).toThrow(/digest/);
     expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_NETWORK: "host" })).toThrow(/network/);
     expect(() => loadRemoteWorkerConfig({ ...on, RUNNER_TIMEOUT_MS: "600000" })).toThrow(/CODING_TEST_TIMEOUT_MS \+ 300000/);
+  });
+
+  it("D6-4d: the runner env template parses with this loader and keeps publishing and tests off", () => {
+    const file = path.resolve(__dirname, "../../../../deploy/runner/remote-worker.env.example");
+    const fromTemplate = Object.fromEntries(
+      fs
+        .readFileSync(file, "utf8")
+        .split(/\r?\n/)
+        .filter((l) => l && !l.startsWith("#"))
+        .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]),
+    );
+    const cfg = loadRemoteWorkerConfig(fromTemplate);
+    expect(cfg).toMatchObject({ publishEnabled: false, testSandbox: null, concurrency: 1 });
+    expect(cfg.tokenFile).toBe("/etc/aidevteam-runner/worker-token");
   });
 
   it("reads the token file without echoing its path or contents", () => {
