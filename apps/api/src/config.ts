@@ -575,6 +575,16 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
   WORKER_API_LEASE_MS: boundedIntEnvSchema("WORKER_API_LEASE_MS", DEFAULT_WORKER_API_LEASE_MS, 30_000, MAX_TIMING_MS),
+  // D6-4b: run-scoped repo tokens and Claude patch proposals for remote workers (keys stay in Control Center).
+  WORKER_API_CODING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  // D6-4b: push tokens and draft PRs for remote workers (needs App Contents: write, D-2026-12-12-13).
+  WORKER_API_PUBLISH_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -688,7 +698,8 @@ const EnvSchema = z.object({
     data.GITHUB_ISSUES_ENABLED ||
     data.CLAUDE_PR_REVIEW_ENABLED ||
     data.GITHUB_CHECKS_PUBLISH_ENABLED ||
-    data.RELEASE_APPROVAL_VERIFY_ENABLED
+    data.RELEASE_APPROVAL_VERIFY_ENABLED ||
+    data.WORKER_API_CODING_ENABLED
   ) {
     const flagName = data.GITHUB_ISSUES_ENABLED
       ? "GITHUB_ISSUES_ENABLED"
@@ -696,7 +707,9 @@ const EnvSchema = z.object({
         ? "CLAUDE_PR_REVIEW_ENABLED"
         : data.GITHUB_CHECKS_PUBLISH_ENABLED
           ? "GITHUB_CHECKS_PUBLISH_ENABLED"
-          : "RELEASE_APPROVAL_VERIFY_ENABLED";
+          : data.RELEASE_APPROVAL_VERIFY_ENABLED
+            ? "RELEASE_APPROVAL_VERIFY_ENABLED"
+            : "WORKER_API_CODING_ENABLED";
     if (data.GITHUB_APP_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -728,6 +741,27 @@ const EnvSchema = z.object({
   }
   validateReleaseApprovalVerifyEnv(data, ctx);
   validateNotificationEmailEnv(data, ctx);
+  if (data.WORKER_API_CODING_ENABLED && !data.WORKER_API_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_ENABLED"],
+      message: "WORKER_API_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
+    });
+  }
+  if (data.WORKER_API_CODING_ENABLED && !data.CLAUDE_MANAGER_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["CLAUDE_MANAGER_ENABLED"],
+      message: "CLAUDE_MANAGER_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
+    });
+  }
+  if (data.WORKER_API_PUBLISH_ENABLED && !data.WORKER_API_CODING_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_CODING_ENABLED"],
+      message: "WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED is true",
+    });
+  }
   if (data.WORKER_API_ENABLED) {
     if (data.WORKER_API_TOKEN_SHA256.length === 0) {
       ctx.addIssue({
@@ -860,6 +894,14 @@ export interface WorkerApiConfig {
   tokenSha256: string[];
   leaseMs: number;
   heartbeatMs: number;
+  /** D6-4b: repo tokens and Claude proposals for remote runs (GitHub App + Claude manager in Control Center). */
+  coding?: {
+    enabled: boolean;
+    publishEnabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
 }
 
 /**
@@ -956,6 +998,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       tokenSha256: e.WORKER_API_ENABLED ? e.WORKER_API_TOKEN_SHA256 : [],
       leaseMs: e.WORKER_API_LEASE_MS,
       heartbeatMs: Math.floor(e.WORKER_API_LEASE_MS / 3),
+      coding: {
+        enabled: e.WORKER_API_CODING_ENABLED,
+        publishEnabled: e.WORKER_API_PUBLISH_ENABLED,
+        appId: githubAppId,
+        installationId: githubInstallationId,
+        privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+      },
     },
   };
 }
@@ -1000,6 +1049,19 @@ export function readGithubIssuesPrivateKey(
     config.githubIssues.enabled,
     "GITHUB_ISSUES_ENABLED",
     config.githubIssues.privateKeyFile,
+    readFileFn,
+  );
+}
+
+/** D6-4b: GitHub App key for run-scoped repo tokens; read only when WORKER_API_CODING_ENABLED is true. */
+export function readWorkerApiPrivateKey(
+  config: AppConfig,
+  readFileFn: ReadFileUtf8Fn = (p, enc) => fs.readFileSync(p, enc),
+): string | null {
+  return readGithubAppPrivateKey(
+    Boolean(config.workerApi?.coding?.enabled),
+    "WORKER_API_CODING_ENABLED",
+    config.workerApi?.coding?.privateKeyFile ?? null,
     readFileFn,
   );
 }

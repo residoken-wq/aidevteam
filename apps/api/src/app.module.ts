@@ -29,6 +29,7 @@ import { RunDispatchService } from "./runs/run-dispatch.service";
 import { FixLoopService } from "./runs/fix-loop.service";
 import { RunQueue } from "./runs/run-queue.service";
 import { WorkerApiController } from "./runs/worker-api.controller";
+import { WorkerRunService, type WorkerRunDeps } from "./runs/worker-run.service";
 import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
@@ -76,6 +77,7 @@ import {
   GITHUB_ISSUE_PRIVATE_KEY,
   MOCK_RUNNER,
   SUPPORT_SECRET_RESOLVER,
+  WORKER_RUN_DEPS,
 } from "./tokens";
 
 export const APP_CONTROLLERS: Type[] = [
@@ -139,6 +141,8 @@ export interface AppOptions {
   mockRunner?: MockRunner;
   /** Test-only: override support secret resolver (e.g. for file:/run/secrets/support-* on Windows). */
   supportSecretResolver?: SupportSecretResolverFn;
+  /** D6-4b: GitHub token provider, GitHub client and Claude proposer for remote runs (built in createApp). */
+  workerRunDeps?: WorkerRunDeps | null;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -183,6 +187,7 @@ export class AppModule {
           provide: MOCK_RUNNER,
           useValue: options.mockRunner ?? defaultMockRunner,
         },
+        { provide: WORKER_RUN_DEPS, useValue: options.workerRunDeps ?? null },
         {
           provide: SUPPORT_SECRET_RESOLVER,
           useValue: options.supportSecretResolver ?? ((ref: string) => resolveSupportSecret(ref)),
@@ -197,6 +202,7 @@ export class AppModule {
         RunDispatchService,
         FixLoopService,
         RunQueue,
+        WorkerRunService,
         RunWorker,
         PendingReleasesService,
         ApprovalQueuesService,
