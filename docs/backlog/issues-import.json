@@ -1532,6 +1532,57 @@
       }
     },
     {
+      "id": "UX-02",
+      "title": "[UX-02] Design system v2, grouped sidebar, mobile bottom nav",
+      "labels": [
+        "post-0.1",
+        "phase:7"
+      ],
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#206; yêu cầu Owner 11/12/2026: token slate+indigo, sidebar 6 nhóm, icons.tsx, bottom nav mobile, .page-header. Release 0.5",
+      "source": "Owner request 11/12/2026",
+      "master_plan": {
+        "depends_on": "UX-01",
+        "output": "Responsive web UI",
+        "acceptance": "Existing E2E pass; no duplicate DOM; mobile usable",
+        "responsible": "Frontend Dev"
+      }
+    },
+    {
+      "id": "UX-03",
+      "title": "[UX-03] Mobile-friendly lists, forms and kanban",
+      "labels": [
+        "post-0.1",
+        "phase:7"
+      ],
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#207; một bảng duy nhất, CSS hiển thị thành thẻ dưới 768px (td[data-label]), không DOM trùng (UX-03B), test đếm data-testid trùng; toolbar lọc; nút lưu form dính đáy. Release 0.5",
+      "source": "Owner request 11/12/2026",
+      "master_plan": {
+        "depends_on": "UX-02",
+        "output": "Responsive web UI",
+        "acceptance": "Existing E2E pass; no duplicate DOM; mobile usable",
+        "responsible": "Frontend Dev"
+      }
+    },
+    {
+      "id": "UX-04",
+      "title": "[UX-04] Dashboard to-do, unified headers, guided empty states",
+      "labels": [
+        "post-0.1",
+        "phase:7"
+      ],
+      "status": "MERGED",
+      "notes": "residoken-wq/aidevteam#208; dashboard KPI + Việc cần làm + hoạt động gần đây; PageHeader breadcrumb (homeCrumb ẩn với user không có dashboard:read); PageWithCreate mở sẵn (Owner 11/12); EmptyState theo quyền. Release 0.5",
+      "source": "Owner request 11/12/2026",
+      "master_plan": {
+        "depends_on": "UX-03",
+        "output": "Responsive web UI",
+        "acceptance": "Existing E2E pass; no duplicate DOM; mobile usable",
+        "responsible": "Frontend Dev"
+      }
+    },
+    {
       "id": "P7-08",
       "title": "[P7-08] Load test & performance budgets",
       "labels": [
@@ -1607,7 +1658,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-04A MERGED residoken-wq/aidevteam#163: migration 0041 support_tickets, ẩn danh 403, evidence JSON chỉ lưu khi consent, redactDeep, retention CHƯA CẤU HÌNH, admin đọc chỉ org_admin (Q1 theo đề xuất A). UI quản trị KB/ticket P8-UI-01 MERGED #164. Ca cách ly cho ticket: #174. P8-04B (file/ảnh, retention, ẩn danh) chờ Owner Q2/Q3",
+      "notes": "P8-04A MERGED residoken-wq/aidevteam#163: migration 0041 support_tickets, ẩn danh 403, evidence JSON chỉ lưu khi consent, redactDeep, retention CHƯA CẤU HÌNH, admin đọc chỉ org_admin (Q1 theo đề xuất A; mở cho maintainer ở #201). UI quản trị KB/ticket P8-UI-01 MERGED #164. Ca cách ly cho ticket: #174. P8-04B (file/ảnh, retention, ẩn danh) chờ Owner Q2/Q3 · RBAC-1112 MERGED #201: support_ticket:read cho maintainer (D-2026-12-11-02). Form cấu hình support product/environment/release P8-UI-02 MERGED #204",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-02",
@@ -1658,7 +1709,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner",
+      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner · P8-07B MERGED residoken-wq/aidevteam#199: GET gợi ý chỉ đọc cho ticket (trùng lặp, mức độ, bài KB) + panel trên trang ticket; chưa lưu liên kết nhóm ticket",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05",
@@ -1674,8 +1725,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "P8-08A MERGED residoken-wq/aidevteam#191: draftEngineeringTaskFromTicket thuần, chỉ org_admin/maintainer, nội dung ticket trong rào UNTRUSTED, trung hoà fence/slash/mention/bidi. P8-08B (tạo task thật) chờ Owner",
+      "status": "MERGED",
+      "notes": "P8-08A MERGED residoken-wq/aidevteam#191: draftEngineeringTaskFromTicket thuần, chỉ org_admin/maintainer, nội dung ticket trong rào UNTRUSTED, trung hoà fence/slash/mention/bidi. P8-08B (tạo task thật) chờ Owner · P8-08B MERGED residoken-wq/aidevteam#205: POST …/tickets/:ticketId/task tạo task khi người xác nhận (support_ticket:read + task:write + quyền ghi project), migration 0043 support_ticket_task_links (FK cùng org, 1 link/ticket, idempotent), ticket security bị từ chối, nội dung đã che + rào UNTRUSTED, audit. Release 0.5",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P3-02",
@@ -1725,8 +1776,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P8-11A MERGED residoken-wq/aidevteam#198: support suggestion bundle + hành trình mô phỏng end-to-end (contracts, chưa có pilot HULA thật)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-10",
@@ -1811,7 +1862,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy)",
+      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy) · #192 MERGED 08/12",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-02",
@@ -1828,7 +1879,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale",
+      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale · #193 MERGED 09/12",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P9-05",
@@ -1913,7 +1964,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-04A residoken-wq/aidevteam#171 MERGED: docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT",
+      "notes": "P10-04A residoken-wq/aidevteam#171 MERGED: docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT · Release 0.5: Owner UAT 7/7 trên production và ký /approve-uat 12/12/2026 (#209)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-01,P10-02,P10-03",
@@ -1930,7 +1981,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI",
+      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-04",
@@ -1963,8 +2014,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P10-07A MERGED residoken-wq/aidevteam#200: docs/operations/RC_EVALUATION.md (mẫu đánh giá pilot). Release 0.5 lên production 12/12/2026 (khung 09:00), Owner ký UAT; pilot project thật tdcx theo docs/operations/PROJECT_ONBOARDING.md (#202)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-06",
@@ -1981,7 +2032,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-08A PR residoken-wq/aidevteam#190 (chờ Owner): LESSONS_LEARNED.md (0.1–0.4), POST_RELEASE_MONITORING.md (T+0..T+7d), KNOWN_ISSUES.md KI-001..019",
+      "notes": "P10-08A PR residoken-wq/aidevteam#190 (chờ Owner): LESSONS_LEARNED.md (0.1–0.4), POST_RELEASE_MONITORING.md (T+0..T+7d), KNOWN_ISSUES.md KI-001..019 · #190 MERGED. Release 0.5: POST_RELEASE_REPORT.md + APPROVAL_RECORD.md (#210), bài học S-1..S-5",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-07",
