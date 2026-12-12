@@ -646,10 +646,10 @@ else
   bad "Test 25: --dry-run created evidence directory (rc=$rc)" "$out"
 fi
 
-# 26. New feature flags (SUPPORT_GATEWAY_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) trigger confirmation/non-TTY stop
+# 26. New feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) trigger confirmation/non-TTY stop
 T26_ENV="$TMP/rel26.env"; write_valid_env "$T26_ENV"
 f26=""
-for new_flag in SUPPORT_GATEWAY_ENABLED NOTIFICATION_EMAIL_ENABLED NOTIFICATION_RULES_ENABLED; do
+for new_flag in SUPPORT_GATEWAY_ENABLED SUPPORT_RETENTION_ENABLED NOTIFICATION_EMAIL_ENABLED NOTIFICATION_RULES_ENABLED; do
   T26_LOG="$TMP/t26_${new_flag}.log"; T26_MARK="$TMP/t26_${new_flag}.mark"; : > "$T26_LOG"; rm -f "$T26_MARK"
   out26="$(FAKE_ENABLED_FLAGS="$new_flag" run_release "$T26_LOG" "$T26_MARK" --release-env "$T26_ENV" --approval-ref "$APPROVAL")"; rc26=$?
   if [ "$rc26" -ne 2 ] \
@@ -661,7 +661,7 @@ for new_flag in SUPPORT_GATEWAY_ENABLED NOTIFICATION_EMAIL_ENABLED NOTIFICATION_
   fi
 done
 if [ -z "$f26" ]; then
-  ok "Test 26: new feature flags (SUPPORT_GATEWAY_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) stop on non-TTY before backup"
+  ok "Test 26: new feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) stop on non-TTY before backup"
 else
   bad "Test 26: new feature flag check failed ($f26)"
 fi
