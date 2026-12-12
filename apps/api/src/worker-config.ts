@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { z } from "zod";
 import {
   DEFAULT_SUPPORT_RETENTION_DAYS,
@@ -111,6 +112,14 @@ const WorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "true"),
+    // D-6 slice D6-1 (D-2026-12-12-07): real coding runs instead of the mock runner, off unless explicitly enabled.
+    CODING_RUNNER_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    CODING_RUNNER_REPO_ROOT: optionalTrimmedString,
+    CODING_RUNNER_WORKTREE_ROOT: optionalTrimmedString,
+    CODING_RUNNER_BASE_REF: optionalTrimmedString,
     RELEASE_APPROVAL_VERIFY_ENABLED: z
       .string()
       .optional()
@@ -234,6 +243,9 @@ const WorkerEnvSchema = z
         });
       }
     }
+    if (e.CODING_RUNNER_ENABLED) {
+      validateCodingRunnerEnv(e, ctx);
+    }
     if (e.CLAUDE_PR_REVIEW_ENABLED && !e.CLAUDE_MANAGER_ENABLED) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -283,6 +295,56 @@ export interface WorkerConfig {
   };
   notificationEmail?: NotificationEmailConfig;
   fixLoopMaxAttempts?: number;
+  codingRunner?: CodingRunnerConfig;
+}
+
+export interface CodingRunnerConfig {
+  enabled: boolean;
+  repoRoot: string | null;
+  worktreeRoot: string | null;
+  baseRef: string;
+}
+
+/** Coding runs call Claude at high effort; anything shorter than this would time out most runs. */
+export const MIN_CODING_RUNNER_TIMEOUT_MS = 300_000;
+const DEFAULT_CODING_RUNNER_BASE_REF = "main";
+const CODING_BASE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+function validateCodingRunnerEnv(
+  e: {
+    CODING_RUNNER_REPO_ROOT: string | null;
+    CODING_RUNNER_WORKTREE_ROOT: string | null;
+    CODING_RUNNER_BASE_REF: string | null;
+    CLAUDE_MANAGER_ENABLED: boolean;
+    RUNNER_TIMEOUT_MS: number;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  if (!e.CLAUDE_MANAGER_ENABLED) {
+    issue("CLAUDE_MANAGER_ENABLED", "CLAUDE_MANAGER_ENABLED=true is required when CODING_RUNNER_ENABLED is true");
+  }
+  const repoRoot = e.CODING_RUNNER_REPO_ROOT;
+  const worktreeRoot = e.CODING_RUNNER_WORKTREE_ROOT;
+  if (repoRoot === null || !path.isAbsolute(repoRoot)) {
+    issue("CODING_RUNNER_REPO_ROOT", "CODING_RUNNER_REPO_ROOT must be an absolute path when CODING_RUNNER_ENABLED is true");
+  }
+  if (worktreeRoot === null || !path.isAbsolute(worktreeRoot)) {
+    issue("CODING_RUNNER_WORKTREE_ROOT", "CODING_RUNNER_WORKTREE_ROOT must be an absolute path when CODING_RUNNER_ENABLED is true");
+  }
+  if (repoRoot !== null && worktreeRoot !== null && path.isAbsolute(repoRoot) && path.isAbsolute(worktreeRoot)) {
+    const rel = path.relative(path.resolve(repoRoot), path.resolve(worktreeRoot));
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+      issue("CODING_RUNNER_WORKTREE_ROOT", "CODING_RUNNER_WORKTREE_ROOT must be outside CODING_RUNNER_REPO_ROOT");
+    }
+  }
+  const baseRef = e.CODING_RUNNER_BASE_REF;
+  if (baseRef !== null && (!CODING_BASE_REF_RE.test(baseRef) || baseRef.includes(".."))) {
+    issue("CODING_RUNNER_BASE_REF", "CODING_RUNNER_BASE_REF must be a plain branch or ref name");
+  }
+  if (e.RUNNER_TIMEOUT_MS < MIN_CODING_RUNNER_TIMEOUT_MS) {
+    issue("RUNNER_TIMEOUT_MS", `RUNNER_TIMEOUT_MS must be at least ${MIN_CODING_RUNNER_TIMEOUT_MS} when CODING_RUNNER_ENABLED is true`);
+  }
 }
 
 export function defaultWorkerLabel(): string {
@@ -330,6 +392,12 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       enabled: e.CLAUDE_MANAGER_ENABLED ?? false,
       apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
+    },
+    codingRunner: {
+      enabled: e.CODING_RUNNER_ENABLED,
+      repoRoot: e.CODING_RUNNER_REPO_ROOT,
+      worktreeRoot: e.CODING_RUNNER_WORKTREE_ROOT,
+      baseRef: e.CODING_RUNNER_BASE_REF ?? DEFAULT_CODING_RUNNER_BASE_REF,
     },
     claudePrReview: {
       enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,

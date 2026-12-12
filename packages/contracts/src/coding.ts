@@ -99,7 +99,8 @@ function cleanDiffPath(raw: string): string {
   return p;
 }
 
-function isProtectedDiffPath(p: string): boolean {
+/** Paths a coding patch may never touch (`.github/`, `.env*`, `deploy/`, `migrations/`). */
+export function isProtectedDiffPath(p: string): boolean {
   // Case-insensitive for the same reason as isValidCodingPath.
   const norm = p.replace(/\\/g, "/").toLowerCase();
   const segments = norm.split("/");

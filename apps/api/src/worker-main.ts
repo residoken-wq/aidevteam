@@ -25,6 +25,8 @@ import {
 import { NotificationOutboxLoop } from "./notifications/notification-outbox-loop";
 import { NotificationOutboxService } from "./notifications/notification-outbox.service";
 import { readSmtpPassword, type AppConfig } from "./config";
+import { ClaudeCodingAdapter } from "./providers/claude-coding-adapter";
+import { CodingRunner } from "./runs/coding-runner";
 import { WorkerProcess } from "./runs/worker-process";
 import { SupportRetentionLoop } from "./support/retention/support-retention-loop";
 import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
@@ -91,7 +93,20 @@ async function main(): Promise<void> {
   const smtpPassword = readSmtpPassword(config);
 
   pool = createPool(config.databaseUrl);
-  worker = new WorkerProcess(pool, config);
+  const coding = config.codingRunner;
+  if (coding?.enabled && config.claudeManager && coding.repoRoot !== null && coding.worktreeRoot !== null) {
+    // D-6 (D6-1): every run this worker claims becomes a real coding run; the mock runner is not used.
+    const adapter = new ClaudeCodingAdapter(pool, { claudeManager: config.claudeManager });
+    const runner = new CodingRunner(pool, adapter, {
+      repoRoot: coding.repoRoot,
+      worktreeRoot: coding.worktreeRoot,
+      baseRef: coding.baseRef,
+    });
+    worker = new WorkerProcess(pool, config, { runner });
+    logger.log(`coding runner enabled (base_ref=${coding.baseRef})`);
+  } else {
+    worker = new WorkerProcess(pool, config);
+  }
   const instanceId = await worker.start();
   if (config.githubSyncEnabled) {
     const syncService = new GithubSyncService(pool);
