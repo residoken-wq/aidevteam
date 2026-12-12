@@ -54,6 +54,19 @@ export interface CodingRunnerOptions {
    * ref to start from. Without it the runner uses an existing repository and `baseRef`.
    */
   syncRepo?: (target: { orgId: string; projectSlug: string; repoRoot: string; repoPath: string }) => Promise<{ baseRef: string }>;
+  /** D6-3: pushes the run branch and opens a draft PR. Without it the commit stays local ("not pushed"). */
+  publish?: (target: {
+    orgId: string;
+    projectSlug: string;
+    repoRoot: string;
+    repoPath: string;
+    branch: string;
+    headSha: string;
+    taskNumber: number;
+    taskTitle: string;
+    runId: string;
+    summary: string;
+  }) => Promise<{ prNumber: number; htmlUrl: string }>;
 }
 
 /** Output accepted by `MockOutputSchema` (status + summary only); details stay in the summary text. */
@@ -179,9 +192,28 @@ export class CodingRunner implements MockRunner {
       });
 
       const patchLines = proposal.patch.split("\n").length;
+      const counts = `${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s)`;
+      if (this.options.publish) {
+        const pr = await this.options.publish({
+          orgId: ctx.orgId,
+          projectSlug: ctx.projectSlug,
+          repoRoot: this.options.repoRoot,
+          repoPath,
+          branch: workspace.branch,
+          headSha,
+          taskNumber: ctx.taskNumber,
+          taskTitle: ctx.title,
+          runId,
+          summary: proposal.summary,
+        });
+        return {
+          status: "SUCCESS",
+          summary: `draft PR #${pr.prNumber} ${pr.htmlUrl} from ${workspace.branch} at ${headSha}: ${counts}; needs human review`,
+        };
+      }
       return {
         status: "SUCCESS",
-        summary: `patch committed on ${workspace.branch} at ${headSha}: ${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s); not pushed`,
+        summary: `patch committed on ${workspace.branch} at ${headSha}: ${counts}; not pushed`,
       };
     } finally {
       // The commit stays on the run's branch in the repository; only the working directory is removed.

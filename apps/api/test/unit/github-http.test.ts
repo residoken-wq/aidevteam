@@ -228,6 +228,48 @@ describe("GithubHttpClient (AC-3)", () => {
     ).rejects.toThrow(GithubHttpError);
   });
 
+  it("D6-3: createPullRequest always sends draft=true and validates the html_url", async () => {
+    const captured: Array<{ url: string; method?: string; body?: unknown }> = [];
+    const okFetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      captured.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ number: 7, html_url: "https://github.com/example-org/repo-one/pull/7" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const pr = await new GithubHttpClient({ fetchFn: okFetch }).createPullRequest("tok_test_pr", "example-org", "repo-one", {
+      title: "[proj#1] T",
+      head: "ai/t1-t-000000000001",
+      base: "main",
+      body: "B",
+      draft: true,
+    });
+    expect(pr.number).toBe(7);
+    expect(captured).toEqual([
+      {
+        url: "https://api.github.com/repos/example-org/repo-one/pulls",
+        method: "POST",
+        body: { title: "[proj#1] T", head: "ai/t1-t-000000000001", base: "main", body: "B", draft: true },
+      },
+    ]);
+    const evilFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ number: 8, html_url: "https://evil.example.com/x/pull/8" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    await expect(
+      new GithubHttpClient({ fetchFn: evilFetch }).createPullRequest("tok_test_pr", "example-org", "repo-one", {
+        title: "T",
+        head: "ai/t1",
+        base: "main",
+        body: "B",
+        draft: true,
+      }),
+    ).rejects.toThrow(GithubHttpError);
+  });
+
   it("getPullRequest and listPullRequestFiles hit allowlisted read endpoints with pagination", async () => {
     const urls: string[] = [];
     const fakeFetch = vi.fn(async (url: string | URL) => {

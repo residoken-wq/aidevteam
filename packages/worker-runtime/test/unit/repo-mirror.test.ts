@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { safeGit, type SafeGitOptions } from "../../src/git";
-import { RepoMirrorError, syncRepoMirror } from "../../src/repo-mirror";
+import { pushRunBranch, RepoMirrorError, syncRepoMirror } from "../../src/repo-mirror";
 
 const TOKEN = "ghs_FAKEtokenFORtests0123456789";
 
@@ -116,5 +116,58 @@ describe("syncRepoMirror (D6-2)", { timeout: 60_000 }, () => {
     const err = await sync({ testRemoteUrl: "ext::sh -c touch% /tmp/pwned" }).catch((e: unknown) => e);
     expect((err as Error).message).toBe("repo mirror fetch_failed");
     expect(calls.flat()).not.toContain("protocol.file.allow=always");
+  });
+  describe("pushRunBranch (D6-3)", () => {
+    const BRANCH = "ai/t1-change-000000000001";
+    const push = (over: Partial<Parameters<typeof pushRunBranch>[0]> = {}) =>
+      pushRunBranch({
+        repoRoot,
+        repoPath: mirror,
+        fullName: "example-org/example-repo",
+        token: TOKEN,
+        testRemoteUrl: pathToFileURL(source).href,
+        runGit,
+        branch: BRANCH,
+        ...over,
+      });
+
+    const commitInMirror = async (): Promise<string> => {
+      await sync();
+      const base = git(mirror, "rev-parse", "refs/remotes/origin/main");
+      const tree = git(mirror, "rev-parse", `${base}^{tree}`);
+      const sha = execFileSync(
+        "git",
+        ["-c", "user.name=Bot", "-c", "user.email=bot@example.com", "commit-tree", tree, "-p", base, "-m", "agent change"],
+        { cwd: mirror, encoding: "utf8" },
+      ).trim();
+      git(mirror, "branch", BRANCH, sha);
+      return sha;
+    };
+
+    it("pushes exactly the run branch, without force and without the token in argv", async () => {
+      const sha = await commitInMirror();
+      calls = [];
+      await push();
+      expect(git(source, "rev-parse", `refs/heads/${BRANCH}`)).toBe(sha);
+      const pushCall = calls.find((c) => c.includes("push"))!;
+      expect(pushCall).toContain(`refs/heads/${BRANCH}:refs/heads/${BRANCH}`);
+      expect(pushCall.some((a) => a.startsWith("+") || a === "--force" || a === "-f" || a.startsWith("--force"))).toBe(false);
+      expect(pushCall).toContain("--no-verify");
+      expect(calls.flat().some((a) => a.includes(TOKEN))).toBe(false);
+    });
+
+    it("refuses non-ai branches and fails (without overwriting) when the remote branch diverged", async () => {
+      await expect(push({ branch: "main" })).rejects.toThrow(new RepoMirrorError("invalid_branch"));
+      await expect(push({ branch: "feature/x" })).rejects.toThrow(new RepoMirrorError("invalid_branch"));
+      await expect(push({ repoPath: path.join(repoRoot, "acme", "missing") })).rejects.toThrow(new RepoMirrorError("unsafe_path"));
+
+      await commitInMirror();
+      // Someone else already pushed a different commit under the same name.
+      commit("c.txt", "3\n");
+      git(source, "branch", BRANCH, "HEAD");
+      const remoteBefore = git(source, "rev-parse", `refs/heads/${BRANCH}`);
+      await expect(push()).rejects.toThrow(new RepoMirrorError("push_failed"));
+      expect(git(source, "rev-parse", `refs/heads/${BRANCH}`)).toBe(remoteBefore);
+    });
   });
 });
