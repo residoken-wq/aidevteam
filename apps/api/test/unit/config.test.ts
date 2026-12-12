@@ -695,10 +695,16 @@ describe("loadConfig", () => {
 describe("worker API config (D6-4a)", () => {
   const hash = "a".repeat(64);
   it("is off by default and needs valid token hashes when enabled", () => {
-    expect(loadConfig(validEnv).workerApi).toEqual({ enabled: false, tokenSha256: [], leaseMs: 120_000, heartbeatMs: 40_000 });
+    expect(loadConfig(validEnv).workerApi).toEqual({
+      enabled: false,
+      tokenSha256: [],
+      leaseMs: 120_000,
+      heartbeatMs: 40_000,
+      coding: { enabled: false, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+    });
     expect(
       loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: ` ${hash.toUpperCase()} , ${"b".repeat(64)} ` }).workerApi,
-    ).toEqual({ enabled: true, tokenSha256: [hash, "b".repeat(64)], leaseMs: 120_000, heartbeatMs: 40_000 });
+    ).toMatchObject({ enabled: true, tokenSha256: [hash, "b".repeat(64)], leaseMs: 120_000, heartbeatMs: 40_000 });
     expect(loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: hash, WORKER_API_LEASE_MS: "300000" }).workerApi?.heartbeatMs).toBe(
       100_000,
     );
@@ -713,6 +719,24 @@ describe("worker API config (D6-4a)", () => {
     }
     expect(() => loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: hash, WORKER_API_LEASE_MS: "1000" })).toThrow(
       /WORKER_API_LEASE_MS/,
+    );
+  });
+
+  it("D6-4b: coding needs the worker API, the Claude manager and the GitHub App; publish needs coding", () => {
+    const api = { WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: hash };
+    const app = { GITHUB_APP_ID: "12345", GITHUB_APP_INSTALLATION_ID: "67890", GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/fake-app-key.pem" };
+    const claude = { CLAUDE_MANAGER_ENABLED: "true", ANTHROPIC_API_KEY: "test-key-not-real", CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "100" };
+    expect(() => loadConfig({ ...validEnv, ...app, ...claude, WORKER_API_CODING_ENABLED: "true" })).toThrow(
+      /WORKER_API_ENABLED=true is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadConfig({ ...validEnv, ...api, ...claude, WORKER_API_CODING_ENABLED: "true" })).toThrow(
+      /GITHUB_APP_ID is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadConfig({ ...validEnv, ...api, ...app, WORKER_API_CODING_ENABLED: "true" })).toThrow(
+      /CLAUDE_MANAGER_ENABLED=true is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadConfig({ ...validEnv, ...api, WORKER_API_PUBLISH_ENABLED: "true" })).toThrow(
+      /WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED/,
     );
   });
 });

@@ -87,14 +87,14 @@ export class GithubRepoSyncer {
   }
 }
 
-interface LinkedRepo {
+export interface LinkedRepo {
   repoId: number;
   fullName: string;
   defaultBranch: string;
 }
 
 /** The single, usable GitHub repository linked to a project on the configured installation (fail closed). */
-async function loadLinkedRepo(
+export async function loadLinkedRepo(
   pool: Pool,
   target: { orgId: string; projectSlug: string },
   installationId: number,
@@ -197,18 +197,7 @@ export class GithubRunPublisher {
     }
 
     const [owner, name] = repo.fullName.split("/") as [string, string];
-    const summary = sanitizeUntrustedGithubMarkdown(target.summary).slice(0, PR_BODY_SUMMARY_MAX);
-    const body = [
-      "> **Draft do agent đề xuất (D-6).** Cần người review trước khi merge. Không tự merge.",
-      "",
-      `- Task: \`${target.projectSlug}#${target.taskNumber}\``,
-      `- Run: \`${target.runId}\``,
-      `- Commit: \`${target.headSha}\``,
-      "",
-      "### Tóm tắt của agent (dữ liệu chưa kiểm chứng)",
-      "",
-      summary,
-    ].join("\n");
+    const body = runPullRequestBody(target);
     try {
       const pr = await this.github.createPullRequest(token, owner, name, {
         title: taskPullRequestTitle(target.projectSlug, target.taskNumber, target.taskTitle),
@@ -222,6 +211,28 @@ export class GithubRunPublisher {
       throw new RepoSyncError("publish_pr_failed");
     }
   }
+}
+
+/** Draft PR body for a run: fixed Vietnamese header plus the sanitized, untrusted agent summary. */
+export function runPullRequestBody(target: {
+  projectSlug: string;
+  taskNumber: number;
+  runId: string;
+  headSha: string;
+  summary: string;
+}): string {
+  const summary = sanitizeUntrustedGithubMarkdown(target.summary).slice(0, PR_BODY_SUMMARY_MAX);
+  return [
+    "> **Draft do agent đề xuất (D-6).** Cần người review trước khi merge. Không tự merge.",
+    "",
+    `- Task: \`${target.projectSlug}#${target.taskNumber}\``,
+    `- Run: \`${target.runId}\``,
+    `- Commit: \`${target.headSha}\``,
+    "",
+    "### Tóm tắt của agent (dữ liệu chưa kiểm chứng)",
+    "",
+    summary,
+  ].join("\n");
 }
 
 async function defaultReadBranchSha(repoPath: string, branch: string): Promise<string> {

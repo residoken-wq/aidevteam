@@ -261,7 +261,7 @@ export function runBranchName(taskNumber: number, title: string, runId: string):
   return `${base.slice(0, 103 - 13).replace(/[-.]+$/, "")}-${suffix}`;
 }
 
-function approvedContract(ctx: CodingRunContext): TaskContract {
+export function approvedContract(ctx: CodingRunContext): TaskContract {
   const parsed = TaskContractSchema.safeParse(ctx.contract);
   if (
     !parsed.success ||
@@ -293,7 +293,7 @@ function readSelectedFiles(root: string, paths: string[]): CodingFile[] {
   });
 }
 
-function describeTask(ctx: CodingRunContext, contract: TaskContract): string {
+export function describeTask(ctx: CodingRunContext, contract: TaskContract): string {
   const parts = [
     `Objective: ${contract.objective}`,
     "Acceptance criteria:",

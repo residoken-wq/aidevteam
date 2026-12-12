@@ -4,12 +4,24 @@ import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import type { NextFunction, Request, Response } from "express";
 import { AppModule, type AppOptions } from "./app.module";
-import { readGithubChecksPublishPrivateKey, readGithubIssuesPrivateKey } from "./config";
+import {
+  readGithubChecksPublishPrivateKey,
+  readGithubIssuesPrivateKey,
+  readWorkerApiPrivateKey,
+  type AppConfig,
+} from "./config";
+import { GithubAppJwtSigner } from "./github/client/app-jwt";
+import { GithubHttpClient } from "./github/client/github-http";
+import { InstallationTokenProvider } from "./github/client/installation-token";
+import type { WorkerRunDeps } from "./runs/worker-run.service";
 import { RedactingLogger } from "./logger";
 import { securityHeadersMiddleware } from "./security-headers";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_WEBHOOK_DRAIN_BYTES = 16 * 1024 * 1024;
+// D6-4b: propose-patch carries up to 400k characters of file content; JSON escaping can roughly double it.
+const MAX_WORKER_PATCH_BODY_BYTES = 2 * 1024 * 1024;
+const WORKER_PATCH_PATH_RE = /^\/[0-9a-fA-F-]{36}\/propose-patch\/?$/;
 
 /** Create the HTTP app with baseline hardening. Shared by main.ts and tests. */
 export async function createApp(options: AppOptions): Promise<INestApplication> {
@@ -18,10 +30,11 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
     options.githubIssuesPrivateKey ?? readGithubIssuesPrivateKey(options.config);
   const githubChecksPrivateKey =
     options.githubChecksPrivateKey ?? readGithubChecksPublishPrivateKey(options.config);
+  const workerRunDeps = options.workerRunDeps !== undefined ? options.workerRunDeps : buildWorkerRunDeps(options);
   const logger = new RedactingLogger();
   logger.setLogLevels(["error", "warn", "log"]);
   const app = await NestFactory.create<NestExpressApplication>(
-    AppModule.forRoot({ ...options, githubIssuesPrivateKey, githubChecksPrivateKey }),
+    AppModule.forRoot({ ...options, githubIssuesPrivateKey, githubChecksPrivateKey, workerRunDeps }),
     { logger },
   );
   app.disable("x-powered-by");
@@ -30,6 +43,17 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
 
   // Attach security headers before every other middleware (including raw webhook and body parsers).
   app.use(securityHeadersMiddleware);
+
+  // Larger JSON limit for the one worker route that sends files; every other route keeps the default limit.
+  if (options.config.workerApi?.coding?.enabled) {
+    app.use("/worker-api/v1/runs", (req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== "POST" || !WORKER_PATCH_PATH_RE.test(req.path)) {
+        next();
+        return;
+      }
+      readLimitedJson(req, res, next, MAX_WORKER_PATCH_BODY_BYTES);
+    });
+  }
 
   // Capture raw bytes for POST /webhooks/github (5 MiB limit) without altering body limits on other routes.
   // Registered before app.init() so it runs ahead of Nest's global JSON/urlencoded body parsers.
@@ -110,4 +134,80 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
 
   app.enableShutdownHooks();
   return app;
+}
+
+/**
+ * D6-4b: secrets for remote runs stay in Control Center. Built only when WORKER_API_CODING_ENABLED is true;
+ * config validation already requires the GitHub App ids, key file and the Claude manager.
+ */
+function buildWorkerRunDeps(options: { config: AppConfig }): WorkerRunDeps | null {
+  const coding = options.config.workerApi?.coding;
+  if (!coding?.enabled) return null;
+  const pem = readWorkerApiPrivateKey(options.config);
+  if (pem === null || coding.appId === null || coding.installationId === null) {
+    throw new Error("WORKER_API_CODING_ENABLED requires the GitHub App id, installation id and private key");
+  }
+  const github = new GithubHttpClient();
+  return {
+    tokens: new InstallationTokenProvider({
+      installationId: coding.installationId,
+      signer: new GithubAppJwtSigner(coding.appId, pem),
+      httpClient: github,
+    }),
+    github,
+    installationId: coding.installationId,
+  };
+}
+
+/** Parses a JSON body up to `maxBytes` (413 above it, 400 on bad JSON) and marks it parsed for later parsers. */
+function readLimitedJson(req: Request, res: Response, next: NextFunction, maxBytes: number): void {
+  const marked = req as Request & { _body?: boolean };
+  if (marked._body) {
+    next();
+    return;
+  }
+  const type = req.headers["content-type"];
+  if (typeof type !== "string" || !/^application\/json\b/i.test(type)) {
+    next();
+    return;
+  }
+  const declared = req.headers["content-length"];
+  if (typeof declared === "string" && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
+    res.setHeader("Connection", "close");
+    res.status(413).json({ statusCode: 413, message: "payload_too_large" });
+    req.destroy();
+    return;
+  }
+  marked._body = true;
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let done = false;
+  req.on("data", (chunk: Buffer | string) => {
+    if (done) return;
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    total += buf.length;
+    if (total > maxBytes) {
+      done = true;
+      chunks.length = 0;
+      res.setHeader("Connection", "close");
+      res.status(413).json({ statusCode: 413, message: "payload_too_large" });
+      req.destroy();
+      return;
+    }
+    chunks.push(buf);
+  });
+  req.on("end", () => {
+    if (done) return;
+    done = true;
+    try {
+      req.body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    } catch {
+      res.status(400).json({ statusCode: 400, message: "invalid_json" });
+      return;
+    }
+    next();
+  });
+  req.on("error", () => {
+    done = true;
+  });
 }

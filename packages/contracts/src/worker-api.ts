@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { rejectNullBytes } from "./common";
+import { CodingFileSchema, CodingPatchProposalSchema } from "./coding";
 import { TaskContractSchema } from "./task-contract";
 
 /**
@@ -82,3 +83,46 @@ export type WorkerApiClaimedRun = z.infer<typeof WorkerApiClaimedRunSchema>;
 export type WorkerApiClaimResponse = z.infer<typeof WorkerApiClaimResponseSchema>;
 export type WorkerApiCompleteRequest = z.infer<typeof WorkerApiCompleteRequestSchema>;
 export type WorkerApiCompleteResponse = z.infer<typeof WorkerApiCompleteResponseSchema>;
+
+/* D6-4b: run-scoped services, so the runner never holds the GitHub App key or the Anthropic API key. */
+
+const HeldRunFields = { instanceId: Uuid, claimToken: Uuid };
+
+export const WorkerApiRepoTokenRequestSchema = z
+  .object({ ...HeldRunFields, purpose: z.enum(["fetch", "push"]) })
+  .strict();
+
+/** Short-lived installation token scoped to the run's repository only (fetch: contents read; push: contents write). */
+export const WorkerApiRepoTokenResponseSchema = z
+  .object({
+    token: z.string().min(1),
+    fullName: z.string(),
+    defaultBranch: z.string(),
+  })
+  .strict();
+
+export const WorkerApiProposePatchRequestSchema = z
+  .object({ ...HeldRunFields, files: z.array(CodingFileSchema).min(1).max(20) })
+  .strict();
+
+export const WorkerApiProposePatchResponseSchema = z.object({ proposal: CodingPatchProposalSchema }).strict();
+
+export const WorkerApiPullRequestRequestSchema = z
+  .object({
+    ...HeldRunFields,
+    branch: z.string().regex(/^ai\/[A-Za-z0-9._-]{1,100}$/),
+    headSha: z.string().regex(/^[0-9a-f]{40}$/),
+    summary: rejectNullBytes(z.string().max(2000)),
+  })
+  .strict();
+
+export const WorkerApiPullRequestResponseSchema = z
+  .object({ prNumber: z.number().int().positive(), htmlUrl: z.string().url() })
+  .strict();
+
+export type WorkerApiRepoTokenRequest = z.infer<typeof WorkerApiRepoTokenRequestSchema>;
+export type WorkerApiRepoTokenResponse = z.infer<typeof WorkerApiRepoTokenResponseSchema>;
+export type WorkerApiProposePatchRequest = z.infer<typeof WorkerApiProposePatchRequestSchema>;
+export type WorkerApiProposePatchResponse = z.infer<typeof WorkerApiProposePatchResponseSchema>;
+export type WorkerApiPullRequestRequest = z.infer<typeof WorkerApiPullRequestRequestSchema>;
+export type WorkerApiPullRequestResponse = z.infer<typeof WorkerApiPullRequestResponseSchema>;
