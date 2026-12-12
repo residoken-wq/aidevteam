@@ -159,6 +159,10 @@ import {
   SupportEmbedTicketSchema,
   SupportTicketCreateSchema,
 } from "./support-ticket";
+import {
+  SupportTicketSeverityDecisionCreateSchema,
+  SupportTicketSeverityDecisionResponseSchema,
+} from "./support-ticket-severity-decision";
 import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
 import {
   SupportTicketTaskCreateResponseSchema,
@@ -1984,6 +1988,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/severity",
+    summary: "Record a human severity decision for a support ticket (org_admin or maintainer with task:write; append-only, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketSeverityDecisionCreateSchema,
+    responses: {
+      201: SupportTicketSeverityDecisionResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
       422: ErrorResponseSchema,
     },
   },

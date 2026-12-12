@@ -10,6 +10,7 @@ import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { SeverityDecisionForm } from "./severity-decision-form";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
 export interface SupportTicketsListViewProps {
@@ -23,6 +24,8 @@ export interface SupportTicketDetailViewProps {
   ticket: SupportAdminTicket;
   suggestions?: SupportTicketSuggestionsResponse | null;
   suggestionsUnavailable?: boolean;
+  /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
+  canDecideSeverity?: boolean;
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -262,6 +265,7 @@ export function SupportTicketDetailView({
   ticket,
   suggestions = null,
   suggestionsUnavailable = false,
+  canDecideSeverity = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
 
@@ -408,6 +412,35 @@ export function SupportTicketDetailView({
               <p className="text-sm muted">
                 Lý do: {suggestions.bundle.severity.reasons.join(", ")}
               </p>
+            ) : null}
+            {suggestions.severity_decision ? (
+              <p data-testid="severity-decision-current">
+                SEV do người chốt: <code>{suggestions.severity_decision.selected}</code>
+                {suggestions.severity_decision.overridden
+                  ? ` (khác gợi ý ${suggestions.severity_decision.suggested})`
+                  : " (đồng ý với gợi ý)"}{" "}
+                · SLA phản hồi đầu:{" "}
+                <code>{suggestions.severity_decision.sla_targets.first_response_minutes} phút</code> ·
+                GitHub user ID <code>{suggestions.severity_decision.decided_by_github_user_id}</code> lúc{" "}
+                {formatUtcAndVn(suggestions.severity_decision.decided_at)}
+                <br />
+                <span className="text-sm muted">Lý do: {suggestions.severity_decision.reason}</span>
+              </p>
+            ) : (
+              <p className="text-sm muted" data-testid="severity-decision-none">
+                Chưa có người chốt SEV cho ticket này.
+              </p>
+            )}
+            {canDecideSeverity ? (
+              <SeverityDecisionForm
+                productId={product.id}
+                ticketId={ticket.id}
+                suggested={suggestions.bundle.severity.suggested}
+                isSecurity={
+                  (ticket.kind as string) === "security" ||
+                  suggestions.bundle.triage.category === "security"
+                }
+              />
             ) : null}
           </div>
 

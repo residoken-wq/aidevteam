@@ -1,4 +1,5 @@
 import {
+  SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
 } from "@aidevteam/contracts";
@@ -248,6 +249,7 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
 
   beforeEach(async () => {
     await pool.query("DELETE FROM rate_limit_hits");
+    await pool.query("DELETE FROM support_ticket_task_links");
     await pool.query("DELETE FROM support_tickets");
     await pool.query("DELETE FROM support_messages");
     await pool.query("DELETE FROM support_conversations");
@@ -1210,5 +1212,167 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       )
     ).rows[0]!.n;
     expect(Number(linkCount)).toBe(1);
+  });
+
+  it("records a human severity decision (201) with decider from session, enforces RBAC/isolation/floor, and surfaces the latest decision in suggestions (P8-09B)", async () => {
+    const stgPkB = (
+      await pool.query<{ publishable_key_id: string }>(
+        "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging'",
+        [prodBId],
+      )
+    ).rows[0]!.publishable_key_id;
+    const hsA = await handshake(stgPkA1, signIdentityToken(validClaims({ sub: "usr_p809b_01" }), FAKE_SECRET_STG));
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_p809b_02" }), FAKE_SECRET_STG),
+    );
+
+    const newTicket = async (token: string, title: string, description: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description })
+          .expect(201)
+      ).body as { id: string };
+
+    const ticket = await newTicket(hsA.conversation_token, "Report filter shows wrong totals", "Totals differ on staging.");
+    const secTicket = await newTicket(
+      hsA.conversation_token,
+      "Security vulnerability CVE XSS token leak",
+      "Potential security breach exposing session token.",
+    );
+    const otherOrgTicket = await newTicket(hsB.conversation_token, "Other org severity ticket", "Belongs to org B.");
+
+    const url = (productId: string, ticketId: string) => `/support/products/${productId}/tickets/${ticketId}/severity`;
+    const body = { severity: "SEV3", reason: `Impact limited; contact test-user-01@example.com ${FAKE_GITHUB_PAT}` };
+
+    const countRows = async (ticketId: string) =>
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(*)::text AS n FROM support_ticket_severity_decisions WHERE ticket_id = $1",
+            [ticketId],
+          )
+        ).rows[0]!.n,
+      );
+
+    // No decision yet -> suggestions carry null
+    const before = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${ticket.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(SupportTicketSuggestionsResponseSchema.parse(before.body).severity_decision).toBeNull();
+
+    // 401 unauthenticated, 403 CSRF origin mismatch
+    await api().post(url(prodA1Id, ticket.id)).set("Origin", ORIGIN).send(body).expect(401);
+    await api()
+      .post(url(prodA1Id, ticket.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send(body)
+      .expect(403);
+
+    // 403 viewer / project_member
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api().post(url(prodA1Id, ticket.id)).set("Origin", ORIGIN).set("Cookie", as(actor)).send(body).expect(403);
+    }
+
+    // 404 cross-org, cross-product, unknown ticket, non-uuid
+    await api().post(url(prodA1Id, ticket.id)).set("Origin", ORIGIN).set("Cookie", as("admin_b")).send(body).expect(404);
+    await api()
+      .post(url(prodBId, otherOrgTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(body)
+      .expect(404);
+    await api().post(url(prodA2Id, ticket.id)).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send(body).expect(404);
+    await api()
+      .post(url(prodA1Id, "00000000-0000-4000-8000-000000000000"))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(body)
+      .expect(404);
+    await api().post(url(prodA1Id, "not-a-uuid")).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send(body).expect(404);
+
+    // 422: short reason, invalid severity, client-supplied decider, unknown field
+    for (const bad of [
+      { severity: "SEV3", reason: "short" },
+      { severity: "SEV9", reason: "A valid looking reason text." },
+      { severity: "SEV3", reason: "A valid looking reason text.", github_user_id: 900000035 },
+      { severity: "SEV3", reason: "A valid looking reason text.", extra: true },
+    ]) {
+      await api().post(url(prodA1Id, ticket.id)).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send(bad).expect(422);
+    }
+
+    // 422 security floor: a security ticket cannot be set below SEV2
+    const floorErr = await api()
+      .post(url(prodA1Id, secTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV3", reason: "Trying to downgrade a security ticket." })
+      .expect(422);
+    expect(floorErr.body.message).toBe("security_ticket_severity_floor");
+    expect(await countRows(ticket.id)).toBe(0);
+    expect(await countRows(secTicket.id)).toBe(0);
+
+    // 201 maintainer (support_ticket:read + task:write)
+    const first = await api()
+      .post(url(prodA1Id, ticket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send(body)
+      .expect(201);
+    const firstDto = SupportTicketSeverityDecisionResponseSchema.parse(first.body);
+    expect(firstDto.ticket_id).toBe(ticket.id);
+    expect(firstDto.decision.selected).toBe("SEV3");
+    expect(firstDto.decision.overridden).toBe(firstDto.decision.suggested !== "SEV3");
+    expect(firstDto.decision.decided_by_github_user_id).toBe(900000032);
+    expect(firstDto.decision.hotfix_eligible).toBe(false);
+    expect(firstDto.decision.reason).not.toContain("test-user-01@example.com");
+    expect(firstDto.decision.reason).not.toContain(FAKE_GITHUB_PAT);
+
+    // 201 org_admin on security ticket at SEV2 is allowed; becomes the latest decision there
+    const secOk = await api()
+      .post(url(prodA1Id, secTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV2", reason: "Confirmed security issue, keep SEV2." })
+      .expect(201);
+    expect(SupportTicketSeverityDecisionResponseSchema.parse(secOk.body).decision.hotfix_eligible).toBe(true);
+
+    // A second decision on the same ticket is appended; suggestions show the latest
+    await api()
+      .post(url(prodA1Id, ticket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV4", reason: "Cosmetic only after re-check." })
+      .expect(201);
+    expect(await countRows(ticket.id)).toBe(2);
+    const after = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${ticket.id}/suggestions`)
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
+    const afterDecision = SupportTicketSuggestionsResponseSchema.parse(after.body).severity_decision;
+    expect(afterDecision?.selected).toBe("SEV4");
+    expect(afterDecision?.decided_by_github_user_id).toBe(900000031);
+
+    // Stored rows redacted; audit carries no reason/ticket content
+    const stored = await pool.query<{ reason: string }>(
+      "SELECT reason FROM support_ticket_severity_decisions WHERE ticket_id = $1",
+      [ticket.id],
+    );
+    expect(JSON.stringify(stored.rows)).not.toContain("test-user-01@example.com");
+    expect(JSON.stringify(stored.rows)).not.toContain(FAKE_GITHUB_PAT);
+    const audit = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.severity_decided' AND target_id = $2
+        ORDER BY occurred_at, id`,
+      [orgAId, ticket.id],
+    );
+    expect(audit.rows).toHaveLength(2);
+    expect(audit.rows[0]!.metadata.selected).toBe("SEV3");
+    expect(JSON.stringify(audit.rows)).not.toContain("Impact limited");
+    expect(JSON.stringify(audit.rows)).not.toContain("Report filter shows wrong totals");
   });
 });

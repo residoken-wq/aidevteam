@@ -30,6 +30,7 @@ vi.mock("../../../../lib/server-api", async (importOriginal) => {
 
 import SupportTicketDetailPage from "./[ticketId]/page";
 import SupportTicketsPage from "./page";
+import { severityOptionsFor } from "./severity-decision-form";
 import {
   SupportTicketDetailView,
   SupportTicketsListView,
@@ -200,8 +201,10 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
   it("never uses dangerouslySetInnerHTML in ticket views or task actions", () => {
     const viewsSrc = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
     const actionsSrc = fs.readFileSync(path.resolve(__dirname, "ticket-task-actions.tsx"), "utf-8");
+    const severitySrc = fs.readFileSync(path.resolve(__dirname, "severity-decision-form.tsx"), "utf-8");
     expect(viewsSrc).not.toContain("dangerouslySetInnerHTML");
     expect(actionsSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(severitySrc).not.toContain("dangerouslySetInnerHTML");
   });
 
   it("renders suggestions panel with disabled create-task button until confirmed and escapes untrusted script strings (P8-08B AC-3)", () => {
@@ -242,6 +245,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
       generated_at: "2026-12-09T08:00:00.000Z",
       bundle,
       linked_task: null,
+      severity_decision: null,
       requiresHuman: true,
     };
 
@@ -288,6 +292,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
       generated_at: "2026-12-09T08:00:00.000Z",
       bundle,
       linked_task: { project_slug: "demo-project", number: 42 },
+      severity_decision: null,
       requiresHuman: true,
     };
 
@@ -333,6 +338,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
       generated_at: "2026-12-09T08:00:00.000Z",
       bundle,
       linked_task: null,
+      severity_decision: null,
       requiresHuman: true,
     };
 
@@ -361,5 +367,139 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
 
     expect(html).not.toContain(`data-testid="ticket-suggestions-panel"`);
     expect(html).toContain(`data-testid="ticket-suggestions-unavailable"`);
+  });
+});
+
+function suggestionsFor(
+  ticket: SupportAdminTicket,
+  severityDecision: SupportTicketSuggestionsResponse["severity_decision"] = null,
+): SupportTicketSuggestionsResponse {
+  const bundle = buildSupportSuggestionBundle({
+    ticket: {
+      id: ticket.id,
+      product: sampleProduct.product_slug,
+      kind: ticket.kind,
+      status: ticket.status,
+      title: ticket.title,
+      description: ticket.description,
+      has_evidence: false,
+      release_version: ticket.release_version,
+      created_at: ticket.created_at,
+    },
+    candidates: [],
+    requested_by: { github_user_id: 900000003, role: "maintainer" },
+    locale: "vi",
+  });
+  return {
+    ticket_id: ticket.id,
+    generated_at: "2026-12-12T03:00:00.000Z",
+    bundle,
+    linked_task: null,
+    severity_decision: severityDecision,
+    requiresHuman: true,
+  };
+}
+
+const plainTicket: SupportAdminTicket = {
+  ...sampleTicket,
+  title: "Bộ lọc báo cáo hiển thị sai tổng",
+  description: "Tổng số khác nhau trên staging.",
+};
+
+const securityTicket: SupportAdminTicket = {
+  ...sampleTicket,
+  title: "Security vulnerability CVE XSS token leak",
+  description: "Potential security breach exposing session token.",
+};
+
+describe("Severity decision UI (P8-09B)", () => {
+  beforeEach(() => {
+    mockApiGet.mockReset();
+  });
+
+  it("limits security tickets to SEV1/SEV2 and allows all levels otherwise", () => {
+    expect(severityOptionsFor(true)).toEqual(["SEV1", "SEV2"]);
+    expect(severityOptionsFor(false)).toEqual(["SEV1", "SEV2", "SEV3", "SEV4"]);
+  });
+
+  it("renders the decision form only when canDecideSeverity, with submit disabled until a reason is entered", () => {
+    const suggestions = suggestionsFor(plainTicket);
+    const withForm = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: plainTicket,
+        suggestions,
+        canDecideSeverity: true,
+      }),
+    );
+    expect(withForm).toContain('data-testid="severity-decision-form"');
+    expect(withForm).toContain('data-testid="severity-decision-none"');
+    expect(withForm).toMatch(/<button[^>]*disabled=""[^>]*data-testid="severity-decision-submit"/);
+    for (const sev of ["SEV1", "SEV2", "SEV3", "SEV4"]) {
+      expect(withForm).toContain(`value="${sev}"`);
+    }
+    expect(withForm).toContain(`${suggestions.bundle.severity.suggested} (gợi ý)`);
+
+    const withoutForm = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: plainTicket,
+        suggestions,
+      }),
+    );
+    expect(withoutForm).not.toContain('data-testid="severity-decision-form"');
+  });
+
+  it("offers only SEV1/SEV2 with a floor notice for security tickets", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: securityTicket,
+        suggestions: suggestionsFor(securityTicket),
+        canDecideSeverity: true,
+      }),
+    );
+    expect(html).toContain('data-testid="severity-decision-security-floor"');
+    expect(html).toContain('value="SEV1"');
+    expect(html).toContain('value="SEV2"');
+    expect(html).not.toContain('value="SEV3"');
+    expect(html).not.toContain('value="SEV4"');
+  });
+
+  it("shows the latest human decision with the decider GitHub user ID and escapes the reason", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportTicketDetailView, {
+        product: sampleProduct,
+        ticket: plainTicket,
+        suggestions: suggestionsFor(plainTicket, {
+          suggested: "SEV3",
+          selected: "SEV4",
+          overridden: true,
+          reason: "Chỉ ảnh hưởng hiển thị <script>alert(3)</script>",
+          sla_targets: { first_response_minutes: 1440, update_interval_minutes: 4320 },
+          hotfix_eligible: false,
+          decided_by_github_user_id: 900000003,
+          decided_at: "2026-12-12T03:30:00.000Z",
+        }),
+      }),
+    );
+    expect(html).toContain('data-testid="severity-decision-current"');
+    expect(html).toContain("khác gợi ý SEV3");
+    expect(html).toContain("900000003");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(3)&lt;/script&gt;");
+    expect(html).not.toContain('data-testid="severity-decision-none"');
+  });
+
+  it("passes canDecideSeverity from task:write on the detail page (maintainer yes)", async () => {
+    mockApiGet.mockResolvedValueOnce(makeMe("maintainer"));
+    mockApiGet.mockResolvedValueOnce(sampleProduct);
+    mockApiGet.mockResolvedValueOnce(plainTicket);
+    mockApiGet.mockResolvedValueOnce(suggestionsFor(plainTicket));
+
+    const element = await SupportTicketDetailPage({
+      params: Promise.resolve({ slug: "demo-project", ticketId: plainTicket.id }),
+    });
+    expect(renderToStaticMarkup(element)).toContain('data-testid="severity-decision-form"');
   });
 });

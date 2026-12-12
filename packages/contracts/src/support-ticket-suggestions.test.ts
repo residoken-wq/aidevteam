@@ -41,6 +41,7 @@ describe("SupportTicketSuggestionsResponseSchema (P8-07B)", () => {
       generated_at: "2026-12-09T07:05:00.000Z",
       bundle: sampleBundle,
       linked_task: null,
+      severity_decision: null,
       requiresHuman: true,
     };
     const parsed = SupportTicketSuggestionsResponseSchema.parse(payload);

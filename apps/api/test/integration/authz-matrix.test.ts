@@ -787,6 +787,16 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
         body: "Strict task body.",
       },
     },
+    {
+      name: "POST /support/products/{id}/tickets/{ticketId}/severity",
+      method: "post",
+      path: "/support/products/00000000-0000-0000-0000-000000000000/tickets/00000000-0000-0000-0000-000000000000/severity",
+      actor: "admin_a",
+      validBody: {
+        severity: "SEV3",
+        reason: "Strict severity decision reason.",
+      },
+    },
   ];
 
   it.each(writeTestCases)(

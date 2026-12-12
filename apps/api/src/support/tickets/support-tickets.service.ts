@@ -1,5 +1,8 @@
 import {
+  applyHumanSeverityOverride,
   buildSupportSuggestionBundle,
+  DEFAULT_SUPPORT_SLA_TARGETS,
+  isHotfixEligibleSeverity,
   redactDeep,
   resolveReleaseVersion,
   SUPPORT_DUPLICATE_MAX_TICKETS,
@@ -8,7 +11,11 @@ import {
   SUPPORT_TICKET_TITLE_MAX_CHARS,
   SupportAdminTicketListQuerySchema,
   SupportEmbedTicketListQuerySchema,
+  SUPPORT_SECURITY_SEVERITY_FLOOR,
   SupportTicketCreateSchema,
+  SupportTicketSeverityDecisionCreateSchema,
+  SupportTicketSeverityDecisionResponseSchema,
+  SupportTicketSeverityDecisionSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
   SupportTicketTaskCreateSchema,
@@ -19,13 +26,17 @@ import {
   type SupportEmbedTicket,
   type SupportEmbedTicketListResponse,
   type SupportEnvironment,
+  type SupportSeverity,
+  type SupportSuggestionBundleOutput,
   type SupportTaskBridgeRole,
   type SupportTicketKind,
+  type SupportTicketSeverityDecision,
+  type SupportTicketSeverityDecisionResponse,
   type SupportTicketStatus,
   type SupportTicketSuggestionsResponse,
   type SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
-import type { Pool } from "@aidevteam/db";
+import type { Pool, PoolClient } from "@aidevteam/db";
 import {
   ConflictException,
   ForbiddenException,
@@ -50,6 +61,29 @@ import {
 } from "../embed-auth";
 
 const UuidSchema = z.string().uuid();
+
+type Queryable = Pool | PoolClient;
+
+interface SeverityDecisionRow {
+  suggested_severity: SupportSeverity;
+  selected_severity: SupportSeverity;
+  overridden: boolean;
+  reason: string;
+  decided_by_github_user_id: string | number;
+  created_at: Date;
+}
+
+const toSeverityDecisionDto = (r: SeverityDecisionRow): SupportTicketSeverityDecision =>
+  SupportTicketSeverityDecisionSchema.parse({
+    suggested: r.suggested_severity,
+    selected: r.selected_severity,
+    overridden: r.overridden,
+    reason: r.reason,
+    sla_targets: { ...DEFAULT_SUPPORT_SLA_TARGETS[r.selected_severity] },
+    hotfix_eligible: isHotfixEligibleSeverity(r.selected_severity),
+    decided_by_github_user_id: Number(r.decided_by_github_user_id),
+    decided_at: r.created_at.toISOString(),
+  });
 
 interface TicketRow {
   id: string;
@@ -485,18 +519,14 @@ export class SupportTicketsService {
     return toAdminTicketDto(row);
   }
 
-  async getTicketSuggestions(
+  private async loadTicketRow(
+    db: Queryable,
     orgId: string,
-    actor: { userId: string; githubUserId: number; roles: readonly string[] },
     productId: string,
     ticketId: string,
-  ): Promise<SupportTicketSuggestionsResponse> {
-    const product = await this.requireProduct(orgId, productId);
-    if (!UuidSchema.safeParse(ticketId).success) {
-      throw new NotFoundException();
-    }
-
-    const r = await this.pool.query<TicketRow>(
+    forUpdate = false,
+  ): Promise<TicketRow | undefined> {
+    const r = await db.query<TicketRow>(
       `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
               t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
               t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
@@ -506,15 +536,21 @@ export class SupportTicketsService {
            ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
         WHERE t.org_id = $1
           AND t.product_id = $2
-          AND t.id = $3`,
-      [orgId, product.id, ticketId],
+          AND t.id = $3${forUpdate ? "\n          FOR UPDATE OF t" : ""}`,
+      [orgId, productId, ticketId],
     );
-    const row = r.rows[0];
-    if (!row) {
-      throw new NotFoundException();
-    }
+    return r.rows[0];
+  }
 
-    const candidateRes = await this.pool.query<{
+  /** Same bundle as the suggestions panel shows, so a severity decision compares against what the human saw. */
+  private async buildTicketBundle(
+    db: Queryable,
+    orgId: string,
+    product: { id: string; product_slug: string },
+    row: TicketRow,
+    actor: { githubUserId: number; roles: readonly string[] },
+  ): Promise<{ bundle: SupportSuggestionBundleOutput; candidateCount: number }> {
+    const candidateRes = await db.query<{
       id: string;
       title: string;
       description: string;
@@ -561,6 +597,42 @@ export class SupportTicketsService {
       },
       locale: "vi",
     });
+    return { bundle, candidateCount: candidateRes.rows.length };
+  }
+
+  private async latestSeverityDecision(
+    db: Queryable,
+    orgId: string,
+    ticketId: string,
+  ): Promise<SupportTicketSeverityDecision | null> {
+    const r = await db.query<SeverityDecisionRow>(
+      `SELECT suggested_severity, selected_severity, overridden, reason, decided_by_github_user_id, created_at
+         FROM support_ticket_severity_decisions
+        WHERE org_id = $1 AND ticket_id = $2
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [orgId, ticketId],
+    );
+    return r.rows[0] ? toSeverityDecisionDto(r.rows[0]) : null;
+  }
+
+  async getTicketSuggestions(
+    orgId: string,
+    actor: { userId: string; githubUserId: number; roles: readonly string[] },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportTicketSuggestionsResponse> {
+    const product = await this.requireProduct(orgId, productId);
+    if (!UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const row = await this.loadTicketRow(this.pool, orgId, product.id, ticketId);
+    if (!row) {
+      throw new NotFoundException();
+    }
+
+    const { bundle, candidateCount } = await this.buildTicketBundle(this.pool, orgId, product, row, actor);
 
     const linkRes = await this.pool.query<{ project_slug: string; number: number }>(
       `SELECT p.slug AS project_slug, t.number
@@ -573,6 +645,8 @@ export class SupportTicketsService {
     const linkedTask = linkRes.rows[0]
       ? { project_slug: linkRes.rows[0].project_slug, number: linkRes.rows[0].number }
       : null;
+
+    const severityDecision = await this.latestSeverityDecision(this.pool, orgId, row.id);
 
     await writeAudit(this.pool, {
       action: "support_ticket.read",
@@ -587,7 +661,7 @@ export class SupportTicketsService {
         ticketId: row.id,
         kind: row.kind,
         status: row.status,
-        candidateCount: candidateRes.rows.length,
+        candidateCount,
       },
     });
 
@@ -596,8 +670,121 @@ export class SupportTicketsService {
       generated_at: new Date().toISOString(),
       bundle,
       linked_task: linkedTask,
+      severity_decision: severityDecision,
       requiresHuman: true,
     });
+  }
+
+  /**
+   * Records a human severity decision (P8-09B). Append-only: each call adds a row and the latest row wins.
+   * The suggestion is recomputed server-side; the decider comes from the session. Security tickets cannot be
+   * set below SEV2 (fail closed). Requires support_ticket:read (controller) and task:write (here), as for
+   * creating a task from a ticket (D-2026-12-11-01).
+   */
+  async recordSeverityDecision(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      roles: readonly string[];
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketSeverityDecisionResponse> {
+    const input = parseOr422(SupportTicketSeverityDecisionCreateSchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string; product_slug: string }>(
+        "SELECT id, product_slug FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      const { bundle } = await this.buildTicketBundle(client, orgId, product, row, actor);
+      const isSecurity = (row.kind as string) === "security" || bundle.triage.category === "security";
+      if (
+        isSecurity &&
+        !(SUPPORT_SECURITY_SEVERITY_FLOOR as readonly SupportSeverity[]).includes(input.severity)
+      ) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "security_ticket_severity_floor",
+          issues: [{ path: "severity", message: "security tickets must stay at SEV1 or SEV2" }],
+        });
+      }
+
+      const decided = applyHumanSeverityOverride(bundle.severity, {
+        github_user_id: actor.githubUserId,
+        severity: input.severity,
+        reason: input.reason,
+      });
+      const reason = redactDeep(decided.overrideReason) as string;
+
+      const ins = await client.query<SeverityDecisionRow>(
+        `INSERT INTO support_ticket_severity_decisions
+           (org_id, ticket_id, suggested_severity, selected_severity, overridden, reason,
+            decided_by_user_id, decided_by_github_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING suggested_severity, selected_severity, overridden, reason, decided_by_github_user_id, created_at`,
+        [
+          orgId,
+          row.id,
+          decided.suggested,
+          decided.selected,
+          decided.overridden,
+          reason,
+          actor.userId,
+          actor.githubUserId,
+        ],
+      );
+
+      await writeAudit(client, {
+        action: "support_ticket.severity_decided",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          productId: product.id,
+          ticketId: row.id,
+          suggested: decided.suggested,
+          selected: decided.selected,
+          overridden: decided.overridden,
+        },
+      });
+
+      await client.query("COMMIT");
+      return SupportTicketSeverityDecisionResponseSchema.parse({
+        ticket_id: row.id,
+        decision: toSeverityDecisionDto(ins.rows[0]!),
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async createTaskFromTicket(

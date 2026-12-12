@@ -52,6 +52,7 @@ export default async function SupportTicketDetailPage({
       ticket={ticket}
       suggestions={suggestions}
       suggestionsUnavailable={suggestionsUnavailable}
+      canDecideSeverity={can(me, "task:write")}
     />
   );
 }
