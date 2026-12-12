@@ -4,7 +4,7 @@
 # Collects into a new mode-700 evidence directory (files mode 600, owned by root):
 #   - Last 200 lines of $DEPLOY_DIR/deploy.log
 #   - `docker compose ps` (service, image, status)
-#   - Last 200 lines of logs for api, web, notifier (filtered for KEY=VALUE secrets)
+#   - Last 200 lines of logs for api, web, notifier, worker (filtered for KEY=VALUE secrets)
 #   - HTTP status codes from curl against HEALTH_URLS (never logs response bodies)
 #   - IMAGE_* lines only from $DEPLOY_DIR/release.env and $DEPLOY_DIR/release.prev.env
 #
@@ -127,8 +127,8 @@ else
   printf '# absent: %s\n' "$COMPOSE_FILE" > "$OUT_DIR/compose-ps.txt"
 fi
 
-# 5. Last 200 lines of container logs for api, web, notifier (filtered)
-for svc in api web notifier; do
+# 5. Last 200 lines of container logs for api, web, notifier, worker (filtered)
+for svc in api web notifier worker; do
   if [ -f "$COMPOSE_FILE" ]; then
     docker compose --project-name "$PROJECT" "${compose_envs[@]}" -f "$COMPOSE_FILE" \
       logs --no-color --tail=200 "$svc" 2>&1 | filter_sensitive_output > "$OUT_DIR/${svc}.log" || true
