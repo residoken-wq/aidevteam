@@ -55,7 +55,7 @@ Nguyên tắc giữ nguyên:
 | **D6-3** | Đẩy branch `ai/*` và mở PR draft, gắn với task (`task_pull_requests`) | `apps/api/src/github/**` | Q1 đã duyệt (D-2026-12-12-13); Owner còn phải đổi quyền App trên GitHub |
 | **D6-4a** | Worker API `/worker-api/v1`: đăng ký instance, heartbeat, claim (kèm contract đã duyệt), complete. Xác thực bằng token worker (server chỉ lưu SHA-256) | `apps/api/**`, `packages/contracts` | Không (Q3 đã chọn API) |
 | **D6-4b** | API theo từng run (mục 3.2) cho runner: (1) cấp token GitHub ngắn hạn chỉ cho repo của run (sync/push); (2) gọi Claude ở Control Center (API key không rời Control Center); (3) mở PR draft ở Control Center | `apps/api/**` | Không |
-| **D6-4c** | Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
+| **D6-4c** | (mục 3.3) Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
 | **D6-4d** | Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
 | **D6-5** | Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
@@ -96,6 +96,27 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - token chỉ cấp cho một repo, mỗi claim một lần, có audit;
   - code dự án chỉ chạy trong container gVisor không có mạng và không thấy token (D6-5).
 
+### 3.3 Worker từ xa (D6-4c)
+
+- **Chạy:** `node dist/remote-worker-main.js` (`pnpm --filter @aidevteam/api start:remote-worker`), trên VPS runner.
+- **Cấu hình** (không có `DATABASE_URL`, key GitHub App hay `ANTHROPIC_API_KEY`):
+
+  | Biến | Ý nghĩa |
+  |---|---|
+  | `CONTROL_CENTER_URL` | URL Control Center; bắt buộc `https` (chỉ cho `http` với loopback) |
+  | `WORKER_API_TOKEN_FILE` | Đường dẫn tuyệt đối tới file chứa token worker. Token không đặt trong biến môi trường, để process con không thừa hưởng |
+  | `WORKER_LABEL`, `WORKER_CONCURRENCY` | Nhãn (mặc định `runner`), số run song song 1..8 (mặc định 1) |
+  | `RUNNER_TIMEOUT_MS` | 300000..3600000, mặc định 900000 |
+  | `CODING_RUNNER_REPO_ROOT`, `CODING_RUNNER_WORKTREE_ROOT` | Hai thư mục tuyệt đối, tách rời |
+  | `WORKER_REMOTE_PUBLISH_ENABLED` | `true` thì đẩy branch và mở PR draft (Control Center cũng phải bật `WORKER_API_PUBLISH_ENABLED`, D-2026-12-12-15) |
+
+- **Cách làm:**
+  - dùng lại vòng lặp `WorkerProcess`; hàng đợi là `RemoteRunQueue`, gọi Worker API thay cho PostgreSQL;
+  - dùng lại `CodingRunner` của D6-1. Context lấy từ payload `claim`. Mirror repo dùng token `fetch`; patch do Control Center gọi Claude; publish dùng token `push` rồi gọi `pull-request`;
+  - lease và heartbeat lấy theo phản hồi `register`. Heartbeat nhận 410 thì mọi run đang giữ coi như mất, kết quả bị bỏ;
+  - client không theo redirect. Lỗi chỉ mang mã ngắn (`worker_api_409_run_not_held`), không chứa token.
+- **Chưa làm:** đóng gói và triển khai trên VPS runner (D6-4d, chờ Q2); chạy test của dự án trong gVisor (D6-5).
+
 ## 4. Câu hỏi cho Owner
 
 - **Q1 — Quyền Contents: Read & write cho App `conixaicenter`.** → **Owner duyệt 12/12/2026 (D-2026-12-12-13).** Cần để đẩy branch `ai/*` (D6-3). Ràng buộc đề xuất:
@@ -110,7 +131,7 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - **(b)** worker gọi API Control Center qua HTTPS bằng token worker riêng, không giữ credential DB.
 
   **Đề xuất (b):** runner chạy code không tin cậy, nên không nên giữ credential DB. Đổi lại phải làm thêm API claim/heartbeat/complete, khoảng 1 PR nữa.
-- **Q5 — Token ghi repo nằm ở runner (D6-4b).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác là runner gửi git bundle về để Control Center tự đẩy, nhưng image api hiện không có `git` và việc này tốn thêm khoảng 1 PR. Chờ Owner chọn.
+- **Q5 — Token ghi repo nằm ở runner (D6-4b).** → **Owner chọn phương án đề xuất (D-2026-12-12-15).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác là runner gửi git bundle về để Control Center tự đẩy, nhưng image api hiện không có `git` và việc này tốn thêm khoảng 1 PR. Chờ Owner chọn.
 - **Q4 — Model và chi phí.** Adapter dùng `claude-opus-5-5`, effort `high`, tối đa 32.000 token output mỗi lần gọi. Ngân sách chung `CLAUDE_MANAGER_MONTHLY_BUDGET_USD=50` (D-2026-12-12-06); vượt thì run fail (`budget_exceeded`). Không đổi gì nếu Owner không có ý kiến khác.
 
 ## 5. Rủi ro chính
