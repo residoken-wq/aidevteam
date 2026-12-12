@@ -52,8 +52,8 @@ Nguyên tắc giữ nguyên:
 |---|---|---|---|
 | **D6-1** | `CodingRunner`: bước 2–7 trên một repo đã có sẵn ở máy worker. Cờ `CODING_RUNNER_ENABLED` (mặc định `false`, không bật chung với mock). Output schema riêng. Test bằng Claude client giả và repo git tạm | `apps/api/src/runs/**`, `worker-config.ts`, `packages/contracts` | Không (đã có D-6) |
 | **D6-2** | Lấy repo sản phẩm: mirror `git fetch` bằng token installation của App (Contents read). Token đưa qua credential helper, không nằm trong argv, env của tiến trình con hay log | `packages/worker-runtime/**`, `apps/api/src/github/**` | Không |
-| **D6-3** | Đẩy branch `ai/*` và mở PR draft, gắn với task (`task_pull_requests`) | `apps/api/src/github/**` | **Có: Q1** |
-| **D6-4** | Triển khai worker trên VPS runner, kết nối về Control Center | `deploy/**` | **Có: Q2, Q3** |
+| **D6-3** | Đẩy branch `ai/*` và mở PR draft, gắn với task (`task_pull_requests`) | `apps/api/src/github/**` | Q1 đã duyệt (D-2026-12-12-13); Owner còn phải đổi quyền App trên GitHub |
+| **D6-4** | Triển khai worker trên VPS runner, kết nối về Control Center **qua API** (Q3, D-2026-12-12-14) | `apps/api/**`, `deploy/**` | **Có: Q2** |
 | **D6-5** | Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
 
@@ -61,14 +61,14 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
 
 ## 4. Câu hỏi cho Owner
 
-- **Q1 — Quyền Contents: Read & write cho App `conixaicenter`.** Cần để đẩy branch `ai/*` (D6-3). Ràng buộc đề xuất:
+- **Q1 — Quyền Contents: Read & write cho App `conixaicenter`.** → **Owner duyệt 12/12/2026 (D-2026-12-12-13).** Cần để đẩy branch `ai/*` (D6-3). Ràng buộc đề xuất:
   - backend chỉ đẩy ref `refs/heads/ai/*`, không bao giờ đẩy `main`;
   - repo sản phẩm bật branch protection hoặc ruleset cho `main` (bắt buộc PR, không cho bypass);
   - cấp cho đúng repo sản phẩm, không cấp cho cả 5 repo nếu GitHub cho chọn.
 
   Đổi quyền App thì GitHub bắt chủ cài đặt chấp nhận lại; việc này Owner làm.
 - **Q2 — VPS runner** (P4-06 phương án B): thông số, IP, chi phí đang `CHƯA CẤU HÌNH`. Nếu chưa có VPS, có cho D6-1..D6-3 tạm chạy trong service `worker` trên VPS production không? Lý do có thể cho: các bước này không chạy code của repo sản phẩm. **Đề xuất: không.** Giữ đúng D-6 và chờ VPS runner, vì worker trên VPS production chạm chung mạng với DB production.
-- **Q3 — Kết nối runner ↔ Control Center.** Hai phương án:
+- **Q3 — Kết nối runner ↔ Control Center.** → **Owner chọn (b) API (D-2026-12-12-14).** Hai phương án:
   - **(a)** worker trên VPS runner nối thẳng PostgreSQL bằng role DB riêng, quyền hẹp, qua mạng riêng (WireGuard);
   - **(b)** worker gọi API Control Center qua HTTPS bằng token worker riêng, không giữ credential DB.
 

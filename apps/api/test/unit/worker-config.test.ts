@@ -61,6 +61,7 @@ describe("loadWorkerConfig (AC-7)", () => {
       worktreeRoot: null,
       baseRef: "main",
       repoSync: { enabled: false, appId: null, installationId: null, privateKeyFile: null },
+      publishEnabled: false,
     });
     const root = process.platform === "win32" ? "C:\\srv" : "/srv";
     const ok = {
@@ -99,6 +100,11 @@ describe("loadWorkerConfig (AC-7)", () => {
     );
     expect(() => loadWorkerConfig({ ...sync, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
       /GITHUB_APP_INSTALLATION_ID is required when CODING_RUNNER_REPO_SYNC_ENABLED is true/,
+    );
+    // D6-3: publishing needs repo sync.
+    expect(loadWorkerConfig({ ...sync, CODING_RUNNER_PUBLISH_ENABLED: "true" }).codingRunner?.publishEnabled).toBe(true);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_PUBLISH_ENABLED: "true" })).toThrow(
+      /CODING_RUNNER_REPO_SYNC_ENABLED=true is required when CODING_RUNNER_PUBLISH_ENABLED/,
     );
     expect(loadWorkerConfig({ ...ok, CODING_RUNNER_BASE_REF: "develop" }).codingRunner?.baseRef).toBe("develop");
     expect(() => loadWorkerConfig({ ...ok, CLAUDE_MANAGER_ENABLED: "false" })).toThrow(/CLAUDE_MANAGER_ENABLED=true is required when CODING_RUNNER_ENABLED/);

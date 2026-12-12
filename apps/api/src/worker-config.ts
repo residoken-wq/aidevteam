@@ -125,6 +125,11 @@ const WorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "true"),
+    // D6-3 (Q1, D-2026-12-12-13): push the run's ai/* branch and open a draft PR (GitHub App Contents: write).
+    CODING_RUNNER_PUBLISH_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
     RELEASE_APPROVAL_VERIFY_ENABLED: z
       .string()
       .optional()
@@ -258,6 +263,13 @@ const WorkerEnvSchema = z
     if (e.CODING_RUNNER_ENABLED) {
       validateCodingRunnerEnv(e, ctx);
     }
+    if (e.CODING_RUNNER_PUBLISH_ENABLED && !e.CODING_RUNNER_REPO_SYNC_ENABLED) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CODING_RUNNER_REPO_SYNC_ENABLED"],
+        message: "CODING_RUNNER_REPO_SYNC_ENABLED=true is required when CODING_RUNNER_PUBLISH_ENABLED is true",
+      });
+    }
     if (e.CODING_RUNNER_REPO_SYNC_ENABLED && !e.CODING_RUNNER_ENABLED) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -329,6 +341,8 @@ export interface CodingRunnerConfig {
     installationId: number | null;
     privateKeyFile: string | null;
   };
+  /** D6-3: push the run branch and open a draft PR; requires repoSync. */
+  publishEnabled: boolean;
 }
 
 /** Coding runs call Claude at high effort; anything shorter than this would time out most runs. */
@@ -430,6 +444,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
         installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
         privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
       },
+      publishEnabled: e.CODING_RUNNER_PUBLISH_ENABLED,
     },
     claudePrReview: {
       enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,

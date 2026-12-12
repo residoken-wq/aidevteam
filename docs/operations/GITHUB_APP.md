@@ -1,6 +1,6 @@
 # P5-01: GitHub App cho Control Center
 
-> **Trạng thái:** ma trận quyền giai đoạn 1 **Owner đã duyệt** (D-2026-12-01-04). App đã đăng ký: tên `conixaicenter`, App ID `6002521`. Installation ID `187716338`, cài trên 5 repo đã chọn (tên repo không ghi vào repo public, R-28). Giai đoạn 2 **Owner đã duyệt** (D-2026-12-01-06): Pull requests, Issues, Checks Read & write; **Contents giữ Read-only**.
+> **Trạng thái:** ma trận quyền giai đoạn 1 **Owner đã duyệt** (D-2026-12-01-04). App đã đăng ký: tên `conixaicenter`, App ID `6002521`. Installation ID `187716338`, cài trên 5 repo đã chọn (tên repo không ghi vào repo public, R-28). Giai đoạn 2 **Owner đã duyệt** (D-2026-12-01-06): Pull requests, Issues, Checks Read & write; Contents giữ Read-only. **Giai đoạn 3 Owner đã duyệt** (D-2026-12-12-13, D-6): **Contents Read & write** để agent đẩy branch `ai/*` và mở PR draft. Trạng thái trên GitHub: `CHƯA CẤU HÌNH` cho tới khi Owner đổi quyền App và chấp nhận lại installation.
 >
 > **Ai làm:** Owner (`residoken-wq`) đăng ký và cài đặt App trên GitHub. Claude không thao tác cấu hình GitHub (CLAUDE.md §7).
 >
@@ -32,7 +32,7 @@ Mức quyền chính xác của từng endpoint cần đối chiếu lại trên
 | Checks | Read-only | **Read & write** | P5-03 đọc check; P5-07 đăng check `claude-review` |
 | Commit statuses | Read-only | Read-only | Đọc trạng thái CI |
 | Actions | Read-only | Read-only | Đọc `workflow_run` |
-| Contents | Read-only | Read-only (D-2026-12-01-06: chưa cấp write) | P5-05 tạo branch (`POST /git/refs`). Ghi Contents cho phép đẩy code vào branch, nên chỉ cấp khi P5-05 cần |
+| Contents | Read-only | Read-only (D-2026-12-01-06); **Read & write từ giai đoạn 3** (D-2026-12-12-13) | D6-2 đọc repo; D6-3 đẩy đúng một branch `ai/*` của run (không force, không `main`). Token chỉ cấp cho repo của project |
 | Workflows | **No access** | **No access** | Không bao giờ để App sửa `.github/workflows` |
 | Administration | **No access** | **No access** | Không sửa branch protection hay ruleset (CLAUDE.md §0) |
 | Secrets | **No access** | **No access** | |

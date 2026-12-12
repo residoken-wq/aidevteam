@@ -394,6 +394,35 @@ export class GithubHttpClient {
     return parsed.data;
   }
 
+  /**
+   * D6-3: opens a pull request; callers always pass `draft: true` so a human reviews before anything merges.
+   * UNVERIFIED against the live API: "Create a pull request" needs Pull requests: write
+   * (https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request).
+   */
+  async createPullRequest(
+    token: string,
+    owner: string,
+    repo: string,
+    payload: { title: string; head: string; base: string; body: string; draft: true },
+  ): Promise<GithubApiCreatedIssue> {
+    const { data } = await this.requestJson<unknown>({
+      request: { endpoint: GithubEndpoint.CreatePullRequest, owner, repo },
+      bearerToken: token,
+      body: { title: payload.title, head: payload.head, base: payload.base, body: payload.body, draft: true },
+      secrets: [token],
+    });
+    const parsed = GithubApiCreatedIssueSchema.safeParse(data);
+    if (!parsed.success || safeGithubHtmlUrl(parsed.data.html_url) === null) {
+      throw new GithubHttpError({
+        kind: "invalid_response",
+        endpoint: GithubEndpoint.CreatePullRequest,
+        message: "invalid GitHub create pull request response",
+        secrets: [token],
+      });
+    }
+    return parsed.data;
+  }
+
   async createCheckRun(
     token: string,
     owner: string,

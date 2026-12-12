@@ -1,5 +1,13 @@
+import { sanitizeUntrustedGithubMarkdown, taskPullRequestTitle } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
-import { RepoMirrorError, syncRepoMirror, type SyncRepoMirrorOptions } from "@aidevteam/worker-runtime";
+import {
+  pushRunBranch,
+  safeGit,
+  syncRepoMirror,
+  type PushRunBranchOptions,
+  type SyncRepoMirrorOptions,
+} from "@aidevteam/worker-runtime";
+import type { GithubHttpClient } from "./client/github-http";
 import type { GithubAppPermissions, InstallationTokenProvider } from "./client/installation-token";
 
 // UNVERIFIED against the live App: reading repository contents with an installation token needs
@@ -10,10 +18,29 @@ export const REPO_MIRROR_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
   metadata: "read",
 };
 
+// D6-3 (Q1 approved, D-2026-12-12-13): push one ai/* branch and open a draft PR on the linked repo only.
+// UNVERIFIED against the live App until the Owner accepts the new Contents: write permission on the installation.
+export const RUN_PUBLISH_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
+  contents: "write",
+  pull_requests: "write",
+  metadata: "read",
+};
+
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const SHA_RE = /^[0-9a-f]{40}$/;
+const PR_BODY_SUMMARY_MAX = 2000;
 
 export class RepoSyncError extends Error {
-  constructor(readonly code: "repo_not_linked" | "repo_ambiguous" | "repo_unavailable" | "repo_sync_failed") {
+  constructor(
+    readonly code:
+      | "repo_not_linked"
+      | "repo_ambiguous"
+      | "repo_unavailable"
+      | "repo_sync_failed"
+      | "publish_branch_mismatch"
+      | "publish_push_failed"
+      | "publish_pr_failed",
+  ) {
     super(code);
     this.name = "RepoSyncError";
   }
@@ -44,50 +71,160 @@ export class GithubRepoSyncer {
   ) {}
 
   async sync(target: RepoSyncTarget): Promise<RepoSyncResult> {
-    const rows = (
-      await this.pool.query<{
-        repo_id: string;
-        full_name: string;
-        installation_id: string | null;
-        default_branch: string | null;
-        archived: boolean | null;
-        removed_at: Date | null;
-      }>(
-        `SELECT r.id AS repo_id, r.full_name, r.installation_id, r.default_branch, r.archived, r.removed_at
-           FROM project_repositories pr
-           JOIN projects p ON p.id = pr.project_id AND p.org_id = pr.org_id
-           JOIN github_repositories r ON r.id = pr.repo_id
-          WHERE pr.org_id = $1 AND p.slug = $2`,
-        [target.orgId, target.projectSlug],
-      )
-    ).rows;
-    if (rows.length === 0) throw new RepoSyncError("repo_not_linked");
-    if (rows.length > 1) throw new RepoSyncError("repo_ambiguous");
-    const repo = rows[0]!;
-    const defaultBranch = repo.default_branch ?? "";
-    if (
-      repo.removed_at !== null ||
-      repo.archived === true ||
-      repo.installation_id === null ||
-      Number(repo.installation_id) !== this.installationId ||
-      !BRANCH_RE.test(defaultBranch) ||
-      defaultBranch.includes("..")
-    ) {
-      throw new RepoSyncError("repo_unavailable");
-    }
-
+    const repo = await loadLinkedRepo(this.pool, target, this.installationId);
     let token: string;
     try {
-      token = await this.tokens.getToken(REPO_MIRROR_GITHUB_PERMISSIONS, this.installationId, [Number(repo.repo_id)]);
+      token = await this.tokens.getToken(REPO_MIRROR_GITHUB_PERMISSIONS, this.installationId, [repo.repoId]);
     } catch {
       throw new RepoSyncError("repo_sync_failed");
     }
     try {
-      await this.mirror({ repoRoot: target.repoRoot, repoPath: target.repoPath, fullName: repo.full_name, token });
-    } catch (err) {
-      if (err instanceof RepoMirrorError) throw new RepoSyncError("repo_sync_failed");
+      await this.mirror({ repoRoot: target.repoRoot, repoPath: target.repoPath, fullName: repo.fullName, token });
+    } catch {
       throw new RepoSyncError("repo_sync_failed");
     }
-    return { baseRef: `refs/remotes/origin/${defaultBranch}` };
+    return { baseRef: `refs/remotes/origin/${repo.defaultBranch}` };
   }
+}
+
+interface LinkedRepo {
+  repoId: number;
+  fullName: string;
+  defaultBranch: string;
+}
+
+/** The single, usable GitHub repository linked to a project on the configured installation (fail closed). */
+async function loadLinkedRepo(
+  pool: Pool,
+  target: { orgId: string; projectSlug: string },
+  installationId: number,
+): Promise<LinkedRepo> {
+  const rows = (
+    await pool.query<{
+      repo_id: string;
+      full_name: string;
+      installation_id: string | null;
+      default_branch: string | null;
+      archived: boolean | null;
+      removed_at: Date | null;
+    }>(
+      `SELECT r.id AS repo_id, r.full_name, r.installation_id, r.default_branch, r.archived, r.removed_at
+         FROM project_repositories pr
+         JOIN projects p ON p.id = pr.project_id AND p.org_id = pr.org_id
+         JOIN github_repositories r ON r.id = pr.repo_id
+        WHERE pr.org_id = $1 AND p.slug = $2`,
+      [target.orgId, target.projectSlug],
+    )
+  ).rows;
+  if (rows.length === 0) throw new RepoSyncError("repo_not_linked");
+  if (rows.length > 1) throw new RepoSyncError("repo_ambiguous");
+  const repo = rows[0]!;
+  const defaultBranch = repo.default_branch ?? "";
+  if (
+    repo.removed_at !== null ||
+    repo.archived === true ||
+    repo.installation_id === null ||
+    Number(repo.installation_id) !== installationId ||
+    !BRANCH_RE.test(defaultBranch) ||
+    defaultBranch.includes("..")
+  ) {
+    throw new RepoSyncError("repo_unavailable");
+  }
+  return { repoId: Number(repo.repo_id), fullName: repo.full_name, defaultBranch };
+}
+
+export interface RunPublishTarget {
+  orgId: string;
+  projectSlug: string;
+  repoRoot: string;
+  repoPath: string;
+  branch: string;
+  headSha: string;
+  taskNumber: number;
+  taskTitle: string;
+  runId: string;
+  /** Model-written summary: untrusted, sanitized before it reaches GitHub. */
+  summary: string;
+}
+
+export interface RunPublishResult {
+  prNumber: number;
+  htmlUrl: string;
+}
+
+/**
+ * D-6 slice D6-3: pushes the run's `ai/*` branch to the linked repository and opens a **draft** pull request.
+ * The PR never merges itself: a person reviews it (PACE policy 6, D-6). The task is linked to the PR by the existing
+ * webhook sync, which matches the `ai/t<n>-…` branch and the `[<project>#<n>]` title.
+ */
+export class GithubRunPublisher {
+  constructor(
+    private readonly pool: Pool,
+    private readonly tokens: Pick<InstallationTokenProvider, "getToken">,
+    private readonly github: Pick<GithubHttpClient, "createPullRequest">,
+    private readonly installationId: number,
+    private readonly push: (options: PushRunBranchOptions) => Promise<void> = pushRunBranch,
+    private readonly readBranchSha: (repoPath: string, branch: string) => Promise<string> = defaultReadBranchSha,
+  ) {}
+
+  async publish(target: RunPublishTarget): Promise<RunPublishResult> {
+    const repo = await loadLinkedRepo(this.pool, target, this.installationId);
+    if (!target.branch.startsWith("ai/") || !SHA_RE.test(target.headSha)) {
+      throw new RepoSyncError("publish_branch_mismatch");
+    }
+    // Push only what this run committed: the local branch must still point at the verified head.
+    const localSha = await this.readBranchSha(target.repoPath, target.branch).catch(() => "");
+    if (localSha !== target.headSha) {
+      throw new RepoSyncError("publish_branch_mismatch");
+    }
+
+    let token: string;
+    try {
+      token = await this.tokens.getToken(RUN_PUBLISH_GITHUB_PERMISSIONS, this.installationId, [repo.repoId]);
+    } catch {
+      throw new RepoSyncError("publish_push_failed");
+    }
+    try {
+      await this.push({
+        repoRoot: target.repoRoot,
+        repoPath: target.repoPath,
+        fullName: repo.fullName,
+        token,
+        branch: target.branch,
+      });
+    } catch {
+      throw new RepoSyncError("publish_push_failed");
+    }
+
+    const [owner, name] = repo.fullName.split("/") as [string, string];
+    const summary = sanitizeUntrustedGithubMarkdown(target.summary).slice(0, PR_BODY_SUMMARY_MAX);
+    const body = [
+      "> **Draft do agent đề xuất (D-6).** Cần người review trước khi merge. Không tự merge.",
+      "",
+      `- Task: \`${target.projectSlug}#${target.taskNumber}\``,
+      `- Run: \`${target.runId}\``,
+      `- Commit: \`${target.headSha}\``,
+      "",
+      "### Tóm tắt của agent (dữ liệu chưa kiểm chứng)",
+      "",
+      summary,
+    ].join("\n");
+    try {
+      const pr = await this.github.createPullRequest(token, owner, name, {
+        title: taskPullRequestTitle(target.projectSlug, target.taskNumber, target.taskTitle),
+        head: target.branch,
+        base: repo.defaultBranch,
+        body,
+        draft: true,
+      });
+      return { prNumber: pr.number, htmlUrl: pr.html_url };
+    } catch {
+      throw new RepoSyncError("publish_pr_failed");
+    }
+  }
+}
+
+async function defaultReadBranchSha(repoPath: string, branch: string): Promise<string> {
+  const r = await safeGit(["rev-parse", "--verify", "--end-of-options", `refs/heads/${branch}^{commit}`], { cwd: repoPath });
+  return r.stdout.trim();
 }

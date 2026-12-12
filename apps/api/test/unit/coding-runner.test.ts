@@ -215,6 +215,56 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(proposer.calls).toHaveLength(1);
   });
 
+  it("D6-3: publishes the verified branch as a draft PR and reports a publish failure as FAILED", async () => {
+    const proposer = new FakeProposer({ summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
+    const published: Array<Record<string, unknown>> = [];
+    const ok = new CodingRunner({} as Pool, proposer, {
+      repoRoot,
+      worktreeRoot,
+      baseRef: "main",
+      loadContext: async () => ctx(),
+      publish: async (t) => {
+        published.push(t);
+        return { prNumber: 12, htmlUrl: "https://github.com/example-org/example-repo/pull/12" };
+      },
+    });
+    const out = await ok.run({ runId: RUN_ID, attempt: 1 });
+    const branch = runBranchName(7, "Đổi hằng số", RUN_ID);
+    const head = git(repo, "rev-parse", `refs/heads/${branch}`);
+    expect(out).toEqual({
+      status: "SUCCESS",
+      summary: `draft PR #12 https://github.com/example-org/example-repo/pull/12 from ${branch} at ${head}: 1 file(s), 6 patch line(s); needs human review`,
+    });
+    expect(published).toEqual([
+      {
+        orgId: ORG_ID,
+        projectSlug: "shop",
+        repoRoot,
+        repoPath: repo,
+        branch,
+        headSha: head,
+        taskNumber: 7,
+        taskTitle: "Đổi hằng số",
+        runId: RUN_ID,
+        summary: "set a to 2",
+      },
+    ]);
+
+    const failing = new CodingRunner({} as Pool, proposer, {
+      repoRoot,
+      worktreeRoot,
+      baseRef: "main",
+      loadContext: async () => ctx(),
+      publish: async () => {
+        throw new RepoSyncError("publish_push_failed");
+      },
+    });
+    expect(await failing.run({ runId: "3f2a9c1e-0000-4000-8000-000000000010", attempt: 1 })).toEqual({
+      status: "FAILED",
+      summary: "publish_push_failed",
+    });
+  });
+
   it("rejects relative roots and unsafe base refs at construction", () => {
     const p = new FakeProposer(new Error("unused"));
     expect(() => new CodingRunner({} as Pool, p, { repoRoot: "repos", worktreeRoot, baseRef: "main" })).toThrow(/absolute/);
