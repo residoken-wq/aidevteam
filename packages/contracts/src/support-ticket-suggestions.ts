@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { SupportSuggestionBundleOutputSchema } from "./support-journey";
+import { SupportTicketSeverityDecisionSchema } from "./support-ticket-severity-decision";
 import { SupportTicketLinkedTaskSchema } from "./support-ticket-task";
 
 /**
- * Read-only Support Ticket Suggestions Response schema (P8-07B / P8-08B).
- * Wraps the P8-11A SupportSuggestionBundleOutputSchema with ticket_id, generated_at, linked_task, and requiresHuman: true.
+ * Read-only Support Ticket Suggestions Response schema (P8-07B / P8-08B / P8-09B).
+ * Wraps the P8-11A SupportSuggestionBundleOutputSchema with ticket_id, generated_at, linked_task, the latest human severity_decision, and requiresHuman: true.
  * No `node:*` imports (safe for both browser and server bundles).
  */
 export const SupportTicketSuggestionsResponseSchema = z
@@ -17,6 +18,7 @@ export const SupportTicketSuggestionsResponseSchema = z
       .refine((v) => Number.isFinite(Date.parse(v)), "generated_at must be a valid ISO timestamp"),
     bundle: SupportSuggestionBundleOutputSchema,
     linked_task: SupportTicketLinkedTaskSchema.nullable().default(null),
+    severity_decision: SupportTicketSeverityDecisionSchema.nullable().default(null),
     requiresHuman: z.literal(true),
   })
   .strict();

@@ -57,5 +57,6 @@ export * from "./doc-capture-plan";
 export * from "./doc-artifact";
 export * from "./support-kb-feedback";
 export * from "./support-journey";
+export * from "./support-ticket-severity-decision";
 export * from "./support-ticket-suggestions";
 export * from "./support-ticket-task";
