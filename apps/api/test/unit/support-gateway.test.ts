@@ -95,6 +95,7 @@ describe("Support Gateway config (P8-02A)", () => {
     const c = loadConfig({
       ...validEnv,
       SUPPORT_GATEWAY_ENABLED: "true",
+      SUPPORT_RETENTION_ENABLED: "true",
       SUPPORT_RATE_LIMIT_WINDOW_SECONDS: "120",
       SUPPORT_RATE_LIMIT_HANDSHAKE_PER_IP: "15",
       SUPPORT_RATE_LIMIT_HANDSHAKE_PER_KEY: "150",
@@ -111,6 +112,14 @@ describe("Support Gateway config (P8-02A)", () => {
         messagePerConversation: 10,
       },
     });
+  });
+
+  it("refuses SUPPORT_GATEWAY_ENABLED=true unless SUPPORT_RETENTION_ENABLED=true (D-2026-12-12-03)", () => {
+    expect(() => loadConfig({ ...validEnv, SUPPORT_GATEWAY_ENABLED: "true" })).toThrow(/SUPPORT_RETENTION_ENABLED/);
+    expect(() =>
+      loadConfig({ ...validEnv, SUPPORT_GATEWAY_ENABLED: "true", SUPPORT_RETENTION_ENABLED: "false" }),
+    ).toThrow(/SUPPORT_RETENTION_ENABLED/);
+    expect(loadConfig({ ...validEnv, SUPPORT_RETENTION_ENABLED: "true" }).supportGateway?.enabled).toBe(false);
   });
 
   it("rejects invalid rate limit values without echoing them", () => {

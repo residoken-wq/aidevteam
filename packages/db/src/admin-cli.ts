@@ -24,8 +24,10 @@
  *   node dist/admin-cli.js release hotfix list     <org_slug> <project_slug>
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
  *   node dist/admin-cli.js release gate          <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>
+ *   node dist/admin-cli.js support retention run (--dry-run | --yes-delete-data) [--days N]
  */
 import type { Pool } from "pg";
+import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
 import {
   advanceHotfix,
   attachHotfixManifest,
@@ -144,6 +146,25 @@ async function main(): Promise<number> {
       }
       process.stdout.write(`eligible=false reasons=${outcome.result.reasons.join(",")}\n`);
       return 1;
+    } finally {
+      await pool.end();
+    }
+  }
+
+  if (area === "support" && cmd === "retention") {
+    const opts = parseSupportRetentionArgs(rest);
+    const pool = requirePool();
+    try {
+      const r = await purgeExpiredSupportData(pool, {
+        retentionDays: opts.days,
+        dryRun: opts.dryRun,
+        source: "cli",
+      });
+      const t = r.total;
+      process.stdout.write(
+        `retention dry_run=${r.dryRun} cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} severity_decisions=${t.severityDecisions} messages=${t.messages} conversations=${t.conversations}\n`,
+      );
+      return 0;
     } finally {
       await pool.end();
     }
@@ -401,7 +422,7 @@ async function main(): Promise<number> {
       }
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N]",
       );
     }
     return 0;

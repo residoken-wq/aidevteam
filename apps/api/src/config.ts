@@ -91,7 +91,7 @@ export const RunAlertRunningUnconfirmedSchema = optionalNonNegativeIntEnvSchema(
   MAX_RUN_ALERT_COUNT,
 );
 
-function boundedIntEnvSchema(varName: string, defaultValue: number, min: number, max: number) {
+export function boundedIntEnvSchema(varName: string, defaultValue: number, min: number, max: number) {
   return z
     .string()
     .optional()
@@ -562,6 +562,11 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
+  SUPPORT_RETENTION_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
   SUPPORT_RATE_LIMIT_WINDOW_SECONDS: boundedIntEnvSchema(
     "SUPPORT_RATE_LIMIT_WINDOW_SECONDS",
     DEFAULT_SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
@@ -710,6 +715,15 @@ const EnvSchema = z.object({
   }
   validateReleaseApprovalVerifyEnv(data, ctx);
   validateNotificationEmailEnv(data, ctx);
+  if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
+    // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
+    // D-3 retention purge is enabled for the same deployment (shared app.env).
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SUPPORT_RETENTION_ENABLED"],
+      message: "SUPPORT_RETENTION_ENABLED=true is required when SUPPORT_GATEWAY_ENABLED is true",
+    });
+  }
   if (data.GITHUB_WEBHOOK_ENABLED) {
     if (!data.GITHUB_WEBHOOK_SECRET || data.GITHUB_WEBHOOK_SECRET.trim().length < 32) {
       ctx.addIssue({

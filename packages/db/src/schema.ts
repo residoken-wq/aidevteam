@@ -1510,6 +1510,8 @@ export const supportTickets = pgTable(
       .notNull()
       .default("open"),
     createdAt: ts("created_at").notNull().defaultNow(),
+    // Set/cleared by trigger support_tickets_maintain_closed_at (migration 0045).
+    closedAt: ts("closed_at"),
   },
   (t) => [
     foreignKey({
@@ -1533,6 +1535,8 @@ export const supportTickets = pgTable(
       sql`${t.evidence} IS NULL OR octet_length(${t.evidence}::text) <= 65536`,
     ),
     index("support_tickets_org_product_status_created_idx").on(t.orgId, t.productId, t.status, t.createdAt),
+    check("support_tickets_closed_at_check", sql`(${t.status} = 'closed') = (${t.closedAt} IS NOT NULL)`),
+    index("support_tickets_closed_at_idx").on(t.closedAt).where(sql`${t.status} = 'closed'`),
     index("support_tickets_embed_owner_created_idx").on(
       t.orgId,
       t.productEnvId,
