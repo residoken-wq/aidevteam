@@ -883,6 +883,16 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       body: "Cross-org isolation regression test payload.",
     }),
   },
+  "POST /support/products/{id}/tickets/{ticketId}/severity": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/severity`,
+    body: () => ({
+      severity: "SEV3",
+      reason: "Cross-org isolation regression probe.",
+    }),
+  },
 };
 
 export interface ProjectScopedCase {

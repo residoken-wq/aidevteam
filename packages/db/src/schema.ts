@@ -1574,6 +1574,39 @@ export const supportTicketTaskLinks = pgTable(
   ],
 );
 
+export const supportTicketSeverityDecisions = pgTable(
+  "support_ticket_severity_decisions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    suggestedSeverity: text("suggested_severity").notNull(),
+    selectedSeverity: text("selected_severity").notNull(),
+    overridden: boolean("overridden").notNull(),
+    reason: text("reason").notNull(),
+    decidedByUserId: uuid("decided_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    decidedByGithubUserId: bigint("decided_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_ticket_severity_decisions_ticket_same_org_fk",
+      columns: [t.ticketId, t.orgId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId],
+    }).onDelete("cascade"),
+    index("support_ticket_severity_decisions_org_ticket_created_idx").on(
+      t.orgId,
+      t.ticketId,
+      t.createdAt,
+      t.id,
+    ),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1616,6 +1649,7 @@ export const allTables = {
   support_products: supportProducts,
   support_tenants: supportTenants,
   support_ticket_task_links: supportTicketTaskLinks,
+  support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,
   support_token_nonces: supportTokenNonces,
   task_comments: taskComments,

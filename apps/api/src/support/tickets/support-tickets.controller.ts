@@ -1,10 +1,11 @@
 import type {
   SupportAdminTicket,
   SupportAdminTicketListResponse,
+  SupportTicketSeverityDecisionResponse,
   SupportTicketSuggestionsResponse,
   SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
-import { Body, Controller, Get, Param, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { getAuth, getOrg } from "../../rbac/auth-context";
 import { RequirePermission } from "../../rbac/decorators";
@@ -100,5 +101,30 @@ export class SupportTicketsController {
     );
     res.status(result.created ? 201 : 200);
     return result;
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/severity")
+  @HttpCode(201)
+  async recordSeverityDecision(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketSeverityDecisionResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.recordSeverityDecision(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
   }
 }
