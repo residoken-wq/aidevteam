@@ -28,6 +28,7 @@ import { RunsController } from "./runs/runs.controller";
 import { RunDispatchService } from "./runs/run-dispatch.service";
 import { FixLoopService } from "./runs/fix-loop.service";
 import { RunQueue } from "./runs/run-queue.service";
+import { WorkerApiController } from "./runs/worker-api.controller";
 import { RunWorker } from "./runs/run-worker.service";
 import { defaultMockRunner, type MockRunner } from "./runs/mock-runner";
 import { PlatformOrgsController } from "./platform/platform-orgs.controller";
@@ -98,6 +99,7 @@ export const APP_CONTROLLERS: Type[] = [
   TaskPullRequestsController,
   TaskPrReviewsController,
   RunsController,
+  WorkerApiController,
   PlatformOrgsController,
   DashboardController,
   PortfolioController,

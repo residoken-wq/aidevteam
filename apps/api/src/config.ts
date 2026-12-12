@@ -23,6 +23,8 @@ const httpsOrigin = z
 // Upper bound for every timing value: keeps setTimeout/setInterval below their 2^31-1 ms overflow.
 export const MAX_TIMING_MS = 3_600_000;
 export const DEFAULT_WORKER_LEASE_MS = 30_000;
+/** D6-4a: remote workers run long coding runs; leases are renewed by heartbeat, a third of the lease apart. */
+export const DEFAULT_WORKER_API_LEASE_MS = 120_000;
 
 export const AgentMonitorStaleMsSchema = z
   .string()
@@ -562,6 +564,17 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  // D6-4a (Q3, D-2026-12-12-14): HTTP API for workers on the runner VPS. Off unless explicitly enabled.
+  WORKER_API_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  // Comma-separated SHA-256 (hex) of accepted worker tokens; the token itself is never stored server-side.
+  WORKER_API_TOKEN_SHA256: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
+  WORKER_API_LEASE_MS: boundedIntEnvSchema("WORKER_API_LEASE_MS", DEFAULT_WORKER_API_LEASE_MS, 30_000, MAX_TIMING_MS),
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -715,6 +728,21 @@ const EnvSchema = z.object({
   }
   validateReleaseApprovalVerifyEnv(data, ctx);
   validateNotificationEmailEnv(data, ctx);
+  if (data.WORKER_API_ENABLED) {
+    if (data.WORKER_API_TOKEN_SHA256.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["WORKER_API_TOKEN_SHA256"],
+        message: "WORKER_API_TOKEN_SHA256 is required when WORKER_API_ENABLED is true",
+      });
+    } else if (data.WORKER_API_TOKEN_SHA256.some((h) => !/^[0-9a-f]{64}$/.test(h))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["WORKER_API_TOKEN_SHA256"],
+        message: "WORKER_API_TOKEN_SHA256 must be comma-separated 64-character hex SHA-256 values",
+      });
+    }
+  }
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -823,6 +851,15 @@ export interface AppConfig {
   };
   runMetricsRowLimit?: number;
   supportGateway?: SupportGatewayConfig;
+  workerApi?: WorkerApiConfig;
+}
+
+export interface WorkerApiConfig {
+  enabled: boolean;
+  /** SHA-256 (hex) of accepted worker tokens. */
+  tokenSha256: string[];
+  leaseMs: number;
+  heartbeatMs: number;
 }
 
 /**
@@ -913,6 +950,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
         messagePerIp: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
         messagePerConversation: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
       },
+    },
+    workerApi: {
+      enabled: e.WORKER_API_ENABLED,
+      tokenSha256: e.WORKER_API_ENABLED ? e.WORKER_API_TOKEN_SHA256 : [],
+      leaseMs: e.WORKER_API_LEASE_MS,
+      heartbeatMs: Math.floor(e.WORKER_API_LEASE_MS / 3),
     },
   };
 }

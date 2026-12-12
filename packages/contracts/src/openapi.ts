@@ -115,6 +115,15 @@ import {
 } from "./planning";
 import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
 import { GithubWebhookResponseSchema } from "./github-webhook";
+import {
+  WorkerApiClaimResponseSchema,
+  WorkerApiCompleteRequestSchema,
+  WorkerApiCompleteResponseSchema,
+  WorkerApiHeartbeatRequestSchema,
+  WorkerApiHeartbeatResponseSchema,
+  WorkerApiRegisterRequestSchema,
+  WorkerApiRegisterResponseSchema,
+} from "./worker-api";
 import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-project";
 import { TaskPullRequestsResponseSchema } from "./task-branch";
 import { PrReviewSchema, TaskPrReviewsResponseSchema } from "./pr-review";
@@ -1673,6 +1682,57 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },
+  },
+
+  // WorkerApiController (/worker-api/v1): D6-4a, bearer worker token, off unless WORKER_API_ENABLED=true (404)
+  {
+    method: "POST",
+    path: "/worker-api/v1/instances",
+    summary: "Register a remote worker instance (runner VPS)",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiRegisterRequestSchema,
+    responses: { 201: WorkerApiRegisterResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "POST",
+    path: "/worker-api/v1/instances/{instanceId}/heartbeat",
+    summary: "Heartbeat a remote worker instance and renew leases of its runs",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiHeartbeatRequestSchema,
+    responses: {
+      200: WorkerApiHeartbeatResponseSchema,
+      401: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      410: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/worker-api/v1/instances/{instanceId}/stop",
+    summary: "Mark a remote worker instance as stopped",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    responses: { 204: null, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "POST",
+    path: "/worker-api/v1/instances/{instanceId}/claim",
+    summary: "Claim one queued run for a remote worker instance",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    responses: { 200: WorkerApiClaimResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "POST",
+    path: "/worker-api/v1/runs/{runId}/complete",
+    summary: "Complete a run held by a remote worker instance",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiCompleteRequestSchema,
+    responses: { 200: WorkerApiCompleteResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
   },
 
   // WebhookController (/webhooks/github)

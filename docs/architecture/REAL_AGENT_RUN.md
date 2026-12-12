@@ -53,11 +53,26 @@ Nguyên tắc giữ nguyên:
 | **D6-1** | `CodingRunner`: bước 2–7 trên một repo đã có sẵn ở máy worker. Cờ `CODING_RUNNER_ENABLED` (mặc định `false`, không bật chung với mock). Output schema riêng. Test bằng Claude client giả và repo git tạm | `apps/api/src/runs/**`, `worker-config.ts`, `packages/contracts` | Không (đã có D-6) |
 | **D6-2** | Lấy repo sản phẩm: mirror `git fetch` bằng token installation của App (Contents read). Token đưa qua credential helper, không nằm trong argv, env của tiến trình con hay log | `packages/worker-runtime/**`, `apps/api/src/github/**` | Không |
 | **D6-3** | Đẩy branch `ai/*` và mở PR draft, gắn với task (`task_pull_requests`) | `apps/api/src/github/**` | Q1 đã duyệt (D-2026-12-12-13); Owner còn phải đổi quyền App trên GitHub |
-| **D6-4** | Triển khai worker trên VPS runner, kết nối về Control Center **qua API** (Q3, D-2026-12-12-14) | `apps/api/**`, `deploy/**` | **Có: Q2** |
+| **D6-4a** | Worker API `/worker-api/v1`: đăng ký instance, heartbeat, claim (kèm contract đã duyệt), complete. Xác thực bằng token worker (server chỉ lưu SHA-256) | `apps/api/**`, `packages/contracts` | Không (Q3 đã chọn API) |
+| **D6-4b** | API theo từng run cho runner: (1) cấp token GitHub ngắn hạn chỉ cho repo của run (sync/push); (2) gọi Claude ở Control Center (API key không rời Control Center); (3) mở PR draft ở Control Center | `apps/api/**` | Không |
+| **D6-4c** | Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
+| **D6-4d** | Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
 | **D6-5** | Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
 
 D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần này chưa ghi gì ra ngoài: chưa đẩy code lên GitHub, chưa bật trên production.
+
+### 3.1 Worker API (D6-4a)
+
+- **Bật/tắt:** `WORKER_API_ENABLED=true` mới bật; khi tắt, mọi đường dẫn `/worker-api/**` trả 404.
+- **Xác thực:** header `Authorization: Bearer <token worker>`.
+  - Control Center chỉ lưu SHA-256 của token, trong `WORKER_API_TOKEN_SHA256` (có thể nhiều giá trị để xoay vòng); so sánh constant-time.
+  - Không dùng session hay cookie.
+- **Thao tác trên run:** mỗi lệnh cần `claimToken` của run. `complete` cần thêm `instanceId` đang giữ lease.
+- **Lease:** `WORKER_API_LEASE_MS` (mặc định 120 giây). Heartbeat mỗi 1/3 lease. Lease hết hạn thì reaper hiện có đưa run về hàng đợi hoặc dead letter.
+- **Contract:** `claim` chỉ trả contract khi đã duyệt **và** hash trùng bản đã duyệt; nếu không, trả `contract: null` và runner phải fail run.
+- **Summary và log** do runner gửi đi qua `redact` và bị cắt độ dài trước khi lưu.
+- **Runner không giữ:** credential DB, private key GitHub App, `ANTHROPIC_API_KEY`. Các việc cần những thứ này nằm ở D6-4b.
 
 ## 4. Câu hỏi cho Owner
 
