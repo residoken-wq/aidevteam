@@ -11,9 +11,20 @@ export interface ActiveJob {
   promise: Promise<void>;
 }
 
+/** The queue operations the worker loop needs: `RunQueue` (DB) locally, the Worker API client on the runner VPS (D6-4c). */
+export type RunQueuePort = Pick<
+  RunQueue,
+  "registerInstance" | "stopInstance" | "claim" | "heartbeat" | "reapExpiredRuns" | "complete"
+>;
+
+export type WorkerProcessConfig = Pick<
+  WorkerConfig,
+  "workerLabel" | "concurrency" | "heartbeatMs" | "leaseMs" | "runnerTimeoutMs"
+>;
+
 export class WorkerProcess {
   private readonly logger = new Logger("WorkerProcess");
-  private readonly runQueue: RunQueue;
+  private readonly runQueue: RunQueuePort;
   private readonly runner: MockRunner;
   private instanceId: string | null = null;
   private stopping = false;
@@ -23,14 +34,15 @@ export class WorkerProcess {
   private readonly activeJobs = new Map<string, ActiveJob>();
 
   constructor(
-    private readonly pool: Pool,
-    private readonly config: WorkerConfig,
+    pool: Pool | null,
+    private readonly config: WorkerProcessConfig | WorkerConfig,
     options?: {
-      runQueue?: RunQueue;
+      runQueue?: RunQueuePort;
       runner?: MockRunner;
     },
   ) {
-    this.runQueue = options?.runQueue ?? new RunQueue(pool);
+    if (!options?.runQueue && !pool) throw new Error("WorkerProcess needs a database pool or a run queue");
+    this.runQueue = options?.runQueue ?? new RunQueue(pool!);
     this.runner = options?.runner ?? defaultMockRunner;
   }
 

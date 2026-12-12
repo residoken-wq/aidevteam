@@ -27,7 +27,8 @@ import type { MockRunner, MockRunnerInput } from "./mock-runner";
 
 /** The part of `ClaudeCodingAdapter` the runner needs; tests pass a fake. */
 export interface CodingPatchProposer {
-  proposePatch(orgId: string, input: CodingPatchInput): Promise<CodingPatchProposal>;
+  /** `runId` lets the remote worker (D6-4c) ask Control Center for the proposal of that run. */
+  proposePatch(orgId: string, input: CodingPatchInput, runId?: string): Promise<CodingPatchProposal>;
 }
 
 export interface CodingRunContext {
@@ -53,7 +54,13 @@ export interface CodingRunnerOptions {
    * D6-2: refreshes the project's repository before the run (creates it on first use) and returns the
    * ref to start from. Without it the runner uses an existing repository and `baseRef`.
    */
-  syncRepo?: (target: { orgId: string; projectSlug: string; repoRoot: string; repoPath: string }) => Promise<{ baseRef: string }>;
+  syncRepo?: (target: {
+    orgId: string;
+    projectSlug: string;
+    repoRoot: string;
+    repoPath: string;
+    runId: string;
+  }) => Promise<{ baseRef: string }>;
   /** D6-3: pushes the run branch and opens a draft PR. Without it the commit stays local ("not pushed"). */
   publish?: (target: {
     orgId: string;
@@ -98,7 +105,7 @@ export class CodingRunner implements MockRunner {
   private readonly loadContext: (runId: string) => Promise<CodingRunContext | null>;
 
   constructor(
-    private readonly pool: Pool,
+    private readonly pool: Pool | null,
     private readonly proposer: CodingPatchProposer,
     private readonly options: CodingRunnerOptions,
   ) {
@@ -108,7 +115,8 @@ export class CodingRunner implements MockRunner {
     if (!BASE_REF_RE.test(options.baseRef) || options.baseRef.includes("..")) {
       throw new Error("CodingRunner baseRef is invalid");
     }
-    this.loadContext = options.loadContext ?? ((runId) => loadCodingRunContext(this.pool, runId));
+    if (!options.loadContext && !pool) throw new Error("CodingRunner needs a database pool or loadContext");
+    this.loadContext = options.loadContext ?? ((runId) => loadCodingRunContext(pool as Pool, runId));
   }
 
   async run(input: MockRunnerInput): Promise<CodingRunOutput> {
@@ -130,6 +138,7 @@ export class CodingRunner implements MockRunner {
         projectSlug: ctx.projectSlug,
         repoRoot: this.options.repoRoot,
         repoPath: this.repoCandidatePath(ctx),
+        runId,
       });
       if (!BASE_REF_RE.test(synced.baseRef) || synced.baseRef.includes("..")) {
         throw new CodingRunFailure("base_ref_not_found");
@@ -171,11 +180,15 @@ export class CodingRunner implements MockRunner {
       }
       const files = readSelectedFiles(workspace.path, selection.paths);
 
-      const proposal = await this.proposer.proposePatch(ctx.orgId, {
-        taskTitle: ctx.title.slice(0, MAX_TITLE),
-        taskDescription: describeTask(ctx, contract),
-        files,
-      });
+      const proposal = await this.proposer.proposePatch(
+        ctx.orgId,
+        {
+          taskTitle: ctx.title.slice(0, MAX_TITLE),
+          taskDescription: describeTask(ctx, contract),
+          files,
+        },
+        runId,
+      );
 
       const sent = new Set(selection.paths);
       if (proposal.touchedPaths.length === 0 || proposal.touchedPaths.some((p) => !sent.has(p))) {
@@ -354,6 +367,8 @@ function describeFailure(err: unknown): string {
   if (err instanceof CodingRunFailure) return redact(err.message).slice(0, 2000);
   if (err instanceof ManagerError) return `adapter_${err.code}`;
   if (err instanceof Error && err.name === "RepoSyncError") return err.message;
+  // D6-4c: Worker API and remote mirror errors carry only short codes (never tokens or URLs).
+  if (err instanceof Error && (err.name === "WorkerApiError" || err.name === "RemoteRunError")) return err.message.slice(0, 200);
   if (err instanceof Error && err.name === "TaskWorkspaceVerificationError") return redact(err.message).slice(0, 2000);
   if (err instanceof Error && (err as { code?: string }).code === "branch_exists") return "branch_exists";
   // Unknown errors may carry paths or provider details: keep only a generic code.

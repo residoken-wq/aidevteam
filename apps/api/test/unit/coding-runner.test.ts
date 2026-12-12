@@ -190,7 +190,7 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     const out = await r.run({ runId: RUN_ID, attempt: 1 });
     expect(out.status).toBe("SUCCESS");
     const mirror = path.join(mirrorRoot, "acme", "shop");
-    expect(targets).toEqual([{ orgId: ORG_ID, projectSlug: "shop", repoRoot: mirrorRoot, repoPath: mirror }]);
+    expect(targets).toEqual([{ orgId: ORG_ID, projectSlug: "shop", repoRoot: mirrorRoot, repoPath: mirror, runId: RUN_ID }]);
     const branch = runBranchName(7, "Đổi hằng số", RUN_ID);
     const head = git(mirror, "rev-parse", `refs/heads/${branch}`);
     expect(git(mirror, "rev-parse", `${head}^`)).toBe(baseSha);
