@@ -1,0 +1,170 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { canonicalContractSha256, type CodingPatchInput, type CodingPatchProposal, type TaskContract } from "@aidevteam/contracts";
+import type { Pool } from "@aidevteam/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ManagerError } from "../../src/manager/errors";
+import { CodingRunner, runBranchName, type CodingPatchProposer, type CodingRunContext } from "../../src/runs/coding-runner";
+
+const RUN_ID = "3f2a9c1e-0000-4000-8000-000000000001";
+const ORG_ID = "11111111-1111-4111-8111-111111111111";
+
+const contract: TaskContract = {
+  version: 1,
+  objective: "Đổi hằng số a thành 2",
+  acceptanceCriteria: [{ id: "AC-1", text: "a bằng 2" }],
+  allowedPaths: ["src/**"],
+  forbiddenPaths: ["src/b.ts"],
+  testCommands: [],
+  outOfScope: [],
+  notes: null,
+};
+
+const PATCH = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-export const a = 1;", "+export const a = 2;", ""].join("\n");
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).trim();
+}
+
+class FakeProposer implements CodingPatchProposer {
+  calls: CodingPatchInput[] = [];
+  constructor(private readonly result: CodingPatchProposal | Error) {}
+  async proposePatch(_orgId: string, input: CodingPatchInput): Promise<CodingPatchProposal> {
+    this.calls.push(input);
+    if (this.result instanceof Error) throw this.result;
+    return this.result;
+  }
+}
+
+describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
+  let tmp: string;
+  let repoRoot: string;
+  let worktreeRoot: string;
+  let repo: string;
+  let baseSha: string;
+
+  const ctx = (over: Partial<CodingRunContext> = {}): CodingRunContext => ({
+    orgId: ORG_ID,
+    orgSlug: "acme",
+    projectSlug: "shop",
+    taskNumber: 7,
+    title: "Đổi hằng số",
+    description: "Mô tả giả",
+    contract,
+    contractApprovedSha256: canonicalContractSha256(contract),
+    ...over,
+  });
+
+  const runner = (proposer: CodingPatchProposer, context: CodingRunContext | null = ctx()) =>
+    new CodingRunner({} as Pool, proposer, { repoRoot, worktreeRoot, baseRef: "main", loadContext: async () => context });
+
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "coding-runner-")));
+    repoRoot = path.join(tmp, "repos");
+    worktreeRoot = path.join(tmp, "worktrees");
+    repo = path.join(repoRoot, "acme", "shop");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    fs.mkdirSync(path.join(repo, "deploy"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "src", "a.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(repo, "src", "b.ts"), "export const b = 1;\n");
+    fs.writeFileSync(path.join(repo, "deploy", "x.sh"), "echo x\n");
+    fs.writeFileSync(path.join(repo, "README.md"), "# test\n");
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "config", "core.autocrlf", "false");
+    git(repo, "add", ".");
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init");
+    baseSha = git(repo, "rev-parse", "HEAD");
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("commits the proposed patch on a per-run ai/* branch and leaves main untouched", async () => {
+    const proposer = new FakeProposer({ summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
+    const out = await runner(proposer).run({ runId: RUN_ID, attempt: 1 });
+
+    const branch = runBranchName(7, "Đổi hằng số", RUN_ID);
+    expect(branch).toMatch(/^ai\/t7-.*-000000000001$/);
+    expect(runBranchName(7, "x".repeat(300), RUN_ID).length).toBeLessThanOrEqual(103);
+    expect(out.status).toBe("SUCCESS");
+    const head = git(repo, "rev-parse", `refs/heads/${branch}`);
+    expect(out.summary).toContain(branch);
+    expect(out.summary).toContain(head);
+    expect(out.summary).toContain("not pushed");
+    expect(git(repo, "show", `${head}:src/a.ts`)).toBe("export const a = 2;");
+    expect(git(repo, "rev-parse", `${head}^`)).toBe(baseSha);
+    expect(git(repo, "log", "-1", "--format=%an", head)).toBe("aidevteam-agent");
+    expect(git(repo, "rev-parse", "refs/heads/main")).toBe(baseSha);
+    // Worktree directory removed; the commit lives on the branch.
+    expect(fs.existsSync(path.join(worktreeRoot, RUN_ID))).toBe(false);
+
+    // Only allowed, non-forbidden, non-protected files were sent.
+    expect(proposer.calls).toHaveLength(1);
+    expect(proposer.calls[0]!.files.map((f) => f.path)).toEqual(["src/a.ts"]);
+    expect(proposer.calls[0]!.taskDescription).toContain("AC-1: a bằng 2");
+  });
+
+  it("refuses a task whose contract is not approved (or changed since approval) without calling the adapter", async () => {
+    const proposer = new FakeProposer({ summary: "x", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
+    for (const sha of [null, "0".repeat(64)]) {
+      const out = await runner(proposer, ctx({ contractApprovedSha256: sha })).run({ runId: RUN_ID, attempt: 1 });
+      expect(out).toEqual({ status: "FAILED", summary: "contract_not_approved" });
+    }
+    expect(proposer.calls).toHaveLength(0);
+  });
+
+  it("fails closed when no file matches allowedPaths", async () => {
+    const narrow = { ...contract, allowedPaths: ["docs/**"] };
+    const proposer = new FakeProposer({ summary: "x", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
+    const out = await runner(proposer, ctx({ contract: narrow, contractApprovedSha256: canonicalContractSha256(narrow) })).run({
+      runId: RUN_ID,
+      attempt: 1,
+    });
+    expect(out).toEqual({ status: "FAILED", summary: "no_matching_files" });
+    expect(proposer.calls).toHaveLength(0);
+  });
+
+  it("fails when the repository for the project is missing", async () => {
+    const out = await runner(new FakeProposer(new Error("unused")), ctx({ projectSlug: "other" })).run({ runId: RUN_ID, attempt: 1 });
+    expect(out).toEqual({ status: "FAILED", summary: "repo_not_found" });
+  });
+
+  it("fails when the patch does not apply or touches a file that was not sent", async () => {
+    const bad = PATCH.replace("-export const a = 1;", "-export const a = 9;");
+    const out1 = await runner(new FakeProposer({ summary: "x", patch: bad, touchedPaths: ["src/a.ts"], notes: [] })).run({
+      runId: RUN_ID,
+      attempt: 1,
+    });
+    expect(out1).toEqual({ status: "FAILED", summary: "patch_does_not_apply" });
+
+    const out2 = await runner(new FakeProposer({ summary: "x", patch: PATCH, touchedPaths: ["src/b.ts"], notes: [] })).run({
+      runId: "3f2a9c1e-0000-4000-8000-000000000002",
+      attempt: 1,
+    });
+    expect(out2).toEqual({ status: "FAILED", summary: "patch_outside_selection" });
+    expect(git(repo, "rev-parse", "refs/heads/main")).toBe(baseSha);
+  });
+
+  it("maps adapter errors to a code without provider details", async () => {
+    const out = await runner(new FakeProposer(new ManagerError("budget_exceeded", "Claude coding monthly budget exceeded"))).run({
+      runId: RUN_ID,
+      attempt: 1,
+    });
+    expect(out).toEqual({ status: "FAILED", summary: "adapter_budget_exceeded" });
+    const out2 = await runner(new FakeProposer(new Error("connect ECONNREFUSED 10.0.0.1:443 key=sk-ant-xyz"))).run({
+      runId: "3f2a9c1e-0000-4000-8000-000000000003",
+      attempt: 1,
+    });
+    expect(out2).toEqual({ status: "FAILED", summary: "runner_error" });
+  });
+
+  it("rejects relative roots and unsafe base refs at construction", () => {
+    const p = new FakeProposer(new Error("unused"));
+    expect(() => new CodingRunner({} as Pool, p, { repoRoot: "repos", worktreeRoot, baseRef: "main" })).toThrow(/absolute/);
+    expect(() => new CodingRunner({} as Pool, p, { repoRoot, worktreeRoot, baseRef: "--upload-pack=x" })).toThrow(/baseRef/);
+    expect(() => new CodingRunner({} as Pool, p, { repoRoot, worktreeRoot, baseRef: "main..x" })).toThrow(/baseRef/);
+  });
+});

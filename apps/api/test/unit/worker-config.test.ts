@@ -54,6 +54,41 @@ describe("loadWorkerConfig (AC-7)", () => {
     expect(c.runnerTimeoutMs).toBe(60_000);
   });
 
+  it("D-6: coding runner is off by default and needs the Claude manager, absolute separate roots and a long timeout", () => {
+    expect(loadWorkerConfig(validEnv).codingRunner).toEqual({ enabled: false, repoRoot: null, worktreeRoot: null, baseRef: "main" });
+    const root = process.platform === "win32" ? "C:\\srv" : "/srv";
+    const ok = {
+      ...validEnv,
+      CODING_RUNNER_ENABLED: "true",
+      CODING_RUNNER_REPO_ROOT: `${root}/repos`,
+      CODING_RUNNER_WORKTREE_ROOT: `${root}/worktrees`,
+      CLAUDE_MANAGER_ENABLED: "true",
+      ANTHROPIC_API_KEY: "test-key-not-real",
+      CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "50",
+      RUNNER_TIMEOUT_MS: "600000",
+    };
+    expect(loadWorkerConfig(ok).codingRunner).toEqual({
+      enabled: true,
+      repoRoot: `${root}/repos`,
+      worktreeRoot: `${root}/worktrees`,
+      baseRef: "main",
+    });
+    expect(loadWorkerConfig({ ...ok, CODING_RUNNER_BASE_REF: "develop" }).codingRunner?.baseRef).toBe("develop");
+    expect(() => loadWorkerConfig({ ...ok, CLAUDE_MANAGER_ENABLED: "false" })).toThrow(/CLAUDE_MANAGER_ENABLED=true is required when CODING_RUNNER_ENABLED/);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_REPO_ROOT: "repos" })).toThrow(/CODING_RUNNER_REPO_ROOT must be an absolute path/);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_WORKTREE_ROOT: undefined })).toThrow(/CODING_RUNNER_WORKTREE_ROOT must be an absolute path/);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_WORKTREE_ROOT: `${root}/repos/wt` })).toThrow(/must be outside CODING_RUNNER_REPO_ROOT/);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_BASE_REF: "--upload-pack=x" })).toThrow(/CODING_RUNNER_BASE_REF/);
+    expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_BASE_REF: "a..b" })).toThrow(/CODING_RUNNER_BASE_REF/);
+    expect(() => loadWorkerConfig({ ...ok, RUNNER_TIMEOUT_MS: "30000" })).toThrow(/RUNNER_TIMEOUT_MS must be at least 300000/);
+    // Error messages never echo the API key.
+    try {
+      loadWorkerConfig({ ...ok, RUNNER_TIMEOUT_MS: "30000" });
+    } catch (err) {
+      expect(String(err)).not.toContain("test-key-not-real");
+    }
+  });
+
   it("D-3: support retention is off by default, defaults to 90 days hourly, and rejects out-of-range values", () => {
     expect(loadWorkerConfig(validEnv).supportRetention).toEqual({ enabled: false, retentionDays: 90, intervalSeconds: 3600 });
     expect(loadWorkerConfig({ ...validEnv, SUPPORT_RETENTION_ENABLED: "TRUE" }).supportRetention?.enabled).toBe(false);

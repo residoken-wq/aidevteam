@@ -60,7 +60,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
   constructor(
     private readonly pool: Pool,
-    private readonly config: AppConfig,
+    private readonly config: Pick<AppConfig, "claudeManager">,
     options: ClaudeCodingAdapterOptions = {},
   ) {
     // 1. License check: must have approved decision D-2026-11-30-13 and org_api_key binding

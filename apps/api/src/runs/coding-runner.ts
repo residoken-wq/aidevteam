@@ -1,0 +1,340 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  canonicalContractSha256,
+  CODING_MAX_FILE_CHARS,
+  CODING_MAX_TOTAL_CHARS,
+  redact,
+  selectCodingFiles,
+  taskBranchName,
+  TaskContractSchema,
+  type CodingFile,
+  type CodingPatchInput,
+  type CodingPatchProposal,
+  type TaskContract,
+} from "@aidevteam/contracts";
+import type { Pool } from "@aidevteam/db";
+import {
+  createTempHomeDir,
+  finishTaskWorkspace,
+  prepareTaskWorkspace,
+  safeGit,
+  WorktreeManager,
+} from "@aidevteam/worker-runtime";
+import { ManagerError } from "../manager/errors";
+import type { MockRunner, MockRunnerInput } from "./mock-runner";
+
+/** The part of `ClaudeCodingAdapter` the runner needs; tests pass a fake. */
+export interface CodingPatchProposer {
+  proposePatch(orgId: string, input: CodingPatchInput): Promise<CodingPatchProposal>;
+}
+
+export interface CodingRunContext {
+  orgId: string;
+  orgSlug: string;
+  projectSlug: string;
+  taskNumber: number;
+  title: string;
+  description: string | null;
+  contract: unknown;
+  contractApprovedSha256: string | null;
+}
+
+export interface CodingRunnerOptions {
+  /** Absolute directory holding one clone per project at `<repoRoot>/<org_slug>/<project_slug>`. */
+  repoRoot: string;
+  /** Absolute directory for per-run worktrees; must be outside every repository. */
+  worktreeRoot: string;
+  /** Branch or ref the agent starts from, e.g. `main`. */
+  baseRef: string;
+  loadContext?: (runId: string) => Promise<CodingRunContext | null>;
+}
+
+/** Output accepted by `MockOutputSchema` (status + summary only); details stay in the summary text. */
+export interface CodingRunOutput {
+  status: "SUCCESS" | "FAILED";
+  summary: string;
+}
+
+const BOT_NAME = "aidevteam-agent";
+const BOT_EMAIL = "aidevteam-agent@users.noreply.example.com";
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const BASE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const MAX_TITLE = 200;
+const MAX_DESCRIPTION = 20_000;
+
+class CodingRunFailure extends Error {
+  constructor(readonly code: string, detail?: string) {
+    super(detail ? `${code}: ${detail}` : code);
+  }
+}
+
+/**
+ * D-6 slice D6-1 (D-2026-12-12-07): turns a claimed run into a commit on its own `ai/*` branch.
+ * Reads the task's approved contract, picks files by `allowedPaths`, asks the coding adapter for a patch,
+ * applies it in an isolated worktree and commits it. It never pushes, never runs repository code and never
+ * stores file contents or the patch in the run record; only counts, branch and SHA reach the summary.
+ */
+export class CodingRunner implements MockRunner {
+  private readonly loadContext: (runId: string) => Promise<CodingRunContext | null>;
+
+  constructor(
+    private readonly pool: Pool,
+    private readonly proposer: CodingPatchProposer,
+    private readonly options: CodingRunnerOptions,
+  ) {
+    if (!path.isAbsolute(options.repoRoot) || !path.isAbsolute(options.worktreeRoot)) {
+      throw new Error("CodingRunner requires absolute repoRoot and worktreeRoot");
+    }
+    if (!BASE_REF_RE.test(options.baseRef) || options.baseRef.includes("..")) {
+      throw new Error("CodingRunner baseRef is invalid");
+    }
+    this.loadContext = options.loadContext ?? ((runId) => loadCodingRunContext(this.pool, runId));
+  }
+
+  async run(input: MockRunnerInput): Promise<CodingRunOutput> {
+    try {
+      return await this.execute(input);
+    } catch (err) {
+      return { status: "FAILED", summary: describeFailure(err) };
+    }
+  }
+
+  private async execute({ runId }: MockRunnerInput): Promise<CodingRunOutput> {
+    const ctx = await this.loadContext(runId);
+    if (!ctx) throw new CodingRunFailure("run_not_found");
+    const contract = approvedContract(ctx);
+    const repoPath = this.resolveRepoPath(ctx);
+
+    const homeDir = createTempHomeDir();
+    const manager = new WorktreeManager({ homeDir });
+    let workspacePath: string | null = null;
+    try {
+      const baseSha = (
+        await safeGit(["rev-parse", "--verify", "--end-of-options", `${this.options.baseRef}^{commit}`], {
+          cwd: repoPath,
+          homeDir,
+        }).catch(() => {
+          throw new CodingRunFailure("base_ref_not_found");
+        })
+      ).stdout.trim();
+
+      const branch = runBranchName(ctx.taskNumber, ctx.title, runId);
+      const workspace = await prepareTaskWorkspace({
+        repoPath,
+        worktreeRoot: this.options.worktreeRoot,
+        runId,
+        taskNumber: ctx.taskNumber,
+        title: ctx.title,
+        baseSha,
+        branch,
+        manager,
+      });
+      workspacePath = workspace.path;
+
+      const listed = await safeGit(["ls-files", "-z"], { cwd: workspace.path, homeDir, maxBuffer: 16 * 1024 * 1024 });
+      const selection = selectCodingFiles(listed.stdout.split("\0").filter(Boolean), contract);
+      if (!selection.ok) {
+        throw new CodingRunFailure(selection.code, selection.count > 0 ? `${selection.count} files` : undefined);
+      }
+      const files = readSelectedFiles(workspace.path, selection.paths);
+
+      const proposal = await this.proposer.proposePatch(ctx.orgId, {
+        taskTitle: ctx.title.slice(0, MAX_TITLE),
+        taskDescription: describeTask(ctx, contract),
+        files,
+      });
+
+      const sent = new Set(selection.paths);
+      if (proposal.touchedPaths.length === 0 || proposal.touchedPaths.some((p) => !sent.has(p))) {
+        throw new CodingRunFailure("patch_outside_selection");
+      }
+
+      await applyAndCommit(workspace.path, homeDir, proposal, ctx, runId);
+      const { headSha } = await finishTaskWorkspace({
+        repoPath,
+        path: workspace.path,
+        branch: workspace.branch,
+        protectedRefs: workspace.protectedRefs,
+        manager,
+      });
+
+      const patchLines = proposal.patch.split("\n").length;
+      return {
+        status: "SUCCESS",
+        summary: `patch committed on ${workspace.branch} at ${headSha}: ${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s); not pushed`,
+      };
+    } finally {
+      // The commit stays on the run's branch in the repository; only the working directory is removed.
+      if (workspacePath) {
+        await manager
+          .remove({ repoPath, worktreeRoot: this.options.worktreeRoot, path: workspacePath })
+          .catch(() => undefined);
+      }
+      manager.dispose();
+      fs.rmSync(homeDir, { recursive: true, force: true });
+    }
+  }
+
+  private resolveRepoPath(ctx: CodingRunContext): string {
+    if (!SLUG_RE.test(ctx.orgSlug) || !SLUG_RE.test(ctx.projectSlug)) {
+      throw new CodingRunFailure("repo_not_found");
+    }
+    const candidate = path.join(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
+    let real: string;
+    let rootReal: string;
+    try {
+      real = fs.realpathSync(candidate);
+      rootReal = fs.realpathSync(this.options.repoRoot);
+    } catch {
+      throw new CodingRunFailure("repo_not_found");
+    }
+    const rel = path.relative(rootReal, real);
+    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel) || !fs.statSync(real).isDirectory()) {
+      throw new CodingRunFailure("repo_not_found");
+    }
+    return real;
+  }
+}
+
+/** Branch per run so a retry (a new run row) never collides with an earlier attempt: `ai/t<n>-<slug>-<last 12 hex of run id>`. */
+export function runBranchName(taskNumber: number, title: string, runId: string): string {
+  const hex = runId.replace(/[^0-9a-f]/gi, "").toLowerCase();
+  if (hex.length !== 32) throw new CodingRunFailure("invalid_run_id");
+  const suffix = hex.slice(-12);
+  const base = taskBranchName(taskNumber, title);
+  return `${base.slice(0, 103 - 13).replace(/[-.]+$/, "")}-${suffix}`;
+}
+
+function approvedContract(ctx: CodingRunContext): TaskContract {
+  const parsed = TaskContractSchema.safeParse(ctx.contract);
+  if (
+    !parsed.success ||
+    ctx.contractApprovedSha256 === null ||
+    canonicalContractSha256(parsed.data) !== ctx.contractApprovedSha256
+  ) {
+    throw new CodingRunFailure("contract_not_approved");
+  }
+  return parsed.data;
+}
+
+function readSelectedFiles(root: string, paths: string[]): CodingFile[] {
+  const rootReal = fs.realpathSync(root);
+  let total = 0;
+  return paths.map((p) => {
+    const full = path.join(rootReal, p);
+    const real = fs.realpathSync(full);
+    const rel = path.relative(rootReal, real);
+    if (rel.startsWith("..") || path.isAbsolute(rel) || !fs.lstatSync(full).isFile()) {
+      throw new CodingRunFailure("file_not_regular", p);
+    }
+    const buf = fs.readFileSync(real);
+    if (buf.includes(0)) throw new CodingRunFailure("binary_file", p);
+    const content = buf.toString("utf8");
+    if (content.length > CODING_MAX_FILE_CHARS) throw new CodingRunFailure("file_too_large", p);
+    total += content.length;
+    if (total > CODING_MAX_TOTAL_CHARS) throw new CodingRunFailure("files_too_large");
+    return { path: p, content };
+  });
+}
+
+function describeTask(ctx: CodingRunContext, contract: TaskContract): string {
+  const parts = [
+    `Objective: ${contract.objective}`,
+    "Acceptance criteria:",
+    ...contract.acceptanceCriteria.map((ac) => `- ${ac.id}: ${ac.text}`),
+  ];
+  if (contract.outOfScope.length > 0) parts.push("Out of scope:", ...contract.outOfScope.map((o) => `- ${o}`));
+  if (contract.notes) parts.push(`Notes: ${contract.notes}`);
+  if (ctx.description) parts.push(`Task description: ${ctx.description}`);
+  return parts.join("\n").slice(0, MAX_DESCRIPTION);
+}
+
+async function applyAndCommit(
+  cwd: string,
+  homeDir: string,
+  proposal: CodingPatchProposal,
+  ctx: CodingRunContext,
+  runId: string,
+): Promise<void> {
+  // The patch goes through a private temp file outside the worktree, never through argv.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "coding-patch-"));
+  const patchFile = path.join(tmpDir, "change.patch");
+  try {
+    fs.writeFileSync(patchFile, proposal.patch.endsWith("\n") ? proposal.patch : `${proposal.patch}\n`, { mode: 0o600 });
+    for (const check of [true, false]) {
+      await safeGit(["apply", ...(check ? ["--check"] : []), "--whitespace=nowarn", "--", patchFile], { cwd, homeDir }).catch(
+        () => {
+          throw new CodingRunFailure("patch_does_not_apply");
+        },
+      );
+    }
+    await safeGit(["add", "--", ...proposal.touchedPaths], { cwd, homeDir });
+    const message = `chore(agent): ${ctx.projectSlug}#${ctx.taskNumber} ${proposal.summary}`.slice(0, 200).replace(/\s+/g, " ");
+    await safeGit(
+      [
+        "-c",
+        `user.name=${BOT_NAME}`,
+        "-c",
+        `user.email=${BOT_EMAIL}`,
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--no-verify",
+        "-m",
+        message,
+        "-m",
+        `Run: ${runId}\nProposed by the Claude coding adapter (D-6). Needs human review before merge.`,
+      ],
+      { cwd, homeDir },
+    ).catch(() => {
+      throw new CodingRunFailure("commit_failed");
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function describeFailure(err: unknown): string {
+  if (err instanceof CodingRunFailure) return redact(err.message).slice(0, 2000);
+  if (err instanceof ManagerError) return `adapter_${err.code}`;
+  if (err instanceof Error && err.name === "TaskWorkspaceVerificationError") return redact(err.message).slice(0, 2000);
+  if (err instanceof Error && (err as { code?: string }).code === "branch_exists") return "branch_exists";
+  // Unknown errors may carry paths or provider details: keep only a generic code.
+  return "runner_error";
+}
+
+export async function loadCodingRunContext(pool: Pool, runId: string): Promise<CodingRunContext | null> {
+  const r = await pool.query<{
+    org_id: string;
+    org_slug: string;
+    project_slug: string;
+    task_number: number;
+    title: string;
+    description: string | null;
+    contract: unknown;
+    contract_approved_sha256: string | null;
+  }>(
+    `SELECT r.org_id, o.slug AS org_slug, p.slug AS project_slug, t.number AS task_number, t.title, t.description,
+            t.contract, t.contract_approved_sha256
+       FROM agent_runs r
+       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+       JOIN projects p ON p.id = t.project_id AND p.org_id = r.org_id
+       JOIN orgs o ON o.id = r.org_id
+      WHERE r.id = $1`,
+    [runId],
+  );
+  const row = r.rows[0];
+  if (!row) return null;
+  return {
+    orgId: row.org_id,
+    orgSlug: row.org_slug,
+    projectSlug: row.project_slug,
+    taskNumber: row.task_number,
+    title: row.title,
+    description: row.description,
+    contract: row.contract,
+    contractApprovedSha256: row.contract_approved_sha256,
+  };
+}
