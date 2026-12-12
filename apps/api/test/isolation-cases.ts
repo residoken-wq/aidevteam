@@ -63,7 +63,7 @@ export interface OrgResources {
 }
 
 export interface ExemptOperation {
-  readonly category: "health" | "auth" | "webhook" | "public_embed" | "platform";
+  readonly category: "health" | "auth" | "webhook" | "worker_api" | "public_embed" | "platform";
   readonly reason: string;
 }
 
@@ -99,6 +99,31 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
   "POST /auth/logout": {
     category: "auth",
     reason: "Revokes only the caller's own session cookie; no org resource.",
+  },
+  "POST /worker-api/v1/instances": {
+    category: "worker_api",
+    reason:
+      "Remote runner Worker API (D6-4a): no user session; authenticated by a bearer token whose SHA-256 is in WORKER_API_TOKEN_SHA256, and every run operation checks lease_owner + claim_token. Disabled (404) unless WORKER_API_ENABLED.",
+  },
+  "POST /worker-api/v1/instances/{instanceId}/heartbeat": {
+    category: "worker_api",
+    reason:
+      "Remote runner Worker API (D6-4a): no user session; authenticated by a bearer token whose SHA-256 is in WORKER_API_TOKEN_SHA256, and every run operation checks lease_owner + claim_token. Disabled (404) unless WORKER_API_ENABLED.",
+  },
+  "POST /worker-api/v1/instances/{instanceId}/stop": {
+    category: "worker_api",
+    reason:
+      "Remote runner Worker API (D6-4a): no user session; authenticated by a bearer token whose SHA-256 is in WORKER_API_TOKEN_SHA256, and every run operation checks lease_owner + claim_token. Disabled (404) unless WORKER_API_ENABLED.",
+  },
+  "POST /worker-api/v1/instances/{instanceId}/claim": {
+    category: "worker_api",
+    reason:
+      "Remote runner Worker API (D6-4a): no user session; authenticated by a bearer token whose SHA-256 is in WORKER_API_TOKEN_SHA256, and every run operation checks lease_owner + claim_token. Disabled (404) unless WORKER_API_ENABLED.",
+  },
+  "POST /worker-api/v1/runs/{runId}/complete": {
+    category: "worker_api",
+    reason:
+      "Remote runner Worker API (D6-4a): no user session; authenticated by a bearer token whose SHA-256 is in WORKER_API_TOKEN_SHA256, and every run operation checks lease_owner + claim_token. Disabled (404) unless WORKER_API_ENABLED.",
   },
   "POST /webhooks/github": {
     category: "webhook",
