@@ -1,5 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
+import { runTestCommands } from "@aidevteam/worker-runtime";
 import { loadRemoteWorkerConfig, readWorkerToken } from "./remote-worker-config";
 import { createRemoteCodingRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
 import { WorkerApiClient } from "./runs/remote/worker-api-client";
@@ -16,10 +17,12 @@ async function main(): Promise<void> {
 
   const registered = await client.register(config.workerLabel, config.concurrency);
   const queue = new RemoteRunQueue(client, { instanceId: registered.instanceId });
+  const sandbox = config.testSandbox;
   const runner = createRemoteCodingRunner(queue, client, {
     repoRoot: config.repoRoot,
     worktreeRoot: config.worktreeRoot,
     publish: config.publishEnabled,
+    runTests: sandbox ? (input) => runTestCommands({ config: sandbox, ...input }) : undefined,
   });
   const worker = new WorkerProcess(
     null,
@@ -47,7 +50,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
   logger.log(
-    `remote worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency} publish=${config.publishEnabled}`,
+    `remote worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency} publish=${config.publishEnabled} tests=${config.testSandbox ? "sandbox" : "off"}`,
   );
 }
 

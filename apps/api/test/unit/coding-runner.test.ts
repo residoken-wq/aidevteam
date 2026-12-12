@@ -265,6 +265,53 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     });
   });
 
+  it("D6-5: runs contract tests on the committed worktree before publishing, and never publishes untested work", async () => {
+    const withTests = { ...contract, testCommands: [["pnpm", "test"]] };
+    const context = ctx({ contract: withTests, contractApprovedSha256: canonicalContractSha256(withTests) });
+    const patch = { summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] };
+    const published: string[] = [];
+    const publish = async (t: { branch: string }) => {
+      published.push(t.branch);
+      return { prNumber: 9, htmlUrl: "https://github.com/example-org/example-repo/pull/9" };
+    };
+    const make = (runTests?: ConstructorParameters<typeof CodingRunner>[2]["runTests"]) =>
+      new CodingRunner(null, new FakeProposer(patch), {
+        repoRoot,
+        worktreeRoot,
+        baseRef: "main",
+        loadContext: async () => context,
+        publish,
+        runTests,
+      });
+
+    const seen: Array<{ commands: string[][]; content: string }> = [];
+    const passed = await make(async (input) => {
+      seen.push({ commands: input.commands, content: fs.readFileSync(path.join(input.workspacePath, "src", "a.ts"), "utf8") });
+      return { status: "passed", results: [{ index: 0, exitCode: 0, timedOut: false, outputTail: "" }] };
+    }).run({ runId: RUN_ID, attempt: 1 });
+    expect(passed.status).toBe("SUCCESS");
+    expect(passed.summary).toContain("1 test command(s) passed");
+    expect(passed.summary).toContain("draft PR #9");
+    expect(seen).toEqual([{ commands: [["pnpm", "test"]], content: "export const a = 2;\n" }]);
+    expect(published).toHaveLength(1);
+
+    const runId2 = "3f2a9c1e-0000-4000-8000-000000000002";
+    const failed = await make(async () => ({
+      status: "failed",
+      results: [{ index: 0, exitCode: 1, timedOut: false, outputTail: "FAIL a.test.ts expected 2" }],
+    })).run({ runId: runId2, attempt: 1 });
+    expect(failed.status).toBe("FAILED");
+    expect(failed.summary).toBe("tests_failed: command 1 exit 1 — FAIL a.test.ts expected 2");
+    expect(published).toHaveLength(1);
+
+    const runId3 = "3f2a9c1e-0000-4000-8000-000000000003";
+    const noSandbox = await make().run({ runId: runId3, attempt: 1 });
+    expect(noSandbox.status).toBe("SUCCESS");
+    expect(noSandbox.summary).toContain("1 test command(s) not run (no sandbox)");
+    expect(noSandbox.summary).toContain("not pushed");
+    expect(published).toHaveLength(1);
+  });
+
   it("rejects relative roots and unsafe base refs at construction", () => {
     const p = new FakeProposer(new Error("unused"));
     expect(() => new CodingRunner({} as Pool, p, { repoRoot: "repos", worktreeRoot, baseRef: "main" })).toThrow(/absolute/);

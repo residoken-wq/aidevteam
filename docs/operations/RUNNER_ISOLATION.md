@@ -181,7 +181,9 @@ sudo netfilter-persistent save
 
 ---
 
-### Bước 5: Kết nối VPS runner ↔ Control Center (CHƯA THIẾT KẾ)
+### Bước 5: Kết nối VPS runner ↔ Control Center (đã thiết kế: Worker API, D-2026-12-12-14; chưa triển khai)
+
+- Thiết kế và code: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.4 (Worker API, worker từ xa, test trong `runsc`). Triển khai trên VPS là D6-4d, chờ Q2.
 
 - Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.40` hay mạng LAN.
 - Cách VPS runner nhận job và trả kết quả (chiều kết nối, xác thực, mã hoá, ai giữ credential) cần thiết kế và Owner duyệt riêng trước khi nối runner vào dispatch. Đề xuất ban đầu: một agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner.

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { TestSandboxConfigError, validateTestSandboxConfig, type TestSandboxConfig } from "@aidevteam/worker-runtime";
 import { z } from "zod";
 import { parseControlCenterUrl } from "./runs/remote/worker-api-client";
 
@@ -28,6 +29,17 @@ const RemoteWorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => v === "true"),
+    // D6-5: run contract.testCommands in gVisor containers (docker runtime `runsc`) on this VPS.
+    CODING_TEST_SANDBOX_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    CODING_TEST_IMAGE: z.string().optional(),
+    CODING_TEST_NETWORK: z.string().default("none"),
+    CODING_TEST_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(1_800_000).default(600_000),
+    CODING_TEST_MEMORY: z.string().default("2g"),
+    CODING_TEST_CPUS: z.string().default("2"),
+    CODING_TEST_PIDS_LIMIT: z.coerce.number().int().min(16).max(4096).default(256),
   })
   .superRefine((data, ctx) => {
     try {
@@ -38,6 +50,21 @@ const RemoteWorkerEnvSchema = z
     for (const key of ["WORKER_API_TOKEN_FILE", "CODING_RUNNER_REPO_ROOT", "CODING_RUNNER_WORKTREE_ROOT"] as const) {
       if (!path.isAbsolute(data[key])) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} must be an absolute path` });
+      }
+    }
+    if (data.CODING_TEST_SANDBOX_ENABLED) {
+      try {
+        validateTestSandboxConfig(sandboxFromEnv(data));
+      } catch (err) {
+        if (!(err instanceof TestSandboxConfigError)) throw err;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CODING_TEST_SANDBOX_ENABLED"], message: err.message });
+      }
+      if (data.RUNNER_TIMEOUT_MS < data.CODING_TEST_TIMEOUT_MS + MIN_RUNNER_TIMEOUT_MS) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["RUNNER_TIMEOUT_MS"],
+          message: "RUNNER_TIMEOUT_MS must be at least CODING_TEST_TIMEOUT_MS + 300000",
+        });
       }
     }
     const repo = path.resolve(data.CODING_RUNNER_REPO_ROOT);
@@ -61,6 +88,26 @@ export interface RemoteWorkerConfig {
   repoRoot: string;
   worktreeRoot: string;
   publishEnabled: boolean;
+  /** D6-5: null when the sandbox is off (test commands are then not run and the run is never published). */
+  testSandbox: TestSandboxConfig | null;
+}
+
+function sandboxFromEnv(e: {
+  CODING_TEST_IMAGE?: string;
+  CODING_TEST_NETWORK: string;
+  CODING_TEST_TIMEOUT_MS: number;
+  CODING_TEST_MEMORY: string;
+  CODING_TEST_CPUS: string;
+  CODING_TEST_PIDS_LIMIT: number;
+}): TestSandboxConfig {
+  return {
+    image: e.CODING_TEST_IMAGE ?? "",
+    network: e.CODING_TEST_NETWORK,
+    timeoutMs: e.CODING_TEST_TIMEOUT_MS,
+    memory: e.CODING_TEST_MEMORY,
+    cpus: e.CODING_TEST_CPUS,
+    pidsLimit: e.CODING_TEST_PIDS_LIMIT,
+  };
 }
 
 export function loadRemoteWorkerConfig(env: NodeJS.ProcessEnv): RemoteWorkerConfig {
@@ -80,6 +127,7 @@ export function loadRemoteWorkerConfig(env: NodeJS.ProcessEnv): RemoteWorkerConf
     repoRoot: e.CODING_RUNNER_REPO_ROOT,
     worktreeRoot: e.CODING_RUNNER_WORKTREE_ROOT,
     publishEnabled: e.WORKER_REMOTE_PUBLISH_ENABLED,
+    testSandbox: e.CODING_TEST_SANDBOX_ENABLED ? sandboxFromEnv(e) : null,
   };
 }
 
