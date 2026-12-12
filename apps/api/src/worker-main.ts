@@ -26,6 +26,7 @@ import { NotificationOutboxLoop } from "./notifications/notification-outbox-loop
 import { NotificationOutboxService } from "./notifications/notification-outbox.service";
 import { readSmtpPassword, type AppConfig } from "./config";
 import { ClaudeCodingAdapter } from "./providers/claude-coding-adapter";
+import { GithubRepoSyncer } from "./github/repo-sync";
 import { CodingRunner } from "./runs/coding-runner";
 import { WorkerProcess } from "./runs/worker-process";
 import { SupportRetentionLoop } from "./support/retention/support-retention-loop";
@@ -97,13 +98,27 @@ async function main(): Promise<void> {
   if (coding?.enabled && config.claudeManager && coding.repoRoot !== null && coding.worktreeRoot !== null) {
     // D-6 (D6-1): every run this worker claims becomes a real coding run; the mock runner is not used.
     const adapter = new ClaudeCodingAdapter(pool, { claudeManager: config.claudeManager });
+    const sync = coding.repoSync;
+    let syncer: GithubRepoSyncer | null = null;
+    if (sync.enabled && githubPrivateKeyPem !== null && sync.appId !== null && sync.installationId !== null) {
+      const tokenProvider = new InstallationTokenProvider({
+        installationId: sync.installationId,
+        signer: new GithubAppJwtSigner(sync.appId, githubPrivateKeyPem),
+        httpClient: new GithubHttpClient(),
+      });
+      syncer = new GithubRepoSyncer(pool, tokenProvider, sync.installationId);
+    }
+    if (sync.enabled && !syncer) {
+      throw new Error("CODING_RUNNER_REPO_SYNC_ENABLED is true but the GitHub App is not configured");
+    }
     const runner = new CodingRunner(pool, adapter, {
       repoRoot: coding.repoRoot,
       worktreeRoot: coding.worktreeRoot,
       baseRef: coding.baseRef,
+      ...(syncer ? { syncRepo: (target) => syncer.sync(target) } : {}),
     });
     worker = new WorkerProcess(pool, config, { runner });
-    logger.log(`coding runner enabled (base_ref=${coding.baseRef})`);
+    logger.log(`coding runner enabled (repo_sync=${syncer ? "on" : "off"}, base_ref=${syncer ? "repo default" : coding.baseRef})`);
   } else {
     worker = new WorkerProcess(pool, config);
   }

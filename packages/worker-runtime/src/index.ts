@@ -4,3 +4,4 @@ export * from "./worktree-manager";
 export * from "./task-workspace";
 export * from "./leases";
 export * from "./agy";
+export * from "./repo-mirror";

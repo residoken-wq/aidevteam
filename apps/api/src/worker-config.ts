@@ -120,6 +120,11 @@ const WorkerEnvSchema = z
     CODING_RUNNER_REPO_ROOT: optionalTrimmedString,
     CODING_RUNNER_WORKTREE_ROOT: optionalTrimmedString,
     CODING_RUNNER_BASE_REF: optionalTrimmedString,
+    // D6-2: fetch the project's linked GitHub repository before each coding run (GitHub App, Contents: read).
+    CODING_RUNNER_REPO_SYNC_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
     RELEASE_APPROVAL_VERIFY_ENABLED: z
       .string()
       .optional()
@@ -194,12 +199,19 @@ const WorkerEnvSchema = z
       });
     }
 
-    if (e.GITHUB_RECONCILE_ENABLED || e.CLAUDE_PR_REVIEW_ENABLED || e.RELEASE_APPROVAL_VERIFY_ENABLED) {
+    if (
+      e.GITHUB_RECONCILE_ENABLED ||
+      e.CLAUDE_PR_REVIEW_ENABLED ||
+      e.RELEASE_APPROVAL_VERIFY_ENABLED ||
+      e.CODING_RUNNER_REPO_SYNC_ENABLED
+    ) {
       const flagName = e.GITHUB_RECONCILE_ENABLED
         ? "GITHUB_RECONCILE_ENABLED"
         : e.CLAUDE_PR_REVIEW_ENABLED
           ? "CLAUDE_PR_REVIEW_ENABLED"
-          : "RELEASE_APPROVAL_VERIFY_ENABLED";
+          : e.RELEASE_APPROVAL_VERIFY_ENABLED
+            ? "RELEASE_APPROVAL_VERIFY_ENABLED"
+            : "CODING_RUNNER_REPO_SYNC_ENABLED";
       if (e.GITHUB_APP_ID === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -245,6 +257,13 @@ const WorkerEnvSchema = z
     }
     if (e.CODING_RUNNER_ENABLED) {
       validateCodingRunnerEnv(e, ctx);
+    }
+    if (e.CODING_RUNNER_REPO_SYNC_ENABLED && !e.CODING_RUNNER_ENABLED) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CODING_RUNNER_ENABLED"],
+        message: "CODING_RUNNER_ENABLED=true is required when CODING_RUNNER_REPO_SYNC_ENABLED is true",
+      });
     }
     if (e.CLAUDE_PR_REVIEW_ENABLED && !e.CLAUDE_MANAGER_ENABLED) {
       ctx.addIssue({
@@ -303,6 +322,13 @@ export interface CodingRunnerConfig {
   repoRoot: string | null;
   worktreeRoot: string | null;
   baseRef: string;
+  /** D6-2: mirror the linked GitHub repository before each run; the run then starts from its default branch. */
+  repoSync: {
+    enabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
 }
 
 /** Coding runs call Claude at high effort; anything shorter than this would time out most runs. */
@@ -398,6 +424,12 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       repoRoot: e.CODING_RUNNER_REPO_ROOT,
       worktreeRoot: e.CODING_RUNNER_WORKTREE_ROOT,
       baseRef: e.CODING_RUNNER_BASE_REF ?? DEFAULT_CODING_RUNNER_BASE_REF,
+      repoSync: {
+        enabled: e.CODING_RUNNER_REPO_SYNC_ENABLED,
+        appId: e.GITHUB_APP_ID !== null ? Number(e.GITHUB_APP_ID) : null,
+        installationId: e.GITHUB_APP_INSTALLATION_ID !== null ? Number(e.GITHUB_APP_INSTALLATION_ID) : null,
+        privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE,
+      },
     },
     claudePrReview: {
       enabled: e.CLAUDE_PR_REVIEW_ENABLED ?? false,
@@ -433,7 +465,8 @@ export function readGithubAppPrivateKey(
   const needsKey = Boolean(
     config.githubReconcile?.enabled ||
     config.claudePrReview?.enabled ||
-    config.releaseApprovalVerify?.enabled,
+    config.releaseApprovalVerify?.enabled ||
+    config.codingRunner?.repoSync.enabled,
   );
   if (!needsKey) {
     return null;
@@ -442,13 +475,16 @@ export function readGithubAppPrivateKey(
     config.githubReconcile?.privateKeyFile ??
     config.claudePrReview?.privateKeyFile ??
     config.releaseApprovalVerify?.privateKeyFile ??
+    config.codingRunner?.repoSync.privateKeyFile ??
     null;
   if (!keyFile) {
     const flagName = config.githubReconcile?.enabled
       ? "GITHUB_RECONCILE_ENABLED"
       : config.claudePrReview?.enabled
         ? "CLAUDE_PR_REVIEW_ENABLED"
-        : "RELEASE_APPROVAL_VERIFY_ENABLED";
+        : config.releaseApprovalVerify?.enabled
+          ? "RELEASE_APPROVAL_VERIFY_ENABLED"
+          : "CODING_RUNNER_REPO_SYNC_ENABLED";
     throw new Error(`GITHUB_APP_PRIVATE_KEY_FILE is required when ${flagName} is true`);
   }
   let pem: string;

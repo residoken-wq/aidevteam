@@ -5,6 +5,9 @@ import path from "node:path";
 import { canonicalContractSha256, type CodingPatchInput, type CodingPatchProposal, type TaskContract } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { syncRepoMirror } from "@aidevteam/worker-runtime";
+import { pathToFileURL } from "node:url";
+import { RepoSyncError } from "../../src/github/repo-sync";
 import { ManagerError } from "../../src/manager/errors";
 import { CodingRunner, runBranchName, type CodingPatchProposer, type CodingRunContext } from "../../src/runs/coding-runner";
 
@@ -159,6 +162,57 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
       attempt: 1,
     });
     expect(out2).toEqual({ status: "FAILED", summary: "runner_error" });
+  });
+
+  it("D6-2: syncs the project repo into a bare mirror first and starts from the ref the sync returns", async () => {
+    // The plain repo from beforeEach acts as the GitHub remote; the runner works on a fresh mirror.
+    const remote = repo;
+    const mirrorRoot = path.join(tmp, "mirrors");
+    const targets: unknown[] = [];
+    const proposer = new FakeProposer({ summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
+    const r = new CodingRunner({} as Pool, proposer, {
+      repoRoot: mirrorRoot,
+      worktreeRoot,
+      baseRef: "main",
+      loadContext: async () => ctx(),
+      syncRepo: async (target) => {
+        targets.push(target);
+        await syncRepoMirror({
+          repoRoot: target.repoRoot,
+          repoPath: target.repoPath,
+          fullName: "example-org/example-repo",
+          token: "ghs_FAKEtokenFORtests0123456789",
+          testRemoteUrl: pathToFileURL(remote).href,
+        });
+        return { baseRef: "refs/remotes/origin/main" };
+      },
+    });
+    const out = await r.run({ runId: RUN_ID, attempt: 1 });
+    expect(out.status).toBe("SUCCESS");
+    const mirror = path.join(mirrorRoot, "acme", "shop");
+    expect(targets).toEqual([{ orgId: ORG_ID, projectSlug: "shop", repoRoot: mirrorRoot, repoPath: mirror }]);
+    const branch = runBranchName(7, "Đổi hằng số", RUN_ID);
+    const head = git(mirror, "rev-parse", `refs/heads/${branch}`);
+    expect(git(mirror, "rev-parse", `${head}^`)).toBe(baseSha);
+    expect(git(mirror, "show", `${head}:src/a.ts`)).toBe("export const a = 2;");
+    // The remote itself is never written to.
+    expect(() => git(remote, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`)).toThrow();
+
+    // A sync failure stops the run before Claude is called.
+    const failing = new CodingRunner({} as Pool, proposer, {
+      repoRoot: mirrorRoot,
+      worktreeRoot,
+      baseRef: "main",
+      loadContext: async () => ctx(),
+      syncRepo: async () => {
+        throw new RepoSyncError("repo_not_linked");
+      },
+    });
+    expect(await failing.run({ runId: "3f2a9c1e-0000-4000-8000-000000000009", attempt: 1 })).toEqual({
+      status: "FAILED",
+      summary: "repo_not_linked",
+    });
+    expect(proposer.calls).toHaveLength(1);
   });
 
   it("rejects relative roots and unsafe base refs at construction", () => {
