@@ -12,7 +12,7 @@ import {
   type PushRunBranchOptions,
   type SyncRepoMirrorOptions,
 } from "@aidevteam/worker-runtime";
-import { CodingRunner, type CodingPatchProposer, type CodingRunContext } from "../coding-runner";
+import { CodingRunner, type CodingPatchProposer, type CodingRunContext, type CodingRunnerOptions } from "../coding-runner";
 import type { ClaimedRun, CompleteRunInput, CompleteRunResult, ReapedRun } from "../run-queue.service";
 import type { RunQueuePort } from "../worker-process";
 import { WorkerApiError, type HeldRunRef, type WorkerApiClient } from "./worker-api-client";
@@ -143,6 +143,8 @@ export interface RemoteCodingRunnerOptions {
   testRemoteUrl?: string;
   mirror?: (options: SyncRepoMirrorOptions) => Promise<void>;
   push?: (options: PushRunBranchOptions) => Promise<void>;
+  /** D6-5: gVisor test runner; without it, contracts with test commands are never published. */
+  runTests?: CodingRunnerOptions["runTests"];
 }
 
 /**
@@ -171,6 +173,7 @@ export function createRemoteCodingRunner(
     // Placeholder: syncRepo always returns the default branch of the linked repository.
     baseRef: "main",
     loadContext: async (runId) => queue.context(runId),
+    runTests: options.runTests,
     syncRepo: async (target) => {
       const repo = await client.repoToken(queue.held(target.runId), "fetch");
       if (!BRANCH_RE.test(repo.defaultBranch) || repo.defaultBranch.includes("..")) {

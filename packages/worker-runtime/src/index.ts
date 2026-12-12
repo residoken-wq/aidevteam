@@ -5,3 +5,4 @@ export * from "./task-workspace";
 export * from "./leases";
 export * from "./agy";
 export * from "./repo-mirror";
+export * from "./test-sandbox";

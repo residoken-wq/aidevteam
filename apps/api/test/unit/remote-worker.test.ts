@@ -162,6 +162,7 @@ describe("remote worker config (D6-4c)", () => {
       repoRoot: "/srv/runner/repos",
       worktreeRoot: "/srv/runner/worktrees",
       publishEnabled: false,
+      testSandbox: null,
     });
     expect(loadRemoteWorkerConfig({ ...env, WORKER_REMOTE_PUBLISH_ENABLED: "true" }).publishEnabled).toBe(true);
   });
@@ -173,6 +174,23 @@ describe("remote worker config (D6-4c)", () => {
     expect(() => loadRemoteWorkerConfig({ ...env, RUNNER_TIMEOUT_MS: "1000" })).toThrow(/RUNNER_TIMEOUT_MS/);
     expect(() => loadRemoteWorkerConfig({ ...env, WORKER_LABEL: "bad label" })).toThrow(/WORKER_LABEL/);
     expect(() => loadRemoteWorkerConfig({})).toThrow(/CONTROL_CENTER_URL/);
+  });
+
+  it("D6-5: the test sandbox needs a digest-pinned image, a safe network and room in the runner timeout", () => {
+    const image = `ghcr.io/example-org/runner@sha256:${"b".repeat(64)}`;
+    const on = { ...env, CODING_TEST_SANDBOX_ENABLED: "true", CODING_TEST_IMAGE: image, RUNNER_TIMEOUT_MS: "900000" };
+    expect(loadRemoteWorkerConfig(on).testSandbox).toEqual({
+      image,
+      network: "none",
+      timeoutMs: 600_000,
+      memory: "2g",
+      cpus: "2",
+      pidsLimit: 256,
+    });
+    expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_IMAGE: "ghcr.io/example-org/runner:latest" })).toThrow(/digest/);
+    expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_IMAGE: undefined })).toThrow(/digest/);
+    expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_NETWORK: "host" })).toThrow(/network/);
+    expect(() => loadRemoteWorkerConfig({ ...on, RUNNER_TIMEOUT_MS: "600000" })).toThrow(/CODING_TEST_TIMEOUT_MS \+ 300000/);
   });
 
   it("reads the token file without echoing its path or contents", () => {

@@ -57,7 +57,7 @@ Nguyên tắc giữ nguyên:
 | **D6-4b** | API theo từng run (mục 3.2) cho runner: (1) cấp token GitHub ngắn hạn chỉ cho repo của run (sync/push); (2) gọi Claude ở Control Center (API key không rời Control Center); (3) mở PR draft ở Control Center | `apps/api/**` | Không |
 | **D6-4c** | (mục 3.3) Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
 | **D6-4d** | Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
-| **D6-5** | Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
+| **D6-5** | (mục 3.4) Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
 
 D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần này chưa ghi gì ra ngoài: chưa đẩy code lên GitHub, chưa bật trên production.
@@ -115,7 +115,37 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - dùng lại `CodingRunner` của D6-1. Context lấy từ payload `claim`. Mirror repo dùng token `fetch`; patch do Control Center gọi Claude; publish dùng token `push` rồi gọi `pull-request`;
   - lease và heartbeat lấy theo phản hồi `register`. Heartbeat nhận 410 thì mọi run đang giữ coi như mất, kết quả bị bỏ;
   - client không theo redirect. Lỗi chỉ mang mã ngắn (`worker_api_409_run_not_held`), không chứa token.
-- **Chưa làm:** đóng gói và triển khai trên VPS runner (D6-4d, chờ Q2); chạy test của dự án trong gVisor (D6-5).
+- **Chưa làm:** đóng gói và triển khai trên VPS runner (D6-4d, chờ Q2).
+
+### 3.4 Chạy test trong gVisor (D6-5)
+
+- **Khi nào:** sau khi patch đã được commit lên branch của run và trước khi publish. Mỗi lệnh trong `contract.testCommands` chạy trong một container riêng; tổng thời gian của mọi lệnh bị giới hạn.
+- **Container** (cùng chuẩn với `deploy/compose.runner.yaml`):
+  - `docker run --rm --runtime runsc`, user `10001:10001`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`;
+  - giới hạn pids/memory/cpus; `/tmp` là tmpfs `noexec`;
+  - chỉ mount worktree của run vào `/workspace`; không mount `docker.sock` hay thư mục `.git` của repo;
+  - argv của lệnh truyền thẳng, không qua shell. Phần tử đầu là `--entrypoint`.
+- **Mạng:** mặc định `--network none`. Có thể dùng một network có tên và được `deploy/runner-firewall.sh` chặn egress (ví dụ để cài dependency). Không cho `host`, `bridge`, `default`.
+- **Docker CLI** chỉ nhận các biến môi trường `PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG`. Token worker nằm trong file, không nằm trong env, nên container không thấy.
+- **Kết quả:**
+  - test pass: summary ghi `N test command(s) passed`, rồi mới publish;
+  - test fail hoặc hết giờ: run `FAILED` với `tests_failed: command i exit n — <500 ký tự cuối output>`. Output đã bỏ ký tự điều khiển và qua `redact`. **Không** push, không mở PR; commit chỉ nằm ở mirror trên VPS runner;
+  - contract có `testCommands` mà worker không bật sandbox (worker trên VPS production): **không chạy test, không publish**. Summary ghi `not run (no sandbox)`.
+- **Cấu hình** (chỉ worker từ xa):
+
+  | Biến | Mặc định |
+  |---|---|
+  | `CODING_TEST_SANDBOX_ENABLED` | `false` |
+  | `CODING_TEST_IMAGE` | bắt buộc khi bật; phải ghim digest `@sha256:` |
+  | `CODING_TEST_NETWORK` | `none` |
+  | `CODING_TEST_TIMEOUT_MS` | 600000 (tổng cho một run); `RUNNER_TIMEOUT_MS` phải ≥ giá trị này + 300000 |
+  | `CODING_TEST_MEMORY`, `CODING_TEST_CPUS`, `CODING_TEST_PIDS_LIMIT` | `2g`, `2`, `256` |
+
+- **Chưa kiểm chứng (UNVERIFIED):** chưa chạy với Docker/gVisor thật, vì máy dev không có `runsc` và chưa có VPS runner. Test chỉ kiểm argv và luồng bằng exec giả. Cần làm ở D6-4d:
+  - dựng image test (toolchain của dự án);
+  - kiểm quyền ghi worktree với `userns-remap` và việc xoá worktree sau khi container đã ghi file;
+  - xác nhận `--runtime runsc` thật sự được dùng (checklist mục 4 của `RUNNER_ISOLATION.md`).
+- **Lưu ý cho D6-4d:** worker chạy trên **host** VPS runner (đúng đề xuất ở `RUNNER_ISOLATION.md` bước 5) và cần gọi Docker. User được gọi Docker có quyền tương đương root trên VPS runner. Chấp nhận được vì VPS này chỉ giữ token worker và token GitHub ngắn hạn, không giữ secret của Control Center. Code của dự án chỉ chạy trong container `runsc`.
 
 ## 4. Câu hỏi cho Owner
 
@@ -131,7 +161,7 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - **(b)** worker gọi API Control Center qua HTTPS bằng token worker riêng, không giữ credential DB.
 
   **Đề xuất (b):** runner chạy code không tin cậy, nên không nên giữ credential DB. Đổi lại phải làm thêm API claim/heartbeat/complete, khoảng 1 PR nữa.
-- **Q5 — Token ghi repo nằm ở runner (D6-4b).** → **Owner chọn phương án đề xuất (D-2026-12-12-15).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác là runner gửi git bundle về để Control Center tự đẩy, nhưng image api hiện không có `git` và việc này tốn thêm khoảng 1 PR. Chờ Owner chọn.
+- **Q5 — Token ghi repo nằm ở runner (D6-4b).** → **Owner chọn phương án đề xuất (D-2026-12-12-15).** Theo Q3, runner không nối DB và đẩy branch bằng token cài đặt ngắn hạn do Control Center cấp. Token này ghi được mọi branch của repo trong thời hạn của nó. **Đề xuất:** chỉ bật `WORKER_API_PUBLISH_ENABLED` sau khi Owner bật ruleset bảo vệ `main` trên repo sản phẩm. Phương án khác (runner gửi git bundle về để Control Center tự đẩy) không làm.
 - **Q4 — Model và chi phí.** Adapter dùng `claude-opus-5-5`, effort `high`, tối đa 32.000 token output mỗi lần gọi. Ngân sách chung `CLAUDE_MANAGER_MONTHLY_BUDGET_USD=50` (D-2026-12-12-06); vượt thì run fail (`budget_exceeded`). Không đổi gì nếu Owner không có ý kiến khác.
 
 ## 5. Rủi ro chính

@@ -21,6 +21,7 @@ import {
   prepareTaskWorkspace,
   safeGit,
   WorktreeManager,
+  type TestRunResult,
 } from "@aidevteam/worker-runtime";
 import { ManagerError } from "../manager/errors";
 import type { MockRunner, MockRunnerInput } from "./mock-runner";
@@ -74,6 +75,11 @@ export interface CodingRunnerOptions {
     runId: string;
     summary: string;
   }) => Promise<{ prNumber: number; htmlUrl: string }>;
+  /**
+   * D6-5: runs `contract.testCommands` against the committed worktree in a gVisor sandbox (runner VPS only).
+   * Without it, a contract with test commands is never published: the commit stays local.
+   */
+  runTests?: (input: { runId: string; workspacePath: string; commands: string[][] }) => Promise<TestRunResult>;
 }
 
 /** Output accepted by `MockOutputSchema` (status + summary only); details stay in the summary text. */
@@ -205,8 +211,20 @@ export class CodingRunner implements MockRunner {
       });
 
       const patchLines = proposal.patch.split("\n").length;
-      const counts = `${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s)`;
-      if (this.options.publish) {
+      let counts = `${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s)`;
+      const commands = contract.testCommands.map((c) => [...c]);
+      let testsRequiredButNotRun = false;
+      if (commands.length > 0) {
+        if (!this.options.runTests) {
+          testsRequiredButNotRun = true;
+          counts += `; ${commands.length} test command(s) not run (no sandbox)`;
+        } else {
+          const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands });
+          if (tests.status !== "passed") throw new CodingRunFailure("tests_failed", describeTestFailure(tests));
+          counts += `; ${commands.length} test command(s) passed`;
+        }
+      }
+      if (this.options.publish && !testsRequiredButNotRun) {
         const pr = await this.options.publish({
           orgId: ctx.orgId,
           projectSlug: ctx.projectSlug,
@@ -361,6 +379,15 @@ async function applyAndCommit(
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+/** Which command failed and how, plus a short tail of its (untrusted, redacted later) output. */
+function describeTestFailure(tests: TestRunResult): string {
+  const last = tests.results.at(-1);
+  if (!last) return tests.status;
+  const how = last.timedOut ? "timed out" : last.exitCode === null ? tests.status : `exit ${last.exitCode}`;
+  const tail = last.outputTail.slice(-500).trim();
+  return `command ${last.index + 1} ${how}${tail ? ` — ${tail}` : ""}`;
 }
 
 function describeFailure(err: unknown): string {
