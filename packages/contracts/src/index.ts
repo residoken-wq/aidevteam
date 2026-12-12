@@ -42,6 +42,7 @@ export * from "./planning";
 export * from "./manager";
 export * from "./coding";
 export * from "./coding-files";
+export * from "./worker-api";
 export * from "./agy";
 export * from "./error";
 export * from "./openapi";

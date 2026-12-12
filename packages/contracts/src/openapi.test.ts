@@ -117,6 +117,9 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /support/embed/handshake",
       "POST /support/embed/messages",
       "POST /support/embed/tickets",
+      "POST /worker-api/v1/instances",
+      "POST /worker-api/v1/instances/{instanceId}/heartbeat",
+      "POST /worker-api/v1/runs/{runId}/complete",
     ]);
 
     for (const [pathKey, pathItem] of Object.entries(doc.paths)) {
