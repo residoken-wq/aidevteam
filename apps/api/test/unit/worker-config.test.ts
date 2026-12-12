@@ -55,7 +55,13 @@ describe("loadWorkerConfig (AC-7)", () => {
   });
 
   it("D-6: coding runner is off by default and needs the Claude manager, absolute separate roots and a long timeout", () => {
-    expect(loadWorkerConfig(validEnv).codingRunner).toEqual({ enabled: false, repoRoot: null, worktreeRoot: null, baseRef: "main" });
+    expect(loadWorkerConfig(validEnv).codingRunner).toEqual({
+      enabled: false,
+      repoRoot: null,
+      worktreeRoot: null,
+      baseRef: "main",
+      repoSync: { enabled: false, appId: null, installationId: null, privateKeyFile: null },
+    });
     const root = process.platform === "win32" ? "C:\\srv" : "/srv";
     const ok = {
       ...validEnv,
@@ -67,12 +73,33 @@ describe("loadWorkerConfig (AC-7)", () => {
       CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "50",
       RUNNER_TIMEOUT_MS: "600000",
     };
-    expect(loadWorkerConfig(ok).codingRunner).toEqual({
+    expect(loadWorkerConfig(ok).codingRunner).toMatchObject({
       enabled: true,
       repoRoot: `${root}/repos`,
       worktreeRoot: `${root}/worktrees`,
       baseRef: "main",
+      repoSync: { enabled: false },
     });
+    // D6-2: repo sync needs the coding runner and the GitHub App settings.
+    const sync = {
+      ...ok,
+      CODING_RUNNER_REPO_SYNC_ENABLED: "true",
+      GITHUB_APP_ID: "123",
+      GITHUB_APP_INSTALLATION_ID: "456",
+      GITHUB_APP_PRIVATE_KEY_FILE: `${root}/app.pem`,
+    };
+    expect(loadWorkerConfig(sync).codingRunner?.repoSync).toEqual({
+      enabled: true,
+      appId: 123,
+      installationId: 456,
+      privateKeyFile: `${root}/app.pem`,
+    });
+    expect(() => loadWorkerConfig({ ...sync, CODING_RUNNER_ENABLED: "false" })).toThrow(
+      /CODING_RUNNER_ENABLED=true is required when CODING_RUNNER_REPO_SYNC_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...sync, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+      /GITHUB_APP_INSTALLATION_ID is required when CODING_RUNNER_REPO_SYNC_ENABLED is true/,
+    );
     expect(loadWorkerConfig({ ...ok, CODING_RUNNER_BASE_REF: "develop" }).codingRunner?.baseRef).toBe("develop");
     expect(() => loadWorkerConfig({ ...ok, CLAUDE_MANAGER_ENABLED: "false" })).toThrow(/CLAUDE_MANAGER_ENABLED=true is required when CODING_RUNNER_ENABLED/);
     expect(() => loadWorkerConfig({ ...ok, CODING_RUNNER_REPO_ROOT: "repos" })).toThrow(/CODING_RUNNER_REPO_ROOT must be an absolute path/);

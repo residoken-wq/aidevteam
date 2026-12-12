@@ -49,6 +49,11 @@ export interface CodingRunnerOptions {
   /** Branch or ref the agent starts from, e.g. `main`. */
   baseRef: string;
   loadContext?: (runId: string) => Promise<CodingRunContext | null>;
+  /**
+   * D6-2: refreshes the project's repository before the run (creates it on first use) and returns the
+   * ref to start from. Without it the runner uses an existing repository and `baseRef`.
+   */
+  syncRepo?: (target: { orgId: string; projectSlug: string; repoRoot: string; repoPath: string }) => Promise<{ baseRef: string }>;
 }
 
 /** Output accepted by `MockOutputSchema` (status + summary only); details stay in the summary text. */
@@ -105,6 +110,19 @@ export class CodingRunner implements MockRunner {
     const ctx = await this.loadContext(runId);
     if (!ctx) throw new CodingRunFailure("run_not_found");
     const contract = approvedContract(ctx);
+    let baseRef = this.options.baseRef;
+    if (this.options.syncRepo) {
+      const synced = await this.options.syncRepo({
+        orgId: ctx.orgId,
+        projectSlug: ctx.projectSlug,
+        repoRoot: this.options.repoRoot,
+        repoPath: this.repoCandidatePath(ctx),
+      });
+      if (!BASE_REF_RE.test(synced.baseRef) || synced.baseRef.includes("..")) {
+        throw new CodingRunFailure("base_ref_not_found");
+      }
+      baseRef = synced.baseRef;
+    }
     const repoPath = this.resolveRepoPath(ctx);
 
     const homeDir = createTempHomeDir();
@@ -112,7 +130,7 @@ export class CodingRunner implements MockRunner {
     let workspacePath: string | null = null;
     try {
       const baseSha = (
-        await safeGit(["rev-parse", "--verify", "--end-of-options", `${this.options.baseRef}^{commit}`], {
+        await safeGit(["rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`], {
           cwd: repoPath,
           homeDir,
         }).catch(() => {
@@ -177,11 +195,15 @@ export class CodingRunner implements MockRunner {
     }
   }
 
-  private resolveRepoPath(ctx: CodingRunContext): string {
+  private repoCandidatePath(ctx: CodingRunContext): string {
     if (!SLUG_RE.test(ctx.orgSlug) || !SLUG_RE.test(ctx.projectSlug)) {
       throw new CodingRunFailure("repo_not_found");
     }
-    const candidate = path.join(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
+    return path.join(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
+  }
+
+  private resolveRepoPath(ctx: CodingRunContext): string {
+    const candidate = this.repoCandidatePath(ctx);
     let real: string;
     let rootReal: string;
     try {
@@ -299,6 +321,7 @@ async function applyAndCommit(
 function describeFailure(err: unknown): string {
   if (err instanceof CodingRunFailure) return redact(err.message).slice(0, 2000);
   if (err instanceof ManagerError) return `adapter_${err.code}`;
+  if (err instanceof Error && err.name === "RepoSyncError") return err.message;
   if (err instanceof Error && err.name === "TaskWorkspaceVerificationError") return redact(err.message).slice(0, 2000);
   if (err instanceof Error && (err as { code?: string }).code === "branch_exists") return "branch_exists";
   // Unknown errors may carry paths or provider details: keep only a generic code.
