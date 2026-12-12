@@ -20,18 +20,18 @@
 
 | Trường | UAT | Production |
 |---|---|---|
-| Trạng thái bản ghi | UNVERIFIED | `RECORDED` |
-| `approval_id` | UNVERIFIED | `pr-209-prod-7642567084` |
-| `approver_id` (GitHub user ID số) | UNVERIFIED | `228839459` |
-| `decision` | UNVERIFIED | `APPROVE` |
-| `timestamp` | UNVERIFIED | `2026-12-12T02:39:43Z` |
+| Trạng thái bản ghi | `RECORDED` | `RECORDED` |
+| `approval_id` | `pr-209-uat-7643114945` | `pr-209-prod-7642567084` |
+| `approver_id` (GitHub user ID số) | `228839459` | `228839459` |
+| `decision` | `APPROVE` | `APPROVE` |
+| `timestamp` | `2026-12-12T03:10:33Z` | `2026-12-12T02:39:43Z` |
 | `project_id` | `aidevteam` | `aidevteam` |
 | `environment` | `uat` | `production` |
 | `release_manifest_digest` | `sha256:57d8bf49628928e9120115b6eb7bc69eb487adb1c1cf4c7abbda713f7f7a097f` | `sha256:57d8bf49628928e9120115b6eb7bc69eb487adb1c1cf4c7abbda713f7f7a097f` |
 | `target_sha` | `f51c5dece5eb3e1ab72b2224d718a10b825f4eb2` | `f51c5dece5eb3e1ab72b2224d718a10b825f4eb2` |
-| `pipeline_run_id` | UNVERIFIED | `48751585472` (ci) · `48751585391` (build-image) |
-| `source_comment_url` | UNVERIFIED | https://github.com/residoken-wq/aidevteam/pull/209#issuecomment-7642567084 |
-| `recorded_at` | UNVERIFIED | `2026-12-12T02:40:05Z` (Claude đối chiếu qua GitHub API, trước C1) |
+| `pipeline_run_id` | `48751585472` (ci) · `48751585391` (build-image) | `48751585472` (ci) · `48751585391` (build-image) |
+| `source_comment_url` | https://github.com/residoken-wq/aidevteam/pull/209#issuecomment-7643114945 | https://github.com/residoken-wq/aidevteam/pull/209#issuecomment-7642567084 |
+| `recorded_at` | `2026-12-12` sau `03:10:33Z` (Claude đối chiếu qua GitHub API: user ID, `type=User`, chưa sửa, digest khớp) | `2026-12-12T02:40:05Z` (Claude đối chiếu qua GitHub API, trước C1) |
 | Người vận hành ghi (GitHub user ID số) | UNVERIFIED | UNVERIFIED |
 
 ## 2b. Khung train
