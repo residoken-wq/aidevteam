@@ -3,6 +3,18 @@ export * from "./migrate";
 export * as schema from "./schema";
 export { seed, SEED, assertSeedAllowed } from "./seed";
 export { addToAllowlist, removeFromAllowlist, parseGithubUserId } from "./allowlist";
+export {
+  DEFAULT_SUPPORT_RETENTION_BATCH_SIZE,
+  DEFAULT_SUPPORT_RETENTION_DAYS,
+  MAX_SUPPORT_RETENTION_DAYS,
+  MIN_SUPPORT_RETENTION_DAYS,
+  parseSupportRetentionArgs,
+  purgeExpiredSupportData,
+  validateSupportRetentionDays,
+  type SupportRetentionCounts,
+  type SupportRetentionOptions,
+  type SupportRetentionResult,
+} from "./support-retention";
 export type { Pool, PoolClient } from "pg";
 export {
   DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,

@@ -11,7 +11,10 @@ Toàn bộ route công khai `/support/embed/**` **tắt mặc định**. Khi `SU
 
 ```env
 SUPPORT_GATEWAY_ENABLED=true
+SUPPORT_RETENTION_ENABLED=true
 ```
+
+`api` từ chối khởi động nếu `SUPPORT_GATEWAY_ENABLED=true` mà `SUPPORT_RETENTION_ENABLED` khác `"true"` (D-2026-12-12-03: chỉ bật gateway khi job xoá D-3 đã bật, xem mục 5.1).
 
 Các route quản trị phía người vận hành (`/support/products`, `/projects/:slug/support-product*`) chạy sau session + RBAC chuẩn của Control Center và luôn yêu cầu quyền `support_product:read` hoặc `support_product:write`.
 
@@ -95,8 +98,40 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
 ## 5. Dọn nonce hết hạn & chính sách lưu giữ
 
 - **Dọn nonce (`support_token_nonces`):** Thực hiện khi handshake (sau bước ghi nonce thành công) bằng lệnh xoá giới hạn tối đa `100` dòng hết hạn (`WHERE expires_at < now() LIMIT 100` theo `ctid`), tránh quét/khoá bảng lớn trong luồng request.
-- **Lưu giữ hội thoại (`support_conversations`, `support_messages`):** Hiện ở trạng thái **`CHƯA CẤU HÌNH`** (chờ Owner quyết định Q2 trong `SUPPORT_SDK_SPEC.md §8`). Không tự xoá dữ liệu hội thoại.
+- **Lưu giữ hội thoại và ticket:** 90 ngày (D-2026-12-12-04), job xoá ở mục 5.1.
 - **Người dùng ẩn danh:** Luôn tạo hội thoại mới, không nhận lịch sử hội thoại cũ và không cho phép gửi bug ticket (chờ Owner quyết định Q3).
+
+### 5.1 Job xoá dữ liệu CSKH (D-3)
+
+Chạy trong service `worker`, **tắt mặc định**. Bật bằng `app.env`:
+
+```env
+SUPPORT_RETENTION_ENABLED=true
+SUPPORT_RETENTION_DAYS=90                 # 30..3650, mặc định 90
+SUPPORT_RETENTION_INTERVAL_SECONDS=3600   # 300..86400, mặc định 3600
+```
+
+Mỗi lần chạy (sau khi `worker` khởi động 60 giây, rồi theo chu kỳ), với mốc `cutoff = now - SUPPORT_RETENTION_DAYS`:
+
+| Dữ liệu | Điều kiện xoá | Ghi chú |
+|---|---|---|
+| `support_tickets` | `created_at < cutoff`, **mọi trạng thái** | Liên kết ticket → task xoá trước; quyết định SEV xoá theo (cascade). **Task kỹ thuật không bị xoá** (nội dung đã che PII khi tạo) |
+| `support_messages` | `created_at < cutoff` | Hội thoại còn hoạt động chỉ mất các tin nhắn cũ |
+| `support_conversations` | `updated_at < cutoff` và không còn tin nhắn hay ticket nào trỏ tới | |
+
+- Xoá theo lô 500 dòng, mỗi lô một transaction; ticket khoá bằng `FOR UPDATE SKIP LOCKED` để không đụng request đang tạo task từ ticket.
+- Mỗi org bị xoá dòng có một audit `support.retention_purged`, metadata chỉ có số lượng, `cutoff`, `retentionDays`, `source`; không chép nội dung.
+- Log `worker`: `support retention loop started (days=…, interval=…s)` khi khởi động, `support retention run: cutoff=… tickets=… messages=… conversations=…` sau mỗi lần chạy.
+- `audit_events` và bản backup DB **không** bị job này xoá. Backup cũ hơn 90 ngày vẫn chứa dữ liệu đã xoá; vòng đời backup theo [BACKUP_RESTORE.md](./BACKUP_RESTORE.md).
+
+**Chạy tay trên VPS** (operator; nên chạy `--dry-run` trước khi bật lần đầu):
+
+```bash
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --dry-run
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --yes-delete-data
+```
+
+Phải có đúng một trong `--dry-run` hoặc `--yes-delete-data`; `--days N` (30..3650) tuỳ chọn. Exit `0` thành công, `2` tham số sai, `1` lỗi khác.
 
 ---
 
@@ -145,4 +180,4 @@ Khi vượt ngưỡng, API trả `429 Too Many Requests`, header `Retry-After`, 
    - `title`, `description` và `evidence` đi qua `redactDeep()` trước khi lưu DB và trước khi ghi log; DTO trả về cho end user không chứa `tenant_hash`, `end_user_ref`, `org_id`, `project_id`.
    - 5 thuộc tính ngữ cảnh lấy hoàn toàn từ hội thoại phía server; `release_version` đi qua `resolveReleaseVersion`.
 4. **Quyền xem phía quản trị & audit:** `GET /support/products/:id/tickets*` yêu cầu `support_ticket:read` (`org_admin`, `maintainer`; Owner D-2026-12-11-02) và luôn ghi audit `support_ticket.read` (chỉ metadata, không chép nội dung ticket vào audit).
-5. **Retention:** `retention: CHƯA CẤU HÌNH, chưa có job xoá` (không có cột `expires_at` hay lịch xoá mặc định cho tới khi Owner phê duyệt ở P8-04B).
+5. **Retention:** 90 ngày theo `created_at` (D-2026-12-12-04), job xoá ở mục 5.1.

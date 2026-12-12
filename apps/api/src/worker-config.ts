@@ -2,6 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import { z } from "zod";
 import {
+  DEFAULT_SUPPORT_RETENTION_DAYS,
+  MAX_SUPPORT_RETENTION_DAYS,
+  MIN_SUPPORT_RETENTION_DAYS,
+} from "@aidevteam/db";
+import {
+  boundedIntEnvSchema,
   buildNotificationEmailConfig,
   DEFAULT_WORKER_LEASE_MS,
   FixLoopMaxAttemptsSchema,
@@ -15,6 +21,8 @@ import {
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 
 const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
+/** D-3: how often the worker runs the support retention purge (default hourly). */
+export const DEFAULT_SUPPORT_RETENTION_INTERVAL_SECONDS = 3600;
 const MIN_RECONCILE_INTERVAL_SECONDS = 60;
 const MAX_RECONCILE_INTERVAL_SECONDS = 86_400;
 
@@ -58,6 +66,23 @@ const WorkerEnvSchema = z
       .optional()
       .transform((v) => (v === undefined ? 30_000 : Number(v)))
       .refine((n) => n >= 100 && n <= MAX_TIMING_MS, "RUNNER_TIMEOUT_MS must be between 100 ms and 1 hour"),
+    // D-3 (D-2026-12-12-04): support data retention purge, off unless explicitly enabled.
+    SUPPORT_RETENTION_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    SUPPORT_RETENTION_DAYS: boundedIntEnvSchema(
+      "SUPPORT_RETENTION_DAYS",
+      DEFAULT_SUPPORT_RETENTION_DAYS,
+      MIN_SUPPORT_RETENTION_DAYS,
+      MAX_SUPPORT_RETENTION_DAYS,
+    ),
+    SUPPORT_RETENTION_INTERVAL_SECONDS: boundedIntEnvSchema(
+      "SUPPORT_RETENTION_INTERVAL_SECONDS",
+      DEFAULT_SUPPORT_RETENTION_INTERVAL_SECONDS,
+      300,
+      86_400,
+    ),
     GITHUB_SYNC_ENABLED: z
       .string()
       .optional()
@@ -236,6 +261,7 @@ export interface WorkerConfig {
   heartbeatMs: number;
   runnerTimeoutMs: number;
   githubSyncEnabled?: boolean;
+  supportRetention?: { enabled: boolean; retentionDays: number; intervalSeconds: number };
   githubReconcile?: GithubReconcileConfig;
   claudeManager?: {
     enabled: boolean;
@@ -285,6 +311,11 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     heartbeatMs: e.WORKER_HEARTBEAT_MS,
     runnerTimeoutMs: e.RUNNER_TIMEOUT_MS,
     githubSyncEnabled: e.GITHUB_SYNC_ENABLED,
+    supportRetention: {
+      enabled: e.SUPPORT_RETENTION_ENABLED,
+      retentionDays: e.SUPPORT_RETENTION_DAYS,
+      intervalSeconds: e.SUPPORT_RETENTION_INTERVAL_SECONDS,
+    },
     githubReconcile: {
       enabled: e.GITHUB_RECONCILE_ENABLED,
       intervalSeconds:

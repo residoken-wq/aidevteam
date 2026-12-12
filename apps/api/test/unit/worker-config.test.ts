@@ -54,6 +54,27 @@ describe("loadWorkerConfig (AC-7)", () => {
     expect(c.runnerTimeoutMs).toBe(60_000);
   });
 
+  it("D-3: support retention is off by default, defaults to 90 days hourly, and rejects out-of-range values", () => {
+    expect(loadWorkerConfig(validEnv).supportRetention).toEqual({ enabled: false, retentionDays: 90, intervalSeconds: 3600 });
+    expect(loadWorkerConfig({ ...validEnv, SUPPORT_RETENTION_ENABLED: "TRUE" }).supportRetention?.enabled).toBe(false);
+    expect(
+      loadWorkerConfig({
+        ...validEnv,
+        SUPPORT_RETENTION_ENABLED: "true",
+        SUPPORT_RETENTION_DAYS: "120",
+        SUPPORT_RETENTION_INTERVAL_SECONDS: "900",
+      }).supportRetention,
+    ).toEqual({ enabled: true, retentionDays: 120, intervalSeconds: 900 });
+    for (const days of ["29", "3651", "abc", "-90", "90.5"]) {
+      expect(() => loadWorkerConfig({ ...validEnv, SUPPORT_RETENTION_DAYS: days })).toThrow(/SUPPORT_RETENTION_DAYS/);
+    }
+    for (const secs of ["299", "86401", "x"]) {
+      expect(() => loadWorkerConfig({ ...validEnv, SUPPORT_RETENTION_INTERVAL_SECONDS: secs })).toThrow(
+        /SUPPORT_RETENTION_INTERVAL_SECONDS/,
+      );
+    }
+  });
+
   it("fails closed when DATABASE_URL is missing or empty, naming the variable", () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({ DATABASE_URL: "" })).toThrow(/DATABASE_URL/);

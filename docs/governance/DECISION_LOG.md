@@ -147,6 +147,7 @@
 | D-2026-12-12-07 | 12/12/2026 | **D-6: Duyệt chuyển từ mock sang agent chạy code thật và cho bắt đầu code**: adapter Claude (P4-10) nối vào dispatch, chạy trong runner cách ly (P4-06), được gửi code repo `tdcx` sang Anthropic. Làm từng phần nhỏ, mỗi phần một PR Owner review; bật thật trên production cần Owner duyệt riêng | Owner (`residoken-wq`) | Trả lời form duyệt trong phiên 12/12/2026 | OWNER APPROVED |
 | D-2026-12-12-08 | 12/12/2026 | **D-7: Giữ các ngưỡng gợi ý CSKH hiện tại** (gồm triage `minConfidence` tạm); xem lại sau 1 tuần dữ liệu thật | Owner (`residoken-wq`) | Trả lời form duyệt trong phiên 12/12/2026 | OWNER APPROVED |
 | D-2026-12-12-09 | 12/12/2026 | **D-8: Đưa `@aidevteam/support-sdk` cho team tdcx bằng cách copy vào repo `tdcx`** (không dùng package registry). Domain thật và staging của tdcx: `CHƯA CẤU HÌNH`, chờ Owner báo | Owner (`residoken-wq`) | Trả lời form duyệt trong phiên 12/12/2026 | OWNER APPROVED |
+| D-2026-12-12-10 | 12/12/2026 | **Mốc release chạy thật cho tdcx: 19/12/2026** (thay ước lượng "khoảng tuần 21/12" trong deck training). Vẫn cần đủ điều kiện D-2 (D-1 đã cấu hình, job xoá D-3 đã deploy) và Owner duyệt manifest như mọi release | Owner (`residoken-wq`) | Yêu cầu trong phiên 12/12/2026 | OWNER DECIDED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 

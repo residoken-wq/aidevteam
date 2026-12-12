@@ -362,7 +362,7 @@ Các route đã có trong `apps/web/app`:
 | B-4 | Webhook `ping`, header target, `GITHUB_APP_ID` | `CHƯA CHẠY` |
 | D-1 | Lưu `secret_ref` và secret HMAC của TDCX trên VPS Control Center (trái với ràng buộc §5.2 của Release 0.1) | Owner quyết định |
 | D-2 | Bật `SUPPORT_GATEWAY_ENABLED` trên production | Owner quyết định (đã tắt ngày 08/12) |
-| D-3 | Thời hạn lưu giữ hội thoại và ticket chứa dữ liệu người dùng thật | `CHƯA CẤU HÌNH` |
+| D-3 | Thời hạn lưu giữ hội thoại và ticket chứa dữ liệu người dùng thật | 90 ngày (D-2026-12-12-04); job xoá `SUPPORT_RETENTION_ENABLED`, xem `SUPPORT_GATEWAY.md` §5.1 |
 | D-4 | `maintainer` xem ticket (PR #201) | Đã quyết (D-2026-12-11-02), đã merge, có hiệu lực từ 0.5 |
 | D-5 | Bật Claude Manager: `CLAUDE_MANAGER_MONTHLY_BUDGET_USD`, `ANTHROPIC_API_KEY` | `CHƯA CẤU HÌNH`. Quyết định chi phí |
 | D-6 | Origin staging của `tramdungcamxuc.com`; có dùng `www` hay không | `CHƯA CẤU HÌNH` / `UNVERIFIED` |
