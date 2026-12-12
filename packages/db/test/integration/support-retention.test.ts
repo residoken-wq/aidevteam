@@ -85,13 +85,19 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     );
   }
 
-  async function ticket(o: Org, convId: string, createdAt: string, title: string): Promise<string> {
+  async function ticket(
+    o: Org,
+    convId: string,
+    createdAt: string,
+    title: string,
+    status: "open" | "triaged" | "closed" = "closed",
+  ): Promise<string> {
     return (
       await pool.query<{ id: string }>(
         `INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref,
-                                      kind, title, description, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'usr_ret_01', 'bug', $7, 'Mô tả lỗi giả', $8) RETURNING id`,
-        [o.orgId, o.projId, o.prodId, o.envId, convId, TENANT, title, createdAt],
+                                      kind, title, description, created_at, status)
+         VALUES ($1, $2, $3, $4, $5, $6, 'usr_ret_01', 'bug', $7, 'Mô tả lỗi giả', $8, $9) RETURNING id`,
+        [o.orgId, o.projId, o.prodId, o.envId, convId, TENANT, title, createdAt, status],
       )
     ).rows[0]!.id;
   }
@@ -100,8 +106,9 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     return Number((await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${table}`)).rows[0]!.n);
   }
 
-  /** Org A: one old conversation with an old ticket (linked to a task, with a SEV decision) and old messages,
-   *  one old conversation that still has a recent ticket, and one active conversation with mixed-age messages.
+  /** Org A: one old conversation with an old closed ticket (linked to a task, with a SEV decision) and old messages,
+   *  one old conversation that still has a recent ticket, one old conversation whose old tickets are still open or
+   *  triaged (kept, D-2026-12-12-11), and one active conversation with mixed-age messages.
    *  Org B: one old conversation with an old message only. */
   async function fixture() {
     const a = await org("ret-org-a", 900000301);
@@ -130,6 +137,10 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     const convOldWithRecentTicket = await conversation(a, OLD);
     const recentTicket = await ticket(a, convOldWithRecentTicket, RECENT, "Ticket mới");
 
+    const convOldOpen = await conversation(a, OLD);
+    const oldOpenTicket = await ticket(a, convOldOpen, OLD, "Ticket cũ đang mở", "open");
+    const oldTriagedTicket = await ticket(a, convOldOpen, OLD, "Ticket cũ đã phân loại", "triaged");
+
     const convActive = await conversation(a, RECENT);
     await message(a, convActive, OLD, "Tin nhắn cũ trong hội thoại còn hoạt động");
     await message(a, convActive, RECENT, "Tin nhắn mới");
@@ -137,7 +148,10 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     const convB = await conversation(b, OLD);
     await message(b, convB, OLD, "Tin nhắn cũ org B");
 
-    return { a, b, convOld, oldTicket, taskId, convOldWithRecentTicket, recentTicket, convActive, convB };
+    return {
+      a, b, convOld, oldTicket, taskId, convOldWithRecentTicket, recentTicket,
+      convOldOpen, oldOpenTicket, oldTriagedTicket, convActive, convB,
+    };
   }
 
   it("dry run counts per org and changes nothing", async () => {
@@ -167,15 +181,16 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     // Same totals as the dry run (batch size 1 exercises the batching loops).
     expect(r.total).toEqual({ tickets: 1, ticketTaskLinks: 1, severityDecisions: 1, messages: 3, conversations: 2 });
 
+    // Only the old CLOSED ticket goes; open and triaged tickets stay however old (D-2026-12-12-11).
     const tickets = (await pool.query<{ id: string }>("SELECT id FROM support_tickets")).rows.map((x) => x.id);
-    expect(tickets).toEqual([f.recentTicket]);
+    expect(tickets.sort()).toEqual([f.recentTicket, f.oldOpenTicket, f.oldTriagedTicket].sort());
     expect(await count("support_ticket_task_links")).toBe(0);
     expect(await count("support_ticket_severity_decisions")).toBe(0);
     // The engineering task stays.
     expect((await pool.query("SELECT 1 FROM tasks WHERE id = $1", [f.taskId])).rowCount).toBe(1);
 
     const convs = (await pool.query<{ id: string }>("SELECT id FROM support_conversations ORDER BY id")).rows.map((x) => x.id);
-    expect(convs.sort()).toEqual([f.convOldWithRecentTicket, f.convActive].sort());
+    expect(convs.sort()).toEqual([f.convOldWithRecentTicket, f.convOldOpen, f.convActive].sort());
     const msgs = (await pool.query<{ body: string }>("SELECT body FROM support_messages")).rows.map((x) => x.body);
     expect(msgs).toEqual(["Tin nhắn mới"]);
 

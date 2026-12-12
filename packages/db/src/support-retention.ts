@@ -5,12 +5,13 @@ import { CliUsageError } from "./admin";
  * D-3 (D-2026-12-12-04): retention for support data that may hold real end-user content.
  *
  * Deletes, older than the cutoff (now - retentionDays):
- *  - support_tickets by created_at, regardless of status. Their severity decisions go with them
+ *  - CLOSED support_tickets by created_at (D-2026-12-12-11: open and triaged tickets are kept however
+ *    old they are, so a support case in progress is never lost). Their severity decisions go with them
  *    (ON DELETE CASCADE, migration 0044); their ticket -> task links are deleted first. Engineering
  *    tasks created from a ticket are NOT deleted (their text was redacted when created).
  *  - support_messages by created_at.
  *  - support_conversations whose updated_at is older than the cutoff and that no message or ticket
- *    references any more.
+ *    references any more (a kept open ticket keeps its conversation).
  *
  * Every run writes one audit event per org that lost rows (`support.retention_purged`) with counts
  * and the cutoff only, never content. Work is done in bounded batches, each in its own transaction,
@@ -90,19 +91,19 @@ async function countDryRun(pool: Pool, cutoff: Date): Promise<Record<string, Sup
     for (const row of r.rows) addTo(byOrg, row.org_id, key, Number(row.n));
   };
   await q(
-    "SELECT org_id::text, count(*)::text AS n FROM support_tickets WHERE created_at < $1 GROUP BY org_id",
+    "SELECT org_id::text, count(*)::text AS n FROM support_tickets WHERE created_at < $1 AND status = 'closed' GROUP BY org_id",
     "tickets",
   );
   await q(
     `SELECT l.org_id::text, count(*)::text AS n FROM support_ticket_task_links l
        JOIN support_tickets t ON t.id = l.ticket_id AND t.org_id = l.org_id
-      WHERE t.created_at < $1 GROUP BY l.org_id`,
+      WHERE t.created_at < $1 AND t.status = 'closed' GROUP BY l.org_id`,
     "ticketTaskLinks",
   );
   await q(
     `SELECT d.org_id::text, count(*)::text AS n FROM support_ticket_severity_decisions d
        JOIN support_tickets t ON t.id = d.ticket_id AND t.org_id = d.org_id
-      WHERE t.created_at < $1 GROUP BY d.org_id`,
+      WHERE t.created_at < $1 AND t.status = 'closed' GROUP BY d.org_id`,
     "severityDecisions",
   );
   await q(
@@ -116,7 +117,8 @@ async function countDryRun(pool: Pool, cutoff: Date): Promise<Record<string, Sup
         AND NOT EXISTS (SELECT 1 FROM support_messages m
                          WHERE m.conversation_id = c.id AND m.org_id = c.org_id AND m.created_at >= $1)
         AND NOT EXISTS (SELECT 1 FROM support_tickets t
-                         WHERE t.conversation_id = c.id AND t.org_id = c.org_id AND t.created_at >= $1)
+                         WHERE t.conversation_id = c.id AND t.org_id = c.org_id
+                           AND (t.created_at >= $1 OR t.status <> 'closed'))
       GROUP BY c.org_id`,
     "conversations",
   );
@@ -169,7 +171,8 @@ async function purge(pool: Pool, cutoff: Date, batchSize: number): Promise<Recor
     const n = await inTx(pool, async (c) => {
       const picked = await c.query<{ id: string; org_id: string }>(
         `SELECT id::text, org_id::text FROM support_tickets
-          WHERE created_at < $1 ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`,
+          WHERE created_at < $1 AND status = 'closed'
+          ORDER BY created_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`,
         [cutoff, batchSize],
       );
       if (picked.rowCount === 0) return 0;
