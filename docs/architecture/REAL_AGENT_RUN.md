@@ -60,6 +60,7 @@ Nguyên tắc giữ nguyên:
 | **D6-5** | (mục 3.4) Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6a** | (mục 3.6) Định tuyến run theo loại worker: loại `remote_coding`; Worker API chỉ phát run `remote_coding`, vòng mock chỉ nhận run `mock` | `apps/api/**`, `packages/db` (migration 0046), `packages/contracts`, `apps/web` | Không |
 | **D6-6b** | Script kiểm tra trước khi bật (`deploy/runner/preflight.sh`, test `tests/deploy/test_runner_preflight.sh` trong CI) và runbook bật theo nấc 1–4 (`docs/operations/D6_ENABLEMENT.md`) | `deploy/**`, `docs/**`, `.github/workflows/ci.yml` | Không |
+| **D6-7** | (mục 3.5) Cấp ACL trên worktree cho container test khi Docker bật `userns-remap` (`CODING_TEST_USERNS_UID_BASE`, `setfacl -P`, fail closed `tests_sandbox_acl_failed`) | `packages/worker-runtime/**`, `apps/api/**`, `deploy/runner/**`, `docs/**` | Kiểm trên VPS thật (`UNVERIFIED`) |
 | **D6-6c** | Bật thật trên production cho repo sản phẩm, theo runbook D6-6b. Không có staging (D-2026-12-02-03), nên bật từng nấc trên production với một task thử | `app.env` trên VPS production và env trên VPS runner (operator) | **Có: Owner duyệt riêng từng nấc (D-6)** |
 
 D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần này chưa ghi gì ra ngoài: chưa đẩy code lên GitHub, chưa bật trên production.
@@ -142,6 +143,7 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   | `CODING_TEST_NETWORK` | `none` |
   | `CODING_TEST_TIMEOUT_MS` | 600000 (tổng cho một run); `RUNNER_TIMEOUT_MS` phải ≥ giá trị này + 300000 |
   | `CODING_TEST_MEMORY`, `CODING_TEST_CPUS`, `CODING_TEST_PIDS_LIMIT` | `2g`, `2`, `256` |
+  | `CODING_TEST_USERNS_UID_BASE` | không đặt (`null`); chỉ đặt khi sandbox bật và Docker bật `userns-remap` (gốc subuid từ `/etc/subuid`) |
 
 - **Chưa kiểm chứng (UNVERIFIED):** chưa chạy với Docker/gVisor thật, vì máy dev không có `runsc` và chưa có VPS runner. Test chỉ kiểm argv và luồng bằng exec giả. Cần làm ở D6-4d:
   - dựng image test (toolchain của dự án);
@@ -166,7 +168,7 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   2. **Q6** (→ D-2026-12-12-17: PAT riêng `read:packages`): VPS runner kéo image api từ ghcr bằng gì. Ngoại lệ D-2026-12-02-04 (PAT `read:packages`) **chỉ áp dụng cho VPS production**, nên VPS runner cần một quyết định riêng: dùng token riêng, hoặc chép image qua `docker save`/`load` từ máy được phép kéo.
   3. **Q7** (→ D-2026-12-12-18: CI build `aidevteam-runner`): image test chưa được CI build và đẩy lên registry (`build-image.yml` mới build `apps/*/Dockerfile`). **Đề xuất:** thêm `deploy/runner/Dockerfile` vào workflow để có digest chính thức. Việc này sửa workflow nên cần Owner duyệt.
   4. **Firewall egress của host** cho worker: chỉ cần tới Control Center (HTTPS), `github.com` (git qua HTTPS) và registry. `deploy/runner-firewall.sh` hiện chỉ lọc **container** (DOCKER-USER, INPUT); allowlist egress cho host chưa làm.
-  5. **Quyền trên worktree khi bật `userns-remap`:** unit dùng `UMask=0027`, nên container test (UID trên host = gốc subuid + 10001) **không đọc được** worktree. Hướng đề xuất (chưa kiểm chứng): worker cấp ACL cho UID đã remap trên worktree trước khi test (`setfacl`), cùng ACL mặc định để worker xoá được file do container tạo. Vì vậy giữ `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi kiểm xong trên VPS thật.
+  5. **Quyền trên worktree khi bật `userns-remap` (đã làm D6-7, `UNVERIFIED` trên VPS):** unit dùng `UMask=0027`, nên container test (UID trên host = `CODING_TEST_USERNS_UID_BASE` + 10001) không đọc/ghi được worktree nếu không có ACL. D6-7 đã cài phần cấp ACL trước lệnh test đầu tiên: `setfacl -R -P -m` cho toàn bộ file/thư mục hiện có, rồi `setfacl -P -d -m` trên từng thư mục cho cả UID đã remap và UID worker (không theo symlink; fail closed với mã `tests_sandbox_acl_failed`, không chạy container test và không push/mở PR). ACL mặc định giữ quyền `rwX` cho worker nên đường dọn worktree hiện có (`finishTaskWorkspace` / `CodingRunner`) dự kiến vẫn xoá được file do container tạo, nhưng phần `setfacl`, `userns-remap`, `runsc` và dọn worktree vẫn **`UNVERIFIED`** trên VPS thật (chưa có trên máy dev). Giữ `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi kiểm xong trên VPS thật.
 
 ### 3.6 Định tuyến run theo loại worker (D6-6a)
 
