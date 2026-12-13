@@ -61,6 +61,7 @@ Nguyên tắc giữ nguyên:
 | **D6-6a** | (mục 3.6) Định tuyến run theo loại worker: loại `remote_coding`; Worker API chỉ phát run `remote_coding`, vòng mock chỉ nhận run `mock` | `apps/api/**`, `packages/db` (migration 0046), `packages/contracts`, `apps/web` | Không |
 | **D6-6b** | Script kiểm tra trước khi bật (`deploy/runner/preflight.sh`, test `tests/deploy/test_runner_preflight.sh` trong CI) và runbook bật theo nấc 1–4 (`docs/operations/D6_ENABLEMENT.md`) | `deploy/**`, `docs/**`, `.github/workflows/ci.yml` | Không |
 | **D6-7** | (mục 3.5) Cấp ACL trên worktree cho container test khi Docker bật `userns-remap` (`CODING_TEST_USERNS_UID_BASE`, `setfacl -P`, fail closed `tests_sandbox_acl_failed`) | `packages/worker-runtime/**`, `apps/api/**`, `deploy/runner/**`, `docs/**` | Kiểm trên VPS thật (`UNVERIFIED`) |
+| **D6-8** | (mục 3.6) Chặn dispatch và retry tự động tới worker `remote_coding` (`409 remote_worker_disabled`) khi `WORKER_API_ENABLED` hoặc `WORKER_API_CODING_ENABLED` đang tắt | `apps/api/**`, `apps/web/**`, `docs/**` | Không |
 | **D6-9** | (mục 3.5) Allowlist egress cho tiến trình worker trên host VPS runner (`deploy/runner/host-egress-firewall.sh`, kiểm tra chỉ đọc trong `preflight.sh`, allowlist mẫu và tài liệu) | `deploy/runner/**`, `tests/deploy/**`, `docs/**` | Kiểm trên VPS thật (`UNVERIFIED`) |
 | **D6-6c** | Bật thật trên production cho repo sản phẩm, theo runbook D6-6b. Không có staging (D-2026-12-02-03), nên bật từng nấc trên production với một task thử | `app.env` trên VPS production và env trên VPS runner (operator) | **Có: Owner duyệt riêng từng nấc (D-6)** |
 
@@ -184,7 +185,8 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   - dispatch (và gate của retry tự động) chấp nhận cả hai loại. Run `remote_coding` nằm `QUEUED` cho tới khi worker từ xa nhận.
 - **Giao diện:** form tạo worker có thêm ô chọn loại. Danh sách chọn worker khi dispatch hiện worker `remote_coding` kèm nhãn "(agent code thật)", vì dispatch tới worker này nghĩa là code repo sản phẩm được gửi sang Anthropic (D-6).
 - **Rollback migration:** bản down **từ chối** chạy khi còn worker `remote_coding`. Không tự đổi chúng thành `mock`, vì như vậy vòng mock sẽ nhận run thật. Người vận hành phải xử lý các worker này trước.
-- **Chưa làm (đề xuất):** dispatch chưa chặn sớm khi Worker API đang tắt. Run sẽ nằm `QUEUED` cho tới khi có worker từ xa nhận, hoặc bị huỷ tay.
+- **Cổng chặn khi cờ tắt (D6-8):** cả dispatch (`RunDispatchService.dispatchInTransaction`, dùng chung cho `POST .../dispatch` và `POST .../reviews/:reviewId/fix`) lẫn retry tự động (`RunQueue.retryGateFailure`) chỉ cho phép worker `remote_coding` khi `WORKER_API_ENABLED` và `WORKER_API_CODING_ENABLED` cùng bật (`workerApi.enabled === true && workerApi.coding.enabled === true`). Khi tắt một trong hai cờ (nấc 0 hoặc nấc 1), dispatch bị từ chối `409 remote_worker_disabled` (không tạo run, không ghi audit `run.dispatched`), và retry tự động bị bỏ qua với lý do `remote_worker_disabled`. Worker `mock` không bị ảnh hưởng.
+- **Chưa làm:** các run `remote_coding` **đã** `QUEUED` trước khi tắt cờ vẫn nằm trong hàng đợi; người vận hành tự hủy khi lui nấc.
 
 ## 4. Câu hỏi cho Owner
 

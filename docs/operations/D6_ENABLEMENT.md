@@ -60,6 +60,7 @@ Mỗi nấc: Owner duyệt → operator đổi cờ → khởi động lại (st
 ### Nấc 0 — hiện trạng (mọi cờ tắt)
 
 - Control Center: `WORKER_API_ENABLED=false`. Mọi đường dẫn `/worker-api/**` trả 404.
+- Dispatch tới worker `remote_coding` bị từ chối `409 remote_worker_disabled` cho tới khi bật cả `WORKER_API_ENABLED` và `WORKER_API_CODING_ENABLED`.
 - Runner: service đã cài, chưa start.
 
 ### Nấc 1 — Worker API, chưa có việc
@@ -74,7 +75,7 @@ Mỗi nấc: Owner duyệt → operator đổi cờ → khởi động lại (st
   - `preflight.sh` PASS;
   - `journalctl -u aidevteam-remote-worker` có dòng `remote worker started: instance=… label=… publish=false tests=off`, không có lỗi `worker_api_401_…`;
   - Control Center chưa có trang xem instance. Operator kiểm bảng `worker_instances` (chỉ SELECT `label`, `last_heartbeat_at`): có dòng nhãn `remote:<WORKER_LABEL>`, `last_heartbeat_at` tăng đều.
-  - Chưa có worker `remote_coding` nào, nên chưa có run nào được phát.
+  - Chưa có worker `remote_coding` nào, nên chưa có run nào được phát. Nếu đã tạo worker `remote_coding`, dispatch tới nó vẫn bị từ chối `409 remote_worker_disabled` cho tới khi bật cả `WORKER_API_ENABLED` và `WORKER_API_CODING_ENABLED`.
 - **Lui:** `sudo systemctl stop aidevteam-remote-worker`; `WORKER_API_ENABLED=false`.
 
 ### Nấc 2 — agent đề xuất patch, không đẩy, không chạy test
@@ -100,7 +101,7 @@ Mỗi nấc: Owner duyệt → operator đổi cờ → khởi động lại (st
 - **Lui:**
   - archive worker `remote_coding`;
   - `WORKER_API_CODING_ENABLED=false`;
-  - huỷ các run `remote_coding` còn `QUEUED`. Dispatch chưa chặn sớm khi Worker API tắt (`REAL_AGENT_RUN.md` §3.6).
+  - huỷ các run `remote_coding` còn `QUEUED` (đã xếp hàng trước khi tắt cờ). Dispatch và retry tự động mới tới `remote_coding` bị chặn `remote_worker_disabled` khi tắt cờ (`REAL_AGENT_RUN.md` §3.6).
 
 ### Nấc 3 — chạy test của contract trong gVisor
 
@@ -174,5 +175,5 @@ Thời hạn xem lại: <ngày>
 
 - Firewall egress cho **host** VPS runner (D6-9, `deploy/runner/host-egress-firewall.sh` và `preflight.sh`): đã có script nhưng `iptables`/`ip6tables` thật, `-m owner --uid-owner` trên kernel VPS, thứ tự với Docker sau reboot (`netfilter-persistent save`) và dải IP GitHub vẫn **`UNVERIFIED`** trên VPS thật.
 - Quyền worktree khi bật `userns-remap` (§3.5 mục 5): đã cài ACL trong D6-7, cần kiểm trên VPS thật (`UNVERIFIED`) trước khi bật nấc 3.
-- Dispatch chưa chặn sớm khi Worker API tắt (§3.6).
+- Các run `remote_coding` **đã** `QUEUED` trước khi tắt cờ vẫn nằm trong hàng đợi, người vận hành tự hủy (việc này không làm trong D6-8; dispatch và retry mới đã bị chặn bằng `remote_worker_disabled` khi thiếu `WORKER_API_ENABLED` hoặc `WORKER_API_CODING_ENABLED`).
 - Phiên bản Ubuntu và cấu hình VPS runner: `CHƯA CẤU HÌNH` (D-2026-12-12-16).
