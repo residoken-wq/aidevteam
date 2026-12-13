@@ -53,7 +53,12 @@ case "$3" in
   *remote-worker.env) [ "$2" = "%a %G" ] && echo "${FAKE_ENV_STAT:-640 aidevrunner}" ;;
 esac
 EOF
-chmod +x "$BIN/docker" "$BIN/curl" "$BIN/stat"
+cat > "$BIN/setfacl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$DOCKER_LOG.setfacl"
+exit 0
+EOF
+chmod +x "$BIN/docker" "$BIN/curl" "$BIN/stat" "$BIN/setfacl"
 export PATH="$BIN:$PATH"
 
 reset_install() {
@@ -138,7 +143,23 @@ expect "fails on a non-boolean flag"          1 "FAIL  WORKER_REMOTE_PUBLISH_ENA
 reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\n' >> "$RUNNER_ETC/remote-worker.env"
 expect "sandbox on requires --test-image"     1 "rerun with --test-image" --control-center-url "$URL"
 reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nWORKER_REMOTE_PUBLISH_ENABLED=true\n' >> "$RUNNER_ETC/remote-worker.env"
+expect "sandbox on with userns requires CODING_TEST_USERNS_UID_BASE" 1 "FAIL  CODING_TEST_USERNS_UID_BASE is missing" --control-center-url "$URL" --test-image "$IMG"
+reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=999999\n' >> "$RUNNER_ETC/remote-worker.env"
+NOACL="$TMP/noacl"; mkdir -p "$NOACL"
+cp "$BIN/docker" "$BIN/curl" "$BIN/stat" "$NOACL/"
+for tool in bash env grep tail cut tr sed; do
+  real="$(command -v "$tool")"
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$real" > "$NOACL/$tool"
+  chmod +x "$NOACL/$tool"
+done
+out="$(PATH="$NOACL" "$BASH" "$SCRIPT" --control-center-url "$URL" --test-image "$IMG" 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  setfacl not found" <<<"$out"; then ok "sandbox on with userns requires setfacl"; else bad "sandbox on with userns requires setfacl (exit=$code)" "$out"; fi
+reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=not_a_num\n' >> "$RUNNER_ETC/remote-worker.env"
+expect "rejects invalid CODING_TEST_USERNS_UID_BASE without echoing it" 1 "FAIL  CODING_TEST_USERNS_UID_BASE is invalid" --control-center-url "$URL" --test-image "$IMG"
+if grep -qF "not_a_num" <<<"$LAST_OUT"; then bad "must not print CODING_TEST_USERNS_UID_BASE value"; else ok "does not echo invalid CODING_TEST_USERNS_UID_BASE"; fi
+reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nWORKER_REMOTE_PUBLISH_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=100000\n' >> "$RUNNER_ETC/remote-worker.env"
 expect "reports level-3 flags (last value wins)" 0 "Flags: publish=true sandbox=true" --control-center-url "$URL" --test-image "$IMG"
+if grep -qF "100000" <<<"$LAST_OUT"; then bad "must not print CODING_TEST_USERNS_UID_BASE value on pass"; else ok "does not echo CODING_TEST_USERNS_UID_BASE on pass"; fi
 
 # ---------- static: the token file is only stat'ed, never read ----------
 if grep -nE 'TOKEN_FILE' "$SCRIPT" | grep -vE '^[0-9]+:#' | grep -vE 'TOKEN_FILE="|-L "\$TOKEN_FILE"|-f "\$TOKEN_FILE"|stat -c .* "\$TOKEN_FILE"|\$TOKEN_FILE \(|\$TOKEN_FILE"$|: \$TOKEN_FILE' >/dev/null; then
