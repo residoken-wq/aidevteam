@@ -13,8 +13,8 @@ Thiết kế: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.6. Cài VPS ru
 | # | Điều kiện | Ai làm | Cách kiểm |
 |---|---|---|---|
 | C1 | Bản Control Center có D6-4a…D6-6a đã chạy trên production, migration `0046` đã áp dụng | Operator (release theo `RELEASE_POLICY.md`) | `migrate status` không còn pending; tóm tắt `release.sh` |
-| C2 | VPS runner đã xong bước 1–6 của `RUNNER_ISOLATION.md` (gVisor, `userns-remap`, firewall, `docker login` bằng PAT riêng, script cài), **chưa** start service | Operator | `preflight.sh` (mục 2) không còn FAIL, trừ hai mục token (chưa tạo) và Control Center (chưa bật) |
-| C3 | Host VPS runner ra được Control Center (HTTPS), `github.com` và `ghcr.io`. Allowlist egress cho **host** chưa có script (`REAL_AGENT_RUN.md` §3.5 mục 4) | Operator | `preflight.sh` kiểm Control Center; GitHub và ghcr kiểm bằng `git ls-remote` và `docker pull` |
+| C2 | VPS runner đã xong bước 1–6 của `RUNNER_ISOLATION.md` (gVisor, `userns-remap`, firewall container và **firewall egress host đã áp** ở bước 3b, `docker login` bằng PAT riêng, script cài), **chưa** start service | Operator | `preflight.sh` (mục 2) không còn FAIL, trừ hai mục token (chưa tạo) và Control Center (chưa bật) |
+| C3 | Host VPS runner ra được Control Center (HTTPS), `github.com` và `ghcr.io`, với **firewall egress host đã áp** (`deploy/runner/host-egress-firewall.sh`, chỉ mở đúng allowlist) | Operator | `preflight.sh` kiểm Control Center và kiểm tra hook/chain firewall egress host (`WARN` khi cờ D-6 tắt, `FAIL` khi bật); GitHub và ghcr kiểm bằng `git ls-remote` và `docker pull` |
 | C4 | Ngân sách Claude chung còn đủ (`CLAUDE_MANAGER_MONTHLY_BUDGET_USD`, D-2026-12-12-06) | Owner | Trang chi phí của Control Center |
 
 ## 2. Kiểm tra trước mỗi nấc: `preflight.sh`
@@ -172,7 +172,7 @@ Thời hạn xem lại: <ngày>
 
 ## 8. Còn mở
 
-- Allowlist egress cho **host** VPS runner (`REAL_AGENT_RUN.md` §3.5 mục 4): chưa có script.
+- Firewall egress cho **host** VPS runner (D6-9, `deploy/runner/host-egress-firewall.sh` và `preflight.sh`): đã có script nhưng `iptables`/`ip6tables` thật, `-m owner --uid-owner` trên kernel VPS, thứ tự với Docker sau reboot (`netfilter-persistent save`) và dải IP GitHub vẫn **`UNVERIFIED`** trên VPS thật.
 - Quyền worktree khi bật `userns-remap` (§3.5 mục 5): đã cài ACL trong D6-7, cần kiểm trên VPS thật (`UNVERIFIED`) trước khi bật nấc 3.
 - Dispatch chưa chặn sớm khi Worker API tắt (§3.6).
 - Phiên bản Ubuntu và cấu hình VPS runner: `CHƯA CẤU HÌNH` (D-2026-12-12-16).

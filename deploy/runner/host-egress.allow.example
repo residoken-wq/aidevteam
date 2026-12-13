@@ -1,0 +1,30 @@
+# Host egress allowlist example for the remote coding worker (aidevrunner, D6-9).
+# Applied via: sudo deploy/runner/host-egress-firewall.sh --allow-file <path> --apply
+#
+# Format: <IPv4 or CIDR> <tcp|udp> <port>
+#
+# Rules:
+# - Domain names are NOT supported (firewall matches IPv4/CIDR only).
+# - IPv6 addresses are NOT supported (all new IPv6 egress for the worker UID is rejected).
+# - 0.0.0.0/0 and CIDR prefixes shorter than /8 are rejected.
+# - Link-local and cloud metadata (169.254.0.0/16, including 169.254.169.254) are ALWAYS
+#   dropped before this allowlist is evaluated.
+# - RFC1918 is NOT globally blocked here because Control Center may sit on a private network;
+#   allow only the exact IP/port required.
+# - Documentation IP ranges below follow RFC 5737 (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).
+#   Replace with real IPs only on the runner VPS (never commit real IPs to the repo).
+#
+# Note: Image pulls (`docker pull`) are performed by root / dockerd, not by `aidevrunner`,
+# so ghcr.io does not need to be in this host worker allowlist.
+
+# 1. Control Center Worker API (HTTPS)
+203.0.113.10 tcp 443
+
+# 2. GitHub (git over HTTPS)
+# Obtain the official IPv4 CIDR ranges from GitHub's meta endpoint (https://api.github.com/meta,
+# key `git`). These IP ranges CHANGE OVER TIME and must be periodically reviewed and updated.
+192.0.2.0/24 tcp 443
+
+# 3. DNS resolver (only if Control Center or GitHub is configured by hostname)
+198.51.100.53 udp 53
+198.51.100.53 tcp 53

@@ -172,8 +172,42 @@ docker info | grep -i runsc
    sudo bash deploy/runner-firewall.sh --allow-file /etc/aidevteam/runner-egress.allow --subnet 172.30.252.0/24 --apply
    ```
 
+### Bước 3b: Cấu hình và kích hoạt Tường lửa Egress cho tiến trình worker trên host (D6-9)
+
+Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aidevrunner` (`deploy/runner/aidevteam-remote-worker.service`), xử lý nội dung không tin cậy và giữ token worker cùng token git ngắn hạn. Khác với `deploy/runner-firewall.sh` (chỉ lọc container qua `DOCKER-USER` và `INPUT`), `deploy/runner/host-egress-firewall.sh` lọc traffic đi ra từ chính user `aidevrunner` qua chain `OUTPUT` (`-m owner --uid-owner <uid>` → chain `AIDEV-RUNNER-HOST-OUT` cho IPv4 và `ip6tables` cho IPv6).
+
+1. Chuẩn bị file allowlist cho worker trên host (ví dụ `/etc/aidevteam-runner/host-egress.allow`):
+   ```bash
+   sudo install -d -m 0750 -o root -g aidevrunner /etc/aidevteam-runner
+   sudo cp deploy/runner/host-egress.allow.example /etc/aidevteam-runner/host-egress.allow
+   # Chỉ mở Control Center (tcp 443), dải IP git của GitHub (tcp 443, lấy từ https://api.github.com/meta khoá `git`, thay đổi theo thời gian)
+   # và DNS resolver (udp/tcp 53) nếu dùng tên miền. Không ghi 0.0.0.0/0 hay prefix ngắn hơn /8.
+   ```
+   - `169.254.0.0/16` (bao gồm metadata `169.254.169.254`) luôn bị DROP trước mọi luật cho phép, dù allowlist có ghi.
+   - RFC1918 không bị chặn cứng toàn cục ở đây vì Control Center có thể nằm trong mạng riêng; chỉ cho phép đúng IP/port operator khai báo.
+   - Cuối chain dùng `REJECT` (thay cho `DROP`) để worker lỗi ngay thay vì treo tới timeout. IPv6 chỉ giữ `ESTABLISHED,RELATED`, `lo`, rồi `REJECT` toàn bộ egress mới.
+   - **Rủi ro loopback (`-o lo` → ACCEPT):** luật cho phép traffic qua loopback cục bộ của host VPS runner. Vì vậy `aidevrunner` vẫn kết nối được tới dịch vụ lắng nghe trên `127.0.0.1`/`::1` của chính VPS runner (chỉ chấp nhận khi VPS runner tách riêng, không chạy DB/Control Center cục bộ).
+
+2. Kiểm tra trước bằng `--dry-run` (không cần quyền root):
+   ```bash
+   bash deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --dry-run
+   ```
+
+3. Áp dụng luật bằng `--apply` (yêu cầu quyền root; chạy lại nhiều lần không nhân đôi hook):
+   ```bash
+   sudo bash deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --apply
+   ```
+
+4. Lưu qua reboot bằng `netfilter-persistent save` ở Bước 4 bên dưới. Lưu ý thứ tự với Docker: Docker chỉ quản lý các chain/hook riêng của container (`DOCKER`, `DOCKER-USER`, `DOCKER-ISOLATION-*`), không động vào hook `OUTPUT -m owner` và chain `AIDEV-RUNNER-HOST-OUT` (`UNVERIFIED` trên VPS thật).
+
+5. Kiểm tra nhanh từ user `aidevrunner` tới một IP ngoài allowlist (phải bị từ chối **ngay lập tức** bởi `REJECT`, không treo tới timeout):
+   ```bash
+   sudo -u aidevrunner curl --connect-timeout 3 https://<IP ngoài allowlist>
+   ```
+   Gỡ luật khi cần bảo trì bằng `sudo bash deploy/runner/host-egress-firewall.sh --remove`.
+
 ### Bước 4: Lưu luật tường lửa bền qua reboot
-Cài đặt `iptables-persistent` hoặc cấu hình systemd service để nạp lại quy tắc khi máy chủ khởi động lại:
+Cài đặt `iptables-persistent` hoặc cấu hình systemd service để nạp lại quy tắc khi máy chủ khởi động lại (lưu cả luật container ở Bước 3 và luật host worker ở Bước 3b):
 ```bash
 sudo apt-get install -y iptables-persistent
 sudo netfilter-persistent save
@@ -219,6 +253,7 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 | 9 | Runner không gọi được dịch vụ trên chính host (chain INPUT) | Từ container runner: kết nối tới IP gateway của network runner (`docker network inspect <runner network>`) và tới port publish trên host | Timeout ở mọi port | `CHƯA CHẠY` |
 | 10 | userns-remap có hiệu lực | Trên host: `ps -o uid,cmd` tìm tiến trình của runner | UID trên host = `<gốc dải subuid> + 10001`, **không** phải 10001 hay 0 | `CHƯA CHẠY` |
 | 11 | DNS qua resolver nhúng của Docker (`127.0.0.11`) | Từ container runner: phân giải một tên miền ngoài allowlist | Ghi lại kết quả. Nếu phân giải được thì DNS là kênh có thể rò rỉ dữ liệu, xem mục 5 | `CHƯA CHẠY` |
+| 12 | Firewall egress cho tiến trình host `aidevrunner` chặn IP ngoài allowlist (D6-9) | `sudo -u aidevrunner curl --connect-timeout 3 https://<IP ngoài allowlist>` | Kết nối bị từ chối ngay (`REJECT`, lỗi trước timeout), cả IPv4 và IPv6 | `CHƯA CHẠY` |
 | 8 | Không lộ biến môi trường Control Center | `docker compose -f deploy/compose.runner.yaml run --rm runner env` | Chỉ hiển thị các biến cho phép (`HOME`, `GIT_TERMINAL_PROMPT`, `NODE_ENV`); không có `DATABASE_URL` hay secret nào | `CHƯA CHẠY` |
 
 ---

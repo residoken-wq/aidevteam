@@ -12,6 +12,8 @@
 #   - the worker token file: regular file, mode 0400, owner RUNNER_USER, 32..256 bytes. Its content is NEVER read;
 #   - the env file: mode 0640, group RUNNER_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
 #   - Control Center answers GET /health/live;
+#   - host egress firewall (D6-9): OUTPUT hook for RUNNER_USER and final REJECT in AIDEV-RUNNER-HOST-OUT (v4/v6),
+#     WARN when D-6 flags are off, FAIL when WORKER_REMOTE_PUBLISH_ENABLED=true or CODING_TEST_SANDBOX_ENABLED=true;
 #   - with --test-image: the image runs under gVisor as UID 10001, rootfs read-only, no docker.sock, no network.
 #
 # Exit: 0 all checks pass, 1 at least one check failed, 2 bad arguments.
@@ -144,6 +146,42 @@ elif curl -fsS --max-time 10 --proto '=https,http' --max-redirs 0 -o /dev/null "
   ok "Control Center reachable ($CC_URL/health/live)"
 else
   bad "Control Center not reachable at $CC_URL/health/live (host egress firewall, DNS, TLS?)"
+fi
+
+# ---------- host egress firewall (D6-9, read-only; never prints allowlist IPs) ----------
+fw_issue() {
+  if [ "$publish" = "true" ] || [ "$sandbox" = "true" ]; then
+    bad "$1"
+  else
+    note "$1"
+  fi
+}
+
+runner_uid="$(id -u "$RUNNER_USER" 2>/dev/null || true)"
+if ! [[ "$runner_uid" =~ ^[0-9]+$ ]]; then
+  fw_issue "host egress firewall: cannot resolve UID for $RUNNER_USER"
+else
+  check_host_fw() {
+    local label="$1" tool="$2"
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      fw_issue "host egress $label firewall: $tool not found"
+      return
+    fi
+    if "$tool" -C OUTPUT -m owner --uid-owner "$runner_uid" -j AIDEV-RUNNER-HOST-OUT >/dev/null 2>&1; then
+      ok "host egress $label firewall hook present in OUTPUT"
+    else
+      fw_issue "host egress $label firewall hook missing in OUTPUT (run deploy/runner/host-egress-firewall.sh)"
+    fi
+    local last_rule
+    last_rule="$("$tool" -S AIDEV-RUNNER-HOST-OUT 2>/dev/null | grep -E '^-A AIDEV-RUNNER-HOST-OUT ' | tail -n 1 || true)"
+    if grep -qE '^-A AIDEV-RUNNER-HOST-OUT .*-j REJECT([[:space:]]|$)' <<<"$last_rule"; then
+      ok "host egress $label firewall chain ends with REJECT"
+    else
+      fw_issue "host egress $label firewall chain AIDEV-RUNNER-HOST-OUT missing final REJECT rule"
+    fi
+  }
+  check_host_fw "IPv4" iptables
+  check_host_fw "IPv6" ip6tables
 fi
 
 # ---------- test image under gVisor (checklist §4 items 1-4 + no network) ----------
