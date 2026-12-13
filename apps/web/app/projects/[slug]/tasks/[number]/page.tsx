@@ -61,10 +61,10 @@ export default async function TaskDetailPage({
           (w) =>
             w.enabled &&
             !w.archivedAt &&
-            w.type === "mock" &&
+            (w.type === "mock" || w.type === "remote_coding") &&
             (w.projectSlug === null || w.projectSlug === slug),
         )
-        .map((w) => ({ slug: w.slug, name: w.name }))
+        .map((w) => ({ slug: w.slug, name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name }))
     : [];
 
   return (

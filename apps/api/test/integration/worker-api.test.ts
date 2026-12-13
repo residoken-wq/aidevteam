@@ -6,6 +6,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
+import { RunQueue } from "../../src/runs/run-queue.service";
 import { testConfig } from "../helpers";
 
 /** D-6 slice D6-4a: worker API for the runner VPS. Fake data and fake tokens only. */
@@ -41,7 +42,7 @@ let userId = "";
 const api = () => request(app.getHttpServer());
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
-async function queueRun(num: number, approved: boolean): Promise<string> {
+async function queueRun(num: number, approved: boolean, onWorker: string = workerId): Promise<string> {
   const taskId = (
     await pool.query<{ id: string }>(
       `INSERT INTO tasks (org_id, project_id, number, title, description, contract) VALUES ($1, $2, $3, $4, 'Mô tả giả', $5) RETURNING id`,
@@ -57,7 +58,7 @@ async function queueRun(num: number, approved: boolean): Promise<string> {
   return (
     await pool.query<{ id: string }>(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
-      [orgId, taskId, workerId],
+      [orgId, taskId, onWorker],
     )
   ).rows[0]!.id;
 }
@@ -78,7 +79,7 @@ beforeAll(async () => {
   ).rows[0]!.id;
   workerId = (
     await pool.query<{ id: string }>(
-      "INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled) VALUES ($1, 'worker-remote', 'Worker Remote', 'mock', '/srv/workers/test-remote', true) RETURNING id",
+      "INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled) VALUES ($1, 'worker-remote', 'Worker Remote', 'remote_coding', '/srv/workers/test-remote', true) RETURNING id",
       [orgId],
     )
   ).rows[0]!.id;
@@ -185,5 +186,36 @@ describe("worker API (D6-4a)", () => {
     expect(claimed.runId).toBe(runId);
     expect(claimed.contract).toBeNull();
     await api().post(`/worker-api/v1/instances/not-a-uuid/claim`).set(auth).expect(422);
+  });
+
+  it("routes runs by worker type: the API only hands out remote_coding runs, the mock loop only mock runs (D6-6a)", async () => {
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE status = 'QUEUED'");
+    const mockWorkerId = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled) VALUES ($1, 'worker-mock-route', 'Worker Mock', 'mock', '/srv/workers/test-mock-route', true) RETURNING id",
+        [orgId],
+      )
+    ).rows[0]!.id;
+    // The mock run is queued first, so a type-blind claim (the bug D6-6a fixes) would hand it out first.
+    const mockRunId = await queueRun(901, true, mockWorkerId);
+    const remoteRunId = await queueRun(902, true);
+
+    const instanceId = (await api().post("/worker-api/v1/instances").set(auth).send({ label: "runner-route", maxConcurrency: 4 }).expect(201)).body
+      .instanceId;
+    const first = (await api().post(`/worker-api/v1/instances/${instanceId}/claim`).set(auth).expect(200)).body.run;
+    expect(first.runId).toBe(remoteRunId);
+    expect((await api().post(`/worker-api/v1/instances/${instanceId}/claim`).set(auth).expect(200)).body).toEqual({ run: null });
+    const stillQueued = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [mockRunId]);
+    expect(stillQueued.rows[0]!.status).toBe("QUEUED");
+
+    // The in-process mock loop and worker-main (default type "mock") never take a remote_coding run.
+    const remoteRun2 = await queueRun(903, true);
+    const queue = app.get(RunQueue);
+    const mockClaim = await queue.claim();
+    expect(mockClaim?.id).toBe(mockRunId);
+    expect(await queue.claim()).toBeNull();
+    const remote2 = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [remoteRun2]);
+    expect(remote2.rows[0]!.status).toBe("QUEUED");
+    await api().post(`/worker-api/v1/instances/${instanceId}/stop`).set(auth).expect(204);
   });
 });

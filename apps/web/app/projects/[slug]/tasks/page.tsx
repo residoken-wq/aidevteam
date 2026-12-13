@@ -58,8 +58,8 @@ export default async function TasksPage({
     : [];
   const workers = canDispatch
     ? ((await apiGet<{ items: Worker[] }>("/workers?limit=100"))?.items ?? [])
-        .filter((w) => w.enabled && !w.archivedAt && w.type === "mock")
-        .map((w) => ({ slug: w.slug, name: w.name }))
+        .filter((w) => w.enabled && !w.archivedAt && (w.type === "mock" || w.type === "remote_coding"))
+        .map((w) => ({ slug: w.slug, name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name }))
     : [];
 
   // One request for every edge of the project (not one per task), then group per task number.

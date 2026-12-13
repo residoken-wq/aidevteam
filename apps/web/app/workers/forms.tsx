@@ -20,7 +20,7 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
     const r = await sendJson("POST", "/api/workers", {
       slug: String(d.get("slug") ?? ""),
       name: String(d.get("name") ?? ""),
-      type: "mock",
+      type: d.get("type") === "remote_coding" ? "remote_coding" : "mock",
       workspacePath: String(d.get("workspacePath") ?? ""),
       ...(projectSlug ? { projectSlug } : {}),
       ...(description ? { description } : {}),
@@ -40,6 +40,13 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
         </label>
         <label className="field">
           Tên <input name="name" required maxLength={120} />
+        </label>
+        <label className="field">
+          Loại{" "}
+          <select name="type" defaultValue="mock">
+            <option value="mock">mock (giả lập)</option>
+            <option value="remote_coding">remote_coding (agent code thật trên VPS runner, D-6)</option>
+          </select>
         </label>
         <label className="field">
           Thư mục làm việc <input name="workspacePath" required maxLength={255} spellCheck={false} placeholder="/srv/workspaces/<tên>" />

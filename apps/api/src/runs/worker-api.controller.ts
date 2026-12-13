@@ -101,7 +101,8 @@ export class WorkerApiController {
   async claim(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<WorkerApiClaimResponse> {
     const api = this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
-    const job = await this.runQueue.claim(id, api.leaseMs);
+    // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" workers.
+    const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding");
     if (!job) return { run: null };
     const ctx = await loadCodingRunContext(this.pool, job.id);
     if (!ctx) return { run: null };

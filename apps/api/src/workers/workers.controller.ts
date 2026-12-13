@@ -6,6 +6,7 @@ import {
   WorkerUpdateSchema,
   workspacePathsOverlap,
   type Worker,
+  type WorkerType,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import type { Request } from "express";
@@ -19,7 +20,7 @@ interface Row {
   id: string;
   slug: string;
   name: string;
-  type: "mock";
+  type: WorkerType;
   workspace_path: string;
   project_slug: string | null;
   enabled: boolean;

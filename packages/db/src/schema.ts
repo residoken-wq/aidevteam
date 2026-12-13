@@ -215,7 +215,8 @@ export const workers = pgTable(
       .references(() => orgs.id),
     slug: text("slug").notNull(),
     name: text("name").notNull(),
-    type: text("type", { enum: ["mock"] }).notNull(),
+    // "remote_coding" (migration 0046, D6-6a): runs are claimed only through the Worker API.
+    type: text("type", { enum: ["mock", "remote_coding"] }).notNull(),
     workspacePath: text("workspace_path").notNull(),
     projectId: uuid("project_id"),
     enabled: boolean("enabled").notNull().default(true),
