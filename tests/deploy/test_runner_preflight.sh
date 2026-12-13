@@ -58,7 +58,74 @@ cat > "$BIN/setfacl" <<'EOF'
 echo "$*" >> "$DOCKER_LOG.setfacl"
 exit 0
 EOF
-chmod +x "$BIN/docker" "$BIN/curl" "$BIN/stat" "$BIN/setfacl"
+cat > "$BIN/id" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = "-u" ] && [ $# -eq 2 ]; then
+  if [ "${FAKE_RUNNER_UID:-998}" = "missing" ]; then
+    exit 1
+  fi
+  echo "${FAKE_RUNNER_UID:-998}"
+  exit 0
+fi
+echo 0
+EOF
+cat > "$BIN/iptables" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$DOCKER_LOG.iptables"
+if [ "$1" = "-C" ] && [ "$2" = "OUTPUT" ]; then
+  [ "${FAKE_FW_V4_HOOK:-ok}" = "ok" ] && [ "$*" = "-C OUTPUT -m owner --uid-owner ${FAKE_RUNNER_UID:-998} -j AIDEV-RUNNER-HOST-OUT" ] && exit 0
+  exit 1
+fi
+if [ "$1" = "-S" ] && [ "$2" = "AIDEV-RUNNER-HOST-OUT" ]; then
+  case "${FAKE_FW_V4_REJECT:-ok}" in
+    ok)
+      echo "-N AIDEV-RUNNER-HOST-OUT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -p tcp -d 198.51.100.77 --dport 443 -m conntrack --ctstate NEW -j ACCEPT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -j REJECT --reject-with icmp-port-unreachable"
+      exit 0
+      ;;
+    missing)
+      echo "-N AIDEV-RUNNER-HOST-OUT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -p tcp -d 198.51.100.77 --dport 443 -m conntrack --ctstate NEW -j ACCEPT"
+      exit 0
+      ;;
+    *)
+      exit 1
+      ;;
+  esac
+fi
+exit 1
+EOF
+cat > "$BIN/ip6tables" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$DOCKER_LOG.ip6tables"
+if [ "$1" = "-C" ] && [ "$2" = "OUTPUT" ]; then
+  [ "${FAKE_FW_V6_HOOK:-ok}" = "ok" ] && [ "$*" = "-C OUTPUT -m owner --uid-owner ${FAKE_RUNNER_UID:-998} -j AIDEV-RUNNER-HOST-OUT" ] && exit 0
+  exit 1
+fi
+if [ "$1" = "-S" ] && [ "$2" = "AIDEV-RUNNER-HOST-OUT" ]; then
+  case "${FAKE_FW_V6_REJECT:-ok}" in
+    ok)
+      echo "-N AIDEV-RUNNER-HOST-OUT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -o lo -j ACCEPT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -j REJECT --reject-with icmp6-port-unreachable"
+      exit 0
+      ;;
+    missing)
+      echo "-N AIDEV-RUNNER-HOST-OUT"
+      echo "-A AIDEV-RUNNER-HOST-OUT -o lo -j ACCEPT"
+      exit 0
+      ;;
+    *)
+      exit 1
+      ;;
+  esac
+fi
+exit 1
+EOF
+chmod +x "$BIN/docker" "$BIN/curl" "$BIN/stat" "$BIN/setfacl" "$BIN/id" "$BIN/iptables" "$BIN/ip6tables"
 export PATH="$BIN:$PATH"
 
 reset_install() {
@@ -146,7 +213,7 @@ reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nWORKER_REMOTE_PUBLISH_E
 expect "sandbox on with userns requires CODING_TEST_USERNS_UID_BASE" 1 "FAIL  CODING_TEST_USERNS_UID_BASE is missing" --control-center-url "$URL" --test-image "$IMG"
 reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=999999\n' >> "$RUNNER_ETC/remote-worker.env"
 NOACL="$TMP/noacl"; mkdir -p "$NOACL"
-cp "$BIN/docker" "$BIN/curl" "$BIN/stat" "$NOACL/"
+cp "$BIN/docker" "$BIN/curl" "$BIN/stat" "$BIN/id" "$BIN/iptables" "$BIN/ip6tables" "$NOACL/"
 for tool in bash env grep tail cut tr sed; do
   real="$(command -v "$tool")"
   printf '#!/bin/bash\nexec "%s" "$@"\n' "$real" > "$NOACL/$tool"
@@ -160,6 +227,56 @@ if grep -qF "not_a_num" <<<"$LAST_OUT"; then bad "must not print CODING_TEST_USE
 reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nWORKER_REMOTE_PUBLISH_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=100000\n' >> "$RUNNER_ETC/remote-worker.env"
 expect "reports level-3 flags (last value wins)" 0 "Flags: publish=true sandbox=true" --control-center-url "$URL" --test-image "$IMG"
 if grep -qF "100000" <<<"$LAST_OUT"; then bad "must not print CODING_TEST_USERNS_UID_BASE value on pass"; else ok "does not echo CODING_TEST_USERNS_UID_BASE on pass"; fi
+
+# ---------- host egress firewall (D6-9) ----------
+reset_install
+if grep -qF "198.51.100.77" <<<"$(bash "$SCRIPT" --control-center-url "$URL" 2>&1)"; then
+  bad "preflight must never print allowlist IPs"
+else
+  ok "preflight never prints allowlist IPs on pass"
+fi
+
+# Level 0 (all D-6 flags off): missing firewall produces WARN, still passes.
+reset_install
+out="$(FAKE_FW_V4_HOOK=missing FAKE_FW_V6_REJECT=missing bash "$SCRIPT" --control-center-url "$URL" 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && grep -qF "WARN  host egress IPv4 firewall hook missing" <<<"$out" && grep -qF "WARN  host egress IPv6 firewall chain AIDEV-RUNNER-HOST-OUT missing final REJECT rule" <<<"$out" && grep -qF "PREFLIGHT PASS" <<<"$out"; then
+  ok "warns on missing host egress firewall when D-6 flags are off"
+else
+  bad "warns on missing host egress firewall when D-6 flags are off (exit=$code)" "$out"
+fi
+
+# With WORKER_REMOTE_PUBLISH_ENABLED=true: missing v4 hook or missing v6 REJECT FAILS.
+reset_install; printf 'WORKER_REMOTE_PUBLISH_ENABLED=true\n' >> "$RUNNER_ETC/remote-worker.env"
+out="$(FAKE_FW_V4_HOOK=missing bash "$SCRIPT" --control-center-url "$URL" 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  host egress IPv4 firewall hook missing" <<<"$out" && grep -qF "PREFLIGHT FAIL" <<<"$out"; then
+  ok "fails when publish=true and v4 host egress hook missing"
+else
+  bad "fails when publish=true and v4 host egress hook missing (exit=$code)" "$out"
+fi
+if grep -qF "198.51.100.77" <<<"$out"; then bad "must not print allowlist IP on failure"; else ok "does not print allowlist IP on failure"; fi
+
+out="$(FAKE_FW_V4_REJECT=missing bash "$SCRIPT" --control-center-url "$URL" 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  host egress IPv4 firewall chain AIDEV-RUNNER-HOST-OUT missing final REJECT rule" <<<"$out"; then
+  ok "fails when publish=true and v4 final REJECT missing"
+else
+  bad "fails when publish=true and v4 final REJECT missing (exit=$code)" "$out"
+fi
+
+# With CODING_TEST_SANDBOX_ENABLED=true: missing v6 hook or v6 REJECT FAILS.
+reset_install; printf 'CODING_TEST_SANDBOX_ENABLED=true\nCODING_TEST_USERNS_UID_BASE=100000\n' >> "$RUNNER_ETC/remote-worker.env"
+out="$(FAKE_FW_V6_HOOK=missing bash "$SCRIPT" --control-center-url "$URL" --test-image "$IMG" 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  host egress IPv6 firewall hook missing" <<<"$out"; then
+  ok "fails when sandbox=true and v6 host egress hook missing"
+else
+  bad "fails when sandbox=true and v6 host egress hook missing (exit=$code)" "$out"
+fi
+
+out="$(FAKE_FW_V6_REJECT=missing bash "$SCRIPT" --control-center-url "$URL" --test-image "$IMG" 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  host egress IPv6 firewall chain AIDEV-RUNNER-HOST-OUT missing final REJECT rule" <<<"$out"; then
+  ok "fails when sandbox=true and v6 final REJECT missing"
+else
+  bad "fails when sandbox=true and v6 final REJECT missing (exit=$code)" "$out"
+fi
 
 # ---------- static: the token file is only stat'ed, never read ----------
 if grep -nE 'TOKEN_FILE' "$SCRIPT" | grep -vE '^[0-9]+:#' | grep -vE 'TOKEN_FILE="|-L "\$TOKEN_FILE"|-f "\$TOKEN_FILE"|stat -c .* "\$TOKEN_FILE"|\$TOKEN_FILE \(|\$TOKEN_FILE"$|: \$TOKEN_FILE' >/dev/null; then
