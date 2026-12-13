@@ -59,7 +59,7 @@ Nguyên tắc giữ nguyên:
 | **D6-4d** | (mục 3.5) Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
 | **D6-5** | (mục 3.4) Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
 | **D6-6a** | (mục 3.6) Định tuyến run theo loại worker: loại `remote_coding`; Worker API chỉ phát run `remote_coding`, vòng mock chỉ nhận run `mock` | `apps/api/**`, `packages/db` (migration 0046), `packages/contracts`, `apps/web` | Không |
-| **D6-6b** | Script kiểm tra trước khi bật (`deploy/runner/preflight.sh`) và runbook bật theo nấc (`docs/operations/D6_ENABLEMENT.md`) | `deploy/**`, `docs/**` | Không |
+| **D6-6b** | Script kiểm tra trước khi bật (`deploy/runner/preflight.sh`, test `tests/deploy/test_runner_preflight.sh` trong CI) và runbook bật theo nấc 1–4 (`docs/operations/D6_ENABLEMENT.md`) | `deploy/**`, `docs/**`, `.github/workflows/ci.yml` | Không |
 | **D6-6c** | Bật thật trên production cho repo sản phẩm, theo runbook D6-6b. Không có staging (D-2026-12-02-03), nên bật từng nấc trên production với một task thử | `app.env` trên VPS production và env trên VPS runner (operator) | **Có: Owner duyệt riêng từng nấc (D-6)** |
 
 D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần này chưa ghi gì ra ngoài: chưa đẩy code lên GitHub, chưa bật trên production.
