@@ -192,10 +192,11 @@ sudo netfilter-persistent save
 ### Bước 6: Cài worker từ xa (D6-4d, operator chạy tay, `CHƯA CHẠY`)
 
 1. Cài `git` trên host. Làm xong bước 1–4 ở trên (gVisor, `userns-remap`, firewall).
-2. `sudo deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<digest>`. Nên chạy `--dry-run` trước để xem kế hoạch.
-3. Ghi token worker vào `/etc/aidevteam-runner/worker-token` (`chown aidevrunner`, `chmod 0400`). Đưa SHA-256 của token cho Control Center (`WORKER_API_TOKEN_SHA256`). Không dán token vào chat, issue hay repo.
-4. Sửa `/etc/aidevteam-runner/remote-worker.env` (`CONTROL_CENTER_URL`…). Giữ `WORKER_REMOTE_PUBLISH_ENABLED=false` và `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi xong mục 4 và các điều kiện ở `REAL_AGENT_RUN.md` §3.5.
-5. `sudo systemctl enable --now aidevteam-remote-worker`; xem log bằng `journalctl -u aidevteam-remote-worker`.
+2. Đăng nhập ghcr bằng PAT riêng của VPS runner, chỉ có `read:packages` (D-2026-12-12-17): `sudo docker login ghcr.io -u <owner> --password-stdin` (bằng root, vì script cài chạy `docker create` bằng root). Token nhập từ stdin, không đặt trong lệnh, file script hay chat.
+3. `sudo deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<digest>`. Nên chạy `--dry-run` trước để xem kế hoạch.
+4. Ghi token worker vào `/etc/aidevteam-runner/worker-token` (`chown aidevrunner`, `chmod 0400`). Đưa SHA-256 của token cho Control Center (`WORKER_API_TOKEN_SHA256`). Không dán token vào chat, issue hay repo.
+5. Sửa `/etc/aidevteam-runner/remote-worker.env` (`CONTROL_CENTER_URL`…). Giữ `WORKER_REMOTE_PUBLISH_ENABLED=false` và `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi xong mục 4 và các điều kiện ở `REAL_AGENT_RUN.md` §3.5.
+6. `sudo systemctl enable --now aidevteam-remote-worker`; xem log bằng `journalctl -u aidevteam-remote-worker`.
 
 ---
 

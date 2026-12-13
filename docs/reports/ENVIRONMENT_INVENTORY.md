@@ -34,7 +34,7 @@
 | Branch protection `main` | Chưa bật (API 30/11/2026: "Branch not protected") | `DEFINED – NOT ENFORCED`. Repo public dùng được branch protection ở mọi gói — Owner bật theo `docs/operations/BRANCH_PROTECTION.md` |
 | Protected environment có required reviewer | O-01 dựa trên giả định repo private. Với repo public, theo GitHub Docs required reviewers có ở mọi gói (https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment) | `UNVERIFIED` — chưa thử; thay đổi cơ chế duyệt là quyết định của Owner, approval vẫn theo O-01 (comment `/approve-*`) cho tới khi có quyết định khác |
 | GitHub Actions | Đã bật (CI chạy trên PR #2 trở đi) | Đã xác minh |
-| Package ghcr.io | `aidevteam-api`, `aidevteam-web` — push khi merge `main` | Quyền đọc cho tài khoản máy: `CHƯA CẤU HÌNH` |
+| Package ghcr.io | `aidevteam-api`, `aidevteam-web`, `aidevteam-runner` (image test D6-5, D-2026-12-12-18) — push khi merge `main` | Quyền đọc cho tài khoản máy: `CHƯA CẤU HÌNH` |
 | OAuth App (ADR-005) | — | `CHƯA CẤU HÌNH` (Owner đăng ký) |
 | GitHub App (P5-01) | Tên `conixaicenter`, App ID `6002521`, quyền giai đoạn 1 (chỉ đọc, D-2026-12-01-04). Installation ID `187716338` (tài khoản `residoken-wq`, chỉ repo đã chọn: 5 repo sản phẩm khác, không gồm `aidevteam`). Tên repo **không** ghi vào đây vì repo này public (R-28); Owner giữ danh sách | Owner đăng ký 01/12/2026; quyền thực tế trên GitHub chưa đối chiếu (`UNVERIFIED`, checklist GITHUB_APP.md §4) |
 | 2FA tài khoản Owner | Chưa bật | Rủi ro R-11 |
@@ -52,6 +52,8 @@
 | Domain production | `aicenter.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
 | Domain staging | `aicenter-staging.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
 | Vị trí stack staging (VPS, cổng, DB, OAuth App riêng) | — | `CHƯA CẤU HÌNH`. `deploy/deploy.sh` đang ghi cứng `--project-name aidevteam` nên **chưa** chạy được staging và production trên cùng VPS |
+| VPS runner (D-6, P4-06 phương án B) | Ubuntu (phiên bản `CHƯA CẤU HÌNH`). IP public: Owner cung cấp 12/12/2026, **không ghi vào repo public** (D-2026-12-12-16) | Cài đặt theo `RUNNER_ISOLATION.md` bước 1–6: `CHƯA CHẠY` |
+| Pull image trên VPS runner | Classic PAT riêng, chỉ `read:packages`, có hạn (D-2026-12-12-17) | `CHƯA CẤU HÌNH` (Owner tạo, operator `docker login --password-stdin`) |
 | PostgreSQL production: phiên bản, vị trí | — | `UNVERIFIED` (SQL dùng tính năng từ PG 13; test trên 16) |
 | Tách role DB (migrate/owner vs ứng dụng) | — | `CHƯA CẤU HÌNH` |
 | PostgreSQL production | Cài trên chính VPS `192.168.250.40` (02/12/2026), DB/user `aidevteam`, nghe `localhost,192.168.250.40`, `pg_hba` cho `192.168.250.40/32` + mạng container `172.30.250.0/24`; cổng 5432 chặn khỏi LAN | Owner cài theo runbook B5; phiên bản server: `CHƯA GHI` |
