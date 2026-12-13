@@ -187,13 +187,17 @@ Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aide
    - RFC1918 không bị chặn cứng toàn cục ở đây vì Control Center có thể nằm trong mạng riêng; chỉ cho phép đúng IP/port operator khai báo.
    - Cuối chain dùng `REJECT` (thay cho `DROP`) để worker lỗi ngay thay vì treo tới timeout. IPv6 chỉ giữ `ESTABLISHED,RELATED`, `lo`, rồi `REJECT` toàn bộ egress mới.
    - **Rủi ro loopback (`-o lo` → ACCEPT):** luật cho phép traffic qua loopback cục bộ của host VPS runner. Vì vậy `aidevrunner` vẫn kết nối được tới dịch vụ lắng nghe trên `127.0.0.1`/`::1` của chính VPS runner (chỉ chấp nhận khi VPS runner tách riêng, không chạy DB/Control Center cục bộ).
+   - **Rủi ro DNS qua loopback (`UNVERIFIED`):** vì `-o lo` mở toàn bộ loopback, tiến trình `aidevrunner` vẫn hỏi được resolver cục bộ trên loopback (ví dụ `127.0.0.53` của `systemd-resolved`). Resolver này chạy dưới user khác nên không bị chain `AIDEV-RUNNER-HOST-OUT` lọc, và có thể phân giải mọi tên miền — tức DNS vẫn là kênh có thể rò rỉ dữ liệu (DNS tunneling) dù allowlist không mở port 53 ra ngoài.
+   - **Cách giảm thiểu đề xuất cho operator (`UNVERIFIED`, chưa bật tự động trong script):**
+     - Cấu hình `systemd-resolved` chỉ dùng resolver nội bộ / allowlist được kiểm soát (hoặc tắt stub listener nếu không dùng).
+     - Hoặc bỏ luật `-o lo -j ACCEPT` khi VPS runner không cần resolver cục bộ (ví dụ allowlist và `CONTROL_CENTER_URL` dùng IP trực tiếp, hoặc chỉ giữ `-d 127.0.0.53` khi thật sự cần). Cần xác minh thực tế bằng mục 13 trong checklist §4.
 
-2. Kiểm tra trước bằng `--dry-run` (không cần quyền root):
+2. Kiểm tra trước bằng `--dry-run` (không cần quyền root; in đúng fragment cho `iptables-restore --noflush` và `ip6tables-restore --noflush`):
    ```bash
    bash deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --dry-run
    ```
 
-3. Áp dụng luật bằng `--apply` (yêu cầu quyền root; chạy lại nhiều lần không nhân đôi hook):
+3. Áp dụng luật nguyên khối bằng `--apply` (yêu cầu quyền root; dùng `iptables-restore --noflush` / `ip6tables-restore --noflush` để không bao giờ để chain đang hook thiếu `REJECT` cuối; chạy lại nhiều lần không nhân đôi hook):
    ```bash
    sudo bash deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --apply
    ```
@@ -254,6 +258,7 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 | 10 | userns-remap có hiệu lực | Trên host: `ps -o uid,cmd` tìm tiến trình của runner | UID trên host = `<gốc dải subuid> + 10001`, **không** phải 10001 hay 0 | `CHƯA CHẠY` |
 | 11 | DNS qua resolver nhúng của Docker (`127.0.0.11`) | Từ container runner: phân giải một tên miền ngoài allowlist | Ghi lại kết quả. Nếu phân giải được thì DNS là kênh có thể rò rỉ dữ liệu, xem mục 5 | `CHƯA CHẠY` |
 | 12 | Firewall egress cho tiến trình host `aidevrunner` chặn IP ngoài allowlist (D6-9) | `sudo -u aidevrunner curl --connect-timeout 3 https://<IP ngoài allowlist>` | Kết nối bị từ chối ngay (`REJECT`, lỗi trước timeout), cả IPv4 và IPv6 | `CHƯA CHẠY` |
+| 13 | DNS qua loopback từ tiến trình host `aidevrunner` (D6-9) | Từ user `aidevrunner`: phân giải một tên miền bất kỳ (`sudo -u aidevrunner getent hosts <tên_miền_bất_kỳ>`) | Ghi lại kết quả. Nếu phân giải được qua resolver cục bộ (`127.0.0.53`) thì DNS là kênh có thể rò rỉ dữ liệu, xem Bước 3b | `CHƯA CHẠY` |
 | 8 | Không lộ biến môi trường Control Center | `docker compose -f deploy/compose.runner.yaml run --rm runner env` | Chỉ hiển thị các biến cho phép (`HOME`, `GIT_TERMINAL_PROMPT`, `NODE_ENV`); không có `DATABASE_URL` hay secret nào | `CHƯA CHẠY` |
 
 ---

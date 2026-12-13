@@ -212,7 +212,14 @@ if [ "$MODE" != "remove" ]; then
   done < "$ALLOW_FILE"
 fi
 
-if [ "$MODE" = "apply" ] || [ "$MODE" = "remove" ]; then
+if [ "$MODE" = "apply" ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    die_runtime "--$MODE requires root privileges"
+  fi
+  for tool in iptables ip6tables iptables-restore ip6tables-restore; do
+    command -v "$tool" >/dev/null 2>&1 || die_runtime "Required command not found: $tool"
+  done
+elif [ "$MODE" = "remove" ]; then
   if [ "$(id -u)" -ne 0 ]; then
     die_runtime "--$MODE requires root privileges"
   fi
@@ -226,62 +233,67 @@ if ! [[ "$TARGET_UID" =~ ^[0-9]+$ ]]; then
   die_arg "Could not resolve numeric UID for user: $TARGET_USER"
 fi
 
-fw_exec() {
-  local tool="$1"; shift
-  if [ "$MODE" = "dry-run" ]; then
-    printf '%s' "$tool"
-    local a
-    for a in "$@"; do
-      if [[ "$a" == *[[:space:]]* ]] || [ -z "$a" ]; then
-        printf ' "%s"' "$a"
-      else
-        printf ' %s' "$a"
-      fi
-    done
-    printf '\n'
-  else
-    "$tool" "$@" || die_runtime "Command failed: $tool $*"
-  fi
-}
-
-ensure_chain_and_hook() {
-  local tool="$1"
-  if [ "$MODE" = "dry-run" ]; then
-    echo "$tool -N $CHAIN (if missing)"
-    echo "$tool -F $CHAIN"
-    echo "$tool -I OUTPUT 1 -m owner --uid-owner $TARGET_UID -j $CHAIN (if missing)"
-    return
-  fi
-  "$tool" -N "$CHAIN" 2>/dev/null || true
-  "$tool" -F "$CHAIN" || die_runtime "Failed to flush chain $CHAIN ($tool)"
-  if ! "$tool" -C OUTPUT -m owner --uid-owner "$TARGET_UID" -j "$CHAIN" 2>/dev/null; then
-    "$tool" -I OUTPUT 1 -m owner --uid-owner "$TARGET_UID" -j "$CHAIN" || die_runtime "Failed to hook OUTPUT -> $CHAIN ($tool)"
-  fi
-}
-
-# One rule list for both --dry-run and --apply so the two cannot drift apart.
-emit_v4_rules() {
-  fw_exec iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  fw_exec iptables -A "$CHAIN" -o lo -j ACCEPT
+# Atomic apply strategy (D6-9-r2): chose Option (B) `iptables-restore --noflush` /
+# `ip6tables-restore --noflush` over Option (A) temporary chain + `-E` rename.
+# Reason: `*-restore --noflush` commits chain declaration, `-F` flush, all rules ending in
+# REJECT, and the conditional OUTPUT hook as a single atomic table transaction at COMMIT.
+# If any rule fails (e.g. missing kernel LOG/limit/conntrack module or nft backend rejection),
+# nothing is committed: fresh installs leave 0 hooks/chains, and re-applies preserve the
+# prior hooked chain intact (never fail-open). It also avoids temporary `-NEW` chain cleanup,
+# transient two-hook windows, and `-E` rename differences across legacy/nft backends.
+#
+# One fragment generator per address family is shared by --dry-run and --apply so rule lists
+# cannot drift apart.
+emit_v4_fragment() {
+  local include_hook="${1:-1}"
+  echo "*filter"
+  echo ":$CHAIN - [0:0]"
+  echo "-F $CHAIN"
+  echo "-A $CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  echo "-A $CHAIN -o lo -j ACCEPT"
   # Always drop link-local / cloud metadata (169.254.0.0/16 covers 169.254.169.254) even if listed in allow-file.
-  fw_exec iptables -A "$CHAIN" -d 169.254.0.0/16 -j DROP
+  echo "-A $CHAIN -d 169.254.0.0/16 -j DROP"
 
   local rule target proto port
   for rule in ${parsed_rules[@]+"${parsed_rules[@]}"}; do
     read -r target proto port <<< "$rule"
-    fw_exec iptables -A "$CHAIN" -p "$proto" -d "$target" --dport "$port" -m conntrack --ctstate NEW -j ACCEPT
+    echo "-A $CHAIN -p $proto -d $target --dport $port -m conntrack --ctstate NEW -j ACCEPT"
   done
 
-  fw_exec iptables -A "$CHAIN" -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix "aidev-host-out: "
+  echo "-A $CHAIN -m limit --limit 5/min --limit-burst 10 -j LOG --log-prefix \"aidev-host-out: \""
   # Use REJECT (not DROP) so the worker gets immediate ECONNREFUSED/EHOSTUNREACH instead of hanging until connect timeout.
-  fw_exec iptables -A "$CHAIN" -j REJECT
+  echo "-A $CHAIN -j REJECT"
+  if [ "$include_hook" -eq 1 ]; then
+    echo "-I OUTPUT 1 -m owner --uid-owner $TARGET_UID -j $CHAIN"
+  fi
+  echo "COMMIT"
 }
 
-emit_v6_rules() {
-  fw_exec ip6tables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  fw_exec ip6tables -A "$CHAIN" -o lo -j ACCEPT
+emit_v6_fragment() {
+  local include_hook="${1:-1}"
+  echo "*filter"
+  echo ":$CHAIN - [0:0]"
+  echo "-F $CHAIN"
+  echo "-A $CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  echo "-A $CHAIN -o lo -j ACCEPT"
   # Use REJECT (not DROP) so blocked IPv6 egress fails fast without waiting for connect timeout.
-  fw_exec ip6tables -A "$CHAIN" -j REJECT
+  echo "-A $CHAIN -j REJECT"
+  if [ "$include_hook" -eq 1 ]; then
+    echo "-I OUTPUT 1 -m owner --uid-owner $TARGET_UID -j $CHAIN"
+  fi
+  echo "COMMIT"
+}
+
+apply_family() {
+  local ipt_cmd="$1" restore_cmd="$2" fragment_fn="$3"
+  local include_hook=1
+  # Check for existing OUTPUT hook before building the fragment so re-apply stays idempotent.
+  if "$ipt_cmd" -C OUTPUT -m owner --uid-owner "$TARGET_UID" -j "$CHAIN" 2>/dev/null; then
+    include_hook=0
+  fi
+  local fragment
+  fragment="$("$fragment_fn" "$include_hook")"
+  printf '%s\n' "$fragment" | "$restore_cmd" --noflush
 }
 
 remove_chain_and_hook() {
@@ -301,7 +313,20 @@ if [ "$MODE" = "remove" ]; then
   exit 0
 fi
 
-ensure_chain_and_hook iptables
-emit_v4_rules
-ensure_chain_and_hook ip6tables
-emit_v6_rules
+if [ "$MODE" = "dry-run" ]; then
+  echo "# iptables-restore --noflush"
+  echo "# (on --apply, -I OUTPUT 1 is omitted if hook already exists via iptables -C)"
+  emit_v4_fragment 1
+  echo
+  echo "# ip6tables-restore --noflush"
+  echo "# (on --apply, -I OUTPUT 1 is omitted if hook already exists via ip6tables -C)"
+  emit_v6_fragment 1
+  exit 0
+fi
+
+if ! apply_family iptables iptables-restore emit_v4_fragment; then
+  die_runtime "Failed to apply IPv4 rules via iptables-restore --noflush (existing IPv4 rules unchanged)"
+fi
+if ! apply_family ip6tables ip6tables-restore emit_v6_fragment; then
+  die_runtime "Failed to apply IPv6 rules via ip6tables-restore --noflush (IPv4 rules were applied; existing IPv6 rules unchanged)"
+fi
