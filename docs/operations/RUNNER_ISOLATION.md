@@ -198,6 +198,8 @@ sudo netfilter-persistent save
 5. Sửa `/etc/aidevteam-runner/remote-worker.env` (`CONTROL_CENTER_URL`…). Giữ `WORKER_REMOTE_PUBLISH_ENABLED=false` và `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi xong mục 4 và các điều kiện ở `REAL_AGENT_RUN.md` §3.5.
 6. `sudo systemctl enable --now aidevteam-remote-worker`; xem log bằng `journalctl -u aidevteam-remote-worker`.
 
+Bật theo từng nấc, kèm kiểm tra `deploy/runner/preflight.sh`, tạo token và đường lui: `docs/operations/D6_ENABLEMENT.md` (D6-6b). Mỗi nấc cần Owner duyệt riêng.
+
 ---
 
 ## 4. Checklist xác minh trên VPS
