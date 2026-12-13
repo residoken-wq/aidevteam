@@ -10,7 +10,8 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "project_slug_or_name_taken" })).toMatch(/đã tồn tại/);
     expect(apiErrorMessage(409, { message: "worker_busy" })).toMatch(/Worker đang bận/);
     expect(apiErrorMessage(429, { message: "queue_full" })).toMatch(/Hàng đợi đã đầy/);
-    expect(apiErrorMessage(409, { message: "worker_not_dispatchable" })).toMatch(/Worker không khả dụng/);
+    expect(apiErrorMessage(409, { message: "worker_not_dispatchable" })).toMatch(/Worker không khả dụng.*loại không hỗ trợ/);
+    expect(apiErrorMessage(409, { message: "remote_worker_disabled" })).toMatch(/Worker agent code thật chưa được bật/);
     expect(apiErrorMessage(409, { message: "task_not_dispatchable" })).toMatch(/Chỉ có thể chạy task/);
     expect(apiErrorMessage(409, { message: "run_not_cancellable" })).toMatch(/Chỉ có thể hủy lượt chạy/);
     expect(apiErrorMessage(429, {})).toMatch(/Hàng đợi đã đầy/);

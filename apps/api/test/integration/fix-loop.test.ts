@@ -544,6 +544,32 @@ describe("AC-4 Fix loop flow, ceiling, idempotent escalation, and review complet
     expect(replayRes.body.id).toBe(createdRun.id);
   });
 
+  it("D6-8 (e): rejects remote_coding worker on reviews/:reviewId/fix when Worker API/coding disabled and rolls back task status", async () => {
+    await pool.query(
+      `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+       VALUES ($1, 'remote-fix-worker', 'Remote Fix Worker', 'remote_coding', '/srv/workers/remote-fix-worker', true)`,
+      [orgAId],
+    );
+    try {
+      const revId = await insertReview({ verdict: "CHANGES_REQUIRED", headSha: SHA_1 });
+
+      const res = await api()
+        .post(`/projects/proj-fix/tasks/1/reviews/${revId}/fix`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "remote-fix-worker" })
+        .expect(409);
+      expect(res.body.message).toBe("remote_worker_disabled");
+
+      const runs = await pool.query("SELECT id FROM agent_runs WHERE fix_review_id = $1", [revId]);
+      expect(runs.rows).toHaveLength(0);
+      const taskRow = await pool.query<{ status: string }>("SELECT status FROM tasks WHERE id = $1", [task1Id]);
+      expect(taskRow.rows[0]!.status).toBe("IN_REVIEW");
+    } finally {
+      await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE org_id = $1 AND slug = 'remote-fix-worker'", [orgAId]);
+    }
+  });
+
   it("counts FAILED runs toward ceiling and records idempotent escalation + audit once when exhausted", async () => {
     const rev1 = await insertReview({ verdict: "CHANGES_REQUIRED", headSha: SHA_1 });
 

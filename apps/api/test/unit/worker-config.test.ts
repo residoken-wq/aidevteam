@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { readSmtpPassword } from "../../src/config";
+import { isRemoteCodingDispatchEnabled } from "../../src/runs/remote-dispatch-gate";
 import {
   defaultWorkerLabel,
   loadWorkerConfig,
@@ -446,5 +447,104 @@ describe("loadWorkerConfig Release Approval Verify (P6-05 / P6-10)", () => {
     const readOk = vi.fn(() => privateKey);
     expect(readGithubAppPrivateKey(c, readOk)).toBe(privateKey);
     expect(readOk).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("loadWorkerConfig Worker API / remote dispatch flags (D6-8)", () => {
+  const base = { DATABASE_URL: "postgres://app@localhost:5432/aidevteam_dev" };
+  const hash = "a".repeat(64);
+  const fakeKey = ["sk", "-ant-", "test-", "key-", "5678"].join("");
+  const fullCodingEnv = {
+    ...base,
+    WORKER_API_ENABLED: "true",
+    WORKER_API_TOKEN_SHA256: hash,
+    WORKER_API_CODING_ENABLED: "true",
+    CLAUDE_MANAGER_ENABLED: "true",
+    ANTHROPIC_API_KEY: fakeKey,
+    CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "50",
+    GITHUB_APP_ID: "6002521",
+    GITHUB_APP_INSTALLATION_ID: "187716338",
+    GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+  };
+
+  it("defaults workerApi and coding to disabled (fail closed)", () => {
+    const c = loadWorkerConfig(base);
+    expect(c.workerApi).toEqual({
+      enabled: false,
+      tokenSha256: [],
+      leaseMs: 120_000,
+      heartbeatMs: 40_000,
+      coding: {
+        enabled: false,
+        publishEnabled: false,
+        appId: null,
+        installationId: null,
+        privateKeyFile: null,
+      },
+    });
+    expect(isRemoteCodingDispatchEnabled(c)).toBe(false);
+  });
+
+  it("treats non-'true' WORKER_API_ENABLED as disabled and keeps coding disabled when only API is enabled", () => {
+    expect(loadWorkerConfig({ ...base, WORKER_API_ENABLED: "false" }).workerApi?.enabled).toBe(false);
+    expect(loadWorkerConfig({ ...base, WORKER_API_ENABLED: "TRUE" }).workerApi?.enabled).toBe(false);
+
+    const apiOnly = loadWorkerConfig({
+      ...base,
+      WORKER_API_ENABLED: "true",
+      WORKER_API_TOKEN_SHA256: ` ${hash.toUpperCase()} `,
+    });
+    expect(apiOnly.workerApi?.enabled).toBe(true);
+    expect(apiOnly.workerApi?.tokenSha256).toEqual([hash]);
+    expect(apiOnly.workerApi?.coding?.enabled).toBe(false);
+    expect(isRemoteCodingDispatchEnabled(apiOnly)).toBe(false);
+  });
+
+  it("enables remote coding dispatch only when both WORKER_API_ENABLED and WORKER_API_CODING_ENABLED are true", () => {
+    const c = loadWorkerConfig(fullCodingEnv);
+    expect(c.workerApi).toMatchObject({
+      enabled: true,
+      tokenSha256: [hash],
+      coding: {
+        enabled: true,
+        publishEnabled: false,
+        appId: 6002521,
+        installationId: 187716338,
+        privateKeyFile: "/run/secrets/github-app.pem",
+      },
+    });
+    expect(isRemoteCodingDispatchEnabled(c)).toBe(true);
+  });
+
+  it("fails closed on startup when enabled flags are missing required dependencies (matches API config)", () => {
+    expect(() => loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true" })).toThrow(/WORKER_API_TOKEN_SHA256 is required/);
+    expect(() =>
+      loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: "not-a-sha256" }),
+    ).toThrow(/64-character hex/);
+    try {
+      loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: "secret-raw-token" });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).not.toContain("secret-raw-token");
+    }
+
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, WORKER_API_ENABLED: "false" })).toThrow(
+      /WORKER_API_ENABLED=true is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, CLAUDE_MANAGER_ENABLED: "false" })).toThrow(
+      /CLAUDE_MANAGER_ENABLED=true is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, GITHUB_APP_ID: undefined })).toThrow(
+      /GITHUB_APP_ID is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, GITHUB_APP_INSTALLATION_ID: undefined })).toThrow(
+      /GITHUB_APP_INSTALLATION_ID is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, GITHUB_APP_PRIVATE_KEY_FILE: undefined })).toThrow(
+      /GITHUB_APP_PRIVATE_KEY_FILE is required when WORKER_API_CODING_ENABLED/,
+    );
+    expect(() => loadWorkerConfig({ ...fullCodingEnv, WORKER_API_CODING_ENABLED: "false", WORKER_API_PUBLISH_ENABLED: "true" })).toThrow(
+      /WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED/,
+    );
   });
 });

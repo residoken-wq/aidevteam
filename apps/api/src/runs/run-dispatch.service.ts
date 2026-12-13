@@ -9,8 +9,10 @@ import {
 import { redact, type Run, type RunStatus } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
+import type { AppConfig } from "../config";
 import { verifyProjectScope } from "../rbac/project-scope";
-import { DB_POOL } from "../tokens";
+import { APP_CONFIG, DB_POOL } from "../tokens";
+import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 
 export interface RunRow {
   id: string;
@@ -82,7 +84,10 @@ export interface DispatchRunResult {
 
 @Injectable()
 export class RunDispatchService {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   async dispatch(params: DispatchRunParams): Promise<DispatchRunResult> {
     const client = await this.pool.connect();
@@ -175,6 +180,10 @@ export class RunDispatchService {
     // D6-6a: "remote_coding" runs wait in the queue until the remote worker claims them via the Worker API.
     if (!worker.enabled || (worker.type !== "mock" && worker.type !== "remote_coding")) {
       throw new ConflictException({ statusCode: 409, message: "worker_not_dispatchable" });
+    }
+
+    if (worker.type === "remote_coding" && !isRemoteCodingDispatchEnabled(this.config)) {
+      throw new ConflictException({ statusCode: 409, message: "remote_worker_disabled" });
     }
 
     if (worker.project_id !== null && worker.project_id !== projectId) {

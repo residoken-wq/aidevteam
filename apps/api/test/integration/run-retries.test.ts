@@ -8,6 +8,8 @@ import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import type { MockRunner, MockRunnerInput } from "../../src/runs/mock-runner";
 import { RunQueue } from "../../src/runs/run-queue.service";
+import { loadWorkerConfig } from "../../src/worker-config";
+import { createWorkerMainProcess } from "../../src/worker-main";
 import { testConfig } from "../helpers";
 
 const ORIGIN = "https://cc.example.com";
@@ -209,6 +211,158 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
       await queue.reapExpiredRuns();
       const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
       expect(retries.rows).toHaveLength(1);
+    });
+
+    it("D6-8: remote_coding run skips retry with remote_worker_disabled when Worker API/coding is off, and retries when enabled", async () => {
+      const taskId = await createTaskInA(706);
+      const remoteWorkerRes = await pool.query<{ id: string }>(
+        `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+         VALUES ($1, 'worker-retry-remote', 'Worker Retry Remote', 'remote_coding', '/srv/workers/retry-remote', true)
+         RETURNING id`,
+        [orgAId],
+      );
+      const remoteWorkerId = remoteWorkerRes.rows[0]!.id;
+
+      try {
+        const inst = await queue.registerInstance(`remote-gate-${Date.now()}`, 1);
+        const r = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const runId = r.rows[0]!.id;
+        expect((await queue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(runId);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+
+        await expectSkipped(runId, "remote_worker_disabled");
+
+        // Control: when both Worker API and coding are enabled, retry is scheduled normally.
+        const tokenSha256 = ["a".repeat(64)];
+        const enabledQueue = new RunQueue(
+          pool,
+          testConfig({
+            workerApi: {
+              enabled: true,
+              tokenSha256,
+              leaseMs: 120_000,
+              heartbeatMs: 40_000,
+              coding: { enabled: true, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+            },
+          }),
+        );
+        const r2 = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 2, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const run2Id = r2.rows[0]!.id;
+        expect((await enabledQueue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(run2Id);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [run2Id]);
+
+        await enabledQueue.reapExpiredRuns();
+        const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run2Id]);
+        expect(retries.rows).toHaveLength(1);
+      } finally {
+        await pool.query("DELETE FROM agent_runs");
+        await pool.query("DELETE FROM workers WHERE id = $1", [remoteWorkerId]);
+      }
+    });
+
+    it("D6-8-r2: worker-main WorkerProcess reaper retries expired remote_coding run when enabled and skips when disabled", async () => {
+      const taskId = await createTaskInA(707);
+      const remoteWorkerRes = await pool.query<{ id: string }>(
+        `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+         VALUES ($1, 'worker-main-reaper-remote', 'Worker Main Reaper Remote', 'remote_coding', '/srv/workers/reaper-remote', true)
+         RETURNING id`,
+        [orgAId],
+      );
+      const remoteWorkerId = remoteWorkerRes.rows[0]!.id;
+
+      try {
+        const inst = await queue.registerInstance(`worker-main-reaper-${Date.now()}`, 1);
+        const fakeAnthropicKey = ["sk", "-ant-", "test-", "key-", "5678"].join("");
+        const enabledWorkerConfig = loadWorkerConfig({
+          DATABASE_URL: process.env.TEST_DATABASE_URL!,
+          WORKER_API_ENABLED: "true",
+          WORKER_API_TOKEN_SHA256: "a".repeat(64),
+          WORKER_API_CODING_ENABLED: "true",
+          CLAUDE_MANAGER_ENABLED: "true",
+          ANTHROPIC_API_KEY: fakeAnthropicKey,
+          CLAUDE_MANAGER_MONTHLY_BUDGET_USD: "50",
+          GITHUB_APP_ID: "6002521",
+          GITHUB_APP_INSTALLATION_ID: "187716338",
+          GITHUB_APP_PRIVATE_KEY_FILE: "/run/secrets/github-app.pem",
+        });
+        const enabledWorker = createWorkerMainProcess(pool, enabledWorkerConfig);
+
+        const r1 = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const run1Id = r1.rows[0]!.id;
+        expect((await queue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(run1Id);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [run1Id]);
+
+        await enabledWorker.tickReaper();
+
+        const run1Row = await pool.query<{ status: string; error_code: string | null }>(
+          "SELECT status, error_code FROM agent_runs WHERE id = $1",
+          [run1Id],
+        );
+        expect(run1Row.rows[0]).toEqual({ status: "INTERRUPTED", error_code: "lease_expired" });
+
+        const retriesEnabled = await pool.query<{ id: string; status: string }>(
+          "SELECT id, status FROM agent_runs WHERE retry_of = $1",
+          [run1Id],
+        );
+        expect(retriesEnabled.rows).toHaveLength(1);
+        expect(retriesEnabled.rows[0]!.status).toBe("QUEUED");
+
+        const skippedEnabled = await pool.query(
+          "SELECT metadata FROM audit_events WHERE action = 'run.retry_skipped' AND target_id = $1",
+          [run1Id],
+        );
+        expect(skippedEnabled.rows).toHaveLength(0);
+
+        // Same scenario with flags disabled: retry is skipped with remote_worker_disabled.
+        await pool.query("DELETE FROM agent_runs");
+        const disabledWorkerConfig = loadWorkerConfig({
+          DATABASE_URL: process.env.TEST_DATABASE_URL!,
+        });
+        const disabledWorker = createWorkerMainProcess(pool, disabledWorkerConfig);
+
+        const r2 = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const run2Id = r2.rows[0]!.id;
+        expect((await queue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(run2Id);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [run2Id]);
+
+        await disabledWorker.tickReaper();
+
+        const run2Row = await pool.query<{ status: string; error_code: string | null }>(
+          "SELECT status, error_code FROM agent_runs WHERE id = $1",
+          [run2Id],
+        );
+        expect(run2Row.rows[0]).toEqual({ status: "INTERRUPTED", error_code: "lease_expired" });
+
+        const retriesDisabled = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run2Id]);
+        expect(retriesDisabled.rows).toHaveLength(0);
+
+        const skippedDisabled = await pool.query<{ metadata: { reason?: string; gate?: string } }>(
+          "SELECT metadata FROM audit_events WHERE action = 'run.retry_skipped' AND target_id = $1",
+          [run2Id],
+        );
+        expect(skippedDisabled.rows).toHaveLength(1);
+        expect(skippedDisabled.rows[0]!.metadata.reason).toBe("not_dispatchable");
+        expect(skippedDisabled.rows[0]!.metadata.gate).toBe("remote_worker_disabled");
+      } finally {
+        await pool.query("DELETE FROM agent_runs");
+        await pool.query("DELETE FROM workers WHERE id = $1", [remoteWorkerId]);
+      }
     });
   });
 

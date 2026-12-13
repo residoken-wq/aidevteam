@@ -1,6 +1,7 @@
 import { Logger } from "@nestjs/common";
 import { MockOutputSchema, redact, type RunStatus } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
+import type { AppConfig } from "../config";
 import type { WorkerConfig } from "../worker-config";
 import { defaultMockRunner, type MockRunner } from "./mock-runner";
 import { type ClaimedRun, RunQueue } from "./run-queue.service";
@@ -39,10 +40,11 @@ export class WorkerProcess {
     options?: {
       runQueue?: RunQueuePort;
       runner?: MockRunner;
+      runQueueConfig?: Pick<AppConfig, "workerApi">;
     },
   ) {
     if (!options?.runQueue && !pool) throw new Error("WorkerProcess needs a database pool or a run queue");
-    this.runQueue = options?.runQueue ?? new RunQueue(pool!);
+    this.runQueue = options?.runQueue ?? new RunQueue(pool!, options?.runQueueConfig);
     this.runner = options?.runner ?? defaultMockRunner;
   }
 
