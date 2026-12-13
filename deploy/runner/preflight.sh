@@ -10,7 +10,7 @@
 #   - docker has the runsc runtime and userns-remap enabled;
 #   - the installed release (current/node, current/app/dist/remote-worker-main.js) is in place;
 #   - the worker token file: regular file, mode 0400, owner RUNNER_USER, 32..256 bytes. Its content is NEVER read;
-#   - the env file: mode 0640, group RUNNER_USER. Only the two flag keys below are read; nothing else is printed;
+#   - the env file: mode 0640, group RUNNER_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
 #   - Control Center answers GET /health/live;
 #   - with --test-image: the image runs under gVisor as UID 10001, rootfs read-only, no docker.sock, no network.
 #
@@ -62,13 +62,19 @@ bad()  { echo "FAIL  $1"; fail=$((fail + 1)); }
 note() { echo "WARN  $1"; warn=$((warn + 1)); }
 
 # ---------- docker daemon ----------
+userns_enabled=false
 if ! command -v docker >/dev/null 2>&1; then
   bad "docker CLI not found"
 else
   runtimes="$(docker info --format '{{json .Runtimes}}' 2>/dev/null || true)"
   if grep -q '"runsc"' <<<"$runtimes"; then ok "docker has the runsc runtime"; else bad "docker has no runsc runtime (RUNNER_ISOLATION.md step 2)"; fi
   secopts="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
-  if grep -q 'name=userns' <<<"$secopts"; then ok "docker userns-remap is enabled"; else bad "docker userns-remap is not enabled (RUNNER_ISOLATION.md step 2)"; fi
+  if grep -q 'name=userns' <<<"$secopts"; then
+    userns_enabled=true
+    ok "docker userns-remap is enabled"
+  else
+    bad "docker userns-remap is not enabled (RUNNER_ISOLATION.md step 2)"
+  fi
 fi
 
 # ---------- installed release ----------
@@ -91,7 +97,7 @@ else
   if [ "$t_size" -ge 32 ] 2>/dev/null && [ "$t_size" -le 257 ]; then ok "worker token file size plausible"; else bad "worker token file size $t_size bytes, want 32..256 (no trailing newline needed)"; fi
 fi
 
-# ---------- env file (only two flag keys are read) ----------
+# ---------- env file (only flag keys and CODING_TEST_USERNS_UID_BASE are read) ----------
 publish="unknown"; sandbox="unknown"
 if [ ! -f "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
   bad "env file missing or a symlink: $ENV_FILE"
@@ -109,8 +115,25 @@ else
   for pair in "WORKER_REMOTE_PUBLISH_ENABLED:$publish" "CODING_TEST_SANDBOX_ENABLED:$sandbox"; do
     if [ "${pair#*:}" = "invalid" ]; then bad "${pair%%:*} must be true or false"; else ok "${pair%%:*}=${pair#*:}"; fi
   done
+  uid_base_raw="$(grep -E '^CODING_TEST_USERNS_UID_BASE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)"
   if [ "$sandbox" = "true" ] && [ -z "$TEST_IMAGE" ]; then
     bad "CODING_TEST_SANDBOX_ENABLED=true: rerun with --test-image to verify the sandbox"
+  fi
+  if [ "$sandbox" = "true" ] && [ "$userns_enabled" = "true" ]; then
+    if command -v setfacl >/dev/null 2>&1; then
+      ok "setfacl is installed (for userns-remap worktree ACL)"
+    else
+      bad "setfacl not found (install package 'acl' for userns-remap worktree ACL)"
+    fi
+    if [ -z "$uid_base_raw" ]; then
+      bad "CODING_TEST_USERNS_UID_BASE is missing in $ENV_FILE (required when CODING_TEST_SANDBOX_ENABLED=true with userns-remap)"
+    elif ! [[ "$uid_base_raw" =~ ^[0-9]+$ ]] || [ "${#uid_base_raw}" -gt 10 ] || [ "$((10#$uid_base_raw + 10001))" -gt 4294967294 ]; then
+      bad "CODING_TEST_USERNS_UID_BASE is invalid (must keep base + 10001 in 1..4294967294)"
+    else
+      ok "CODING_TEST_USERNS_UID_BASE is set"
+    fi
+  elif [ "$sandbox" = "false" ] && [ -n "$uid_base_raw" ]; then
+    bad "CODING_TEST_USERNS_UID_BASE must be empty when CODING_TEST_SANDBOX_ENABLED=false"
   fi
 fi
 

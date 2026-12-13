@@ -29,7 +29,7 @@ sudo deploy/runner/preflight.sh --control-center-url https://<domain Control Cen
 
 - Script chỉ đọc, không ghi, không start gì.
   - Với file token: chỉ xem metadata (mode, chủ sở hữu, kích thước), **không** đọc nội dung.
-  - Với file env: chỉ đọc hai khoá `WORKER_REMOTE_PUBLISH_ENABLED` và `CODING_TEST_SANDBOX_ENABLED`.
+  - Với file env: chỉ đọc hai khoá cờ `WORKER_REMOTE_PUBLISH_ENABLED`, `CODING_TEST_SANDBOX_ENABLED` và khoá `CODING_TEST_USERNS_UID_BASE` (không in giá trị).
 - Exit `0` là đạt, `1` là có mục FAIL, `2` là tham số sai.
 - Lưu output (không có secret) làm bằng chứng của nấc.
 
@@ -104,11 +104,11 @@ Mỗi nấc: Owner duyệt → operator đổi cờ → khởi động lại (st
 
 ### Nấc 3 — chạy test của contract trong gVisor
 
-**Đang chặn:** chưa kiểm quyền worktree khi bật `userns-remap` (`REAL_AGENT_RUN.md` §3.5 mục 5, `UNVERIFIED`). Chỉ làm nấc này sau khi đã kiểm trên VPS thật và có PR sửa nếu cần.
+**Điều kiện (kiểm trên VPS thật):** đã cài cơ chế cấp ACL worktree (D6-7), nhưng `setfacl`, `userns-remap`, `runsc` và việc dọn worktree sau khi container ghi file vẫn **`UNVERIFIED`** trên VPS thật. Chỉ bật nấc này sau khi đã cài gói `acl` trên host, đặt `CODING_TEST_USERNS_UID_BASE` (lấy từ dòng `dockremap` trong `/etc/subuid`), `preflight.sh --test-image …` PASS và kiểm thử thành công với một task thử trên VPS thật.
 
 | Ở đâu | Cờ |
 |---|---|
-| Runner | `CODING_TEST_SANDBOX_ENABLED=true`, `CODING_TEST_IMAGE=ghcr.io/<owner>/aidevteam-runner@sha256:<digest>` (digest do CI build, D-2026-12-12-18), `CODING_TEST_NETWORK=none` |
+| Runner | `CODING_TEST_SANDBOX_ENABLED=true`, `CODING_TEST_IMAGE=ghcr.io/<owner>/aidevteam-runner@sha256:<digest>` (digest do CI build, D-2026-12-12-18), `CODING_TEST_NETWORK=none`, `CODING_TEST_USERNS_UID_BASE=<gốc subuid từ /etc/subuid>` |
 
 - **Kiểm:**
   - `preflight.sh --test-image …` PASS: gVisor, UID 10001, rootfs chỉ đọc, không có `docker.sock`, không có mạng;
@@ -173,6 +173,6 @@ Thời hạn xem lại: <ngày>
 ## 8. Còn mở
 
 - Allowlist egress cho **host** VPS runner (`REAL_AGENT_RUN.md` §3.5 mục 4): chưa có script.
-- Quyền worktree khi bật `userns-remap` (§3.5 mục 5): chặn nấc 3.
+- Quyền worktree khi bật `userns-remap` (§3.5 mục 5): đã cài ACL trong D6-7, cần kiểm trên VPS thật (`UNVERIFIED`) trước khi bật nấc 3.
 - Dispatch chưa chặn sớm khi Worker API tắt (§3.6).
 - Phiên bản Ubuntu và cấu hình VPS runner: `CHƯA CẤU HÌNH` (D-2026-12-12-16).

@@ -40,6 +40,7 @@ const RemoteWorkerEnvSchema = z
     CODING_TEST_MEMORY: z.string().default("2g"),
     CODING_TEST_CPUS: z.string().default("2"),
     CODING_TEST_PIDS_LIMIT: z.coerce.number().int().min(16).max(4096).default(256),
+    CODING_TEST_USERNS_UID_BASE: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     try {
@@ -66,6 +67,12 @@ const RemoteWorkerEnvSchema = z
           message: "RUNNER_TIMEOUT_MS must be at least CODING_TEST_TIMEOUT_MS + 300000",
         });
       }
+    } else if (data.CODING_TEST_USERNS_UID_BASE !== undefined && data.CODING_TEST_USERNS_UID_BASE !== "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CODING_TEST_USERNS_UID_BASE"],
+        message: "CODING_TEST_USERNS_UID_BASE requires CODING_TEST_SANDBOX_ENABLED=true",
+      });
     }
     const repo = path.resolve(data.CODING_RUNNER_REPO_ROOT);
     const wt = path.resolve(data.CODING_RUNNER_WORKTREE_ROOT);
@@ -92,6 +99,18 @@ export interface RemoteWorkerConfig {
   testSandbox: TestSandboxConfig | null;
 }
 
+function parseUsernsUidBase(raw: string | undefined): number | null {
+  if (raw === undefined || raw === "") return null;
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new TestSandboxConfigError("CODING_TEST_USERNS_UID_BASE must be a non-negative decimal integer");
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n + 10001 < 1 || n + 10001 > 4_294_967_294) {
+    throw new TestSandboxConfigError("CODING_TEST_USERNS_UID_BASE + 10001 must be in 1..4294967294");
+  }
+  return n;
+}
+
 function sandboxFromEnv(e: {
   CODING_TEST_IMAGE?: string;
   CODING_TEST_NETWORK: string;
@@ -99,6 +118,7 @@ function sandboxFromEnv(e: {
   CODING_TEST_MEMORY: string;
   CODING_TEST_CPUS: string;
   CODING_TEST_PIDS_LIMIT: number;
+  CODING_TEST_USERNS_UID_BASE?: string;
 }): TestSandboxConfig {
   return {
     image: e.CODING_TEST_IMAGE ?? "",
@@ -107,6 +127,7 @@ function sandboxFromEnv(e: {
     memory: e.CODING_TEST_MEMORY,
     cpus: e.CODING_TEST_CPUS,
     pidsLimit: e.CODING_TEST_PIDS_LIMIT,
+    usernsUidBase: parseUsernsUidBase(e.CODING_TEST_USERNS_UID_BASE),
   };
 }
 

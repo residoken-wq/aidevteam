@@ -220,6 +220,9 @@ export class CodingRunner implements MockRunner {
           counts += `; ${commands.length} test command(s) not run (no sandbox)`;
         } else {
           const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands });
+          if (tests.status === "acl_failed") {
+            throw new CodingRunFailure("tests_sandbox_acl_failed", describeAclFailure(tests, workspace.path));
+          }
           if (tests.status !== "passed") throw new CodingRunFailure("tests_failed", describeTestFailure(tests));
           counts += `; ${commands.length} test command(s) passed`;
         }
@@ -379,6 +382,15 @@ async function applyAndCommit(
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+/** Short safe summary for ACL setup failures; never leaks the host worktree path. */
+function describeAclFailure(tests: TestRunResult, workspacePath: string): string {
+  const trimmedWs = workspacePath.replace(/\/+$/, "");
+  let safe = tests.reason ?? "acl_failed";
+  if (workspacePath) safe = safe.split(workspacePath).join("<workspace>");
+  if (trimmedWs && trimmedWs !== workspacePath) safe = safe.split(trimmedWs).join("<workspace>");
+  return safe.slice(-500).trim() || "acl_failed";
 }
 
 /** Which command failed and how, plus a short tail of its (untrusted, redacted later) output. */

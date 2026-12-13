@@ -310,6 +310,18 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(noSandbox.summary).toContain("1 test command(s) not run (no sandbox)");
     expect(noSandbox.summary).toContain("not pushed");
     expect(published).toHaveLength(1);
+
+    const runId4 = "3f2a9c1e-0000-4000-8000-000000000004";
+    const expectedWs = path.join(worktreeRoot, runId4);
+    const aclFailed = await make(async (input) => ({
+      status: "acl_failed",
+      results: [],
+      reason: `setfacl exit 1 — ${input.workspacePath}: Operation not supported`,
+    })).run({ runId: runId4, attempt: 1 });
+    expect(aclFailed.status).toBe("FAILED");
+    expect(aclFailed.summary).toMatch(/^tests_sandbox_acl_failed: setfacl exit 1/);
+    expect(aclFailed.summary).not.toContain(expectedWs);
+    expect(published).toHaveLength(1);
   });
 
   it("rejects relative roots and unsafe base refs at construction", () => {

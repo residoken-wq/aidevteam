@@ -3,7 +3,7 @@
 # Installs the remote coding worker as a systemd service on the host. It does NOT start the service.
 #
 # What it does:
-#   1. Checks prerequisites (docker, git, systemctl, useradd) and the image reference (digest only).
+#   1. Checks prerequisites (docker, git, setfacl, systemctl, useradd) and the image reference (digest only).
 #   2. Creates the system user `aidevrunner` (member of `docker`) and the data directories.
 #   3. Extracts /app and the node binary from the Control Center api image (it already contains
 #      dist/remote-worker-main.js) into /opt/aidevteam-runner/releases/<digest12>, then points `current` at it.
@@ -80,6 +80,9 @@ if ! $DRY_RUN; then
   for cmd in docker git systemctl useradd usermod install; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command not found: $cmd" >&2; exit 3; }
   done
+  command -v setfacl >/dev/null 2>&1 || {
+    echo "ERROR: required command not found: setfacl (install package 'acl')" >&2; exit 3
+  }
   # The worker launches test containers with --runtime runsc; refuse to install without it.
   docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' || {
     echo "ERROR: docker runtime 'runsc' (gVisor) is not registered; follow RUNNER_ISOLATION.md steps 1-2" >&2; exit 3

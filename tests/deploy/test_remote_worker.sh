@@ -45,7 +45,8 @@ out="$(bash "$SCRIPT" --image "$API" --dry-run 2>&1)"
 if grep -qF "keep existing" <<<"$out" && ! grep -qF "remote-worker.env.example $TMP/etc/remote-worker.env" <<<"$out"; then ok "keeps an existing env file"; else bad "keeps an existing env file" "$out"; fi
 rm -f "$TMP/etc/remote-worker.env"
 
-# The script never reads the token file or the env file contents.
+# The script checks for setfacl (package acl) and never reads the token file or the env file contents.
+if grep -q 'setfacl' "$SCRIPT" && grep -q 'acl' "$SCRIPT"; then ok "script checks for setfacl (package acl)"; else bad "script must check for setfacl (package acl)"; fi
 if grep -nE '(cat|source|\.)[[:space:]]+["$]*\{?RUNNER_ETC' "$SCRIPT" | grep -v '^#' >/dev/null; then bad "script must not read files in RUNNER_ETC"; else ok "script does not read files in RUNNER_ETC"; fi
 if grep -q 'worker-token' "$SCRIPT" && ! grep -nE '^[^#]*(cat|cp|install|chmod|chown)[^#]*worker-token' "$SCRIPT" >/dev/null; then ok "script does not touch the worker token file"; else bad "script must not touch the worker token file"; fi
 
@@ -69,7 +70,7 @@ if grep -qE '^(DATABASE_URL|ANTHROPIC_API_KEY|GITHUB_APP_PRIVATE_KEY_FILE|WORKER
 else
   ok "env template has no Control Center secrets"
 fi
-for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token'; do
+for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token'; do
   grep -qxF "$kv" "$ENV_EXAMPLE" && ok "env template: $kv" || bad "env template: $kv"
 done
 grep -qE '^CONTROL_CENTER_URL=https://[a-z.-]+\.invalid$' "$ENV_EXAMPLE" && ok "env template uses a placeholder URL" || bad "env template uses a placeholder URL"
