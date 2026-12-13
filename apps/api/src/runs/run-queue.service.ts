@@ -40,11 +40,11 @@ export interface ReapedRun {
 
 @Injectable()
 export class RunQueue {
-  // Inject APP_CONFIG optionally so direct `new RunQueue(pool)` callers (WorkerProcess and tests)
-  // keep working without wiring AppConfig, failing closed for remote_coding retries when omitted.
+  // Inject APP_CONFIG optionally so direct `new RunQueue(pool)` callers and tests keep working
+  // without wiring full AppConfig, failing closed for remote_coding retries when omitted.
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
-    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
+    @Optional() @Inject(APP_CONFIG) private readonly config?: Pick<AppConfig, "workerApi">,
   ) {}
 
   /**

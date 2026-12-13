@@ -439,6 +439,139 @@ export function buildNotificationEmailConfig(data: NotificationEmailEnvInput): N
   };
 }
 
+export interface WorkerApiConfig {
+  enabled: boolean;
+  /** SHA-256 (hex) of accepted worker tokens. */
+  tokenSha256: string[];
+  leaseMs: number;
+  heartbeatMs: number;
+  /** D6-4b: repo tokens and Claude proposals for remote runs (GitHub App + Claude manager in Control Center). */
+  coding?: {
+    enabled: boolean;
+    publishEnabled: boolean;
+    appId: number | null;
+    installationId: number | null;
+    privateKeyFile: string | null;
+  };
+}
+
+export const workerApiEnvShape = {
+  // D6-4a (Q3, D-2026-12-12-14): HTTP API for workers on the runner VPS. Off unless explicitly enabled.
+  WORKER_API_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  // Comma-separated SHA-256 (hex) of accepted worker tokens; the token itself is never stored server-side.
+  WORKER_API_TOKEN_SHA256: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
+  WORKER_API_LEASE_MS: boundedIntEnvSchema("WORKER_API_LEASE_MS", DEFAULT_WORKER_API_LEASE_MS, 30_000, MAX_TIMING_MS),
+  // D6-4b: run-scoped repo tokens and Claude patch proposals for remote workers (keys stay in Control Center).
+  WORKER_API_CODING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  // D6-4b: push tokens and draft PRs for remote workers (needs App Contents: write, D-2026-12-12-13).
+  WORKER_API_PUBLISH_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+};
+
+export interface WorkerApiEnvInput {
+  WORKER_API_ENABLED: boolean;
+  WORKER_API_TOKEN_SHA256: string[];
+  WORKER_API_LEASE_MS: number;
+  WORKER_API_CODING_ENABLED: boolean;
+  WORKER_API_PUBLISH_ENABLED: boolean;
+  CLAUDE_MANAGER_ENABLED: boolean;
+  GITHUB_APP_ID: string | null;
+  GITHUB_APP_INSTALLATION_ID: string | null;
+  GITHUB_APP_PRIVATE_KEY_FILE: string | null;
+}
+
+export function validateWorkerApiEnv(data: WorkerApiEnvInput, ctx: z.RefinementCtx): void {
+  if (data.WORKER_API_CODING_ENABLED && !data.WORKER_API_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_ENABLED"],
+      message: "WORKER_API_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
+    });
+  }
+  if (data.WORKER_API_CODING_ENABLED && !data.CLAUDE_MANAGER_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["CLAUDE_MANAGER_ENABLED"],
+      message: "CLAUDE_MANAGER_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
+    });
+  }
+  if (data.WORKER_API_CODING_ENABLED) {
+    if (data.GITHUB_APP_ID === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_ID"],
+        message: "GITHUB_APP_ID is required when WORKER_API_CODING_ENABLED is true",
+      });
+    }
+    if (data.GITHUB_APP_INSTALLATION_ID === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_INSTALLATION_ID"],
+        message: "GITHUB_APP_INSTALLATION_ID is required when WORKER_API_CODING_ENABLED is true",
+      });
+    }
+    if (data.GITHUB_APP_PRIVATE_KEY_FILE === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["GITHUB_APP_PRIVATE_KEY_FILE"],
+        message: "GITHUB_APP_PRIVATE_KEY_FILE is required when WORKER_API_CODING_ENABLED is true",
+      });
+    }
+  }
+  if (data.WORKER_API_PUBLISH_ENABLED && !data.WORKER_API_CODING_ENABLED) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_CODING_ENABLED"],
+      message: "WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED is true",
+    });
+  }
+  if (data.WORKER_API_ENABLED) {
+    if (data.WORKER_API_TOKEN_SHA256.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["WORKER_API_TOKEN_SHA256"],
+        message: "WORKER_API_TOKEN_SHA256 is required when WORKER_API_ENABLED is true",
+      });
+    } else if (data.WORKER_API_TOKEN_SHA256.some((h) => !/^[0-9a-f]{64}$/.test(h))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["WORKER_API_TOKEN_SHA256"],
+        message: "WORKER_API_TOKEN_SHA256 must be comma-separated 64-character hex SHA-256 values",
+      });
+    }
+  }
+}
+
+export function buildWorkerApiConfig(data: WorkerApiEnvInput): WorkerApiConfig {
+  const githubAppId = data.GITHUB_APP_ID !== null ? Number(data.GITHUB_APP_ID) : null;
+  const githubInstallationId =
+    data.GITHUB_APP_INSTALLATION_ID !== null ? Number(data.GITHUB_APP_INSTALLATION_ID) : null;
+  return {
+    enabled: data.WORKER_API_ENABLED,
+    tokenSha256: data.WORKER_API_ENABLED ? data.WORKER_API_TOKEN_SHA256 : [],
+    leaseMs: data.WORKER_API_LEASE_MS,
+    heartbeatMs: Math.floor(data.WORKER_API_LEASE_MS / 3),
+    coding: {
+      enabled: data.WORKER_API_CODING_ENABLED,
+      publishEnabled: data.WORKER_API_PUBLISH_ENABLED,
+      appId: githubAppId,
+      installationId: githubInstallationId,
+      privateKeyFile: data.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
+    },
+  };
+}
+
 const EnvSchema = z.object({
   PORT: z.string().optional(),
   MOCK_WORKER_ENABLED: z
@@ -564,27 +697,7 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
-  // D6-4a (Q3, D-2026-12-12-14): HTTP API for workers on the runner VPS. Off unless explicitly enabled.
-  WORKER_API_ENABLED: z
-    .string()
-    .optional()
-    .transform((v) => v === "true"),
-  // Comma-separated SHA-256 (hex) of accepted worker tokens; the token itself is never stored server-side.
-  WORKER_API_TOKEN_SHA256: z
-    .string()
-    .optional()
-    .transform((v) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
-  WORKER_API_LEASE_MS: boundedIntEnvSchema("WORKER_API_LEASE_MS", DEFAULT_WORKER_API_LEASE_MS, 30_000, MAX_TIMING_MS),
-  // D6-4b: run-scoped repo tokens and Claude patch proposals for remote workers (keys stay in Control Center).
-  WORKER_API_CODING_ENABLED: z
-    .string()
-    .optional()
-    .transform((v) => v === "true"),
-  // D6-4b: push tokens and draft PRs for remote workers (needs App Contents: write, D-2026-12-12-13).
-  WORKER_API_PUBLISH_ENABLED: z
-    .string()
-    .optional()
-    .transform((v) => v === "true"),
+  ...workerApiEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -698,8 +811,7 @@ const EnvSchema = z.object({
     data.GITHUB_ISSUES_ENABLED ||
     data.CLAUDE_PR_REVIEW_ENABLED ||
     data.GITHUB_CHECKS_PUBLISH_ENABLED ||
-    data.RELEASE_APPROVAL_VERIFY_ENABLED ||
-    data.WORKER_API_CODING_ENABLED
+    data.RELEASE_APPROVAL_VERIFY_ENABLED
   ) {
     const flagName = data.GITHUB_ISSUES_ENABLED
       ? "GITHUB_ISSUES_ENABLED"
@@ -707,9 +819,7 @@ const EnvSchema = z.object({
         ? "CLAUDE_PR_REVIEW_ENABLED"
         : data.GITHUB_CHECKS_PUBLISH_ENABLED
           ? "GITHUB_CHECKS_PUBLISH_ENABLED"
-          : data.RELEASE_APPROVAL_VERIFY_ENABLED
-            ? "RELEASE_APPROVAL_VERIFY_ENABLED"
-            : "WORKER_API_CODING_ENABLED";
+          : "RELEASE_APPROVAL_VERIFY_ENABLED";
     if (data.GITHUB_APP_ID === null) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -741,42 +851,7 @@ const EnvSchema = z.object({
   }
   validateReleaseApprovalVerifyEnv(data, ctx);
   validateNotificationEmailEnv(data, ctx);
-  if (data.WORKER_API_CODING_ENABLED && !data.WORKER_API_ENABLED) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["WORKER_API_ENABLED"],
-      message: "WORKER_API_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
-    });
-  }
-  if (data.WORKER_API_CODING_ENABLED && !data.CLAUDE_MANAGER_ENABLED) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["CLAUDE_MANAGER_ENABLED"],
-      message: "CLAUDE_MANAGER_ENABLED=true is required when WORKER_API_CODING_ENABLED is true",
-    });
-  }
-  if (data.WORKER_API_PUBLISH_ENABLED && !data.WORKER_API_CODING_ENABLED) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["WORKER_API_CODING_ENABLED"],
-      message: "WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED is true",
-    });
-  }
-  if (data.WORKER_API_ENABLED) {
-    if (data.WORKER_API_TOKEN_SHA256.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["WORKER_API_TOKEN_SHA256"],
-        message: "WORKER_API_TOKEN_SHA256 is required when WORKER_API_ENABLED is true",
-      });
-    } else if (data.WORKER_API_TOKEN_SHA256.some((h) => !/^[0-9a-f]{64}$/.test(h))) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["WORKER_API_TOKEN_SHA256"],
-        message: "WORKER_API_TOKEN_SHA256 must be comma-separated 64-character hex SHA-256 values",
-      });
-    }
-  }
+  validateWorkerApiEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -888,22 +963,6 @@ export interface AppConfig {
   workerApi?: WorkerApiConfig;
 }
 
-export interface WorkerApiConfig {
-  enabled: boolean;
-  /** SHA-256 (hex) of accepted worker tokens. */
-  tokenSha256: string[];
-  leaseMs: number;
-  heartbeatMs: number;
-  /** D6-4b: repo tokens and Claude proposals for remote runs (GitHub App + Claude manager in Control Center). */
-  coding?: {
-    enabled: boolean;
-    publishEnabled: boolean;
-    appId: number | null;
-    installationId: number | null;
-    privateKeyFile: string | null;
-  };
-}
-
 /**
  * Load configuration from the environment and fail closed on anything missing or malformed.
  * Error messages name the variable but never echo its value.
@@ -993,19 +1052,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
         messagePerConversation: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
       },
     },
-    workerApi: {
-      enabled: e.WORKER_API_ENABLED,
-      tokenSha256: e.WORKER_API_ENABLED ? e.WORKER_API_TOKEN_SHA256 : [],
-      leaseMs: e.WORKER_API_LEASE_MS,
-      heartbeatMs: Math.floor(e.WORKER_API_LEASE_MS / 3),
-      coding: {
-        enabled: e.WORKER_API_CODING_ENABLED,
-        publishEnabled: e.WORKER_API_PUBLISH_ENABLED,
-        appId: githubAppId,
-        installationId: githubInstallationId,
-        privateKeyFile: e.GITHUB_APP_PRIVATE_KEY_FILE ?? null,
-      },
-    },
+    workerApi: buildWorkerApiConfig(e),
   };
 }
 

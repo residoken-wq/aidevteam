@@ -28,18 +28,22 @@ import { readSmtpPassword, type AppConfig } from "./config";
 import { ClaudeCodingAdapter } from "./providers/claude-coding-adapter";
 import { GithubRepoSyncer, GithubRunPublisher } from "./github/repo-sync";
 import { CodingRunner } from "./runs/coding-runner";
+import type { MockRunner } from "./runs/mock-runner";
 import { WorkerProcess } from "./runs/worker-process";
 import { SupportRetentionLoop } from "./support/retention/support-retention-loop";
-import { loadWorkerConfig, readGithubAppPrivateKey } from "./worker-config";
+import { loadWorkerConfig, readGithubAppPrivateKey, type WorkerConfig } from "./worker-config";
 
 const logger = new Logger("worker");
 
-// Last line of defence: never let Node print raw error objects (they can contain connection details);
-// log a redacted message and exit so the container restarts cleanly.
-for (const event of ["uncaughtException", "unhandledRejection"] as const) {
-  process.on(event, (err: unknown) => {
-    console.error(`worker ${event}:`, err instanceof Error ? redact(err.message) : "unknown error");
-    process.exit(1);
+/** Build the Control Center worker process, forwarding workerApi flags so the reaper honours D-6 retry gates. */
+export function createWorkerMainProcess(
+  pool: Pool,
+  config: WorkerConfig,
+  options?: { runner?: MockRunner },
+): WorkerProcess {
+  return new WorkerProcess(pool, config, {
+    ...(options?.runner ? { runner: options.runner } : {}),
+    runQueueConfig: { workerApi: config.workerApi },
   });
 }
 
@@ -73,20 +77,6 @@ async function shutdown(signal: string): Promise<void> {
   }
   process.exit(0);
 }
-
-process.on("SIGTERM", () => {
-  shutdown("SIGTERM").catch((err) => {
-    console.error("worker error during SIGTERM shutdown:", err instanceof Error ? redact(err.message) : "unknown error");
-    process.exit(1);
-  });
-});
-
-process.on("SIGINT", () => {
-  shutdown("SIGINT").catch((err) => {
-    console.error("worker error during SIGINT shutdown:", err instanceof Error ? redact(err.message) : "unknown error");
-    process.exit(1);
-  });
-});
 
 async function main(): Promise<void> {
   const config = loadWorkerConfig(process.env);
@@ -126,12 +116,12 @@ async function main(): Promise<void> {
       ...(syncer ? { syncRepo: (target) => syncer.sync(target) } : {}),
       ...(publisher ? { publish: (target) => publisher.publish(target) } : {}),
     });
-    worker = new WorkerProcess(pool, config, { runner });
+    worker = createWorkerMainProcess(pool, config, { runner });
     logger.log(
       `coding runner enabled (repo_sync=${syncer ? "on" : "off"}, publish=${publisher ? "draft PR" : "off"}, base_ref=${syncer ? "repo default" : coding.baseRef})`,
     );
   } else {
-    worker = new WorkerProcess(pool, config);
+    worker = createWorkerMainProcess(pool, config);
   }
   const instanceId = await worker.start();
   if (config.githubSyncEnabled) {
@@ -257,8 +247,36 @@ async function main(): Promise<void> {
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }
 
-main().catch((err: unknown) => {
-  // Do not print stack traces with environment details in production logs.
-  console.error("worker failed to start:", err instanceof Error ? redact(err.message) : "unknown error");
-  process.exit(1);
-});
+const isEntrypoint =
+  typeof require !== "undefined" && typeof module !== "undefined" && require.main === module;
+
+if (isEntrypoint) {
+  // Last line of defence: never let Node print raw error objects (they can contain connection details);
+  // log a redacted message and exit so the container restarts cleanly.
+  for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+    process.on(event, (err: unknown) => {
+      console.error(`worker ${event}:`, err instanceof Error ? redact(err.message) : "unknown error");
+      process.exit(1);
+    });
+  }
+
+  process.on("SIGTERM", () => {
+    shutdown("SIGTERM").catch((err) => {
+      console.error("worker error during SIGTERM shutdown:", err instanceof Error ? redact(err.message) : "unknown error");
+      process.exit(1);
+    });
+  });
+
+  process.on("SIGINT", () => {
+    shutdown("SIGINT").catch((err) => {
+      console.error("worker error during SIGINT shutdown:", err instanceof Error ? redact(err.message) : "unknown error");
+      process.exit(1);
+    });
+  });
+
+  main().catch((err: unknown) => {
+    // Do not print stack traces with environment details in production logs.
+    console.error("worker failed to start:", err instanceof Error ? redact(err.message) : "unknown error");
+    process.exit(1);
+  });
+}
