@@ -188,7 +188,23 @@ describe("remote worker config (D6-4c)", () => {
       memory: "2g",
       cpus: "2",
       pidsLimit: 256,
+      usernsUidBase: null,
     });
+    expect(loadRemoteWorkerConfig({ ...on, CODING_TEST_USERNS_UID_BASE: "100000" }).testSandbox?.usernsUidBase).toBe(
+      100_000,
+    );
+    expect(loadRemoteWorkerConfig({ ...on, CODING_TEST_USERNS_UID_BASE: "" }).testSandbox?.usernsUidBase).toBeNull();
+    expect(loadRemoteWorkerConfig({ ...on, CODING_TEST_USERNS_UID_BASE: "4294957293" }).testSandbox?.usernsUidBase).toBe(
+      4_294_957_293,
+    );
+    for (const badBase of ["-1", "abc", "1.5", " 100 ", "0x10", "4294957294", "999999999999999999"]) {
+      expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_USERNS_UID_BASE: badBase })).toThrow(
+        /CODING_TEST_USERNS_UID_BASE/,
+      );
+    }
+    expect(() => loadRemoteWorkerConfig({ ...env, CODING_TEST_USERNS_UID_BASE: "100000" })).toThrow(
+      /CODING_TEST_USERNS_UID_BASE/,
+    );
     expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_IMAGE: "ghcr.io/example-org/runner:latest" })).toThrow(/digest/);
     expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_IMAGE: undefined })).toThrow(/digest/);
     expect(() => loadRemoteWorkerConfig({ ...on, CODING_TEST_NETWORK: "host" })).toThrow(/network/);
