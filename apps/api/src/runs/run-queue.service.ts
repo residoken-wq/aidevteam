@@ -1,8 +1,10 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import type { RunStatus, WorkerType } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
-import { DB_POOL } from "../tokens";
+import type { AppConfig } from "../config";
+import { APP_CONFIG, DB_POOL } from "../tokens";
+import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 import { computeRetryDecision, isBreakerOpen, isRetryableErrorCode } from "./retry-policy";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,7 +40,12 @@ export interface ReapedRun {
 
 @Injectable()
 export class RunQueue {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  // Inject APP_CONFIG optionally so direct `new RunQueue(pool)` callers (WorkerProcess and tests)
+  // keep working without wiring AppConfig, failing closed for remote_coding retries when omitted.
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Optional() @Inject(APP_CONFIG) private readonly config?: AppConfig,
+  ) {}
 
   /**
    * Register a new worker instance in worker_instances.
@@ -494,9 +501,9 @@ export class RunQueue {
   }
 
   /**
-   * Re-evaluate the dispatch gates of runs.controller.ts for an automatic retry.
+   * Re-evaluate the dispatch gates of RunDispatchService.dispatchInTransaction for an automatic retry.
    * Returns the name of the first failing gate (same codes as the dispatch API), or null when dispatchable.
-   * Keep in sync with RunsController.dispatch.
+   * Keep in sync with RunDispatchService.dispatchInTransaction.
    */
   private async retryGateFailure(
     client: PoolClient,
@@ -509,6 +516,7 @@ export class RunQueue {
       task_status: string | null;
       blocked: boolean;
       worker_ok: boolean | null;
+      worker_type: string | null;
       worker_project_ok: boolean | null;
       agent_ok: boolean | null;
       provider_ok: boolean | null;
@@ -522,6 +530,7 @@ export class RunQueue {
                    AND dt.status <> 'DONE'
               ) AS blocked,
               (w.id IS NOT NULL AND w.enabled AND w.type IN ('mock', 'remote_coding') AND w.archived_at IS NULL) AS worker_ok,
+              w.type AS worker_type,
               (w.project_id IS NULL OR w.project_id = t.project_id) AS worker_project_ok,
               (t.agent_id IS NULL OR (a.id IS NOT NULL AND a.enabled AND a.archived_at IS NULL)) AS agent_ok,
               (a.provider_account_id IS NULL
@@ -540,6 +549,9 @@ export class RunQueue {
     if (g.task_status !== "TODO" && g.task_status !== "IN_PROGRESS") return "task_not_dispatchable";
     if (g.blocked) return "task_blocked";
     if (!g.worker_ok) return "worker_not_dispatchable";
+    if (g.worker_type === "remote_coding" && !isRemoteCodingDispatchEnabled(this.config)) {
+      return "remote_worker_disabled";
+    }
     if (!g.worker_project_ok) return "worker_project_mismatch";
     if (!g.agent_ok) return "agent_not_dispatchable";
     if (!g.provider_ok) return "provider_account_not_licensed";

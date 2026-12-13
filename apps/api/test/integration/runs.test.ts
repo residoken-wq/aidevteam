@@ -610,25 +610,133 @@ describe("P2-09 AC-5 dispatch binding & license rules", () => {
     expect(res.body.status).toBe("QUEUED");
   });
 
-  it("D6-6a: dispatch to a remote_coding worker queues a run the mock loop never claims", async () => {
+  it("D6-6a + D6-8: remote_coding dispatch gate blocks when disabled and queues when Worker API + coding are enabled", async () => {
     await pool.query("DELETE FROM agent_runs");
     await pool.query(
       `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
        SELECT id, 'remote-coding-a', 'Remote Coding A', 'remote_coding', '/srv/workers/remote-coding-a', true
          FROM orgs WHERE slug = 'org-test-a'`,
     );
-    const res = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
-      .send({ workerSlug: "remote-coding-a" })
-      .expect(201);
-    expect(res.body.status).toBe("QUEUED");
 
-    const worker = app.get(RunWorker);
-    const tickRes = await worker.tick();
-    expect(tickRes.processed).toBe(false);
-    const run = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [res.body.id]);
-    expect(run.rows[0]!.status).toBe("QUEUED");
-    await pool.query("DELETE FROM agent_runs");
-    await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE slug = 'remote-coding-a'");
+    const tokenSha256 = [createHash("sha256").update("fake-worker-token-for-d6-8-tests").digest("hex")];
+    const runsCountBefore = (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count;
+    const auditsCountBefore = (
+      await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched'")
+    ).rows[0]!.count;
+
+    try {
+      // (a) Default config (Worker API off) + remote_coding worker -> 409 remote_worker_disabled, no run, no audit
+      const blockedDefault = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .send({ workerSlug: "remote-coding-a" })
+        .expect(409);
+      expect(blockedDefault.body.message).toBe("remote_worker_disabled");
+      expect((await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count).toBe(
+        runsCountBefore,
+      );
+      expect(
+        (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched'"))
+          .rows[0]!.count,
+      ).toBe(auditsCountBefore);
+
+      // Gate order: disabled remote_coding -> worker_not_dispatchable (before remote_worker_disabled)
+      await pool.query("UPDATE workers SET enabled = false WHERE slug = 'remote-coding-a'");
+      const disabledRemote = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .send({ workerSlug: "remote-coding-a" })
+        .expect(409);
+      expect(disabledRemote.body.message).toBe("worker_not_dispatchable");
+      await pool.query("UPDATE workers SET enabled = true WHERE slug = 'remote-coding-a'");
+
+      // Gate order: project-mismatched remote_coding when disabled -> remote_worker_disabled (before worker_project_mismatch)
+      await pool.query(
+        `UPDATE workers SET project_id = (SELECT id FROM projects WHERE slug = 'delta')
+          WHERE slug = 'remote-coding-a'`,
+      );
+      const mismatchWhenDisabled = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .send({ workerSlug: "remote-coding-a" })
+        .expect(409);
+      expect(mismatchWhenDisabled.body.message).toBe("remote_worker_disabled");
+      await pool.query("UPDATE workers SET project_id = NULL WHERE slug = 'remote-coding-a'");
+
+      // (b) Same default config + mock worker -> still 201 (no regression)
+      const mockRes = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+        .send({ workerSlug: "mock-worker-a" })
+        .expect(201);
+      expect(mockRes.body.status).toBe("QUEUED");
+      await pool.query("DELETE FROM agent_runs");
+
+      // (d) Worker API enabled + coding disabled -> 409 remote_worker_disabled, no run, no audit
+      const apiOnlyApp = await createApp({
+        config: testConfig({
+          runnerTimeoutMs: 200,
+          workerApi: {
+            enabled: true,
+            tokenSha256,
+            leaseMs: 120_000,
+            heartbeatMs: 40_000,
+            coding: { enabled: false, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+          },
+        }),
+        pool,
+        githubClient: noGithub,
+        mockRunner,
+      });
+      await apiOnlyApp.init();
+      try {
+        const blockedApiOnly = await request(apiOnlyApp.getHttpServer())
+          .post("/projects/alpha/tasks/1/dispatch")
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintA"))
+          .send({ workerSlug: "remote-coding-a" })
+          .expect(409);
+        expect(blockedApiOnly.body.message).toBe("remote_worker_disabled");
+        expect((await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count).toBe(0);
+        expect(
+          (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched'"))
+            .rows[0]!.count,
+        ).toBe(auditsCountBefore + 1);
+      } finally {
+        await apiOnlyApp.close();
+      }
+
+      // (c) Worker API + coding enabled (workerRunDeps: null like worker-api-coding.test.ts) -> 201 QUEUED, mock loop never claims
+      const codingApp = await createApp({
+        config: testConfig({
+          runnerTimeoutMs: 200,
+          workerApi: {
+            enabled: true,
+            tokenSha256,
+            leaseMs: 120_000,
+            heartbeatMs: 40_000,
+            coding: { enabled: true, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+          },
+        }),
+        pool,
+        githubClient: noGithub,
+        mockRunner,
+        workerRunDeps: null,
+      });
+      await codingApp.init();
+      try {
+        const res = await request(codingApp.getHttpServer())
+          .post("/projects/alpha/tasks/1/dispatch")
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintA"))
+          .send({ workerSlug: "remote-coding-a" })
+          .expect(201);
+        expect(res.body.status).toBe("QUEUED");
+
+        const worker = codingApp.get(RunWorker);
+        const tickRes = await worker.tick();
+        expect(tickRes.processed).toBe(false);
+        const run = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [res.body.id]);
+        expect(run.rows[0]!.status).toBe("QUEUED");
+      } finally {
+        await codingApp.close();
+      }
+    } finally {
+      await pool.query("DELETE FROM agent_runs");
+      await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE slug = 'remote-coding-a'");
+    }
   });
 });
 

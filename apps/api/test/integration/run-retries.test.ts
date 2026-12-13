@@ -210,6 +210,61 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
       const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
       expect(retries.rows).toHaveLength(1);
     });
+
+    it("D6-8: remote_coding run skips retry with remote_worker_disabled when Worker API/coding is off, and retries when enabled", async () => {
+      const taskId = await createTaskInA(706);
+      const remoteWorkerRes = await pool.query<{ id: string }>(
+        `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+         VALUES ($1, 'worker-retry-remote', 'Worker Retry Remote', 'remote_coding', '/srv/workers/retry-remote', true)
+         RETURNING id`,
+        [orgAId],
+      );
+      const remoteWorkerId = remoteWorkerRes.rows[0]!.id;
+
+      try {
+        const inst = await queue.registerInstance(`remote-gate-${Date.now()}`, 1);
+        const r = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const runId = r.rows[0]!.id;
+        expect((await queue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(runId);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+
+        await expectSkipped(runId, "remote_worker_disabled");
+
+        // Control: when both Worker API and coding are enabled, retry is scheduled normally.
+        const tokenSha256 = ["a".repeat(64)];
+        const enabledQueue = new RunQueue(
+          pool,
+          testConfig({
+            workerApi: {
+              enabled: true,
+              tokenSha256,
+              leaseMs: 120_000,
+              heartbeatMs: 40_000,
+              coding: { enabled: true, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+            },
+          }),
+        );
+        const r2 = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 2, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const run2Id = r2.rows[0]!.id;
+        expect((await enabledQueue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(run2Id);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [run2Id]);
+
+        await enabledQueue.reapExpiredRuns();
+        const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run2Id]);
+        expect(retries.rows).toHaveLength(1);
+      } finally {
+        await pool.query("DELETE FROM agent_runs");
+        await pool.query("DELETE FROM workers WHERE id = $1", [remoteWorkerId]);
+      }
+    });
   });
 
   it("AC-3: Lease expiration reaper handles 3 retries (30s, 2m, 10m) then dead letters on 4th failure with max_retries and records audits", async () => {
