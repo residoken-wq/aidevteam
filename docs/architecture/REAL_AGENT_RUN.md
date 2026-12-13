@@ -58,7 +58,9 @@ Nguyên tắc giữ nguyên:
 | **D6-4c** | (mục 3.3) Client worker từ xa: `CodingRunner` dùng Worker API thay cho DB, GitHub App và API key | `apps/api/**` | Không |
 | **D6-4d** | (mục 3.5) Triển khai worker trên VPS runner (image có `git`, compose runner, firewall chỉ mở tới Control Center và GitHub) | `deploy/**` | **Có: Q2** |
 | **D6-5** | (mục 3.4) Chạy `contract.testCommands` trong container gVisor, ghi kết quả vào run | `packages/worker-runtime/**`, `deploy/**` | Sau D6-4 |
-| **D6-6** | Bật trên production cho repo sản phẩm (staging trước) | `app.env` trên VPS (operator) | **Có: duyệt riêng (D-6)** |
+| **D6-6a** | (mục 3.6) Định tuyến run theo loại worker: loại `remote_coding`; Worker API chỉ phát run `remote_coding`, vòng mock chỉ nhận run `mock` | `apps/api/**`, `packages/db` (migration 0046), `packages/contracts`, `apps/web` | Không |
+| **D6-6b** | Script kiểm tra trước khi bật (`deploy/runner/preflight.sh`) và runbook bật theo nấc (`docs/operations/D6_ENABLEMENT.md`) | `deploy/**`, `docs/**` | Không |
+| **D6-6c** | Bật thật trên production cho repo sản phẩm, theo runbook D6-6b. Không có staging (D-2026-12-02-03), nên bật từng nấc trên production với một task thử | `app.env` trên VPS production và env trên VPS runner (operator) | **Có: Owner duyệt riêng từng nấc (D-6)** |
 
 D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần này chưa ghi gì ra ngoài: chưa đẩy code lên GitHub, chưa bật trên production.
 
@@ -165,6 +167,21 @@ D6-1 và D6-2 làm được ngay, không cần thêm quyết định. Hai phần
   3. **Q7** (→ D-2026-12-12-18: CI build `aidevteam-runner`): image test chưa được CI build và đẩy lên registry (`build-image.yml` mới build `apps/*/Dockerfile`). **Đề xuất:** thêm `deploy/runner/Dockerfile` vào workflow để có digest chính thức. Việc này sửa workflow nên cần Owner duyệt.
   4. **Firewall egress của host** cho worker: chỉ cần tới Control Center (HTTPS), `github.com` (git qua HTTPS) và registry. `deploy/runner-firewall.sh` hiện chỉ lọc **container** (DOCKER-USER, INPUT); allowlist egress cho host chưa làm.
   5. **Quyền trên worktree khi bật `userns-remap`:** unit dùng `UMask=0027`, nên container test (UID trên host = gốc subuid + 10001) **không đọc được** worktree. Hướng đề xuất (chưa kiểm chứng): worker cấp ACL cho UID đã remap trên worktree trước khi test (`setfacl`), cùng ACL mặc định để worker xoá được file do container tạo. Vì vậy giữ `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi kiểm xong trên VPS thật.
+
+### 3.6 Định tuyến run theo loại worker (D6-6a)
+
+- **Lỗi được sửa:**
+  - trước D6-6a, `RunQueue.claim` lấy **bất kỳ** run `QUEUED` nào, không xét worker;
+  - trên VPS production, `worker-main.js` luôn chạy vòng lặp `WorkerProcess` với `MockRunner`;
+  - vì vậy nếu bật worker từ xa, vòng mock trên production có thể giành run thật và đánh dấu xong bằng kết quả giả, hoặc worker từ xa giành run mock.
+- **Cách làm:**
+  - thêm loại worker `remote_coding` (migration 0046 nới CHECK của `workers.type`; `WORKER_TYPES` trong contracts);
+  - `claim` lọc theo `workers.type` của run, mặc định `mock`. Vòng mock trong api, `worker-main` và `CodingRunner` cục bộ không đổi lời gọi, nên chỉ nhận run `mock`;
+  - chỉ `POST /worker-api/v1/instances/{id}/claim` truyền `remote_coding`;
+  - dispatch (và gate của retry tự động) chấp nhận cả hai loại. Run `remote_coding` nằm `QUEUED` cho tới khi worker từ xa nhận.
+- **Giao diện:** form tạo worker có thêm ô chọn loại. Danh sách chọn worker khi dispatch hiện worker `remote_coding` kèm nhãn "(agent code thật)", vì dispatch tới worker này nghĩa là code repo sản phẩm được gửi sang Anthropic (D-6).
+- **Rollback migration:** bản down **từ chối** chạy khi còn worker `remote_coding`. Không tự đổi chúng thành `mock`, vì như vậy vòng mock sẽ nhận run thật. Người vận hành phải xử lý các worker này trước.
+- **Chưa làm (đề xuất):** dispatch chưa chặn sớm khi Worker API đang tắt. Run sẽ nằm `QUEUED` cho tới khi có worker từ xa nhận, hoặc bị huỷ tay.
 
 ## 4. Câu hỏi cho Owner
 

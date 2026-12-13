@@ -609,6 +609,27 @@ describe("P2-09 AC-5 dispatch binding & license rules", () => {
       .expect(201);
     expect(res.body.status).toBe("QUEUED");
   });
+
+  it("D6-6a: dispatch to a remote_coding worker queues a run the mock loop never claims", async () => {
+    await pool.query("DELETE FROM agent_runs");
+    await pool.query(
+      `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+       SELECT id, 'remote-coding-a', 'Remote Coding A', 'remote_coding', '/srv/workers/remote-coding-a', true
+         FROM orgs WHERE slug = 'org-test-a'`,
+    );
+    const res = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .send({ workerSlug: "remote-coding-a" })
+      .expect(201);
+    expect(res.body.status).toBe("QUEUED");
+
+    const worker = app.get(RunWorker);
+    const tickRes = await worker.tick();
+    expect(tickRes.processed).toBe(false);
+    const run = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [res.body.id]);
+    expect(run.rows[0]!.status).toBe("QUEUED");
+    await pool.query("DELETE FROM agent_runs");
+    await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE slug = 'remote-coding-a'");
+  });
 });
 
 describe("P3-09: GET /runs (AC-1, AC-2, project-scoping, cross-org)", () => {

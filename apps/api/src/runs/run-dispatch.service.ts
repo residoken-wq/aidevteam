@@ -172,7 +172,8 @@ export class RunDispatchService {
       throw new ConflictException({ statusCode: 409, message: "task_blocked" });
     }
 
-    if (!worker.enabled || worker.type !== "mock") {
+    // D6-6a: "remote_coding" runs wait in the queue until the remote worker claims them via the Worker API.
+    if (!worker.enabled || (worker.type !== "mock" && worker.type !== "remote_coding")) {
       throw new ConflictException({ statusCode: 409, message: "worker_not_dispatchable" });
     }
 

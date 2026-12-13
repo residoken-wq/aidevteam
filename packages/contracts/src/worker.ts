@@ -2,10 +2,13 @@ import { z } from "zod";
 import { DescriptionSchema, ListQuerySchema, NameSchema, SlugSchema } from "./common";
 
 /**
- * Worker contracts (P2-08). Release 0.1: type "mock" only (CLAUDE.md §2 rule 8 — no real AGY).
- * workspacePath and type are immutable after creation (archive and recreate to change them).
+ * Worker contracts (P2-08). workspacePath and type are immutable after creation (archive and recreate to change them).
+ * - "mock": runs are processed by the mock runner (Release 0.1, CLAUDE.md §2 rule 8 — no real AGY).
+ * - "remote_coding" (D-6, D6-6a): runs are claimed only through the Worker API by the remote coding worker on
+ *   the runner VPS (REAL_AGENT_RUN.md §3.3); the mock runner never claims them.
  */
-export const WORKER_TYPES = ["mock"] as const;
+export const WORKER_TYPES = ["mock", "remote_coding"] as const;
+export type WorkerType = (typeof WORKER_TYPES)[number];
 
 const SYSTEM_DIRS = ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr"];
 

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import type { RunStatus } from "@aidevteam/contracts";
+import type { RunStatus, WorkerType } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { DB_POOL } from "../tokens";
@@ -84,7 +84,8 @@ export class RunQueue {
    * Claim one QUEUED run whose available_at <= now().
    * In 1 transaction:
    * 1. Concurrency check if instanceId provided: active leased runs < max_concurrency
-   * 2. SELECT ... WHERE status='QUEUED' AND available_at <= now()
+   * 2. SELECT ... WHERE status='QUEUED' AND available_at <= now() AND the run's worker has type workerType
+   *    (D6-6a: the mock loops claim only "mock" runs; only the Worker API claims "remote_coding" runs)
    *    ORDER BY available_at, queued_at, id
    *    LIMIT 1 FOR UPDATE OF r SKIP LOCKED
    * 3. UPDATE agent_runs SET status='RUNNING', started_at=now(), claim_token=gen_random_uuid(),
@@ -95,6 +96,7 @@ export class RunQueue {
     instanceId?: string,
     leaseMs?: number,
     maxConcurrency?: number,
+    workerType: WorkerType = "mock",
   ): Promise<ClaimedRun | null> {
     if (instanceId && !UUID_RE.test(instanceId)) {
       return null;
@@ -145,10 +147,12 @@ export class RunQueue {
         `SELECT r.id, r.org_id, r.task_id, r.attempt, t.number AS task_number
            FROM agent_runs r
            JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
-          WHERE r.status = 'QUEUED' AND r.available_at <= now()
+           JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+          WHERE r.status = 'QUEUED' AND r.available_at <= now() AND w.type = $1
           ORDER BY r.available_at, r.queued_at, r.id
           LIMIT 1
           FOR UPDATE OF r SKIP LOCKED`,
+        [workerType],
       );
       if (sel.rows.length === 0) {
         await client.query("ROLLBACK");
@@ -517,7 +521,7 @@ export class RunQueue {
                  WHERE td.org_id = t.org_id AND td.project_id = t.project_id AND td.task_id = t.id
                    AND dt.status <> 'DONE'
               ) AS blocked,
-              (w.id IS NOT NULL AND w.enabled AND w.type = 'mock' AND w.archived_at IS NULL) AS worker_ok,
+              (w.id IS NOT NULL AND w.enabled AND w.type IN ('mock', 'remote_coding') AND w.archived_at IS NULL) AS worker_ok,
               (w.project_id IS NULL OR w.project_id = t.project_id) AS worker_project_ok,
               (t.agent_id IS NULL OR (a.id IS NOT NULL AND a.enabled AND a.archived_at IS NULL)) AS agent_ok,
               (a.provider_account_id IS NULL
