@@ -1,7 +1,12 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildAclEnv,
   buildDockerEnv,
   buildTestDockerArgs,
+  listWorkspaceDirectories,
   runTestCommands,
   testContainerName,
   validateTestSandboxConfig,
@@ -134,5 +139,134 @@ describe("test sandbox (D6-5)", () => {
     await expect(
       runTestCommands({ config, runId: "not-a-run", workspacePath: "/srv/w", commands: [["x"]], exec: fakeExec([]), env: {} }),
     ).rejects.toThrow(/run id/);
+  });
+
+  it("D6-7: grants worktree ACLs before docker run when usernsUidBase is set, without shell or symlink traversal", async () => {
+    const calls: Array<{ argv: string[]; env: Record<string, string>; timeoutMs: number }> = [];
+    const exec: SandboxExec = async (argv, options) => {
+      calls.push({ argv, env: options.env, timeoutMs: options.timeoutMs });
+      return { exitCode: 0, timedOut: false, output: "" };
+    };
+    const res = await runTestCommands({
+      config: { ...config, usernsUidBase: 100_000 },
+      runId: RUN_ID,
+      workspacePath: "/srv/w",
+      commands: [["pnpm", "test"]],
+      exec,
+      env: { PATH: "/usr/bin", HOME: "/home/runner", DOCKER_HOST: "unix:///run/docker.sock", SECRET_TOKEN: "nope" },
+      workerUid: 998,
+      setfaclPath: "/usr/bin/setfacl",
+      listDirectories: (ws) => [ws, `${ws}/src`],
+    });
+    expect(res.status).toBe("passed");
+    expect(calls).toHaveLength(3);
+    // 1. Access ACL recursively without following symlinks (-R -P) for mapped UID (100000 + 10001 = 110001).
+    expect(calls[0]!.argv).toEqual(["/usr/bin/setfacl", "-R", "-P", "-m", "u:110001:rwX", "--", "/srv/w"]);
+    // 2. Default ACL on directories only (with -P) for both container UID and worker UID.
+    expect(calls[1]!.argv).toEqual([
+      "/usr/bin/setfacl",
+      "-P",
+      "-d",
+      "-m",
+      "u:110001:rwX,u:998:rwX",
+      "--",
+      "/srv/w",
+      "/srv/w/src",
+    ]);
+    // 3. First docker run happens strictly after both ACL commands.
+    expect(calls[2]!.argv[0]).toBe("docker");
+    expect(calls[2]!.argv[1]).toBe("run");
+    // Env allowlist for setfacl contains PATH only (no HOME/DOCKER_HOST/secrets).
+    expect(calls[0]!.env).toEqual({ PATH: "/usr/bin" });
+    expect(calls[1]!.env).toEqual({ PATH: "/usr/bin" });
+    expect(buildAclEnv({ PATH: "/bin", HOME: "/root", SECRET: "x" })).toEqual({ PATH: "/bin" });
+  });
+
+  it("D6-7: runs no setfacl when usernsUidBase is null", async () => {
+    const calls: string[][] = [];
+    const res = await runTestCommands({
+      config: { ...config, usernsUidBase: null },
+      runId: RUN_ID,
+      workspacePath: "/srv/w",
+      commands: [["pnpm", "test"]],
+      exec: fakeExec([], calls),
+      env: {},
+    });
+    expect(res.status).toBe("passed");
+    expect(calls.map((c) => c[0])).toEqual(["docker"]);
+  });
+
+  it("D6-7: fails closed without running docker on setfacl error, non-zero exit, or timeout, and strips workspacePath", async () => {
+    const ws = "/srv/runner/worktrees/run-1";
+    const cases: Array<{ name: string; exec: SandboxExec; needle: RegExp }> = [
+      {
+        name: "non-zero exit",
+        exec: fakeExec([{ exitCode: 1, timedOut: false, output: `setfacl: ${ws}/src: Operation not supported\u0007` }]),
+        needle: /setfacl exit 1.*<workspace>\/src: Operation not supported/,
+      },
+      {
+        name: "timeout",
+        exec: fakeExec([{ exitCode: null, timedOut: true, output: `hanging on ${ws}` }]),
+        needle: /timed out/,
+      },
+      {
+        name: "spawn error",
+        exec: fakeExec([new Error(`spawn setfacl ENOENT ${ws}`)]),
+        needle: /execution failed/,
+      },
+    ];
+    for (const c of cases) {
+      const calls: string[][] = [];
+      const wrapped: SandboxExec = async (argv, opts) => {
+        calls.push(argv);
+        return c.exec(argv, opts);
+      };
+      const res = await runTestCommands({
+        config: { ...config, usernsUidBase: 100_000 },
+        runId: RUN_ID,
+        workspacePath: ws,
+        commands: [["pnpm", "test"]],
+        exec: wrapped,
+        env: {},
+        workerUid: 998,
+        listDirectories: (w) => [w],
+      });
+      expect(res.status, c.name).toBe("acl_failed");
+      expect(res.results, c.name).toEqual([]);
+      expect(res.reason, c.name).toMatch(c.needle);
+      expect(res.reason, c.name).not.toContain(ws);
+      expect(calls.every((a) => a[0] !== "docker"), c.name).toBe(true);
+    }
+  });
+
+  it("D6-7: validates usernsUidBase bounds and skips symlinks when listing workspace directories", () => {
+    expect(() => validateTestSandboxConfig({ ...config, usernsUidBase: -1 })).toThrow(/userns/);
+    expect(() => validateTestSandboxConfig({ ...config, usernsUidBase: 1.5 })).toThrow(/userns/);
+    expect(() => validateTestSandboxConfig({ ...config, usernsUidBase: 4_294_957_294 })).toThrow(/userns/);
+    expect(() => validateTestSandboxConfig({ ...config, usernsUidBase: 4_294_957_293 })).not.toThrow();
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acl-dirs-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "acl-outside-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "sub", "nested"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "file.txt"), "hi");
+      let symlinkCreated = false;
+      try {
+        fs.symlinkSync(outside, path.join(tmp, "escape-link"), "dir");
+        symlinkCreated = true;
+      } catch {
+        // Windows without Developer Mode may disallow directory symlinks; skip symlink assertion if unavailable.
+      }
+      const dirs = listWorkspaceDirectories(tmp);
+      expect(dirs).toContain(tmp);
+      expect(dirs).toContain(path.join(tmp, "sub"));
+      expect(dirs).toContain(path.join(tmp, "sub", "nested"));
+      if (symlinkCreated) {
+        expect(dirs.some((d) => d.includes("escape-link"))).toBe(false);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

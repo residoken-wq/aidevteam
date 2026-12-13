@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 /**
  * D-6 slice D6-5: runs a task contract's `testCommands` against the agent's commit, each in its own gVisor
@@ -21,8 +23,12 @@ export interface TestSandboxConfig {
   memory: string;
   cpus: string;
   pidsLimit: number;
+  /** Base UID from `/etc/subuid` when Docker `userns-remap` is enabled; null/undefined disables worktree ACLs. */
+  usernsUidBase?: number | null;
   /** Path of the docker CLI (default `docker` from PATH). */
   dockerPath?: string;
+  /** Path of `setfacl` (default `setfacl` from PATH). */
+  setfaclPath?: string;
 }
 
 export interface TestCommandResult {
@@ -34,8 +40,10 @@ export interface TestCommandResult {
 }
 
 export interface TestRunResult {
-  status: "passed" | "failed" | "timeout" | "error";
+  status: "passed" | "failed" | "timeout" | "error" | "acl_failed";
   results: TestCommandResult[];
+  /** Short safe reason when `status === "acl_failed"` (host worktree paths stripped). */
+  reason?: string;
 }
 
 export interface ExecResult {
@@ -67,7 +75,12 @@ const RUN_ID_RE = /^[0-9a-f-]{36}$/;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const OUTPUT_TAIL_CHARS = 2_000;
 const DOCKER_ENV_ALLOWLIST = ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"] as const;
-const CONTAINER_UID = "10001:10001";
+const ACL_ENV_ALLOWLIST = ["PATH"] as const;
+const CONTAINER_UID_NUM = 10001;
+const CONTAINER_UID = `${CONTAINER_UID_NUM}:${CONTAINER_UID_NUM}`;
+const MAX_HOST_UID = 4_294_967_294;
+const ACL_TIMEOUT_MS = 60_000;
+const ACL_DIR_BATCH_SIZE = 200;
 
 export function validateTestSandboxConfig(config: TestSandboxConfig): void {
   if (!IMAGE_RE.test(config.image)) throw new TestSandboxConfigError("test image must be pinned by digest (@sha256:...)");
@@ -82,6 +95,21 @@ export function validateTestSandboxConfig(config: TestSandboxConfig): void {
   if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 10_000) {
     throw new TestSandboxConfigError("test timeout must be at least 10000 ms");
   }
+  if (config.usernsUidBase !== undefined && config.usernsUidBase !== null) {
+    if (
+      !Number.isInteger(config.usernsUidBase) ||
+      config.usernsUidBase < 0 ||
+      config.usernsUidBase + CONTAINER_UID_NUM > MAX_HOST_UID
+    ) {
+      throw new TestSandboxConfigError("test userns uid base must keep mapped uid in 1..4294967294");
+    }
+  }
+}
+
+function validateWorkspacePath(workspacePath: string): void {
+  if (!WORKSPACE_RE.test(workspacePath) || workspacePath.includes("..")) {
+    throw new TestSandboxConfigError("workspace path is not a safe absolute path");
+  }
 }
 
 /** Name of the container for one command, so a timeout can `docker kill` it. */
@@ -95,9 +123,7 @@ export function buildTestDockerArgs(
   input: { workspacePath: string; command: readonly string[]; name: string },
 ): string[] {
   validateTestSandboxConfig(config);
-  if (!WORKSPACE_RE.test(input.workspacePath) || input.workspacePath.includes("..")) {
-    throw new TestSandboxConfigError("workspace path is not a safe absolute path");
-  }
+  validateWorkspacePath(input.workspacePath);
   const [entrypoint, ...args] = input.command;
   if (!entrypoint) throw new TestSandboxConfigError("test command is empty");
   return [
@@ -141,18 +167,121 @@ export function buildTestDockerArgs(
   ];
 }
 
-export function buildDockerEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+function pickAllowlistedEnv(
+  keys: readonly string[],
+  source: Record<string, string | undefined>,
+): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const key of DOCKER_ENV_ALLOWLIST) {
+  for (const key of keys) {
     const value = source[key];
     if (typeof value === "string" && !value.includes("\0")) env[key] = value;
   }
   return env;
 }
 
+export function buildDockerEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+  return pickAllowlistedEnv(DOCKER_ENV_ALLOWLIST, source);
+}
+
+/** Env allowlist for `setfacl`: PATH only. */
+export function buildAclEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
+  return pickAllowlistedEnv(ACL_ENV_ALLOWLIST, source);
+}
+
+/** Collects real directories inside `root` without following symlinks (untrusted worktree content). */
+export function listWorkspaceDirectories(root: string): string[] {
+  const rootStat = fs.lstatSync(root);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error("workspace root is not a real directory");
+  }
+  const dirs: string[] = [root];
+  const queue: string[] = [root];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const entries = fs.readdirSync(current, { withFileTypes: true });
+    for (const entry of entries) {
+      // Check isSymbolicLink() first; Node's Dirent.isDirectory() is false for symlinks, so symlinks are never followed.
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      const child = path.join(current, entry.name);
+      dirs.push(child);
+      queue.push(child);
+    }
+  }
+  return dirs;
+}
+
 /**
- * Runs the commands in order and stops at the first failure. The time budget is shared by all commands;
- * on timeout the container is killed by name (killing the docker CLI alone would leave it running).
+ * D6-7: grants POSIX ACLs on the worktree before starting the test container when Docker uses `userns-remap`.
+ * Uses two separate commands without following symlinks (`-P`):
+ *   1. `setfacl -R -P -m u:<mappedUid>:rwX -- <ws>` grants access on all existing files and directories.
+ *   2. `setfacl -P -d -m u:<mappedUid>:rwX,u:<workerUid>:rwX -- <dirs...>` sets default ACLs on directories only,
+ *      because `setfacl -d` fails on regular files ("Only directories can have default ACLs"). Default ACLs let the
+ *      container write new files/dirs while ensuring the worker user keeps `rwX` to read and remove the worktree.
+ */
+export async function grantWorktreeAcl(options: {
+  usernsUidBase: number;
+  workerUid: number;
+  workspacePath: string;
+  timeoutMs: number;
+  exec: SandboxExec;
+  env?: Record<string, string | undefined>;
+  setfaclPath?: string;
+  listDirectories?: (workspacePath: string) => string[];
+}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  validateWorkspacePath(options.workspacePath);
+  if (!Number.isInteger(options.usernsUidBase) || options.usernsUidBase < 0 || options.usernsUidBase + CONTAINER_UID_NUM > MAX_HOST_UID) {
+    throw new TestSandboxConfigError("test userns uid base must keep mapped uid in 1..4294967294");
+  }
+  if (!Number.isInteger(options.workerUid) || options.workerUid < 0 || options.workerUid > MAX_HOST_UID) {
+    throw new TestSandboxConfigError("workerUid must be a valid non-negative UID");
+  }
+  const mappedUid = options.usernsUidBase + CONTAINER_UID_NUM;
+  const setfacl = options.setfaclPath ?? "setfacl";
+  const env = buildAclEnv(options.env ?? process.env);
+  const deadline = Date.now() + options.timeoutMs;
+
+  const runSetfacl = async (argv: string[]): Promise<{ ok: true } | { ok: false; reason: string }> => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { ok: false, reason: "setfacl timed out" };
+    let res: ExecResult;
+    try {
+      res = await options.exec(argv, {
+        env,
+        timeoutMs: Math.min(remaining, ACL_TIMEOUT_MS),
+        onTimeout: async () => undefined,
+      });
+    } catch {
+      return { ok: false, reason: "setfacl execution failed" };
+    }
+    if (res.timedOut) return { ok: false, reason: "setfacl timed out" };
+    if (res.exitCode !== 0) {
+      return { ok: false, reason: formatAclFailure(res.exitCode, res.output, options.workspacePath) };
+    }
+    return { ok: true };
+  };
+
+  const accessRes = await runSetfacl([setfacl, "-R", "-P", "-m", `u:${mappedUid}:rwX`, "--", options.workspacePath]);
+  if (!accessRes.ok) return accessRes;
+
+  let dirs: string[];
+  try {
+    dirs = (options.listDirectories ?? listWorkspaceDirectories)(options.workspacePath);
+  } catch {
+    return { ok: false, reason: "workspace directory walk failed" };
+  }
+  const defaultSpec = `u:${mappedUid}:rwX,u:${options.workerUid}:rwX`;
+  for (let i = 0; i < dirs.length; i += ACL_DIR_BATCH_SIZE) {
+    const batch = dirs.slice(i, i + ACL_DIR_BATCH_SIZE);
+    const defaultRes = await runSetfacl([setfacl, "-P", "-d", "-m", defaultSpec, "--", ...batch]);
+    if (!defaultRes.ok) return defaultRes;
+  }
+  return { ok: true };
+}
+
+/**
+ * Runs the commands in order and stops at the first failure. The time budget is shared by all commands
+ * (including worktree ACL setup when `usernsUidBase` is configured); on timeout the container is killed by name
+ * (killing the docker CLI alone would leave it running).
  */
 export async function runTestCommands(options: {
   config: TestSandboxConfig;
@@ -161,14 +290,37 @@ export async function runTestCommands(options: {
   commands: readonly (readonly string[])[];
   exec?: SandboxExec;
   env?: Record<string, string | undefined>;
+  workerUid?: number;
+  setfaclPath?: string;
+  listDirectories?: (workspacePath: string) => string[];
 }): Promise<TestRunResult> {
   validateTestSandboxConfig(options.config);
+  validateWorkspacePath(options.workspacePath);
   if (!RUN_ID_RE.test(options.runId)) throw new TestSandboxConfigError("run id is invalid");
+  if (options.commands.length === 0) return { status: "passed", results: [] };
   const exec = options.exec ?? spawnExec;
   const docker = options.config.dockerPath ?? "docker";
   const env = buildDockerEnv(options.env ?? process.env);
   const deadline = Date.now() + options.config.timeoutMs;
   const results: TestCommandResult[] = [];
+
+  if (options.config.usernsUidBase !== undefined && options.config.usernsUidBase !== null) {
+    const workerUid = options.workerUid ?? (typeof process.getuid === "function" ? process.getuid() : undefined);
+    if (workerUid === undefined || !Number.isInteger(workerUid) || workerUid < 0 || workerUid > MAX_HOST_UID) {
+      throw new TestSandboxConfigError("workerUid must be a valid non-negative UID when usernsUidBase is set");
+    }
+    const acl = await grantWorktreeAcl({
+      usernsUidBase: options.config.usernsUidBase,
+      workerUid,
+      workspacePath: options.workspacePath,
+      timeoutMs: Math.max(0, deadline - Date.now()),
+      exec,
+      env: options.env ?? process.env,
+      setfaclPath: options.setfaclPath ?? options.config.setfaclPath,
+      listDirectories: options.listDirectories,
+    });
+    if (!acl.ok) return { status: "acl_failed", results: [], reason: acl.reason };
+  }
 
   for (const [index, command] of options.commands.entries()) {
     const remaining = deadline - Date.now();
@@ -196,6 +348,16 @@ export async function runTestCommands(options: {
     if (res.exitCode !== 0) return { status: "failed", results };
   }
   return { status: "passed", results };
+}
+
+function formatAclFailure(exitCode: number | null, output: string, workspacePath: string): string {
+  const base = exitCode === null ? "setfacl failed" : `setfacl exit ${exitCode}`;
+  const trimmedWs = workspacePath.replace(/\/+$/, "");
+  let clean = outputTail(output);
+  if (workspacePath) clean = clean.split(workspacePath).join("<workspace>");
+  if (trimmedWs && trimmedWs !== workspacePath) clean = clean.split(trimmedWs).join("<workspace>");
+  const tail = clean.slice(-500).trim();
+  return tail ? `${base} — ${tail}` : base;
 }
 
 function outputTail(output: string): string {
