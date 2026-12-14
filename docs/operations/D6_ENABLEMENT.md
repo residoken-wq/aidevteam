@@ -6,14 +6,14 @@
 > - Không có staging (D-2026-12-02-03), nên mỗi nấc được bật trên production, với **một task thử** trên repo sản phẩm, và có đường lui riêng.
 > - Tên repo sản phẩm và IP của VPS runner không ghi vào repo public (R-28, D-2026-12-12-16).
 
-Thiết kế: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.6. Cài VPS runner: `docs/operations/RUNNER_ISOLATION.md` bước 1–6.
+Thiết kế: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.6. Cài VPS runner: `docs/operations/RUNNER_ISOLATION.md` bước 1–9.
 
 ## 1. Điều kiện chung trước nấc 1
 
 | # | Điều kiện | Ai làm | Cách kiểm |
 |---|---|---|---|
 | C1 | Bản Control Center có D6-4a…D6-6a đã chạy trên production, migration `0046` đã áp dụng | Operator (release theo `RELEASE_POLICY.md`) | `migrate status` không còn pending; tóm tắt `release.sh` |
-| C2 | VPS runner đã xong bước 1–6 của `RUNNER_ISOLATION.md` (gVisor, `userns-remap`, firewall container và **firewall egress host đã áp** ở bước 3b, `docker login` bằng PAT riêng, script cài), **chưa** start service | Operator | `preflight.sh` (mục 2) không còn FAIL, trừ hai mục token (chưa tạo) và Control Center (chưa bật) |
+| C2 | VPS runner đã xong bước 1–8 của `RUNNER_ISOLATION.md` (gVisor, `userns-remap`, firewall container, `docker login` bằng PAT riêng, script cài, **firewall egress host đã áp** ở bước 6, lưu tường lửa, `remote-worker.env` và `preflight.sh`; token tạo ở mục 3 nếu chưa làm ở bước 8), **chưa** start service (bước 9 chỉ chạy khi Owner duyệt nấc 1) | Operator | `preflight.sh` (mục 2) không còn FAIL, trừ hai mục token (chưa tạo) và Control Center (chưa bật) |
 | C3 | Host VPS runner ra được Control Center (HTTPS), `github.com` và `ghcr.io`, với **firewall egress host đã áp** (`deploy/runner/host-egress-firewall.sh`, chỉ mở đúng allowlist) | Operator | `preflight.sh` kiểm Control Center và kiểm tra hook/chain firewall egress host (`WARN` khi cờ D-6 tắt, `FAIL` khi bật); GitHub và ghcr kiểm bằng `git ls-remote` và `docker pull` |
 | C4 | Ngân sách Claude chung còn đủ (`CLAUDE_MANAGER_MONTHLY_BUDGET_USD`, D-2026-12-12-06) | Owner | Trang chi phí của Control Center |
 
