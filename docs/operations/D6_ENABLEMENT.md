@@ -22,8 +22,8 @@ Thiết kế: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.6. Cài VPS ru
 Trên VPS runner, chạy từ bản checkout repo, như khi chạy `install-remote-worker.sh`:
 
 ```bash
-sudo deploy/runner/preflight.sh --control-center-url https://<domain Control Center>
-sudo deploy/runner/preflight.sh --control-center-url https://<domain Control Center> \
+sudo deploy/runner/preflight.sh --control-center-url https://<domain Control Center>/api
+sudo deploy/runner/preflight.sh --control-center-url https://<domain Control Center>/api \
      --test-image ghcr.io/<owner>/aidevteam-runner@sha256:<digest>      # bắt buộc trước nấc 3
 ```
 
@@ -68,7 +68,7 @@ Mỗi nấc: Owner duyệt → operator đổi cờ → khởi động lại (st
 | Ở đâu | Cờ |
 |---|---|
 | Control Center (`app.env`) | `WORKER_API_ENABLED=true`, `WORKER_API_TOKEN_SHA256=<hash>` |
-| Runner (`remote-worker.env`) | `CONTROL_CENTER_URL=https://…`, `WORKER_REMOTE_PUBLISH_ENABLED=false`, `CODING_TEST_SANDBOX_ENABLED=false` |
+| Runner (`remote-worker.env`) | `CONTROL_CENTER_URL=https://…/api`, `WORKER_REMOTE_PUBLISH_ENABLED=false`, `CODING_TEST_SANDBOX_ENABLED=false` |
 
 - **Bật:** `sudo systemctl enable --now aidevteam-remote-worker`.
 - **Kiểm:**
