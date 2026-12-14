@@ -1,9 +1,9 @@
-# Release 0.6: Production runbook (ngày và khung train: `CHƯA CẤU HÌNH`)
+# Release 0.6: Production runbook (train 14/12/2026, khung 09:00)
 
 > Người thao tác: Owner/người vận hành, trên VPS `192.168.250.40`. Claude **không** deploy và không thao tác trên production (`CLAUDE.md` §0, §2-1).
 > SHA, image và digest lấy từ `RELEASE_MANIFEST.md` và `manifest.json` cùng thư mục. Không dán secret, token, mật khẩu hay `DATABASE_URL` vào chat, issue hay file này.
 > Soạn từ runbook 0.5 (`docs/releases/0.5/PRODUCTION_RUNBOOK.md`, policy 1.0.3). **Mỗi khối mã chỉ chứa một lệnh.**
-> `<KHUNG>` là khung Owner chốt (`09:00` hoặc `14:00`). Deploy không sớm hơn `<KHUNG>` trừ 15 phút.
+> Owner chốt 14/12/2026: **khung 09:00 ngày 14/12/2026**. Deploy không sớm hơn **08:45**.
 >
 > Khác Release 0.5:
 > - **Cài lại 2 script lên VPS:** `release.sh` (kiểm thêm 4 cờ), `collect-evidence.sh` (gom thêm log `worker`). `compose.yaml`, `deploy.sh`, `backup.sh`, `restore.sh`, `smoke.sh` **không đổi**.
@@ -12,9 +12,9 @@
 > - **Không** cài gì từ `deploy/runner/` lên VPS production. Các script đó dành cho VPS runner (D6-6c).
 > - Rollback có thêm bước G0 (worker `remote_coding`).
 
-## A. Chuẩn bị (trước `<KHUNG>` trừ 15 phút, chưa cần approval)
+## A. Chuẩn bị (trước 08:45, chưa cần approval)
 
-- [ ] **A1. Lấy mã nguồn đúng commit `83df9e4`.**
+- [ ] **A1. Lấy mã nguồn đúng commit `83df9e4`.** PR #232 phải được **merge trước A1**, vì A8 cần `docs/releases/0.6/manifest.json` trên `main`. Merge PR chỉ thêm tài liệu, không đổi digest.
 
   Xoá bản clone cũ:
   ```bash
@@ -97,9 +97,9 @@
   ```
   **Mong đợi:** migration cuối là `0043` (`support_ticket_task_links`). Nếu đã có `0044` trở lên thì dừng, báo Claude.
 
-- [ ] **A7. Dry-run `release.sh`.** URL approval giả nhưng đúng định dạng, đặt trong ngoặc kép (`<N>` là số PR manifest này):
+- [ ] **A7. Dry-run `release.sh`.** URL approval giả nhưng đúng định dạng, đặt trong ngoặc kép (PR manifest là #232):
   ```bash
-  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.6.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/<N>#issuecomment-1" --manual-approval --dry-run
+  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.6.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/232#issuecomment-1" --manual-approval --dry-run
   ```
   **Mong đợi:**
   - đủ `==> [1/8]` … `[8/8]`, có dòng `MANUAL APPROVAL MODE: gate not run (policy phase 1)`;
@@ -115,7 +115,7 @@
   ```
   **Mong đợi:** in `digest=sha256:e93981bbcdd527be2cf03003a512fea378cd299bb8fe6ddd5bc815bbe41a81ec target_sha=83df9e45c9fb3c8a410daaf7fb8131dbc3c55225 created`. Digest khác thì dừng, báo Claude.
 
-  > Như 0.5, không mở release train bằng CLI: chế độ `--manual-approval` không dùng train trong DB. Lô `<KHUNG>` được ghi trong `APPROVAL_RECORD.md`.
+  > Như 0.5, không mở release train bằng CLI: chế độ `--manual-approval` không dùng train trong DB. Lô 09:00 ngày 14/12 được ghi trong `APPROVAL_RECORD.md`.
 
 ## B. Owner duyệt (trong vòng 120 phút trước C1)
 
@@ -125,9 +125,9 @@
   /approve-production sha256:e93981bbcdd527be2cf03003a512fea378cd299bb8fe6ddd5bc815bbe41a81ec
   ```
   Approval có hiệu lực **120 phút** từ lúc comment. Comment bị sửa thì không hợp lệ; khi đó comment lại một dòng mới.
-- [ ] **B2.** Claude đối chiếu qua GitHub API: tác giả ID `228839459`, digest khớp, comment chưa sửa, còn trong TTL. Người vận hành lấy link comment (nút `…` → "Copy link", dạng `…/pull/<N>#issuecomment-<ID>`).
+- [ ] **B2.** Claude đối chiếu qua GitHub API: tác giả ID `228839459`, digest khớp, comment chưa sửa, còn trong TTL. Người vận hành lấy link comment (nút `…` → "Copy link", dạng `…/pull/232#issuecomment-<ID>`).
 
-## C. Release (một lệnh, không sớm hơn `<KHUNG>` trừ 15 phút)
+## C. Release (một lệnh, không sớm hơn 08:45)
 
 - [ ] **C1.** Chạy lệnh A7, **bỏ** `--dry-run`, thay URL giả bằng link comment B2, thêm `--skip-public-smoke`:
   ```bash

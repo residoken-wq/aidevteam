@@ -14,7 +14,7 @@
 |---|---|---|
 | Sản phẩm | AI Dev Team Control Center | — |
 | Phiên bản | `0.6.0` | — |
-| Thời điểm production dự kiến | `CHƯA CẤU HÌNH`: Owner chọn ngày và khung `09:00` hoặc `14:00` | Policy 1.0.3: tối đa 1 lô/khung, 2 lô/ngày/project; deploy sớm hơn mốc tối đa 15 phút |
+| Thời điểm production dự kiến | **14/12/2026, khung 09:00 (+07)**; deploy được từ 08:45 (sớm tối đa 15 phút) | Owner chốt 14/12. Policy 1.0.3: tối đa 1 lô/khung, 2 lô/ngày/project; deploy sớm hơn mốc tối đa 15 phút |
 | Repo | `residoken-wq/aidevteam` | — |
 | `target_sha` | `83df9e45c9fb3c8a410daaf7fb8131dbc3c55225` (`main` sau PR #231) | **FROZEN 14/12** |
 | Image api | `ghcr.io/residoken-wq/aidevteam-api@sha256:1326968bc5efb78030d3299fe9f525636cc7b65b50b5c08fdff36c80c64e5a06` | build-image run 49138604311 (push `main`, head `83df9e4`) |
@@ -181,7 +181,7 @@ Mong đợi: `sha256:e93981bbcdd527be2cf03003a512fea378cd299bb8fe6ddd5bc815bbe41
 | G-02 | CI xanh trên `target_sha`, E2E xanh trên PR cuối (§4) | ✅ |
 | G-03 | Image có digest từ build trên đúng `target_sha` | ✅ run 49138604311 |
 | G-04 | Branch protection | ❌ `NOT_ENFORCED`; bù bằng `main-guard` |
-| G-05 | Tối đa 1 lô/khung, 2 lô/ngày/project | ⏳ Owner chốt ngày và khung |
+| G-05 | Tối đa 1 lô/khung, 2 lô/ngày/project | ✅ ngày 14/12 chưa có lô nào; 0.6 là lô 09:00 |
 | G-06 | Manifest có SHA, digest, rollback plan | ✅ |
 | G-07 | `ttl_minutes` = 120 trong policy 1.0.3 | ✅ |
 | G-08 | Cờ tắt trong `app.env` (gồm 7 cờ mới) | ⏳ runbook A5 + `release.sh` |
@@ -189,7 +189,7 @@ Mong đợi: `sha256:e93981bbcdd527be2cf03003a512fea378cd299bb8fe6ddd5bc815bbe41
 | G-10 | Owner duyệt mục rủi ro cao §6.1 + `/approve-production <digest>` đúng digest, còn trong TTL | ⏳ chờ Owner |
 | G-11 | Backup trước migrate có checksum | ⏳ `release.sh` |
 
-**Kết luận:** sẵn sàng cho Owner duyệt, sau khi Owner chốt ngày và khung train. Thao tác theo `PRODUCTION_RUNBOOK.md` cùng thư mục.
+**Kết luận:** sẵn sàng cho Owner duyệt. Train 09:00 ngày 14/12. Thao tác theo `PRODUCTION_RUNBOOK.md` cùng thư mục.
 
 ## 10. Rủi ro còn mở liên quan release
 
