@@ -52,7 +52,7 @@
 | Domain production | `aicenter.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
 | Domain staging | `aicenter-staging.conix.cloud` | Owner cung cấp 30/11/2026. DNS, certificate, Proxy Host: `CHƯA XÁC MINH` |
 | Vị trí stack staging (VPS, cổng, DB, OAuth App riêng) | — | `CHƯA CẤU HÌNH`. `deploy/deploy.sh` đang ghi cứng `--project-name aidevteam` nên **chưa** chạy được staging và production trên cùng VPS |
-| VPS runner (D-6, P4-06 phương án B) | Ubuntu (phiên bản `CHƯA CẤU HÌNH`). IP public: Owner cung cấp 12/12/2026, **không ghi vào repo public** (D-2026-12-12-16) | Cài đặt theo `RUNNER_ISOLATION.md` bước 1–6: `CHƯA CHẠY` |
+| VPS runner (D-6, P4-06 phương án B) | Ubuntu (phiên bản `CHƯA CẤU HÌNH`). IP public: Owner cung cấp 12/12/2026, **không ghi vào repo public** (D-2026-12-12-16) | Cài đặt theo `RUNNER_ISOLATION.md` bước 1–8 (bước 9 start service khi Owner duyệt nấc 1): `CHƯA CHẠY` |
 | Pull image trên VPS runner | Classic PAT riêng, chỉ `read:packages`, có hạn (D-2026-12-12-17) | `CHƯA CẤU HÌNH` (Owner tạo, operator `docker login --password-stdin`) |
 | PostgreSQL production: phiên bản, vị trí | — | `UNVERIFIED` (SQL dùng tính năng từ PG 13; test trên 16) |
 | Tách role DB (migrate/owner vs ứng dụng) | — | `CHƯA CẤU HÌNH` |

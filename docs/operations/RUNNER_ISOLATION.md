@@ -112,18 +112,20 @@ Hệ thống triển khai 7 lớp phòng thủ độc lập:
 > [!IMPORTANT]
 > Toàn bộ các bước dưới đây do **Owner/operator** thực hiện trực tiếp trên VPS. Các lệnh và flag cần được đối chiếu lại với tài liệu chính thức tại thời điểm cài đặt (`UNVERIFIED`).
 
-### Bước 1: Cài đặt gVisor (`runsc`)
+### Bước 1: Cài đặt gVisor (`runsc`), `git` và `acl`
 Tham khảo hướng dẫn chính thức: `https://gvisor.dev/docs/user_guide/install/`
 
 ```bash
 # Trên VPS (Ubuntu/Debian):
-sudo apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg
+sudo apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg git acl
 
 curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://gvisor.dev/apt release main" | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
 
 sudo apt-get update && sudo apt-get install -y runsc
 ```
+
+(`git` và `acl` (`setfacl`) được dùng để cấp ACL trên worktree cho container khi bật `userns-remap`, D6-7; `install-remote-worker.sh` ở Bước 5 kiểm tra sẵn hai công cụ này.)
 
 ### Bước 2: Đăng ký runtime `runsc` và bật `userns-remap` (Docker rootful)
 
@@ -150,12 +152,13 @@ Khởi động lại Docker daemon:
 sudo systemctl restart docker
 ```
 
-Kiểm tra Docker đã nhận runtime:
+Kiểm tra Docker đã nhận runtime và ghi lại gốc dải `dockremap` trong `/etc/subuid` (dùng cho `CODING_TEST_USERNS_UID_BASE` ở Bước 8):
 ```bash
 docker info | grep -i runsc
+grep '^dockremap:' /etc/subuid
 ```
 
-### Bước 3: Cấu hình và kích hoạt Tường lửa Egress
+### Bước 3: Cấu hình và kích hoạt Tường lửa Egress cho container (`deploy/runner-firewall.sh`)
 1. Chuẩn bị file allowlist egress cho runner (ví dụ `/etc/aidevteam/runner-egress.allow`):
    ```bash
    sudo cp deploy/runner-egress.allow.example /etc/aidevteam/runner-egress.allow
@@ -172,13 +175,29 @@ docker info | grep -i runsc
    sudo bash deploy/runner-firewall.sh --allow-file /etc/aidevteam/runner-egress.allow --subnet 172.30.252.0/24 --apply
    ```
 
-### Bước 3b: Cấu hình và kích hoạt Tường lửa Egress cho tiến trình worker trên host (D6-9)
+### Bước 4: Đăng nhập `ghcr.io` bằng PAT riêng (`read:packages`, D-2026-12-12-17)
+
+Đăng nhập ghcr bằng PAT riêng của VPS runner, chỉ có `read:packages` (D-2026-12-12-17):
+```bash
+sudo docker login ghcr.io -u <owner> --password-stdin
+```
+(Chạy bằng root, vì script cài ở Bước 5 chạy `docker create` bằng root. Token nhập từ stdin, không đặt trong lệnh, file script hay chat.)
+
+### Bước 5: Cài worker từ xa bằng `install-remote-worker.sh` (D6-4d, operator chạy tay, `CHƯA CHẠY`) — không start
+
+Chạy `--dry-run` trước để xem kế hoạch, rồi cài thật:
+```bash
+sudo deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<digest> --dry-run
+sudo deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<digest>
+```
+Script tự tạo user hệ thống `aidevrunner`, thư mục `/etc/aidevteam-runner` (quyền `0750`, chủ sở hữu `root:aidevrunner`), giải nén app và `node` từ image, cài unit systemd và file mẫu `remote-worker.env`; **không** start service.
+
+### Bước 6: Cấu hình và kích hoạt Tường lửa Egress cho tiến trình worker trên host (D6-9)
 
 Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aidevrunner` (`deploy/runner/aidevteam-remote-worker.service`), xử lý nội dung không tin cậy và giữ token worker cùng token git ngắn hạn. Khác với `deploy/runner-firewall.sh` (chỉ lọc container qua `DOCKER-USER` và `INPUT`), `deploy/runner/host-egress-firewall.sh` lọc traffic đi ra từ chính user `aidevrunner` qua chain `OUTPUT` (`-m owner --uid-owner <uid>` → chain `AIDEV-RUNNER-HOST-OUT` cho IPv4 và `ip6tables` cho IPv6).
 
-1. Chuẩn bị file allowlist cho worker trên host (ví dụ `/etc/aidevteam-runner/host-egress.allow`):
+1. Chuẩn bị file allowlist cho worker trên host (thư mục `/etc/aidevteam-runner` đã được `install-remote-worker.sh` ở Bước 5 tạo với quyền `0750`, chủ sở hữu `root:aidevrunner`):
    ```bash
-   sudo install -d -m 0750 -o root -g aidevrunner /etc/aidevteam-runner
    sudo cp deploy/runner/host-egress.allow.example /etc/aidevteam-runner/host-egress.allow
    # Chỉ mở Control Center (tcp 443), dải IP git của GitHub (tcp 443, lấy từ https://api.github.com/meta khoá `git`, thay đổi theo thời gian)
    # và DNS resolver (udp/tcp 53) nếu dùng tên miền. Không ghi 0.0.0.0/0 hay prefix ngắn hơn /8.
@@ -202,7 +221,7 @@ Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aide
    sudo bash deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --apply
    ```
 
-4. Lưu qua reboot bằng `netfilter-persistent save` ở Bước 4 bên dưới. Lưu ý thứ tự với Docker: Docker chỉ quản lý các chain/hook riêng của container (`DOCKER`, `DOCKER-USER`, `DOCKER-ISOLATION-*`), không động vào hook `OUTPUT -m owner` và chain `AIDEV-RUNNER-HOST-OUT` (`UNVERIFIED` trên VPS thật).
+4. Lưu qua reboot bằng `netfilter-persistent save` ở Bước 7 bên dưới. Lưu ý thứ tự với Docker: Docker chỉ quản lý các chain/hook riêng của container (`DOCKER`, `DOCKER-USER`, `DOCKER-ISOLATION-*`), không động vào hook `OUTPUT -m owner` và chain `AIDEV-RUNNER-HOST-OUT` (`UNVERIFIED` trên VPS thật).
 
 5. Kiểm tra nhanh từ user `aidevrunner` tới một IP ngoài allowlist (phải bị từ chối **ngay lập tức** bởi `REJECT`, không treo tới timeout):
    ```bash
@@ -210,33 +229,37 @@ Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aide
    ```
    Gỡ luật khi cần bảo trì bằng `sudo bash deploy/runner/host-egress-firewall.sh --remove`.
 
-### Bước 4: Lưu luật tường lửa bền qua reboot
-Cài đặt `iptables-persistent` hoặc cấu hình systemd service để nạp lại quy tắc khi máy chủ khởi động lại (lưu cả luật container ở Bước 3 và luật host worker ở Bước 3b):
+### Bước 7: Lưu luật tường lửa bền qua reboot
+Cài đặt `iptables-persistent` hoặc cấu hình systemd service để nạp lại quy tắc khi máy chủ khởi động lại (lưu cả luật container ở Bước 3 và luật host worker ở Bước 6):
 ```bash
 sudo apt-get install -y iptables-persistent
 sudo netfilter-persistent save
 ```
 
----
+### Bước 8: Token worker, `remote-worker.env` và kiểm tra `preflight.sh`
 
-### Bước 5: Kết nối VPS runner ↔ Control Center (đã thiết kế: Worker API, D-2026-12-12-14; chưa triển khai)
+1. Ghi token worker vào `/etc/aidevteam-runner/worker-token` (`chown aidevrunner`, `chmod 0400`). Đưa SHA-256 của token cho Control Center (`WORKER_API_TOKEN_SHA256`). Không dán token vào chat, issue hay repo (xem lệnh tạo token trong `docs/operations/D6_ENABLEMENT.md` mục 3).
+2. Sửa `/etc/aidevteam-runner/remote-worker.env` (`CONTROL_CENTER_URL`…; đặt thêm `CODING_TEST_USERNS_UID_BASE` lấy từ dòng `dockremap` trong `/etc/subuid` ở Bước 2 khi bật sandbox với `userns-remap`). Giữ `WORKER_REMOTE_PUBLISH_ENABLED=false` và `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi xong mục 4 và các điều kiện ở `REAL_AGENT_RUN.md` §3.5.
+3. Chạy kiểm tra trước khi bật bằng `deploy/runner/preflight.sh` (xem `docs/operations/D6_ENABLEMENT.md` mục 2).
 
-- Thiết kế và code: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.5 (Worker API, worker từ xa, test trong `runsc`, triển khai).
+### Bước 9: Start service — chỉ khi Owner duyệt nấc 1 (`D6_ENABLEMENT.md`)
 
-- Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.40` hay mạng LAN.
-- Cách VPS runner nhận job và trả kết quả (chiều kết nối, xác thực, mã hoá, ai giữ credential) cần thiết kế và Owner duyệt riêng trước khi nối runner vào dispatch. Đề xuất ban đầu: một agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner.
-- VPS runner **không** giữ secret của Control Center (`DATABASE_URL`, session secret, OAuth secret).
-
-### Bước 6: Cài worker từ xa (D6-4d, operator chạy tay, `CHƯA CHẠY`)
-
-1. Cài `git` và `acl` (`setfacl`, dùng để cấp ACL trên worktree cho container khi bật `userns-remap`, D6-7) trên host. Làm xong bước 1–4 ở trên (gVisor, `userns-remap`, firewall).
-2. Đăng nhập ghcr bằng PAT riêng của VPS runner, chỉ có `read:packages` (D-2026-12-12-17): `sudo docker login ghcr.io -u <owner> --password-stdin` (bằng root, vì script cài chạy `docker create` bằng root). Token nhập từ stdin, không đặt trong lệnh, file script hay chat.
-3. `sudo deploy/runner/install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<digest>`. Nên chạy `--dry-run` trước để xem kế hoạch.
-4. Ghi token worker vào `/etc/aidevteam-runner/worker-token` (`chown aidevrunner`, `chmod 0400`). Đưa SHA-256 của token cho Control Center (`WORKER_API_TOKEN_SHA256`). Không dán token vào chat, issue hay repo.
-5. Sửa `/etc/aidevteam-runner/remote-worker.env` (`CONTROL_CENTER_URL`…; đặt thêm `CODING_TEST_USERNS_UID_BASE` lấy từ dòng `dockremap` trong `/etc/subuid` khi bật sandbox với `userns-remap`). Giữ `WORKER_REMOTE_PUBLISH_ENABLED=false` và `CODING_TEST_SANDBOX_ENABLED=false` cho tới khi xong mục 4 và các điều kiện ở `REAL_AGENT_RUN.md` §3.5.
-6. `sudo systemctl enable --now aidevteam-remote-worker`; xem log bằng `journalctl -u aidevteam-remote-worker`.
+**Không** start service trong lúc cài đặt. Chỉ chạy lệnh dưới đây khi Owner đã duyệt bật nấc 1 theo `docs/operations/D6_ENABLEMENT.md` (D6-6b):
+```bash
+sudo systemctl enable --now aidevteam-remote-worker
+journalctl -u aidevteam-remote-worker
+```
 
 Bật theo từng nấc, kèm kiểm tra `deploy/runner/preflight.sh`, tạo token và đường lui: `docs/operations/D6_ENABLEMENT.md` (D6-6b). Mỗi nấc cần Owner duyệt riêng.
+
+---
+
+### Kết nối VPS runner ↔ Control Center (đã triển khai ở D6-4a…D6-4d, còn tắt bằng cờ trên production — Release 0.6, 14/12/2026)
+
+- Thiết kế và code: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.5 (Worker API, worker từ xa, test trong `runsc`, triển khai).
+- Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.40` hay mạng LAN.
+- Cơ chế đã triển khai (D6-4a…D6-4d, D-2026-12-12-14): agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner. Trên production (Release 0.6, 14/12/2026) các cờ vẫn đang tắt, chỉ bật theo từng nấc khi Owner duyệt (`docs/operations/D6_ENABLEMENT.md`).
+- VPS runner **không** giữ secret của Control Center (`DATABASE_URL`, session secret, OAuth secret).
 
 ---
 
@@ -258,7 +281,7 @@ Tất cả các mục đang ở trạng thái **`CHƯA CHẠY`** (sẽ được 
 | 10 | userns-remap có hiệu lực | Trên host: `ps -o uid,cmd` tìm tiến trình của runner | UID trên host = `<gốc dải subuid> + 10001`, **không** phải 10001 hay 0 | `CHƯA CHẠY` |
 | 11 | DNS qua resolver nhúng của Docker (`127.0.0.11`) | Từ container runner: phân giải một tên miền ngoài allowlist | Ghi lại kết quả. Nếu phân giải được thì DNS là kênh có thể rò rỉ dữ liệu, xem mục 5 | `CHƯA CHẠY` |
 | 12 | Firewall egress cho tiến trình host `aidevrunner` chặn IP ngoài allowlist (D6-9) | `sudo -u aidevrunner curl --connect-timeout 3 https://<IP ngoài allowlist>` | Kết nối bị từ chối ngay (`REJECT`, lỗi trước timeout), cả IPv4 và IPv6 | `CHƯA CHẠY` |
-| 13 | DNS qua loopback từ tiến trình host `aidevrunner` (D6-9) | Từ user `aidevrunner`: phân giải một tên miền bất kỳ (`sudo -u aidevrunner getent hosts <tên_miền_bất_kỳ>`) | Ghi lại kết quả. Nếu phân giải được qua resolver cục bộ (`127.0.0.53`) thì DNS là kênh có thể rò rỉ dữ liệu, xem Bước 3b | `CHƯA CHẠY` |
+| 13 | DNS qua loopback từ tiến trình host `aidevrunner` (D6-9) | Từ user `aidevrunner`: phân giải một tên miền bất kỳ (`sudo -u aidevrunner getent hosts <tên_miền_bất_kỳ>`) | Ghi lại kết quả. Nếu phân giải được qua resolver cục bộ (`127.0.0.53`) thì DNS là kênh có thể rò rỉ dữ liệu, xem Bước 6 | `CHƯA CHẠY` |
 | 8 | Không lộ biến môi trường Control Center | `docker compose -f deploy/compose.runner.yaml run --rm runner env` | Chỉ hiển thị các biến cho phép (`HOME`, `GIT_TERMINAL_PROMPT`, `NODE_ENV`); không có `DATABASE_URL` hay secret nào | `CHƯA CHẠY` |
 
 ---
