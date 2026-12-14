@@ -89,6 +89,7 @@ function sendReq(
 
 const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdatedAt: boolean }> = [
   { table: "orgs", orgCol: "id", hasUpdatedAt: true },
+  { table: "roles", orgCol: "org_id", hasUpdatedAt: false },
   { table: "role_bindings", orgCol: "org_id", hasUpdatedAt: false },
   { table: "projects", orgCol: "org_id", hasUpdatedAt: true },
   { table: "provider_accounts", orgCol: "org_id", hasUpdatedAt: true },
@@ -99,6 +100,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "sprints", orgCol: "org_id", hasUpdatedAt: true },
   { table: "tasks", orgCol: "org_id", hasUpdatedAt: true },
   { table: "agent_runs", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "worktree_leases", orgCol: "org_id", hasUpdatedAt: false },
   { table: "project_assignments", orgCol: "org_id", hasUpdatedAt: false },
   { table: "task_dependencies", orgCol: "org_id", hasUpdatedAt: false },
   { table: "task_comments", orgCol: "org_id", hasUpdatedAt: false },
@@ -109,14 +111,30 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "release_manifests", orgCol: "org_id", hasUpdatedAt: false },
   { table: "release_trains", orgCol: "org_id", hasUpdatedAt: true },
   { table: "hotfixes", orgCol: "org_id", hasUpdatedAt: true },
+  { table: "hotfix_events", orgCol: "org_id", hasUpdatedAt: false },
   { table: "release_approvals", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "release_approval_verifications", orgCol: "org_id", hasUpdatedAt: true },
+  { table: "notification_outbox", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_products", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_product_environments", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_product_releases", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_tenants", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_token_nonces", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_conversations", orgCol: "org_id", hasUpdatedAt: true },
+  { table: "support_messages", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_kb_documents", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_tickets", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_ticket_task_links", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_ticket_severity_decisions", orgCol: "org_id", hasUpdatedAt: false },
   { table: "provider_usage", orgCol: "org_id", hasUpdatedAt: false },
   { table: "audit_events", orgCol: "org_id", hasUpdatedAt: false },
 ];
+
+/**
+ * Tables in `public` that contain an `org_id` column yet are intentionally excluded
+ * from `ORG_SCOPED_TABLES` snapshots. Every entry must explain why it is exempt.
+ */
+const EXEMPT_ORG_ID_TABLES: Readonly<Record<string, string>> = {};
 
 async function snapshotOrgDb(orgId: string): Promise<OrgDbSnapshot> {
   const entries = await Promise.all(
@@ -900,6 +918,62 @@ describe("Meta: API_OPERATIONS exhaustive isolation coverage", () => {
   });
 });
 
+describe("Meta: ORG_SCOPED_TABLES exhaustive database coverage", () => {
+  it("every base table in public schema with org_id is covered in ORG_SCOPED_TABLES or EXEMPT_ORG_ID_TABLES", async () => {
+    const res = await pool.query<{ table_name: string; has_updated_at: boolean }>(
+      `SELECT c.table_name,
+              EXISTS (
+                SELECT 1
+                FROM information_schema.columns u
+                WHERE u.table_schema = 'public'
+                  AND u.table_name = c.table_name
+                  AND u.column_name = 'updated_at'
+              ) AS has_updated_at
+       FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema
+        AND t.table_name = c.table_name
+       WHERE c.table_schema = 'public'
+         AND t.table_type = 'BASE TABLE'
+         AND c.column_name = 'org_id'
+       ORDER BY c.table_name`,
+    );
+
+    const dbTables = new Map(res.rows.map((r) => [r.table_name, r.has_updated_at]));
+    const coveredByName = new Map(ORG_SCOPED_TABLES.map((t) => [t.table, t]));
+    const exemptNames = new Set(Object.keys(EXEMPT_ORG_ID_TABLES));
+
+    // 1. Every public base table with org_id must be tracked or explicitly exempt
+    const missing = res.rows
+      .map((r) => r.table_name)
+      .filter((name) => !coveredByName.has(name) && !exemptNames.has(name));
+    expect(
+      missing,
+      `Tables with org_id missing from ORG_SCOPED_TABLES or EXEMPT_ORG_ID_TABLES: ${missing.join(", ")}`,
+    ).toEqual([]);
+
+    // 2. No overlap between ORG_SCOPED_TABLES and EXEMPT_ORG_ID_TABLES
+    const overlap = ORG_SCOPED_TABLES.map((t) => t.table).filter((name) => exemptNames.has(name));
+    expect(overlap, `Tables present in both ORG_SCOPED_TABLES and EXEMPT_ORG_ID_TABLES: ${overlap.join(", ")}`).toEqual([]);
+
+    // 3. Every exempt table must still exist with org_id and have a non-empty reason
+    for (const [table, reason] of Object.entries(EXEMPT_ORG_ID_TABLES)) {
+      expect(reason.trim().length, `EXEMPT_ORG_ID_TABLES["${table}"] must include a non-empty reason`).toBeGreaterThan(0);
+      expect(dbTables.has(table), `Stale EXEMPT_ORG_ID_TABLES entry (not found with org_id): ${table}`).toBe(true);
+    }
+
+    // 4. Every org_id table in ORG_SCOPED_TABLES must exist in DB and match hasUpdatedAt
+    for (const entry of ORG_SCOPED_TABLES) {
+      if (entry.orgCol !== "org_id") continue;
+      expect(dbTables.has(entry.table), `Stale ORG_SCOPED_TABLES entry (not found with org_id): ${entry.table}`).toBe(true);
+      expect(
+        entry.hasUpdatedAt,
+        `hasUpdatedAt mismatch for ${entry.table}: expected ${dbTables.get(entry.table)}`,
+      ).toBe(dbTables.get(entry.table));
+    }
+  });
+});
+
 describe("Cross-org isolation: direct parameterized routes (admin_a -> real Org B resources)", () => {
   const directOps = API_OPERATIONS.filter((op) => {
     const tc = CROSS_ORG_CASES[opKey(op)];
@@ -1048,7 +1122,7 @@ describe("Cross-org isolation: session-scoped writes & cross-org reference rejec
     expect([404, 422]).toContain(dispatchRes.status);
   });
 
-  it("Org B database row counts and updated_at timestamps across all 28 org-scoped tables are unchanged", async () => {
+  it(`Org B database row counts and updated_at timestamps across all ${ORG_SCOPED_TABLES.length} org-scoped tables are unchanged`, async () => {
     const currentSnapshot = await snapshotOrgDb(orgB.orgId);
     expect(currentSnapshot).toEqual(initialOrgBSnapshot);
   });
