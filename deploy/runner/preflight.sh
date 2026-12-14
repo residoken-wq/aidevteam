@@ -3,8 +3,9 @@
 # The operator runs it (sudo) before each enablement level in docs/operations/D6_ENABLEMENT.md.
 #
 # Usage:
-#   sudo deploy/runner/preflight.sh --control-center-url https://<control-center> \
+#   sudo deploy/runner/preflight.sh --control-center-url https://<host>[:port][/<prefix>] \
 #        [--test-image ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex>]
+#   Example: --control-center-url https://<domain>/api
 #
 # Checks:
 #   - docker has the runsc runtime and userns-remap enabled;
@@ -44,9 +45,9 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$CC_URL" ] || die_arg "--control-center-url is required"
-# https only (plain http only for loopback), no credentials, query or fragment.
-if ! [[ "$CC_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ || "$CC_URL" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?/?$ ]]; then
-  die_arg "--control-center-url must be https://<host>[:port] (http only for loopback), without path, credentials or query"
+# https only (plain http only for loopback), optional path prefix, no '..', '//', credentials, query or fragment.
+if [[ "$CC_URL" == *..* ]] || ! [[ "$CC_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*/?$ || "$CC_URL" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(/[A-Za-z0-9._-]+)*/?$ ]]; then
+  die_arg "--control-center-url must be https://<host>[:port][/<prefix>] (http only for loopback), without '..', '//', credentials, query or fragment"
 fi
 CC_URL="${CC_URL%/}"
 if [ -n "$TEST_IMAGE" ] && ! [[ "$TEST_IMAGE" =~ ^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/aidevteam-runner@sha256:[0-9a-f]{64}$ ]]; then

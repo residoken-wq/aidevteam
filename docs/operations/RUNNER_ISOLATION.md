@@ -204,6 +204,7 @@ Tiến trình worker từ xa chạy **trên host** VPS runner dưới user `aide
    ```
    - `169.254.0.0/16` (bao gồm metadata `169.254.169.254`) luôn bị DROP trước mọi luật cho phép, dù allowlist có ghi.
    - RFC1918 không bị chặn cứng toàn cục ở đây vì Control Center có thể nằm trong mạng riêng; chỉ cho phép đúng IP/port operator khai báo.
+   - Khi Control Center đi qua domain công khai: allowlist host egress ghi **IP công khai** mà domain phân giải ra, cổng `tcp 443`; nếu IP của domain đổi (CDN, đổi nhà cung cấp) thì phải cập nhật allowlist rồi chạy `--apply` lại.
    - Cuối chain dùng `REJECT` (thay cho `DROP`) để worker lỗi ngay thay vì treo tới timeout. IPv6 chỉ giữ `ESTABLISHED,RELATED`, `lo`, rồi `REJECT` toàn bộ egress mới.
    - **Rủi ro loopback (`-o lo` → ACCEPT):** luật cho phép traffic qua loopback cục bộ của host VPS runner. Vì vậy `aidevrunner` vẫn kết nối được tới dịch vụ lắng nghe trên `127.0.0.1`/`::1` của chính VPS runner (chỉ chấp nhận khi VPS runner tách riêng, không chạy DB/Control Center cục bộ).
    - **Rủi ro DNS qua loopback (`UNVERIFIED`):** vì `-o lo` mở toàn bộ loopback, tiến trình `aidevrunner` vẫn hỏi được resolver cục bộ trên loopback (ví dụ `127.0.0.53` của `systemd-resolved`). Resolver này chạy dưới user khác nên không bị chain `AIDEV-RUNNER-HOST-OUT` lọc, và có thể phân giải mọi tên miền — tức DNS vẫn là kênh có thể rò rỉ dữ liệu (DNS tunneling) dù allowlist không mở port 53 ra ngoài.
@@ -257,6 +258,7 @@ Bật theo từng nấc, kèm kiểm tra `deploy/runner/preflight.sh`, tạo tok
 ### Kết nối VPS runner ↔ Control Center (đã triển khai ở D6-4a…D6-4d, còn tắt bằng cờ trên production — Release 0.6, 14/12/2026)
 
 - Thiết kế và code: `docs/architecture/REAL_AGENT_RUN.md` mục 3.1–3.5 (Worker API, worker từ xa, test trong `runsc`, triển khai).
+- VPS runner không cần chung LAN/VPN với VPS production; chỉ cần HTTPS ra ngoài tới domain công khai và đặt `CONTROL_CENTER_URL=https://<domain>/api` (web chỉ chuyển tiếp `/api/*` sang api).
 - Firewall vẫn chặn RFC1918 từ **container** runner, nên container không gọi được VPS production `192.168.250.40` hay mạng LAN.
 - Cơ chế đã triển khai (D6-4a…D6-4d, D-2026-12-12-14): agent trên **host** VPS runner (không phải trong container) kéo job qua HTTPS với credential riêng có phạm vi tối thiểu; Control Center không mở kết nối vào VPS runner. Trên production (Release 0.6, 14/12/2026) các cờ vẫn đang tắt, chỉ bật theo từng nấc khi Owner duyệt (`docs/operations/D6_ENABLEMENT.md`).
 - VPS runner **không** giữ secret của Control Center (`DATABASE_URL`, session secret, OAuth secret).

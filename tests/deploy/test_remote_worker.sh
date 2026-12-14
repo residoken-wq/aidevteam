@@ -73,7 +73,7 @@ fi
 for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token'; do
   grep -qxF "$kv" "$ENV_EXAMPLE" && ok "env template: $kv" || bad "env template: $kv"
 done
-grep -qE '^CONTROL_CENTER_URL=https://[a-z.-]+\.invalid$' "$ENV_EXAMPLE" && ok "env template uses a placeholder URL" || bad "env template uses a placeholder URL"
+grep -qE '^CONTROL_CENTER_URL=https://[a-z.-]+\.invalid(/api)?$' "$ENV_EXAMPLE" && ok "env template uses a placeholder URL" || bad "env template uses a placeholder URL"
 
 # ---------- test image ----------
 grep -qE '^ARG NODE_IMAGE=node:[0-9.]+-bookworm-slim@sha256:[0-9a-f]{64}$' "$DOCKERFILE" && ok "test image base is pinned by digest" || bad "test image base is pinned by digest"
