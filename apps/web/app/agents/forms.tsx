@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
+import { AGENT_TEMPLATES, getAgentTemplate, type AgentTemplateKey } from "../../lib/agent-templates";
 import { sendJson } from "../../lib/api-errors";
 
 function Select({ name, label, options, empty, defaultValue = "" }: { name: string; label: string; options: string[]; empty: string; defaultValue?: string }) {
@@ -25,6 +26,22 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [templateKey, setTemplateKey] = useState<AgentTemplateKey>("custom");
+  const [slug, setSlug] = useState("");
+  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [capabilities, setCapabilities] = useState("");
+  const [description, setDescription] = useState("");
+
+  function applyTemplate(nextKey: string) {
+    const tpl = getAgentTemplate(nextKey);
+    setTemplateKey(tpl.key);
+    setSlug(tpl.slug);
+    setName(tpl.name);
+    setTitle(tpl.title);
+    setCapabilities(tpl.capabilities);
+    setDescription(tpl.description);
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -58,19 +75,56 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
     setError(null);
     setSuccess("Đã tạo agent.");
     form.reset();
+    applyTemplate("custom");
     router.refresh();
   }
 
   return (
     <form onSubmit={onSubmit} aria-label="Tạo agent" className="form-inline card">
       <label className="field">
-        Mã (slug) <input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,62}" aria-describedby={error ? errorId : undefined} />
+        Mẫu{" "}
+        <select
+          name="template"
+          value={templateKey}
+          onChange={(e) => applyTemplate(e.target.value)}
+          data-testid="agent-template-select"
+        >
+          {AGENT_TEMPLATES.map((tpl) => (
+            <option key={tpl.key} value={tpl.key}>
+              {tpl.label}
+            </option>
+          ))}
+        </select>
       </label>
       <label className="field">
-        Tên <input name="name" required maxLength={120} />
+        Mã (slug){" "}
+        <input
+          name="slug"
+          required
+          pattern="[a-z0-9][a-z0-9\-]{1,62}"
+          value={slug}
+          onChange={(e) => setSlug(e.target.value)}
+          aria-describedby={error ? errorId : undefined}
+        />
       </label>
       <label className="field">
-        Chức danh <input name="title" maxLength={120} />
+        Tên{" "}
+        <input
+          name="name"
+          required
+          maxLength={120}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label className="field">
+        Chức danh{" "}
+        <input
+          name="title"
+          maxLength={120}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
       </label>
       <label className="field">
         Model <input name="model" maxLength={100} spellCheck={false} />
@@ -78,13 +132,25 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
       <Select name="providerAccountSlug" label="Tài khoản provider" options={accounts} empty="(chưa gắn)" />
       <Select name="reportsToSlug" label="Báo cáo cho" options={managers} empty="(không có)" />
       <label className="field">
-        Năng lực (cách nhau bởi dấu phẩy) <input name="capabilities" placeholder="backend, nodejs" />
+        Năng lực (cách nhau bởi dấu phẩy){" "}
+        <input
+          name="capabilities"
+          placeholder="backend, nodejs"
+          value={capabilities}
+          onChange={(e) => setCapabilities(e.target.value)}
+        />
       </label>
       <label className="field">
         Số việc tối đa <input name="maxActiveTasks" type="number" min={1} max={50} defaultValue={3} className="input-sm" />
       </label>
       <label className="field">
-        Mô tả <input name="description" maxLength={2000} />
+        Mô tả{" "}
+        <input
+          name="description"
+          maxLength={2000}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
       </label>
       <button type="submit" className="btn-primary">Tạo agent</button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}

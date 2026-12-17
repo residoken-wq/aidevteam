@@ -146,4 +146,47 @@ describe("DashboardView (UX-04)", () => {
     expect(html).not.toContain('data-testid="dashboard-kpi-grid"');
     expect(html).toContain("Bạn chưa có quyền xem tổng quan trong tổ chức này.");
   });
+
+  it("renders Quick Start card when onboarding steps are incomplete and hides it when all 5 steps are done", () => {
+    const perms = [
+      "dashboard:read",
+      "project:read",
+      "project:write",
+      "agent:write",
+      "worker:write",
+      "task:read",
+      "task:write",
+    ];
+    const incompleteHtml = renderToStaticMarkup(
+      createElement(DashboardView, {
+        me: makeMe(perms),
+        data: makeDashboard(),
+        ownerInbox: null,
+        pendingReleases: null,
+        firstProjectSlug: "alpha",
+        githubReposCount: null,
+        hasAssignedTask: false,
+      }),
+    );
+
+    expect(incompleteHtml).toContain('data-testid="dashboard-quick-start"');
+    expect(incompleteHtml).toContain("Bắt đầu nhanh");
+    expect(incompleteHtml).toContain("Không xác định");
+    expect(incompleteHtml).toContain('href="/projects/alpha/github"');
+    expect(incompleteHtml).toContain('href="/projects/alpha/tasks"');
+
+    const completeHtml = renderToStaticMarkup(
+      createElement(DashboardView, {
+        me: makeMe(perms),
+        data: makeDashboard(),
+        ownerInbox: null,
+        pendingReleases: null,
+        firstProjectSlug: "alpha",
+        githubReposCount: 1,
+        hasAssignedTask: true,
+      }),
+    );
+
+    expect(completeHtml).not.toContain('data-testid="dashboard-quick-start"');
+  });
 });
