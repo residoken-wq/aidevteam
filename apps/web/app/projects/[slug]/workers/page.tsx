@@ -1,10 +1,11 @@
-import type { Project, Worker } from "@aidevteam/contracts";
+import type { AgentMonitorResponse, Project, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { filterProjectWorkers } from "../../../../lib/project-setup";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
-import { EmptyState, TableWrap } from "../../../components/ui";
-import { CreateWorkerForm, WorkerRowActions } from "../../../workers/forms";
+import { EmptyState } from "../../../components/ui";
+import { CreateWorkerForm } from "../../../workers/forms";
+import { WorkersTable } from "../../../workers/workers-table";
 
 export const dynamic = "force-dynamic";
 
@@ -25,11 +26,15 @@ export default async function ProjectWorkersPage({
   if (project === null) notFound();
 
   const canReadWorkers = can(me, "worker:read");
+  const canReadMonitor = can(me, "agent:read");
   const canWrite = can(me, "worker:write") && project.archivedAt === null;
 
-  const workersData = canReadWorkers
-    ? await apiGet<{ items: Worker[] }>("/workers?limit=100")
-    : null;
+  const [workersData, monitor] = canReadWorkers
+    ? await Promise.all([
+        apiGet<{ items: Worker[] }>("/workers?limit=100"),
+        canReadMonitor ? apiGet<AgentMonitorResponse>("/agents/monitor") : Promise.resolve(null),
+      ])
+    : [null, null];
   const projectWorkers = workersData ? filterProjectWorkers(workersData.items, slug) : [];
 
   return (
@@ -67,46 +72,15 @@ export default async function ProjectWorkersPage({
               }
             />
           ) : (
-            <TableWrap label="Danh sách worker của dự án" responsive>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Mã</th>
-                    <th>Tên</th>
-                    <th>Loại</th>
-                    <th className="col-secondary">Thư mục làm việc</th>
-                    <th>Phạm vi</th>
-                    <th>Trạng thái</th>
-                    {canWrite ? <th>Thao tác</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {projectWorkers.map((w) => (
-                    <tr key={w.slug} data-testid={`worker-${w.slug}`}>
-                      <td data-label="Mã">{w.slug}</td>
-                      <td data-label="Tên">{w.name}</td>
-                      <td data-label="Loại">{w.type}</td>
-                      <td data-label="Thư mục làm việc" className="col-secondary">
-                        <code>{w.workspacePath}</code>
-                      </td>
-                      <td data-label="Phạm vi">
-                        {w.projectSlug ?? "Dùng chung (toàn tổ chức)"}
-                      </td>
-                      <td data-label="Trạng thái">
-                        {w.archivedAt ? "Đã lưu trữ" : w.enabled ? "Đang bật" : "Đã tắt"}
-                      </td>
-                      {canWrite ? (
-                        <td data-label="Thao tác">
-                          {w.archivedAt ? null : (
-                            <WorkerRowActions slug={w.slug} name={w.name} enabled={w.enabled} />
-                          )}
-                        </td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableWrap>
+            <WorkersTable
+              workers={projectWorkers}
+              tableLabel="Danh sách worker của dự án"
+              projectColumnHeader="Phạm vi"
+              projectFallback="Dùng chung (toàn tổ chức)"
+              monitor={canReadMonitor ? monitor : null}
+              canWrite={canWrite}
+              responsive
+            />
           )}
         </>
       )}
