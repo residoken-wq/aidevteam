@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
+import { getRunStatusMeta, runStatusBadgeClass } from "../../../../../lib/run-status";
 import { DispatchMockForm, type DispatchWorkerOption } from "../dispatch-form";
 
 const LABELS: Record<TaskStatus, string> = {
@@ -319,18 +320,17 @@ export function TaskDetailView({
               <div className="cluster-sm">
                 <strong>3. Lượt chạy</strong>
                 {latestRun ? (
-                  <span
-                    className={
-                      latestRun.status === "SUCCEEDED"
-                        ? "badge badge-success"
-                        : latestRun.status === "FAILED" || latestRun.status === "CANCELLED"
-                          ? "badge badge-danger"
-                          : "badge badge-info"
-                    }
-                    data-testid="step-latest-run-status"
-                  >
-                    {latestRun.status}
-                  </span>
+                  (() => {
+                    const runMeta = getRunStatusMeta(latestRun.status);
+                    return (
+                      <span
+                        className={runStatusBadgeClass(runMeta.tone)}
+                        data-testid="step-latest-run-status"
+                      >
+                        {runMeta.label} <code className="text-xs">{latestRun.status}</code>
+                      </span>
+                    );
+                  })()
                 ) : (
                   <span className="badge badge-neutral" data-testid="step-latest-run-status">
                     Chưa chạy

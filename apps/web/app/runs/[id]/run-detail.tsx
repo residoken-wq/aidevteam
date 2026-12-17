@@ -1,21 +1,93 @@
 import type { Run } from "@aidevteam/contracts";
 import Link from "next/link";
+import { getRunErrorMeta, getRunStatusMeta, runStatusBadgeClass } from "../../../lib/run-status";
 import { CancelRunButton } from "./cancel-button";
+import { RefreshRunButton } from "./refresh-button";
 
 export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) {
+  const statusMeta = getRunStatusMeta(run.status);
+  const errorMeta = run.errorCode ? getRunErrorMeta(run.errorCode) : null;
+  const taskHref = `/projects/${encodeURIComponent(run.projectSlug)}/tasks/${run.taskNumber}`;
+  const contractHref = `${taskHref}/contract`;
+
   return (
     <div className="stack">
       <p className="cluster">
         <Link href={`/projects/${encodeURIComponent(run.projectSlug)}/tasks`}>← Task dự án</Link>
         {" · "}
-        <Link href={`/projects/${encodeURIComponent(run.projectSlug)}/tasks/${run.taskNumber}/runs`}>
-          Lịch sử chạy task #{run.taskNumber}
-        </Link>
+        <Link href={`${taskHref}/runs`}>Lịch sử chạy task #{run.taskNumber}</Link>
       </p>
 
       <h1>
         Lượt chạy #{run.attempt} — Task #{run.taskNumber} ({run.projectSlug})
       </h1>
+
+      <section aria-label="Kết quả và việc tiếp theo" className="card stack-sm" data-testid="run-outcome-card">
+        <div className="cluster-between">
+          <h2>Kết quả &amp; việc tiếp theo</h2>
+          <span className={runStatusBadgeClass(statusMeta.tone)}>{statusMeta.label}</span>
+        </div>
+
+        {run.status === "QUEUED" || run.status === "RUNNING" ? (
+          <>
+            <p className="muted">{statusMeta.hint}</p>
+            <div className="cluster-sm">
+              <RefreshRunButton />
+              <Link href={taskHref} className="btn btn-ghost btn-sm">
+                Về task
+              </Link>
+            </div>
+          </>
+        ) : run.status === "SUCCEEDED" ? (
+          <>
+            <p className="muted">{statusMeta.hint}</p>
+            {run.outputSummary ? (
+              <div className="card-subtle pre-wrap">{run.outputSummary}</div>
+            ) : null}
+            <div className="cluster-sm">
+              <Link href={taskHref} className="btn btn-primary btn-sm">
+                Về task
+              </Link>
+            </div>
+          </>
+        ) : run.status === "FAILED" || run.status === "INTERRUPTED" ? (
+          <>
+            {errorMeta ? (
+              <div className={run.status === "FAILED" ? "banner-danger stack-sm" : "banner-warning stack-sm"}>
+                <p>
+                  <strong>{errorMeta.message}</strong>
+                </p>
+                <p className="text-sm">{errorMeta.suggestion}</p>
+                <p className="text-xs muted">
+                  Mã lỗi: <code>{errorMeta.code}</code>
+                </p>
+              </div>
+            ) : (
+              <div className={run.status === "FAILED" ? "banner-danger stack-sm" : "banner-warning stack-sm"}>
+                <p>{statusMeta.hint}</p>
+                {run.outputSummary ? <p className="pre-wrap text-sm">{run.outputSummary}</p> : null}
+              </div>
+            )}
+            <div className="cluster-sm">
+              <Link href={contractHref} className="btn btn-secondary btn-sm">
+                Sửa hợp đồng
+              </Link>
+              <Link href={taskHref} className="btn btn-primary btn-sm">
+                Giao lại
+              </Link>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted">{statusMeta.hint}</p>
+            <div className="cluster-sm">
+              <Link href={taskHref} className="btn btn-secondary btn-sm">
+                Về task
+              </Link>
+            </div>
+          </>
+        )}
+      </section>
 
       <section aria-label="Thông tin lượt chạy" className="card">
         <dl>
@@ -25,12 +97,15 @@ export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) 
           </dd>
           <dt>Trạng thái</dt>
           <dd data-testid="run-status">
-            <strong>{run.status}</strong>
+            <span className={runStatusBadgeClass(statusMeta.tone)}>{statusMeta.label}</span>{" "}
+            <code className="text-xs muted">{run.status}</code>
           </dd>
           <dt>Worker</dt>
           <dd data-testid="run-worker">{run.workerSlug}</dd>
           <dt>Lần thử (attempt)</dt>
-          <dd data-testid="run-attempt" className="tabular-nums">#{run.attempt}</dd>
+          <dd data-testid="run-attempt" className="tabular-nums">
+            #{run.attempt}
+          </dd>
           <dt>Xếp hàng lúc</dt>
           <dd>{run.queuedAt}</dd>
           <dt>Bắt đầu lúc</dt>
@@ -38,7 +113,16 @@ export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) 
           <dt>Kết thúc lúc</dt>
           <dd>{run.finishedAt ?? "—"}</dd>
           <dt>Mã lỗi</dt>
-          <dd data-testid="run-error-code">{run.errorCode ?? "—"}</dd>
+          <dd data-testid="run-error-code">
+            {errorMeta ? (
+              <span>
+                {errorMeta.isKnown ? `${errorMeta.message} ` : ""}
+                <code className="text-xs muted">{errorMeta.code}</code>
+              </span>
+            ) : (
+              "—"
+            )}
+          </dd>
           {run.retryOf ? (
             <>
               <dt>Thử lại</dt>
@@ -72,10 +156,12 @@ export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) 
       </section>
 
       <section aria-label="Log lượt chạy">
-        <h2>Log</h2>
-        <pre data-testid="run-log" className="code-block">
-          {run.log ?? "(không có log)"}
-        </pre>
+        <details>
+          <summary>Log chi tiết</summary>
+          <pre data-testid="run-log" className="code-block">
+            {run.log ?? "(không có log)"}
+          </pre>
+        </details>
       </section>
     </div>
   );
