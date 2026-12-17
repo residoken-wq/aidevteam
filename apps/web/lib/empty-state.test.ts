@@ -40,5 +40,20 @@ describe("GuidedEmptyState (UXR-7)", () => {
     expect(html).toContain("Chưa có agent nào trong tổ chức này.");
     expect(html).not.toContain('href="#create-agent"');
     expect(html).not.toContain("Tạo agent");
+    expect(html).not.toContain('href="/guide"');
+  });
+
+  it("renders guide link only when showGuideLink is true", () => {
+    const html = renderToStaticMarkup(
+      createElement(GuidedEmptyState, {
+        testId: "empty-test-guide",
+        title: "Chưa có task nào.",
+        description: "Tạo task đầu tiên để giao cho agent.",
+        showGuideLink: true,
+      }),
+    );
+
+    expect(html).toContain('href="/guide"');
+    expect(html).toContain("Xem hướng dẫn");
   });
 });

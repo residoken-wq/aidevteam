@@ -53,7 +53,12 @@ export function QuickStartCard({
     <section className="card stack-sm" data-testid="dashboard-quick-start">
       <div className="cluster-between">
         <div>
-          <h2>Bắt đầu nhanh</h2>
+          <div className="cluster-sm">
+            <h2>Bắt đầu nhanh</h2>
+            <Link href="/guide" className="btn btn-link btn-sm" data-testid="quick-start-guide-link">
+              Xem hướng dẫn đầy đủ
+            </Link>
+          </div>
           <p className="muted todo-meta">
             Hoàn thành {doneCount}/{steps.length} bước để sẵn sàng giao task cho agent.
           </p>
