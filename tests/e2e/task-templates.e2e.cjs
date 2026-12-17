@@ -52,6 +52,7 @@ async function contextFor(browser, token) {
 
     await step("maintainer creates task with Sửa lỗi template and 1 allowed path", async () => {
       await maintPage.goto(`${BASE}/projects/task-templates-e2e/tasks`);
+      await maintPage.getByTestId("toggle-create-task-panel").click(); // the create form is collapsed by default (UXR-2)
       await maintPage.getByTestId("create-task-template").selectOption("bugfix");
       await maintPage.getByTestId("create-task-template-hint").waitFor();
       await maintPage.getByLabel("Tiêu đề").fill("Fix login redirect bug");
