@@ -6,13 +6,18 @@ import type {
 import Link from "next/link";
 import type { Me } from "../../lib/server-api";
 import { can } from "../../lib/server-api";
+import { computeOnboardingSteps } from "../../lib/onboarding";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
+import { QuickStartCard } from "./quick-start-card";
 
 export interface DashboardViewProps {
   me: Me | null;
   data: Dashboard | null;
   ownerInbox: OwnerInboxResponse | null;
   pendingReleases: PendingReleasesResponse | null;
+  firstProjectSlug?: string | null;
+  githubReposCount?: number | null;
+  hasAssignedTask?: boolean | null;
 }
 
 export function countOpenTasks(tasks: Dashboard["tasks"]): number {
@@ -39,12 +44,22 @@ export function DashboardView({
   data,
   ownerInbox,
   pendingReleases,
+  firstProjectSlug = null,
+  githubReposCount = null,
+  hasAssignedTask = null,
 }: DashboardViewProps) {
   const openTasks = data ? countOpenTasks(data.tasks) : null;
   const pendingApprovalCount = countPendingApprovals(pendingReleases, ownerInbox);
   const canReadSupport = can(me, "support_ticket:read") || can(me, "support_product:read");
   const canReadTasks = can(me, "task:read");
   const canReadApprovals = can(me, "approval:read");
+  const onboardingSteps = computeOnboardingSteps({
+    me,
+    dashboard: data,
+    firstProjectSlug,
+    githubReposCount,
+    hasAssignedTask,
+  });
 
   const hasTodoLinks =
     ownerInbox !== null ||
@@ -79,6 +94,7 @@ export function DashboardView({
         <p role="status">Bạn chưa có quyền xem tổng quan trong tổ chức này.</p>
       ) : (
         <div className="stack">
+          <QuickStartCard steps={onboardingSteps} orgSlug={me?.activeOrg?.slug ?? null} />
           <div className="grid" data-testid="dashboard-kpi-grid">
             {openTasks !== null ? (
               <section className="kpi-card" data-testid="kpi-open-tasks">
