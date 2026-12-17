@@ -1,10 +1,16 @@
 import {
   TASK_STATUSES,
+  type AgentMonitorResponse,
   type ProjectGithubResponse,
   type Task,
   type TaskStatus,
   type Worker,
 } from "@aidevteam/contracts";
+import {
+  buildWorkerLiveStatusMap,
+  isWorkerOnlineStatus,
+  resolveWorkerLiveStatus,
+} from "./worker-status";
 
 export type SetupStepId = "github" | "worker" | "task" | "todo_task";
 export type SetupStepStatus = "done" | "todo" | "unknown";
@@ -14,6 +20,7 @@ export interface ProjectSetupStep {
   stepNumber: 1 | 2 | 3 | 4;
   title: string;
   description: string;
+  note?: string;
   status: SetupStepStatus;
   isNext: boolean;
   actionLabel: string;
@@ -64,6 +71,7 @@ export function computeProjectSetup(input: {
   githubData: ProjectGithubResponse | null;
   workers: readonly Worker[] | null;
   tasks: readonly Task[] | null;
+  monitor?: AgentMonitorResponse | null;
 }): ProjectSetupSummary {
   const slugPath = encodeURIComponent(input.projectSlug);
 
@@ -87,6 +95,7 @@ export function computeProjectSetup(input: {
   // Step 2: Eligible worker for this project
   let workerStatus: SetupStepStatus;
   let workerDescription: string;
+  let workerNote: string | undefined;
   if (input.workers === null) {
     workerStatus = "unknown";
     workerDescription = "Không xác định được worker khả dụng (thiếu quyền xem worker).";
@@ -94,7 +103,18 @@ export function computeProjectSetup(input: {
     const eligible = filterProjectWorkers(input.workers, input.projectSlug);
     if (eligible.length > 0) {
       workerStatus = "done";
-      workerDescription = `Có ${eligible.length} worker đang bật sẵn sàng cho dự án.`;
+      if (input.monitor) {
+        const liveStatusBySlug = buildWorkerLiveStatusMap(input.monitor);
+        const onlineCount = eligible.filter((w) =>
+          isWorkerOnlineStatus(resolveWorkerLiveStatus(w, liveStatusBySlug)),
+        ).length;
+        workerDescription = `Có ${eligible.length} worker đang bật sẵn sàng cho dự án (${onlineCount} đang online).`;
+        if (onlineCount === 0) {
+          workerNote = "Chưa có worker online — mở Hướng dẫn kết nối";
+        }
+      } else {
+        workerDescription = `Có ${eligible.length} worker đang bật sẵn sàng cho dự án.`;
+      }
     } else {
       workerStatus = "todo";
       workerDescription = "Chưa có worker đang bật cho dự án này hoặc dùng chung toàn tổ chức.";
@@ -156,6 +176,7 @@ export function computeProjectSetup(input: {
       stepNumber: 2,
       title: "Có worker cho dự án",
       description: workerDescription,
+      ...(workerNote ? { note: workerNote } : {}),
       status: workerStatus,
       actionLabel: workerStatus === "done" ? "Xem Worker" : "Thiết lập Worker",
       actionHref: `/projects/${slugPath}/workers`,

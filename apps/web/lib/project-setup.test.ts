@@ -1,4 +1,4 @@
-import type { ProjectGithubResponse, Task, Worker } from "@aidevteam/contracts";
+import type { AgentMonitorResponse, ProjectGithubResponse, Task, Worker } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
 import { computeProjectSetup, countTasksByStatus, filterProjectWorkers } from "./project-setup";
 
@@ -189,6 +189,132 @@ describe("computeProjectSetup", () => {
       IN_REVIEW: 0,
       DONE: 1,
       CANCELLED: 0,
+    });
+  });
+
+  describe("worker online status and note (UXR-10)", () => {
+    function makeMonitor(workers: AgentMonitorResponse["workers"]): AgentMonitorResponse {
+      return {
+        generated_at: "2026-12-17T00:00:00Z",
+        stale_ms: 90000,
+        live_instance_count: workers.some((w) => w.status === "idle" || w.status === "running" || w.status === "queued") ? 1 : 0,
+        workers,
+        agents: [],
+      };
+    }
+
+    it("keeps worker step done with warning note when workers exist but none are online", () => {
+      const result = computeProjectSetup({
+        projectSlug: "demo-proj",
+        githubData: makeGithub([activeRepo]),
+        workers: [
+          makeWorker({ slug: "proj-worker", projectSlug: "demo-proj" }),
+          makeWorker({ slug: "other-proj-online", projectSlug: "other-proj" }),
+        ],
+        tasks: [makeTask({ status: "TODO" })],
+        monitor: makeMonitor([
+          {
+            slug: "proj-worker",
+            name: "Proj Worker",
+            status: "offline",
+            disabled: false,
+            running_confirmed: 0,
+            running_unconfirmed: 0,
+            queued: 0,
+            oldest_queued_at: null,
+            last_run_finished_at: null,
+          },
+          {
+            slug: "other-proj-online",
+            name: "Other Proj Online",
+            status: "idle",
+            disabled: false,
+            running_confirmed: 0,
+            running_unconfirmed: 0,
+            queued: 0,
+            oldest_queued_at: null,
+            last_run_finished_at: null,
+          },
+        ]),
+      });
+
+      const workerStep = result.steps[1];
+      expect(workerStep?.id).toBe("worker");
+      expect(workerStep?.status).toBe("done");
+      expect(workerStep?.note).toBe("Chưa có worker online — mở Hướng dẫn kết nối");
+      expect(workerStep?.description).toContain("0 đang online");
+      expect(result.completedCount).toBe(4);
+      expect(result.nextStepId).toBeNull();
+    });
+
+    it("omits warning note and reports online count when an eligible worker is online", () => {
+      const result = computeProjectSetup({
+        projectSlug: "demo-proj",
+        githubData: makeGithub([activeRepo]),
+        workers: [
+          makeWorker({ slug: "proj-worker-1", projectSlug: "demo-proj" }),
+          makeWorker({ slug: "org-worker-2", projectSlug: null }),
+        ],
+        tasks: [makeTask({ status: "TODO" })],
+        monitor: makeMonitor([
+          {
+            slug: "proj-worker-1",
+            name: "Proj Worker 1",
+            status: "offline",
+            disabled: false,
+            running_confirmed: 0,
+            running_unconfirmed: 0,
+            queued: 0,
+            oldest_queued_at: null,
+            last_run_finished_at: null,
+          },
+          {
+            slug: "org-worker-2",
+            name: "Org Worker 2",
+            status: "running",
+            disabled: false,
+            running_confirmed: 1,
+            running_unconfirmed: 0,
+            queued: 0,
+            oldest_queued_at: null,
+            last_run_finished_at: null,
+          },
+        ]),
+      });
+
+      const workerStep = result.steps[1];
+      expect(workerStep?.status).toBe("done");
+      expect(workerStep?.note).toBeUndefined();
+      expect(workerStep?.description).toContain("1 đang online");
+    });
+
+    it("omits warning note when monitor is null (e.g., user lacks agent:read permission)", () => {
+      const result = computeProjectSetup({
+        projectSlug: "demo-proj",
+        githubData: makeGithub([activeRepo]),
+        workers: [makeWorker({ slug: "proj-worker", projectSlug: "demo-proj" })],
+        tasks: [makeTask({ status: "TODO" })],
+        monitor: null,
+      });
+
+      const workerStep = result.steps[1];
+      expect(workerStep?.status).toBe("done");
+      expect(workerStep?.note).toBeUndefined();
+      expect(workerStep?.description).not.toContain("đang online");
+    });
+
+    it("omits warning note when no eligible workers exist even if monitor is provided", () => {
+      const result = computeProjectSetup({
+        projectSlug: "demo-proj",
+        githubData: makeGithub([activeRepo]),
+        workers: [],
+        tasks: [makeTask({ status: "TODO" })],
+        monitor: makeMonitor([]),
+      });
+
+      const workerStep = result.steps[1];
+      expect(workerStep?.status).toBe("todo");
+      expect(workerStep?.note).toBeUndefined();
     });
   });
 });

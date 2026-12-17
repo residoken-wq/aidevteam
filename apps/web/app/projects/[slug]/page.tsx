@@ -1,5 +1,6 @@
 import {
   TASK_STATUSES,
+  type AgentMonitorResponse,
   type Project,
   type ProjectGithubResponse,
   type RunStatus,
@@ -63,12 +64,16 @@ export default async function ProjectOverviewPage({
   if (project === null) notFound();
 
   const canReadWorkers = can(me, "worker:read");
+  const canReadMonitor = can(me, "agent:read");
   const canReadTasks = can(me, "task:read");
   const canReadRuns = can(me, "run:read");
 
-  const [githubData, workersData, tasksData, runsData] = await Promise.all([
+  const [githubData, workersData, monitorData, tasksData, runsData] = await Promise.all([
     apiGet<ProjectGithubResponse>(`/projects/${slug}/github`),
     canReadWorkers ? apiGet<{ items: Worker[] }>("/workers?limit=100") : Promise.resolve(null),
+    canReadWorkers && canReadMonitor
+      ? apiGet<AgentMonitorResponse>("/agents/monitor")
+      : Promise.resolve(null),
     canReadTasks ? apiGet<{ items: Task[] }>(`/projects/${slug}/tasks?limit=500`) : Promise.resolve(null),
     canReadRuns
       ? apiGet<RunsResponse>(`/runs?project=${encodeURIComponent(slug)}&limit=5`)
@@ -80,6 +85,7 @@ export default async function ProjectOverviewPage({
     githubData,
     workers: workersData ? workersData.items : null,
     tasks: tasksData ? tasksData.items : null,
+    monitor: canReadMonitor ? monitorData : null,
   });
 
   const taskCounts = tasksData ? countTasksByStatus(tasksData.items) : null;
@@ -126,6 +132,11 @@ export default async function ProjectOverviewPage({
                   ) : null}
                 </div>
                 <p className="todo-meta muted">{step.description}</p>
+                {step.note ? (
+                  <p className="todo-meta text-status-warning" data-testid={`setup-step-${step.id}-note`}>
+                    {step.note}
+                  </p>
+                ) : null}
               </div>
 
               <Link
