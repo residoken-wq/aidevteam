@@ -30,8 +30,15 @@ async function contextFor(browser, token) {
   };
 
   const inCol = (page, status, n) => page.getByTestId(`col-${status}`).getByTestId(`task-${n}`);
+  const openCardActions = async (card, n) => {
+    const actions = card.getByTestId(`task-${n}-actions`);
+    if ((await actions.getAttribute("open")) === null) {
+      await actions.locator("summary", { hasText: "Thao tác" }).click();
+    }
+  };
   const moveVia = async (page, n, label) => {
     const card = page.getByTestId(`task-${n}`);
+    await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     // Optimistic board: wait for the server to commit before dispatching (else task_not_dispatchable can race).
     const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
@@ -88,6 +95,7 @@ async function contextFor(browser, token) {
 
     await step("maintainer clicks Chạy mock from Kanban card → navigates to run page showing QUEUED (AC-9a, AC-9b)", async () => {
       const card = inCol(mpage, "TODO", 1);
+      await openCardActions(card, 1);
       const dispatchButton = card.getByRole("button", { name: "Chạy mock", exact: true });
       await dispatchButton.waitFor();
       await dispatchButton.click();

@@ -51,8 +51,15 @@ async function contextFor(browser, token) {
   };
 
   const inCol = (page, status, n) => page.getByTestId(`col-${status}`).getByTestId(`task-${n}`);
+  const openCardActions = async (card, n) => {
+    const actions = card.getByTestId(`task-${n}-actions`);
+    if ((await actions.getAttribute("open")) === null) {
+      await actions.locator("summary", { hasText: "Thao tác" }).click();
+    }
+  };
   const moveVia = async (page, n, label) => {
     const card = page.getByTestId(`task-${n}`);
+    await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     const done = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
@@ -120,6 +127,7 @@ async function contextFor(browser, token) {
 
       // Make task 2 depend on task 1 (so task 2 is blocked because task 1 is not DONE)
       const card2 = inCol(page, "TODO", 2);
+      await openCardActions(card2, 2);
       const depsDetails = card2.getByTestId("task-2-deps");
       await depsDetails.locator("summary").click();
 
@@ -138,6 +146,7 @@ async function contextFor(browser, token) {
 
     await step("AC-3: clicking Không in dispatch dialog sends no request and closes dialog", async () => {
       const card1 = inCol(page, "TODO", 1);
+      await openCardActions(card1, 1);
       const dispatchButton = card1.getByRole("button", { name: "Chạy mock", exact: true });
       await dispatchButton.waitFor();
       await dispatchButton.click();
@@ -165,6 +174,7 @@ async function contextFor(browser, token) {
 
     await step("AC-3: pressing Esc in dispatch dialog sends no request and closes dialog", async () => {
       const card1 = inCol(page, "TODO", 1);
+      await openCardActions(card1, 1);
       const dispatchButton = card1.getByRole("button", { name: "Chạy mock", exact: true });
       await dispatchButton.waitFor();
       await dispatchButton.click();
@@ -188,6 +198,7 @@ async function contextFor(browser, token) {
 
     await step("AC-3: confirming dispatch creates run and navigates to /runs/:id", async () => {
       const card1 = inCol(page, "TODO", 1);
+      await openCardActions(card1, 1);
       const dispatchButton = card1.getByRole("button", { name: "Chạy mock", exact: true });
       await dispatchButton.click();
 
@@ -241,6 +252,7 @@ async function contextFor(browser, token) {
       await page.getByRole("heading", { name: `Task — Run Control Project` }).waitFor();
 
       const card2 = inCol(page, "TODO", 2);
+      await openCardActions(card2, 2);
       const dispatchBtn = card2.getByRole("button", { name: "Chạy mock", exact: true });
       await dispatchBtn.waitFor();
       await dispatchBtn.click();
