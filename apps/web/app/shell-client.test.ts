@@ -47,51 +47,69 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
       "dashboard:read",
       "project:read",
       "task:read",
+      "run:read",
       "approval:read",
       "support_product:read",
     ]);
     const fullSections = navSections(fullMe);
     expect(getBottomNavItems(fullSections.main)).toEqual([
       { href: "/dashboard", label: "Tổng quan" },
-      { href: "/tasks", label: "Task" },
-      { href: "/approvals", label: "Duyệt" },
-      { href: "/support", label: "Hỗ trợ" },
+      { href: "/inbox", label: "Việc chờ tôi" },
+      { href: "/projects", label: "Dự án" },
+      { href: "/runs", label: "Lượt chạy" },
     ]);
 
-    const limitedMe = makeMe(["dashboard:read", "task:read"]);
+    const limitedMe = makeMe(["dashboard:read", "project:read"]);
     const limitedSections = navSections(limitedMe);
     expect(getBottomNavItems(limitedSections.main)).toEqual([
       { href: "/dashboard", label: "Tổng quan" },
-      { href: "/tasks", label: "Task" },
+      { href: "/inbox", label: "Việc chờ tôi" },
+      { href: "/projects", label: "Dự án" },
     ]);
   });
 
-  it("groupMainNavItems groups permitted items into clear v2 sections", () => {
+  it("groupMainNavItems groups permitted items into Làm việc · Theo dõi · Cấu hình", () => {
     const me = makeMe([
       "dashboard:read",
       "project:read",
       "task:read",
-      "agent:read",
-      "worker:read",
+      "run:read",
       "approval:read",
       "support_product:read",
+      "agent:read",
+      "worker:read",
+      "provider_account:read",
       "member:read",
     ]);
     const { main } = navSections(me);
     const groups = groupMainNavItems(main);
     expect(groups.map((g) => g.title)).toEqual([
-      "Tổng quan",
-      "Công việc",
-      "Agent & Worker",
-      "Release & Duyệt",
-      "Hỗ trợ KH",
-      "Quản trị",
+      "Làm việc",
+      "Theo dõi",
+      "Cấu hình",
+    ]);
+    expect(groups[0]?.items.map((i) => i.href)).toEqual([
+      "/dashboard",
+      "/inbox",
+      "/projects",
+      "/tasks",
+    ]);
+    expect(groups[1]?.items.map((i) => i.href)).toEqual([
+      "/runs",
+      "/approvals",
+      "/support",
+    ]);
+    expect(groups[2]?.items.map((i) => i.href)).toEqual([
+      "/agents",
+      "/workers",
+      "/provider-accounts",
+      "/members",
     ]);
   });
 
-  it("renders bottom nav with permitted items and aria-current='page' on active route", () => {
-    mockedPathname = "/tasks";
-    const me = makeMe(["dashboard:read", "task:read", "support_product:read"]);
+  it("renders bottom nav with permitted items, descriptive tooltips, and aria-current='page' on active route", () => {
+    mockedPathname = "/projects";
+    const me = makeMe(["dashboard:read", "project:read", "run:read"]);
     const { main, platform } = navSections(me);
 
     const html = renderToStaticMarkup(
@@ -101,12 +119,15 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     expect(html).toContain('data-testid="mobile-bottom-nav"');
     expect(html).toContain('data-testid="mobile-bottom-nav-more"');
     expect(html).toContain("Tổng quan");
-    expect(html).toContain("Task");
-    expect(html).toContain("Hỗ trợ");
+    expect(html).toContain("Việc chờ tôi");
+    expect(html).toContain("Dự án");
+    expect(html).toContain("Lượt chạy");
     expect(html).not.toContain('href="/approvals"');
-    // Active /tasks link has aria-current="page"
-    expect(html).toMatch(/href="\/tasks"[^>]*aria-current="page"/);
+    // Active /projects link has aria-current="page"
+    expect(html).toMatch(/href="\/projects"[^>]*aria-current="page"/);
     // Inactive /dashboard link does not have aria-current="page"
     expect(html).not.toMatch(/href="\/dashboard"[^>]*aria-current="page"/);
+    // Sidebar items include explanatory title tooltips
+    expect(html).toMatch(/href="\/inbox"[^>]*title="[^"]+"/);
   });
 });

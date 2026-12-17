@@ -15,21 +15,13 @@ export function navItems(me: Me | null): NavItem[] {
   if (me.activeOrg) {
     if (can(me, "dashboard:read")) {
       items.push({ href: "/dashboard", label: "Tổng quan", section: "main" });
+      items.push({ href: "/inbox", label: "Việc chờ tôi", section: "main" });
     }
     if (can(me, "project:read")) {
       items.push({ href: "/projects", label: "Dự án", section: "main" });
     }
     if (can(me, "task:read")) {
       items.push({ href: "/tasks", label: "Tìm task", section: "main" });
-    }
-    if (can(me, "agent:read")) {
-      items.push({ href: "/agents", label: "Agent", section: "main" });
-    }
-    if (can(me, "provider_account:read")) {
-      items.push({ href: "/provider-accounts", label: "Tài khoản provider", section: "main" });
-    }
-    if (can(me, "worker:read")) {
-      items.push({ href: "/workers", label: "Worker", section: "main" });
     }
     if (can(me, "run:read")) {
       items.push({ href: "/runs", label: "Lượt chạy", section: "main" });
@@ -39,6 +31,15 @@ export function navItems(me: Me | null): NavItem[] {
     }
     if (can(me, "support_product:read")) {
       items.push({ href: "/support", label: "Hỗ trợ khách hàng", section: "main" });
+    }
+    if (can(me, "agent:read")) {
+      items.push({ href: "/agents", label: "Agent", section: "main" });
+    }
+    if (can(me, "worker:read")) {
+      items.push({ href: "/workers", label: "Worker", section: "main" });
+    }
+    if (can(me, "provider_account:read")) {
+      items.push({ href: "/provider-accounts", label: "Tài khoản provider", section: "main" });
     }
     if (can(me, "member:read")) {
       items.push({ href: "/members", label: "Thành viên", section: "main" });

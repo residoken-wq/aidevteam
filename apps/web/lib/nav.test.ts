@@ -26,41 +26,43 @@ function fakeMe(opts: {
 }
 
 describe("navItems (AC-1)", () => {
-  it("returns all 8 main nav links for org_admin", () => {
+  it("returns all 11 main nav links in Làm việc · Theo dõi · Cấu hình order for org_admin", () => {
     const perms = Array.from(ROLE_PERMISSIONS.org_admin);
     const me = fakeMe({ roles: ["org_admin"], permissions: perms });
     const items = navItems(me);
 
     expect(items.map((i) => i.label)).toEqual([
       "Tổng quan",
+      "Việc chờ tôi",
       "Dự án",
       "Tìm task",
-      "Agent",
-      "Tài khoản provider",
-      "Worker",
       "Lượt chạy",
       "Duyệt release",
       "Hỗ trợ khách hàng",
+      "Agent",
+      "Worker",
+      "Tài khoản provider",
       "Thành viên",
     ]);
     expect(items.every((i) => i.section === "main")).toBe(true);
   });
 
-  it("returns 7 main links for maintainer (excludes Thành viên)", () => {
+  it("returns 10 main links for maintainer (excludes Thành viên)", () => {
     const perms = Array.from(ROLE_PERMISSIONS.maintainer);
     const me = fakeMe({ roles: ["maintainer"], permissions: perms });
     const items = navItems(me);
 
     expect(items.map((i) => i.label)).toEqual([
       "Tổng quan",
+      "Việc chờ tôi",
       "Dự án",
       "Tìm task",
-      "Agent",
-      "Tài khoản provider",
-      "Worker",
       "Lượt chạy",
       "Duyệt release",
       "Hỗ trợ khách hàng",
+      "Agent",
+      "Worker",
+      "Tài khoản provider",
     ]);
     expect(items.map((i) => i.href)).not.toContain("/members");
   });
@@ -72,14 +74,15 @@ describe("navItems (AC-1)", () => {
 
     expect(items.map((i) => i.label)).toEqual([
       "Tổng quan",
+      "Việc chờ tôi",
       "Dự án",
       "Tìm task",
-      "Agent",
-      "Tài khoản provider",
-      "Worker",
       "Lượt chạy",
       "Duyệt release",
       "Hỗ trợ khách hàng",
+      "Agent",
+      "Worker",
+      "Tài khoản provider",
     ]);
     expect(items.map((i) => i.href)).not.toContain("/members");
     expect(items.map((i) => i.href)).not.toContain("/platform/orgs");
@@ -113,30 +116,43 @@ describe("navItems (AC-1)", () => {
 
     expect(items.map((i) => i.label)).toEqual([
       "Tổng quan",
+      "Việc chờ tôi",
       "Dự án",
       "Tìm task",
-      "Agent",
-      "Tài khoản provider",
-      "Worker",
       "Lượt chạy",
       "Duyệt release",
       "Hỗ trợ khách hàng",
+      "Agent",
+      "Worker",
+      "Tài khoản provider",
       "Quản trị tổ chức",
     ]);
     expect(items.find((i) => i.href === "/platform/orgs")?.section).toBe("platform");
   });
 
-  it("returns concise sidebar for project_member (Dự án, Tìm task, Agent, Worker, Lượt chạy)", () => {
+  it("returns concise sidebar for project_member (Dự án, Tìm task, Lượt chạy, Agent, Worker) and hides /inbox", () => {
     const perms = Array.from(ROLE_PERMISSIONS.project_member);
     const me = fakeMe({ roles: ["project_member"], permissions: perms });
     const items = navItems(me);
 
-    expect(items.map((i) => i.label)).toEqual(["Dự án", "Tìm task", "Agent", "Worker", "Lượt chạy"]);
+    expect(items.map((i) => i.label)).toEqual(["Dự án", "Tìm task", "Lượt chạy", "Agent", "Worker"]);
     expect(items.map((i) => i.href)).not.toContain("/dashboard");
+    expect(items.map((i) => i.href)).not.toContain("/inbox");
     expect(items.map((i) => i.href)).not.toContain("/provider-accounts");
     expect(items.map((i) => i.href)).not.toContain("/approvals");
     expect(items.map((i) => i.href)).not.toContain("/support");
     expect(items.map((i) => i.href)).not.toContain("/members");
+  });
+
+  it("hides Việc chờ tôi (/inbox) when dashboard:read permission is missing", () => {
+    const permsWithoutDashboard = Array.from(ROLE_PERMISSIONS.viewer).filter(
+      (p) => p !== "dashboard:read",
+    );
+    const me = fakeMe({ roles: ["viewer"], permissions: permsWithoutDashboard });
+    const items = navItems(me);
+
+    expect(items.map((i) => i.href)).not.toContain("/inbox");
+    expect(items.map((i) => i.label)).not.toContain("Việc chờ tôi");
   });
 
   it("hides Hỗ trợ khách hàng link when support_product:read permission is missing", () => {
@@ -175,14 +191,15 @@ describe("navSections", () => {
 
     expect(sections.main.map((i) => i.label)).toEqual([
       "Tổng quan",
+      "Việc chờ tôi",
       "Dự án",
       "Tìm task",
-      "Agent",
-      "Tài khoản provider",
-      "Worker",
       "Lượt chạy",
       "Duyệt release",
       "Hỗ trợ khách hàng",
+      "Agent",
+      "Worker",
+      "Tài khoản provider",
     ]);
     expect(sections.platform.map((i) => i.label)).toEqual(["Quản trị tổ chức"]);
   });

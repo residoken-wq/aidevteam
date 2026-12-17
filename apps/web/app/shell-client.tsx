@@ -16,19 +16,31 @@ export interface NavGroup {
 }
 
 const MAIN_NAV_GROUPS: Array<{ title: string; hrefs: string[] }> = [
-  { title: "Tổng quan", hrefs: ["/dashboard"] },
-  { title: "Công việc", hrefs: ["/projects", "/tasks"] },
-  { title: "Agent & Worker", hrefs: ["/agents", "/provider-accounts", "/workers"] },
-  { title: "Release & Duyệt", hrefs: ["/runs", "/approvals"] },
-  { title: "Hỗ trợ KH", hrefs: ["/support"] },
-  { title: "Quản trị", hrefs: ["/members"] },
+  { title: "Làm việc", hrefs: ["/dashboard", "/inbox", "/projects", "/tasks"] },
+  { title: "Theo dõi", hrefs: ["/runs", "/approvals", "/support"] },
+  { title: "Cấu hình", hrefs: ["/agents", "/workers", "/provider-accounts", "/members"] },
 ];
+
+const NAV_TOOLTIPS: Record<string, string> = {
+  "/dashboard": "Tổng quan tiến độ, việc cần làm và hoạt động gần đây của tổ chức.",
+  "/inbox": "Danh sách release, pull request, hợp đồng task và escalation đang chờ bạn xử lý.",
+  "/projects": "Quản lý danh sách dự án, kho mã nguồn và bảng Kanban của từng dự án.",
+  "/tasks": "Tìm kiếm, lọc và theo dõi toàn bộ task trong các dự án.",
+  "/runs": "Theo dõi lịch sử và trạng thái các lượt chạy của agent và worker.",
+  "/approvals": "Xem và duyệt các yêu cầu phát hành (release) lên UAT và Production.",
+  "/support": "Quản lý sản phẩm hỗ trợ khách hàng, cơ sở tri thức và ticket.",
+  "/agents": "Cấu hình vai trò AI (dev, reviewer…), năng lực và tài khoản provider sử dụng.",
+  "/workers": "Quản lý nơi chạy việc (mock thử nghiệm hoặc remote_coding trên VPS) và gắn vào dự án.",
+  "/provider-accounts": "Quản lý tài khoản dịch vụ AI (Claude…) và tham chiếu secret mà agent dùng.",
+  "/members": "Quản lý thành viên và phân quyền trong tổ chức.",
+  "/platform/orgs": "Quản trị danh sách các tổ chức trên toàn nền tảng.",
+};
 
 const BOTTOM_NAV_TARGETS: Array<{ href: string; shortLabel: string }> = [
   { href: "/dashboard", shortLabel: "Tổng quan" },
-  { href: "/tasks", shortLabel: "Task" },
-  { href: "/approvals", shortLabel: "Duyệt" },
-  { href: "/support", shortLabel: "Hỗ trợ" },
+  { href: "/inbox", shortLabel: "Việc chờ tôi" },
+  { href: "/projects", shortLabel: "Dự án" },
+  { href: "/runs", shortLabel: "Lượt chạy" },
 ];
 
 export function groupMainNavItems(main: NavItem[]): NavGroup[] {
@@ -285,7 +297,7 @@ export function ShellClient({
                       <li key={item.href} className="nav-item">
                         <NavLink
                           href={item.href}
-                          title={item.label}
+                          title={NAV_TOOLTIPS[item.href] ?? item.label}
                           ariaLabel={item.label}
                           onNavigate={() => closeDrawer(false)}
                         >
@@ -307,7 +319,7 @@ export function ShellClient({
                   <li key={item.href} className="nav-item">
                     <NavLink
                       href={item.href}
-                      title={item.label}
+                      title={NAV_TOOLTIPS[item.href] ?? item.label}
                       ariaLabel={item.label}
                       onNavigate={() => closeDrawer(false)}
                     >
