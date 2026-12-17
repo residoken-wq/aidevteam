@@ -13,8 +13,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { apiErrorMessage, sendJson } from "../../../../lib/api-errors";
-import { ConfirmDialog } from "../../../../lib/confirm-dialog";
+import { sendJson } from "../../../../lib/api-errors";
+import { DispatchMockForm } from "./dispatch-form";
 import {
   buildKanbanQuery,
   filterKanbanTasks,
@@ -85,7 +85,7 @@ export function Board({
   const [tasks, setTasks] = useState(initial);
   const [deps, setDeps] = useState<Record<number, TaskDependencies>>(initialDeps);
   const [error, setError] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(true);
+  const [createOpen, setCreateOpen] = useState(false);
 
   // Client-side filter states
   const [priorityFilter, setPriorityFilter] = useState(currentPriority ?? "");
@@ -475,12 +475,12 @@ export function Board({
           <div className="cluster-between">
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-primary"
               aria-expanded={createOpen}
               onClick={() => setCreateOpen((prev) => !prev)}
               data-testid="toggle-create-task-panel"
             >
-              {createOpen ? "Ẩn biểu mẫu" : "Mở biểu mẫu"}
+              {createOpen ? "Ẩn biểu mẫu" : "+ Tạo task"}
             </button>
           </div>
           {createOpen ? (
@@ -489,7 +489,6 @@ export function Board({
               agents={agents}
               epics={epics}
               sprints={sprints}
-              onBeforeRefresh={recordScrollForRefresh}
             />
           ) : null}
         </div>
@@ -718,13 +717,11 @@ function CreateTaskForm({
   agents,
   epics = [],
   sprints = [],
-  onBeforeRefresh,
 }: {
   projectSlug: string;
   agents: string[];
   epics?: Epic[];
   sprints?: Sprint[];
-  onBeforeRefresh?: () => void;
 }) {
   const router = useRouter();
   const errorId = useId();
@@ -746,7 +743,7 @@ function CreateTaskForm({
       .map((s) => s.trim())
       .filter(Boolean);
     setBusy(true);
-    const r = await sendJson("POST", `/api/projects/${encodeURIComponent(projectSlug)}/tasks`, {
+    const r = await sendJson<Task>("POST", `/api/projects/${encodeURIComponent(projectSlug)}/tasks`, {
       title: String(d.get("title") ?? ""),
       priority: String(d.get("priority") ?? "medium"),
       ...(description ? { description } : {}),
@@ -759,186 +756,81 @@ function CreateTaskForm({
     if (!r.ok) return setError(r.error);
     setError(null);
     form.reset();
-    onBeforeRefresh?.();
-    router.refresh();
+    router.push(`/projects/${encodeURIComponent(projectSlug)}/tasks/${r.data.number}`);
   }
 
   return (
     <form onSubmit={onSubmit} aria-label="Tạo task" className="card stack">
-      <div className="form-inline">
+      <div className="stack">
         <label className="field">
           Tiêu đề <input name="title" required maxLength={200} aria-describedby={error ? errorId : undefined} />
         </label>
-        <label className="field">
-          Ưu tiên{" "}
-          <select name="priority" defaultValue="medium">
-            {Object.entries(PRIORITY).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Agent{" "}
-          <select name="agentSlug" defaultValue="">
-            <option value="">(chưa giao)</option>
-            {agents.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Epic{" "}
-          <select name="epicSlug" defaultValue="">
-            <option value="">(không có)</option>
-            {epics
-              .filter((e) => !e.archivedAt)
-              .map((e) => (
-                <option key={e.slug} value={e.slug}>
-                  {e.title}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className="field">
-          Sprint{" "}
-          <select name="sprintNumber" defaultValue="">
-            <option value="">(không có)</option>
-            {sprints
-              .filter((s) => s.status !== "CLOSED")
-              .map((s) => (
-                <option key={s.number} value={s.number}>
-                  Sprint #{s.number} — {s.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label className="field">
-          Năng lực yêu cầu (cách nhau bởi dấu phẩy) <input name="requiredCapabilities" placeholder="backend, nodejs" />
-        </label>
-      </div>
-      <div className="stack">
         <label className="field input-md">
           Mô tả <textarea name="description" maxLength={10000} rows={3} />
         </label>
-        <div className="sticky-form-actions">
-          <button type="submit" disabled={busy} className="btn-primary">
-            {busy ? "Đang tạo..." : "Tạo task"}
-          </button>
+      </div>
+      <details data-testid="create-task-more-options">
+        <summary>Tuỳ chọn khác</summary>
+        <div className="form-inline mt-2">
+          <label className="field">
+            Ưu tiên{" "}
+            <select name="priority" defaultValue="medium">
+              {Object.entries(PRIORITY).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Agent{" "}
+            <select name="agentSlug" defaultValue="">
+              <option value="">(chưa giao)</option>
+              {agents.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Epic{" "}
+            <select name="epicSlug" defaultValue="">
+              <option value="">(không có)</option>
+              {epics
+                .filter((e) => !e.archivedAt)
+                .map((e) => (
+                  <option key={e.slug} value={e.slug}>
+                    {e.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="field">
+            Sprint{" "}
+            <select name="sprintNumber" defaultValue="">
+              <option value="">(không có)</option>
+              {sprints
+                .filter((s) => s.status !== "CLOSED")
+                .map((s) => (
+                  <option key={s.number} value={s.number}>
+                    Sprint #{s.number} — {s.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="field">
+            Năng lực yêu cầu (cách nhau bởi dấu phẩy) <input name="requiredCapabilities" placeholder="backend, nodejs" />
+          </label>
         </div>
+      </details>
+      <div className="sticky-form-actions">
+        <button type="submit" disabled={busy} className="btn-primary">
+          {busy ? "Đang tạo..." : "Tạo task"}
+        </button>
       </div>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
     </form>
-  );
-}
-
-function DispatchMockForm({
-  projectSlug,
-  taskNumber,
-  workers,
-}: {
-  projectSlug: string;
-  taskNumber: number;
-  workers: Array<{ slug: string; name: string }>;
-}) {
-  const router = useRouter();
-  const errorId = useId();
-  const [selectedWorkerSlug, setSelectedWorkerSlug] = useState(workers[0]?.slug ?? "");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [idempotencyKey, setIdempotencyKey] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  function onSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!selectedWorkerSlug) {
-      setError("Vui lòng chọn worker mock.");
-      return;
-    }
-    setError(null);
-    setIdempotencyKey(crypto.randomUUID());
-    setConfirmOpen(true);
-  }
-
-  async function handleConfirmDispatch() {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectSlug)}/tasks/${taskNumber}/dispatch`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body: JSON.stringify({ workerSlug: selectedWorkerSlug }),
-        credentials: "same-origin",
-      });
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => null);
-        setError(apiErrorMessage(res.status, errBody));
-        setLoading(false);
-        setConfirmOpen(false);
-        return;
-      }
-      const data = (await res.json()) as { id: string };
-      setConfirmOpen(false);
-      router.push(`/runs/${data.id}`);
-    } catch {
-      setError("Có lỗi xảy ra. Vui lòng thử lại.");
-      setLoading(false);
-      setConfirmOpen(false);
-    }
-  }
-
-  const selectedWorker = workers.find((w) => w.slug === selectedWorkerSlug);
-
-  return (
-    <>
-      <form onSubmit={onSubmit} aria-label={`Chạy mock task #${taskNumber}`} className="form-inline-compact mt-1">
-        <select
-          name="workerSlug"
-          value={selectedWorkerSlug}
-          onChange={(e) => setSelectedWorkerSlug(e.target.value)}
-          aria-label="Worker"
-          aria-describedby={error ? errorId : undefined}
-          required
-        >
-          {workers.length === 0 ? (
-            <option value="" disabled>
-              (không có worker mock)
-            </option>
-          ) : (
-            workers.map((w) => (
-              <option key={w.slug} value={w.slug}>
-                {w.name}
-              </option>
-            ))
-          )}
-        </select>
-        <button type="submit" disabled={loading || workers.length === 0} className="btn-secondary">
-          Chạy mock
-        </button>
-        {error ? (
-          <p id={errorId} role="alert" className="alert-error mt-1">
-            {error}
-          </p>
-        ) : null}
-      </form>
-
-      <ConfirmDialog
-        open={confirmOpen}
-        title="Xác nhận chạy mock"
-        message={`Bạn có chắc chắn muốn chạy mock task #${taskNumber} với worker "${selectedWorker?.name ?? selectedWorkerSlug}"?`}
-        confirmLabel="Xác nhận"
-        cancelLabel="Không"
-        loading={loading}
-        onConfirm={handleConfirmDispatch}
-        onCancel={() => setConfirmOpen(false)}
-      />
-    </>
   );
 }
 

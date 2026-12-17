@@ -303,8 +303,12 @@ export function TaskDrawer({
           data-testid="drawer-task-links"
           className="task-drawer-links"
         >
-          <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}`}>
-            Mở trang chi tiết
+          <Link
+            href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}`}
+            className="btn btn-primary btn-sm"
+            data-testid="drawer-open-task-link"
+          >
+            Mở trang task
           </Link>
           <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/contract`}>
             Hợp đồng task
