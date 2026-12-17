@@ -104,13 +104,19 @@ async function contextFor(browser, token) {
       await page.getByLabel("Tên").fill("Hub E2E Worker");
       await page.getByLabel("Thư mục làm việc").fill("/srv/e2e/hub-worker");
       await page.getByRole("button", { name: "Tạo worker" }).click();
-      await page.getByTestId("worker-hub-e2e-worker").waitFor();
+      const workerRow = page.getByTestId("worker-hub-e2e-worker");
+      await workerRow.waitFor();
+      await workerRow.locator("[data-status]").waitFor();
+      await workerRow.getByText("Hướng dẫn kết nối").waitFor();
     });
 
-    await step("returning to Tổng quan shows worker step as Xong", async () => {
+    await step("returning to Tổng quan shows worker step as Xong with offline note", async () => {
       await page.getByTestId("project-tab-overview").click();
       await page.waitForURL(`${BASE}/projects/${PROJ_SLUG}`);
       assert.equal((await page.getByTestId("setup-step-worker-status").innerText()).trim(), "Xong");
+      const note = page.getByTestId("setup-step-worker-note");
+      await note.waitFor();
+      assert.match((await note.innerText()).trim(), /Chưa có worker online — mở Hướng dẫn kết nối/);
     });
 
     const viewer = await contextFor(browser, process.env.VIEWER_TOKEN);
