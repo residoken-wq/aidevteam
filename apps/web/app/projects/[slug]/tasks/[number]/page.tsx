@@ -22,10 +22,15 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 export default async function TaskDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string; number: string }>;
+  searchParams?: Promise<{ contractError?: string }>;
 }) {
   const { slug, number: numberStr } = await params;
+  const sp = searchParams ? await searchParams : {};
+  // Flag only: never render query text (content spoofing via crafted links).
+  const initialContractError = sp.contractError === "1" ? "1" : null;
   if (!SLUG_RE.test(slug) || !NUMBER_RE.test(numberStr)) notFound();
 
   const me = await apiGet<Me>("/auth/me");
@@ -98,6 +103,7 @@ export default async function TaskDetailPage({
         canDispatch={canDispatch}
         workers={workers}
         contract={contractData?.contract ?? null}
+        initialContractError={initialContractError}
         latestRun={runsData?.items?.[0] ?? null}
         canWrite={canWrite}
       />

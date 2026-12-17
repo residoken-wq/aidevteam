@@ -2,8 +2,11 @@ import type { TaskContract } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
 import {
   addAcceptanceCriterion,
+  applyTemplateToFormState,
   contractToFormState,
   formStateToContract,
+  hasContractFormData,
+  parseAndValidateContractJson,
   parseTestCommands,
   removeAcceptanceCriterion,
   validateContractWithZod,
@@ -105,5 +108,68 @@ describe("contract-form-model (UXR-2)", () => {
       expect(result.fieldErrors.allowedPaths).toBeDefined();
       expect(result.fieldErrors.testCommands).toContain("ký tự shell");
     }
+  });
+
+  it("detects whether contract form has user-entered data (UXR-4)", () => {
+    const empty = contractToFormState(null);
+    expect(hasContractFormData(empty)).toBe(false);
+
+    expect(hasContractFormData({ ...empty, objective: "Fix auth" })).toBe(true);
+    expect(
+      hasContractFormData({ ...empty, acceptanceCriteria: [{ id: "AC-1", text: "Done" }] }),
+    ).toBe(true);
+    expect(hasContractFormData({ ...empty, allowedPathsText: "apps/web/**" })).toBe(true);
+  });
+
+  it("applies template to form state while preserving objective and allowedPaths (UXR-4)", () => {
+    const current = contractToFormState(null);
+    current.objective = "Fix login bug";
+    current.allowedPathsText = "apps/web/app/login/page.tsx";
+
+    const next = applyTemplateToFormState("bugfix", current);
+    expect(next.objective).toBe("Fix login bug");
+    expect(next.allowedPathsText).toBe("apps/web/app/login/page.tsx");
+    expect(next.acceptanceCriteria).toEqual([
+      { id: "AC-1", text: "Lỗi mô tả không còn tái hiện" },
+      { id: "AC-2", text: "Không đổi hành vi khác" },
+    ]);
+
+    const customReset = applyTemplateToFormState("custom", next);
+    expect(customReset.objective).toBe("");
+    expect(customReset.acceptanceCriteria).toEqual([{ id: "AC-1", text: "" }]);
+  });
+
+  it("parses and validates pasted contract JSON with Vietnamese errors (UXR-4)", () => {
+    expect(parseAndValidateContractJson("")).toEqual({
+      ok: false,
+      error: "Vui lòng dán nội dung JSON hợp đồng.",
+    });
+    expect(parseAndValidateContractJson("{bad json")).toEqual({
+      ok: false,
+      error: "Cú pháp JSON không hợp lệ.",
+    });
+    expect(parseAndValidateContractJson("[]")).toEqual({
+      ok: false,
+      error: "JSON hợp đồng phải là một object.",
+    });
+
+    const invalidZod = parseAndValidateContractJson(JSON.stringify({ version: 1, objective: "" }));
+    expect(invalidZod.ok).toBe(false);
+    if (!invalidZod.ok) {
+      expect(invalidZod.error).toContain("Hợp đồng chưa hợp lệ");
+    }
+
+    const validContract: TaskContract = {
+      version: 1,
+      objective: "Valid pasted contract",
+      acceptanceCriteria: [{ id: "AC-1", text: "Passes check" }],
+      allowedPaths: ["apps/web/**"],
+      forbiddenPaths: [],
+      testCommands: [],
+      outOfScope: [],
+      notes: null,
+    };
+    const validRes = parseAndValidateContractJson(JSON.stringify(validContract));
+    expect(validRes).toEqual({ ok: true, contract: validContract });
   });
 });

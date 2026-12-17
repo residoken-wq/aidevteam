@@ -2,12 +2,16 @@
 
 import type { TaskContract } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../../lib/api-errors";
+import { TASK_TEMPLATES, type TaskTemplateKey } from "../../../../../../lib/task-templates";
 import {
   addAcceptanceCriterion,
+  applyTemplateToFormState,
   contractToFormState,
   formStateToContract,
+  hasContractFormData,
+  parseAndValidateContractJson,
   removeAcceptanceCriterion,
   validateContractWithZod,
   type ContractFieldKey,
@@ -35,6 +39,85 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
   const [issues, setIssues] = useState<Array<{ path?: string; message?: string }> | null>(null);
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  // Template / copy / paste states (UXR-4)
+  const [templateKey, setTemplateKey] = useState<TaskTemplateKey>("bugfix");
+  const [confirmTemplateOpen, setConfirmTemplateOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
+  const copyFallbackRef = useRef<HTMLTextAreaElement | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (copyFallbackText !== null && copyFallbackRef.current) {
+      copyFallbackRef.current.focus();
+      copyFallbackRef.current.select();
+    }
+  }, [copyFallbackText]);
+
+  function getCurrentJsonString(): string {
+    if (jsonMode) {
+      return jsonText;
+    }
+    return JSON.stringify(formStateToContract(formState), null, 2);
+  }
+
+  function applySelectedTemplate() {
+    const nextState = applyTemplateToFormState(templateKey, formState);
+    setFormState(nextState);
+    setJsonText(JSON.stringify(formStateToContract(nextState), null, 2));
+    setFieldErrors({});
+    setError(null);
+    setIssues(null);
+    setConfirmTemplateOpen(false);
+    setActionStatus("Đã áp dụng mẫu vào biểu mẫu.");
+  }
+
+  function handleApplyTemplateClick() {
+    setActionStatus(null);
+    if (hasContractFormData(formState) || (jsonMode && jsonText.trim().length > 0)) {
+      setConfirmTemplateOpen(true);
+      return;
+    }
+    applySelectedTemplate();
+  }
+
+  async function handleCopyContract() {
+    setCopyStatus(null);
+    setCopyFallbackText(null);
+    const text = getCurrentJsonString();
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopyStatus("Đã sao chép");
+        return;
+      }
+    } catch {
+      // Fallback below when clipboard access is blocked
+    }
+    setCopyFallbackText(text);
+  }
+
+  function handleApplyPastedJson() {
+    setPasteError(null);
+    const res = parseAndValidateContractJson(pasteText);
+    if (!res.ok) {
+      setPasteError(res.error);
+      return;
+    }
+    const nextState = contractToFormState(res.contract);
+    setFormState(nextState);
+    setJsonText(JSON.stringify(res.contract, null, 2));
+    setFieldErrors({});
+    setError(null);
+    setIssues(null);
+    setPasteOpen(false);
+    setPasteText("");
+    setActionStatus("Đã điền hợp đồng từ JSON.");
+  }
 
   function toggleMode() {
     setError(null);
@@ -116,16 +199,173 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
         <span className="muted text-sm">
           {jsonMode ? "Chế độ JSON nâng cao" : "Biểu mẫu có cấu trúc"}
         </span>
-        <button
-          type="button"
-          onClick={toggleMode}
-          disabled={busy}
-          className="btn btn-secondary btn-sm"
-          data-testid="toggle-contract-json-mode"
-        >
-          {jsonMode ? "Chuyển sang biểu mẫu" : "JSON nâng cao"}
-        </button>
+        <div className="cluster-sm">
+          <select
+            aria-label="Chọn mẫu hợp đồng"
+            value={templateKey}
+            onChange={(e) => {
+              setTemplateKey(e.target.value as TaskTemplateKey);
+              setConfirmTemplateOpen(false);
+            }}
+            disabled={busy}
+            data-testid="contract-template-select"
+          >
+            {TASK_TEMPLATES.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleApplyTemplateClick}
+            disabled={busy}
+            className="btn btn-secondary btn-sm"
+            data-testid="apply-template-btn"
+          >
+            Áp dụng mẫu
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyContract}
+            disabled={busy}
+            className="btn btn-secondary btn-sm"
+            data-testid="copy-contract-btn"
+          >
+            Sao chép hợp đồng
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPasteOpen((prev) => !prev);
+              setPasteError(null);
+            }}
+            disabled={busy}
+            className="btn btn-secondary btn-sm"
+            data-testid="paste-contract-btn"
+          >
+            Dán hợp đồng
+          </button>
+          <button
+            type="button"
+            onClick={toggleMode}
+            disabled={busy}
+            className="btn btn-secondary btn-sm"
+            data-testid="toggle-contract-json-mode"
+          >
+            {jsonMode ? "Chuyển sang biểu mẫu" : "JSON nâng cao"}
+          </button>
+        </div>
       </div>
+
+      {copyStatus ? (
+        <p role="status" className="alert-success text-sm" data-testid="copy-contract-status">
+          {copyStatus}
+        </p>
+      ) : null}
+
+      {actionStatus ? (
+        <p role="status" className="alert-success text-sm" data-testid="contract-action-status">
+          {actionStatus}
+        </p>
+      ) : null}
+
+      {confirmTemplateOpen ? (
+        <div role="alertdialog" aria-label="Xác nhận áp dụng mẫu" className="card-subtle stack-sm" data-testid="apply-template-confirm">
+          <p className="text-sm">
+            Biểu mẫu hiện đang có dữ liệu. Áp dụng mẫu sẽ ghi đè mục tiêu và tiêu chí nghiệm thu hiện tại. Tiếp tục?
+          </p>
+          <div className="cluster-sm">
+            <button
+              type="button"
+              onClick={applySelectedTemplate}
+              className="btn btn-primary btn-sm"
+              data-testid="confirm-apply-template-btn"
+            >
+              Xác nhận áp dụng
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmTemplateOpen(false)}
+              className="btn btn-secondary btn-sm"
+              data-testid="cancel-apply-template-btn"
+            >
+              Huỷ
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {copyFallbackText !== null ? (
+        <div className="card-subtle stack-sm" data-testid="copy-contract-fallback-panel">
+          <div className="cluster-between">
+            <label htmlFor="copy-contract-fallback" className="text-sm">
+              Trình duyệt chặn ghi clipboard — hãy nhấn Ctrl+C (hoặc Cmd+C) để sao chép:
+            </label>
+            <button
+              type="button"
+              onClick={() => setCopyFallbackText(null)}
+              className="btn btn-secondary btn-sm"
+            >
+              Đóng
+            </button>
+          </div>
+          <textarea
+            ref={copyFallbackRef}
+            id="copy-contract-fallback"
+            readOnly
+            rows={8}
+            value={copyFallbackText}
+            onFocus={(e) => e.currentTarget.select()}
+            className="input-mono"
+            data-testid="copy-contract-fallback"
+          />
+        </div>
+      ) : null}
+
+      {pasteOpen ? (
+        <div className="card-subtle stack-sm" data-testid="paste-contract-panel">
+          <label htmlFor="paste-contract-textarea" className="text-sm">
+            Dán JSON hợp đồng vào ô dưới đây:
+          </label>
+          <textarea
+            id="paste-contract-textarea"
+            rows={8}
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            placeholder='{"version": 1, "objective": "...", "acceptanceCriteria": [{"id": "AC-1", "text": "..."}]}'
+            className="input-mono"
+            aria-describedby={pasteError ? "paste-contract-error" : undefined}
+            data-testid="paste-contract-textarea"
+          />
+          {pasteError ? (
+            <p id="paste-contract-error" role="alert" className="alert-error text-sm" data-testid="paste-contract-error">
+              {pasteError}
+            </p>
+          ) : null}
+          <div className="cluster-sm">
+            <button
+              type="button"
+              onClick={handleApplyPastedJson}
+              className="btn btn-primary btn-sm"
+              data-testid="paste-contract-apply"
+            >
+              Áp dụng JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPasteOpen(false);
+                setPasteError(null);
+              }}
+              className="btn btn-secondary btn-sm"
+              data-testid="paste-contract-close"
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {jsonMode ? (
         <div className="field">
