@@ -8,6 +8,7 @@ export interface GuidedEmptyStateProps {
   actionHref?: string;
   actionLabel?: string;
   canAction?: boolean;
+  showGuideLink?: boolean;
   testId?: string;
 }
 
@@ -21,29 +22,46 @@ export function GuidedEmptyState({
   actionHref,
   actionLabel,
   canAction = true,
+  showGuideLink = false,
   testId,
 }: GuidedEmptyStateProps) {
   const showAction = Boolean(canAction && actionHref && actionLabel);
   const resolvedDescription = canAction ? description : (readonlyDescription ?? description);
+  const primaryAction =
+    showAction && actionHref && actionLabel ? (
+      actionHref.startsWith("#") ? (
+        <a href={actionHref} className="btn btn-primary btn-sm">
+          {actionLabel}
+        </a>
+      ) : (
+        <Link href={actionHref} className="btn btn-primary btn-sm">
+          {actionLabel}
+        </Link>
+      )
+    ) : null;
+
+  const guideLink = showGuideLink ? (
+    <Link href="/guide" className="btn btn-secondary btn-sm">
+      Xem hướng dẫn
+    </Link>
+  ) : null;
+
+  const action =
+    primaryAction && guideLink ? (
+      <div className="cluster-sm">
+        {primaryAction}
+        {guideLink}
+      </div>
+    ) : (
+      primaryAction ?? guideLink ?? undefined
+    );
 
   return (
     <EmptyState
       testId={testId}
       title={title}
       description={resolvedDescription}
-      action={
-        showAction && actionHref && actionLabel ? (
-          actionHref.startsWith("#") ? (
-            <a href={actionHref} className="btn btn-primary btn-sm">
-              {actionLabel}
-            </a>
-          ) : (
-            <Link href={actionHref} className="btn btn-primary btn-sm">
-              {actionLabel}
-            </Link>
-          )
-        ) : undefined
-      }
+      action={action}
     />
   );
 }
