@@ -72,10 +72,11 @@ async function contextFor(browser, token) {
       // 2. Create task
       await page.goto(`${BASE}/projects/dash-e2e-proj/tasks`);
       await page.getByRole("heading", { name: /Task — Dash E2E Project/ }).waitFor();
+      await page.getByTestId("toggle-create-task-panel").click();
       const form = page.getByRole("form", { name: "Tạo task" });
       await form.getByLabel("Tiêu đề").fill("Dashboard Task 1");
       await form.getByRole("button", { name: "Tạo task" }).click();
-      await page.getByTestId("col-BACKLOG").getByTestId("task-1").waitFor();
+      await page.waitForURL(`${BASE}/projects/dash-e2e-proj/tasks/1`);
     });
 
     await step("dashboard reflects +1 active project and +1 BACKLOG task", async () => {

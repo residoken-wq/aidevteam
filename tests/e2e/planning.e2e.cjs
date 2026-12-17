@@ -92,11 +92,15 @@ async function contextFor(browser, token) {
       await page.goto(TASKS_URL);
       await page.getByRole("heading", { name: /Task/ }).waitFor();
 
+      await page.getByTestId("toggle-create-task-panel").click();
       const taskForm = page.getByRole("form", { name: "Tạo task" });
       await taskForm.getByLabel("Tiêu đề").fill("Task Planning E2E");
+      await taskForm.getByTestId("create-task-more-options").locator("summary").click();
       await taskForm.getByLabel("Epic").selectOption({ value: "core-feature" });
       await taskForm.getByLabel("Sprint").selectOption({ value: "1" });
       await taskForm.getByRole("button", { name: "Tạo task" }).click();
+      await page.waitForURL(`${TASKS_URL}/1`);
+      await page.goto(TASKS_URL);
 
       const taskCard = page.getByTestId("task-1");
       await taskCard.waitFor();

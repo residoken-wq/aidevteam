@@ -1,22 +1,14 @@
 "use client";
 
-import type { Run, RunsResponse, RunStatus } from "@aidevteam/contracts";
+import { RUN_STATUSES, type Run, type RunsResponse } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
 import { ConfirmDialog } from "../../lib/confirm-dialog";
+import { getRunStatusMeta, runStatusBadgeClass } from "../../lib/run-status";
 import { TableWrap } from "../components/ui";
 import { FilterToolbar } from "../components/filter-toolbar";
-
-const STATUS_LABELS: Record<RunStatus, string> = {
-  QUEUED: "Chờ chạy (QUEUED)",
-  RUNNING: "Đang chạy (RUNNING)",
-  SUCCEEDED: "Thành công (SUCCEEDED)",
-  FAILED: "Thất bại (FAILED)",
-  CANCELLED: "Đã hủy (CANCELLED)",
-  INTERRUPTED: "Gián đoạn (INTERRUPTED)",
-};
 
 export function RunsList({
   runsData,
@@ -125,12 +117,11 @@ export function RunsList({
             aria-describedby={error ? errorId : undefined}
           >
             <option value="">(Tất cả)</option>
-            <option value="QUEUED">QUEUED — Chờ chạy</option>
-            <option value="RUNNING">RUNNING — Đang chạy</option>
-            <option value="SUCCEEDED">SUCCEEDED — Thành công</option>
-            <option value="FAILED">FAILED — Thất bại</option>
-            <option value="CANCELLED">CANCELLED — Đã hủy</option>
-            <option value="INTERRUPTED">INTERRUPTED — Gián đoạn</option>
+            {RUN_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s} — {getRunStatusMeta(s).label}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -217,7 +208,15 @@ export function RunsList({
                       </td>
                       <td data-label="Worker">{r.workerSlug}</td>
                       <td data-label="Trạng thái">
-                        <strong>{STATUS_LABELS[r.status] ?? r.status}</strong>
+                        {(() => {
+                          const meta = getRunStatusMeta(r.status);
+                          return (
+                            <>
+                              <span className={runStatusBadgeClass(meta.tone)}>{meta.label}</span>{" "}
+                              <code className="text-xs muted">{r.status}</code>
+                            </>
+                          );
+                        })()}
                       </td>
                       <td data-label="Lần thử" className="num">#{r.attempt}</td>
                       <td data-label="Xếp hàng" className="col-secondary">{r.queuedAt}</td>

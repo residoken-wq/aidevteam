@@ -9,6 +9,7 @@ import {
   type PrReview,
   type Run,
   type Task,
+  type TaskContract,
   type TaskDependencies,
   type TaskPrFixLoop,
   type TaskPrReviewsResponse,
@@ -19,6 +20,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
+import { getRunStatusMeta, runStatusBadgeClass } from "../../../../../lib/run-status";
+import { DispatchMockForm, type DispatchWorkerOption } from "../dispatch-form";
 
 const LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -77,6 +80,9 @@ export function TaskDetailView({
   canRequestPrReview = false,
   canDispatch = false,
   workers = [],
+  contract = null,
+  initialContractError = null,
+  latestRun = null,
   initialPublishConfirmReviewId = null,
   initialFixConfirmPrKey = null,
   canWrite,
@@ -91,7 +97,10 @@ export function TaskDetailView({
   githubChecksPublishEnabled?: boolean;
   canRequestPrReview?: boolean;
   canDispatch?: boolean;
-  workers?: Array<{ slug: string; name: string }>;
+  workers?: DispatchWorkerOption[];
+  contract?: TaskContract | null;
+  initialContractError?: string | null;
+  latestRun?: Run | null;
   initialPublishConfirmReviewId?: string | null;
   initialFixConfirmPrKey?: string | null;
   canWrite: boolean;
@@ -243,6 +252,118 @@ export function TaskDetailView({
 
   return (
     <div className="stack">
+      {initialContractError ? (
+        <div role="alert" className="alert-error" data-testid="task-contract-save-error">
+          Đã tạo task nhưng chưa lưu được hợp đồng. Bấm &quot;Soạn hợp đồng&quot; ở bước 1 để thử lại.
+        </div>
+      ) : null}
+      <section aria-labelledby="agent-dispatch-steps-heading" className="card stack" data-testid="agent-dispatch-steps-card">
+        <h2 id="agent-dispatch-steps-heading">Giao việc cho agent</h2>
+        <ol className="stack">
+          <li className="card-subtle stack-sm" data-testid="dispatch-step-contract">
+            <div className="cluster-between">
+              <div className="cluster-sm">
+                <strong>1. Hợp đồng</strong>
+                <span className={contract ? "badge badge-success" : "badge badge-warning"}>
+                  {contract ? "Đã có" : "Chưa có"}
+                </span>
+              </div>
+              <Link
+                href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/contract`}
+                className={contract ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm"}
+                data-testid="step-contract-link"
+              >
+                {contract ? "Sửa hợp đồng" : "Soạn hợp đồng"}
+              </Link>
+            </div>
+            {contract ? (
+              <p className="text-sm muted">
+                {contract.objective} ({contract.allowedPaths.length} file được phép)
+              </p>
+            ) : (
+              <p className="text-sm muted">
+                Soạn hợp đồng để xác định mục tiêu, tiêu chí nghiệm thu và phạm vi file được phép sửa.
+              </p>
+            )}
+          </li>
+
+          <li className="card-subtle stack-sm" data-testid="dispatch-step-worker">
+            <div className="cluster-sm">
+              <strong>2. Giao cho worker</strong>
+              <span
+                className={
+                  canDispatch && (task.status === "TODO" || task.status === "IN_PROGRESS") && workers.length > 0
+                    ? "badge badge-info"
+                    : "badge badge-neutral"
+                }
+              >
+                {!canDispatch
+                  ? "Không có quyền"
+                  : workers.length === 0
+                    ? "Chưa có worker"
+                    : task.status === "TODO" || task.status === "IN_PROGRESS"
+                      ? "Sẵn sàng"
+                      : `Trạng thái ${LABELS[task.status]}`}
+              </span>
+            </div>
+            {canDispatch ? (
+              <DispatchMockForm
+                projectSlug={projectSlug}
+                taskNumber={task.number}
+                workers={workers}
+                taskStatus={task.status}
+                hasContract={contract !== null}
+                showRawErrorCode={true}
+                emptyWorkersHint={true}
+                submitLabel="Giao việc"
+              />
+            ) : (
+              <p className="text-sm muted">Bạn chưa có quyền giao việc cho worker.</p>
+            )}
+          </li>
+
+          <li className="card-subtle stack-sm" data-testid="dispatch-step-runs">
+            <div className="cluster-between">
+              <div className="cluster-sm">
+                <strong>3. Lượt chạy</strong>
+                {latestRun ? (
+                  (() => {
+                    const runMeta = getRunStatusMeta(latestRun.status);
+                    return (
+                      <span
+                        className={runStatusBadgeClass(runMeta.tone)}
+                        data-testid="step-latest-run-status"
+                      >
+                        {runMeta.label} <code className="text-xs">{latestRun.status}</code>
+                      </span>
+                    );
+                  })()
+                ) : (
+                  <span className="badge badge-neutral" data-testid="step-latest-run-status">
+                    Chưa chạy
+                  </span>
+                )}
+              </div>
+              <Link
+                href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/runs`}
+                className="btn btn-secondary btn-sm"
+                data-testid="step-runs-link"
+              >
+                Xem lịch sử chạy
+              </Link>
+            </div>
+            {latestRun ? (
+              <p className="text-sm muted">
+                Lần #{latestRun.attempt} trên <code>{latestRun.workerSlug}</code> —{" "}
+                <Link href={`/runs/${latestRun.id}`}>Xem chi tiết lượt chạy</Link>
+              </p>
+            ) : (
+              <p className="text-sm muted">Chưa có lượt chạy nào cho task này.</p>
+            )}
+          </li>
+        </ol>
+      </section>
+
       <div className="card stack-sm">
         <div className="cluster-sm">
           <strong>Trạng thái:</strong> {LABELS[task.status]}

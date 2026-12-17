@@ -45,6 +45,7 @@ async function contextFor(browser, token) {
       await create(page, "mock-e2e", "/srv/e2e/mock", "worker-e2e-proj");
       const row = page.getByTestId("worker-mock-e2e");
       await row.filter({ hasText: "/srv/e2e/mock" }).filter({ hasText: "worker-e2e-proj" }).filter({ hasText: "Đang bật" }).waitFor();
+      await row.getByText("Hướng dẫn kết nối").waitFor();
     });
 
     await step("a nested workspace path is refused with an explanation", async () => {

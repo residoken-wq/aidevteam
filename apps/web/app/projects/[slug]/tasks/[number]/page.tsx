@@ -1,7 +1,9 @@
 import type {
   Project,
+  Run,
   Task,
   TaskActivityResponse,
+  TaskContractResponse,
   TaskDependencies,
   TaskPrReviewsResponse,
   TaskPullRequestsResponse,
@@ -20,10 +22,15 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 export default async function TaskDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string; number: string }>;
+  searchParams?: Promise<{ contractError?: string }>;
 }) {
   const { slug, number: numberStr } = await params;
+  const sp = searchParams ? await searchParams : {};
+  // Flag only: never render query text (content spoofing via crafted links).
+  const initialContractError = sp.contractError === "1" ? "1" : null;
   if (!SLUG_RE.test(slug) || !NUMBER_RE.test(numberStr)) notFound();
 
   const me = await apiGet<Me>("/auth/me");
@@ -48,6 +55,12 @@ export default async function TaskDetailPage({
     `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/reviews`,
   );
   const activity = await apiGet<TaskActivityResponse>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/activity`);
+  const contractData = await apiGet<TaskContractResponse>(
+    `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/contract`,
+  );
+  const runsData = can(me, "run:read")
+    ? await apiGet<{ items: Run[] }>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/runs`)
+    : null;
 
   if (project === null || task === null || deps === null) notFound();
 
@@ -64,7 +77,11 @@ export default async function TaskDetailPage({
             (w.type === "mock" || w.type === "remote_coding") &&
             (w.projectSlug === null || w.projectSlug === slug),
         )
-        .map((w) => ({ slug: w.slug, name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name }))
+        .map((w) => ({
+          slug: w.slug,
+          name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name,
+          type: w.type,
+        }))
     : [];
 
   return (
@@ -85,6 +102,9 @@ export default async function TaskDetailPage({
         canRequestPrReview={canRequestPrReview}
         canDispatch={canDispatch}
         workers={workers}
+        contract={contractData?.contract ?? null}
+        initialContractError={initialContractError}
+        latestRun={runsData?.items?.[0] ?? null}
         canWrite={canWrite}
       />
       <hr className="mt-4 mb-4" />

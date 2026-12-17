@@ -48,12 +48,18 @@ async function contextFor(browser, token) {
   const inCol = (page, status, n) => page.getByTestId(`col-${status}`).getByTestId(`task-${n}`);
 
   const createTask = async (page, title, priority, agentSlug, description) => {
+    await page.getByTestId("toggle-create-task-panel").click();
     const f = page.getByRole("form", { name: "Tạo task" });
     await f.getByLabel("Tiêu đề").fill(title);
-    if (priority) await f.getByLabel("Ưu tiên").selectOption(priority);
-    if (agentSlug) await f.getByLabel("Agent").selectOption(agentSlug);
     if (description) await f.getByLabel("Mô tả").fill(description);
+    if (priority || agentSlug) {
+      await f.getByTestId("create-task-more-options").locator("summary").click();
+      if (priority) await f.getByLabel("Ưu tiên").selectOption(priority);
+      if (agentSlug) await f.getByLabel("Agent").selectOption(agentSlug);
+    }
     await f.getByRole("button", { name: "Tạo task" }).click();
+    await page.waitForURL(/\/projects\/kanban-drawer-e2e\/tasks\/\d+/);
+    await page.goto(`${BASE}/projects/kanban-drawer-e2e/tasks`);
   };
 
   try {
@@ -187,7 +193,7 @@ async function contextFor(browser, token) {
       assert.equal(await page.evaluate(() => globalThis.__xss), undefined, "script from description ran");
 
       // Verify quick links
-      await drawer.getByRole("link", { name: "Mở trang chi tiết" }).waitFor();
+      await drawer.getByRole("link", { name: "Mở trang task" }).waitFor();
       await drawer.getByRole("link", { name: "Hợp đồng task" }).waitFor();
       await drawer.getByRole("link", { name: "Lịch sử chạy" }).waitFor();
 
