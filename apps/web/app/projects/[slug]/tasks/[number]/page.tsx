@@ -1,7 +1,9 @@
 import type {
   Project,
+  Run,
   Task,
   TaskActivityResponse,
+  TaskContractResponse,
   TaskDependencies,
   TaskPrReviewsResponse,
   TaskPullRequestsResponse,
@@ -48,6 +50,12 @@ export default async function TaskDetailPage({
     `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/reviews`,
   );
   const activity = await apiGet<TaskActivityResponse>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/activity`);
+  const contractData = await apiGet<TaskContractResponse>(
+    `/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/contract`,
+  );
+  const runsData = can(me, "run:read")
+    ? await apiGet<{ items: Run[] }>(`/projects/${encodeURIComponent(slug)}/tasks/${numberStr}/runs`)
+    : null;
 
   if (project === null || task === null || deps === null) notFound();
 
@@ -64,7 +72,11 @@ export default async function TaskDetailPage({
             (w.type === "mock" || w.type === "remote_coding") &&
             (w.projectSlug === null || w.projectSlug === slug),
         )
-        .map((w) => ({ slug: w.slug, name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name }))
+        .map((w) => ({
+          slug: w.slug,
+          name: w.type === "remote_coding" ? `${w.name} (agent code thật)` : w.name,
+          type: w.type,
+        }))
     : [];
 
   return (
@@ -85,6 +97,8 @@ export default async function TaskDetailPage({
         canRequestPrReview={canRequestPrReview}
         canDispatch={canDispatch}
         workers={workers}
+        contract={contractData?.contract ?? null}
+        latestRun={runsData?.items?.[0] ?? null}
         canWrite={canWrite}
       />
       <hr className="mt-4 mb-4" />

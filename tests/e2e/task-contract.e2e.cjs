@@ -76,10 +76,21 @@ async function contextFor(browser, token) {
     });
 
     await step("maintainer fills and saves contract", async () => {
-      const textarea = maintPage.getByLabel("Nội dung JSON hợp đồng (TaskContract):");
-      await textarea.fill(JSON.stringify(sampleContract, null, 2));
+      await maintPage.getByLabel("Mục tiêu").fill(sampleContract.objective);
+      await maintPage.getByTestId("contract-ac-input-0").fill(sampleContract.acceptanceCriteria[0].text);
+      await maintPage.getByTestId("contract-ac-add").click();
+      await maintPage.getByTestId("contract-ac-input-1").fill(sampleContract.acceptanceCriteria[1].text);
+      await maintPage.getByLabel("File được phép sửa").fill(sampleContract.allowedPaths.join("\n"));
+      await maintPage.getByLabel("File cấm sửa").fill(sampleContract.forbiddenPaths.join("\n"));
+      await maintPage.getByLabel("Lệnh test").fill(sampleContract.testCommands.map((c) => c.join(" ")).join("\n"));
+      await maintPage.getByLabel("Ngoài phạm vi").fill(sampleContract.outOfScope.join("\n"));
+      await maintPage.getByLabel("Ghi chú").fill(sampleContract.notes);
+
       await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
-      await maintPage.getByText("Lưu hợp đồng thành công.").waitFor();
+      await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1`);
+      await maintPage.getByTestId("dispatch-step-contract").filter({ hasText: "Đã có" }).waitFor();
+      await maintPage.getByTestId("step-contract-link").click();
+      await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1/contract`);
     });
 
     await step("maintainer sees prompt preview containing AC and objective", async () => {
