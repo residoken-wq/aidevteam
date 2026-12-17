@@ -66,8 +66,10 @@ async function contextFor(browser, token) {
 
     await step("task requiring capabilities the agent lacks is rejected with mismatch error", async () => {
       await page.goto(`${BASE}/projects/assign-e2e-proj/tasks`);
+      await page.getByTestId("toggle-create-task-panel").click();
       const f = page.getByRole("form", { name: "Tạo task" });
       await f.getByLabel("Tiêu đề").fill("React Task");
+      await f.getByTestId("create-task-more-options").locator("summary").click();
       await f.locator('select[name="agentSlug"]').selectOption("agent-e2e-solo");
       await f.getByLabel("Năng lực yêu cầu (cách nhau bởi dấu phẩy)").fill("react, frontend");
       await f.getByRole("button", { name: "Tạo task" }).click();
@@ -78,11 +80,15 @@ async function contextFor(browser, token) {
 
     await step("task requiring matching capabilities is assigned and moved to active work", async () => {
       await page.goto(`${BASE}/projects/assign-e2e-proj/tasks`);
+      await page.getByTestId("toggle-create-task-panel").click();
       const f = page.getByRole("form", { name: "Tạo task" });
       await f.getByLabel("Tiêu đề").fill("Backend Task 1");
+      await f.getByTestId("create-task-more-options").locator("summary").click();
       await f.locator('select[name="agentSlug"]').selectOption("agent-e2e-solo");
       await f.getByLabel("Năng lực yêu cầu (cách nhau bởi dấu phẩy)").fill("backend");
       await f.getByRole("button", { name: "Tạo task" }).click();
+      await page.waitForURL(`${BASE}/projects/assign-e2e-proj/tasks/1`);
+      await page.goto(`${BASE}/projects/assign-e2e-proj/tasks`);
 
       // Task 1 card appears
       await page.getByTestId("task-1").filter({ hasText: "Backend Task 1" }).waitFor();
@@ -104,8 +110,10 @@ async function contextFor(browser, token) {
 
     await step("assigning a second task to the agent is rejected due to capacity limit", async () => {
       await page.goto(`${BASE}/projects/assign-e2e-proj/tasks`);
+      await page.getByTestId("toggle-create-task-panel").click();
       const f = page.getByRole("form", { name: "Tạo task" });
       await f.getByLabel("Tiêu đề").fill("Backend Task 2");
+      await f.getByTestId("create-task-more-options").locator("summary").click();
       await f.locator('select[name="agentSlug"]').selectOption("agent-e2e-solo");
       await f.getByLabel("Năng lực yêu cầu (cách nhau bởi dấu phẩy)").fill("backend");
       await f.getByRole("button", { name: "Tạo task" }).click();

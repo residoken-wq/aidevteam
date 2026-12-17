@@ -62,9 +62,12 @@ async function contextFor(browser, token) {
   };
 
   const createTask = async (page, title) => {
+    await page.getByTestId("toggle-create-task-panel").click();
     const f = page.getByRole("form", { name: "Tạo task" });
     await f.getByLabel("Tiêu đề").fill(title);
     await f.getByRole("button", { name: "Tạo task" }).click();
+    await page.waitForURL(new RegExp(`/projects/${projSlug}/tasks/\\d+`));
+    await page.goto(`${BASE}/projects/${projSlug}/tasks`);
   };
 
   const createWorker = async (page, slug, name, path, projectSlug) => {

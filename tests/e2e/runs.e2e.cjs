@@ -39,10 +39,13 @@ async function contextFor(browser, token) {
     await done;
   };
   const createTask = async (page, title, description) => {
+    await page.getByTestId("toggle-create-task-panel").click();
     const f = page.getByRole("form", { name: "Tạo task" });
     await f.getByLabel("Tiêu đề").fill(title);
     if (description) await f.getByLabel("Mô tả").fill(description);
     await f.getByRole("button", { name: "Tạo task" }).click();
+    await page.waitForURL(/\/projects\/runs-e2e-proj\/tasks\/\d+/);
+    await page.goto(`${BASE}/projects/runs-e2e-proj/tasks`);
   };
   const createWorker = async (page, slug, name, path, projectSlug) => {
     await page.goto(`${BASE}/workers`);
@@ -108,7 +111,9 @@ async function contextFor(browser, token) {
       // AC-9b: ensure no active script or img tags rendered from task
       // Next.js injects its own <script> tags, so look only for the injected payload, not every script/img on the page.
       assert.equal(await mpage.locator('img[src="x"]').count(), 0, "HTML from task was rendered as an img tag");
-      assert.equal(await mpage.evaluate(() => [...globalThis.document.scripts].some((s) => (s.textContent || "").includes("__xss"))), false, "HTML from task was rendered as a script tag");
+      // The RSC payload of a full page load carries the task description as escaped string data inside Next.js <script> tags,
+      // so match only a script element whose whole body is the injected payload (what an HTML injection would create).
+      assert.equal(await mpage.evaluate(() => [...globalThis.document.scripts].some((s) => (s.textContent || "").trim() === "window.__xss=1")), false, "HTML from task was rendered as a script tag");
       assert.equal(await mpage.evaluate(() => globalThis.__xss), undefined, "script from task ran");
     });
 

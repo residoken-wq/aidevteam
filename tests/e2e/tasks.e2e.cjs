@@ -45,10 +45,13 @@ async function contextFor(browser, token) {
     await done;
   };
   const createTask = async (page, title, description) => {
+    await page.getByTestId("toggle-create-task-panel").click();
     const f = page.getByRole("form", { name: "Tạo task" });
     await f.getByLabel("Tiêu đề").fill(title);
     if (description) await f.getByLabel("Mô tả").fill(description);
     await f.getByRole("button", { name: "Tạo task" }).click();
+    await page.waitForURL(/\/projects\/kanban-e2e\/tasks\/\d+/);
+    await page.goto(`${BASE}/projects/kanban-e2e/tasks`);
   };
   try {
     const ctx = await contextFor(browser, process.env.MAINT_TOKEN);
