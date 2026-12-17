@@ -1,9 +1,6 @@
 import type { Agent, Epic, Project, ProjectTaskDependencies, Sprint, Task, TaskDependencies, Worker } from "@aidevteam/contracts";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
-import { homeCrumb } from "../../../../lib/nav";
-import { PageHeader } from "../../../components/ui";
 import { Board } from "./board";
 
 export const dynamic = "force-dynamic";
@@ -76,31 +73,7 @@ export default async function TasksPage({
 
   return (
     <div className="stack">
-      <PageHeader
-        breadcrumbs={[
-          ...homeCrumb(me),
-          { label: "Dự án", href: "/projects" },
-          { label: project?.name ?? slug },
-        ]}
-        title={`Task — ${project?.name ?? slug}`}
-        actions={
-          <Link href="/projects" className="btn btn-secondary btn-sm">
-            ← Dự án
-          </Link>
-        }
-      />
-      <nav aria-label="Project tabs" className="tabs">
-        <strong>Task</strong>
-        <Link href={`/projects/${slug}/planning`}>
-          Kế hoạch
-        </Link>
-        <Link href={`/projects/${slug}/github`}>
-          GitHub
-        </Link>
-        {can(me, "project:assign") ? (
-          <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
-        ) : null}
-      </nav>
+      <h2>Task — {project?.name ?? slug}</h2>
       {data === null || project === null ? (
         <p role="status">Bạn chưa có quyền xem task của dự án này.</p>
       ) : (

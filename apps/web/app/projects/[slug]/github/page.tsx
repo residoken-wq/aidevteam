@@ -1,7 +1,6 @@
 import type { Project, ProjectGithubPrState, ProjectGithubResponse } from "@aidevteam/contracts";
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { apiGet, can, type Me } from "../../../../lib/server-api";
+import { apiGet } from "../../../../lib/server-api";
 import { ProjectGithubView } from "./github-view";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +26,6 @@ export default async function ProjectGithubPage({
   const sp = (await searchParams) ?? {};
   const state = parseStateParam(sp.state);
 
-  const me = await apiGet<Me>("/auth/me");
   const project = await apiGet<Project>(`/projects/${slug}`);
   if (project === null) notFound();
 
@@ -35,22 +33,7 @@ export default async function ProjectGithubPage({
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/projects">← Dự án</Link>
-      </p>
-      <h1>GitHub — {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" className="tabs-nav">
-        <Link href={`/projects/${slug}/tasks`}>
-          Task
-        </Link>
-        <Link href={`/projects/${slug}/planning`}>
-          Kế hoạch
-        </Link>
-        <strong>GitHub</strong>
-        {can(me, "project:assign") ? (
-          <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
-        ) : null}
-      </nav>
+      <h2>GitHub — {project.name} ({slug})</h2>
 
       {githubData === null ? (
         <p role="status">Bạn chưa có quyền xem dữ liệu GitHub của dự án này.</p>
