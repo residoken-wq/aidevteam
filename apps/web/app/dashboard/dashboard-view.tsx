@@ -4,6 +4,7 @@ import type {
   PendingReleasesResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
+import { getRunStatusMeta, runStatusBadgeClass } from "../../lib/run-status";
 import type { Me } from "../../lib/server-api";
 import { can } from "../../lib/server-api";
 import { computeOnboardingSteps } from "../../lib/onboarding";
@@ -313,7 +314,17 @@ export function DashboardView({
                         </td>
                         <td>{r.projectSlug}</td>
                         <td>#{r.taskNumber}</td>
-                        <td>{r.status}</td>
+                        <td>
+                          {(() => {
+                            const meta = getRunStatusMeta(r.status);
+                            return (
+                              <>
+                                <span className={runStatusBadgeClass(meta.tone)}>{meta.label}</span>{" "}
+                                <code className="text-xs muted">{r.status}</code>
+                              </>
+                            );
+                          })()}
+                        </td>
                         <td>{r.finishedAt ?? "—"}</td>
                       </tr>
                     ))}
