@@ -80,6 +80,7 @@ export function TaskDetailView({
   canDispatch = false,
   workers = [],
   contract = null,
+  initialContractError = null,
   latestRun = null,
   initialPublishConfirmReviewId = null,
   initialFixConfirmPrKey = null,
@@ -97,6 +98,7 @@ export function TaskDetailView({
   canDispatch?: boolean;
   workers?: DispatchWorkerOption[];
   contract?: TaskContract | null;
+  initialContractError?: string | null;
   latestRun?: Run | null;
   initialPublishConfirmReviewId?: string | null;
   initialFixConfirmPrKey?: string | null;
@@ -249,6 +251,13 @@ export function TaskDetailView({
 
   return (
     <div className="stack">
+      {initialContractError ? (
+        <div role="alert" className="alert-error" data-testid="task-contract-save-error">
+          {initialContractError === "1"
+            ? "Đã tạo task nhưng chưa lưu được hợp đồng."
+            : `Đã tạo task nhưng chưa lưu được hợp đồng: ${initialContractError}`}
+        </div>
+      ) : null}
       <section aria-labelledby="agent-dispatch-steps-heading" className="card stack" data-testid="agent-dispatch-steps-card">
         <h2 id="agent-dispatch-steps-heading">Giao việc cho agent</h2>
         <ol className="stack">

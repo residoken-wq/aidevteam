@@ -7,6 +7,7 @@ import {
   type Epic,
   type Sprint,
   type Task,
+  type TaskContract,
   type TaskDependencies,
   type TaskStatus,
 } from "@aidevteam/contracts";
@@ -14,6 +15,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { sendJson } from "../../../../lib/api-errors";
+import {
+  buildContractFromTemplate,
+  getTaskTemplate,
+  TASK_TEMPLATES,
+  type TaskTemplateKey,
+} from "../../../../lib/task-templates";
+import { splitNonEmptyLines } from "./[number]/contract/contract-form-model";
 import { DispatchMockForm } from "./dispatch-form";
 import {
   buildKanbanQuery,
@@ -725,13 +733,21 @@ function CreateTaskForm({
 }) {
   const router = useRouter();
   const errorId = useId();
+  const allowedPathsHintId = useId();
+  const templateHintId = useId();
+  const [templateKey, setTemplateKey] = useState<TaskTemplateKey>("custom");
+  const [allowedPathsText, setAllowedPathsText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const selectedTemplate = getTaskTemplate(templateKey);
+  const isTemplateActive = templateKey !== "custom";
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
     const d = new FormData(form);
+    const title = String(d.get("title") ?? "");
     const description = String(d.get("description") ?? "");
     const agentSlug = String(d.get("agentSlug") ?? "");
     const epicSlug = String(d.get("epicSlug") ?? "");
@@ -742,9 +758,17 @@ function CreateTaskForm({
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
+
+    const allowedPaths = splitNonEmptyLines(allowedPathsText);
+    if (isTemplateActive && allowedPaths.length === 0) {
+      setError("Vui lòng nhập ít nhất 1 đường dẫn/glob trong mục File agent được phép sửa.");
+      return;
+    }
+
     setBusy(true);
+    setError(null);
     const r = await sendJson<Task>("POST", `/api/projects/${encodeURIComponent(projectSlug)}/tasks`, {
-      title: String(d.get("title") ?? ""),
+      title,
       priority: String(d.get("priority") ?? "medium"),
       ...(description ? { description } : {}),
       ...(agentSlug ? { agentSlug } : {}),
@@ -752,22 +776,97 @@ function CreateTaskForm({
       ...(sprintNumber !== undefined ? { sprintNumber } : {}),
       ...(requiredCapabilities.length > 0 ? { requiredCapabilities } : {}),
     });
+    if (!r.ok) {
+      setBusy(false);
+      return setError(r.error);
+    }
+
+    let contractErrorQuery = "";
+    const contractPayload = buildContractFromTemplate(templateKey, {
+      title,
+      description,
+      allowedPaths,
+    });
+    if (contractPayload) {
+      const putRes = await sendJson<TaskContract>(
+        "PUT",
+        `/api/projects/${encodeURIComponent(projectSlug)}/tasks/${r.data.number}/contract`,
+        contractPayload,
+      );
+      if (!putRes.ok) {
+        const msg = putRes.error.slice(0, 300);
+        contractErrorQuery = `?contractError=${encodeURIComponent(msg || "1")}`;
+      }
+    }
+
     setBusy(false);
-    if (!r.ok) return setError(r.error);
     setError(null);
     form.reset();
-    router.push(`/projects/${encodeURIComponent(projectSlug)}/tasks/${r.data.number}`);
+    setTemplateKey("custom");
+    setAllowedPathsText("");
+    router.push(`/projects/${encodeURIComponent(projectSlug)}/tasks/${r.data.number}${contractErrorQuery}`);
   }
 
   return (
     <form onSubmit={onSubmit} aria-label="Tạo task" className="card stack">
       <div className="stack">
+        <div className="field">
+          <label htmlFor="create-task-template">Mẫu</label>
+          <select
+            id="create-task-template"
+            name="template"
+            value={templateKey}
+            onChange={(e) => {
+              setTemplateKey(e.target.value as TaskTemplateKey);
+              setError(null);
+            }}
+            disabled={busy}
+            aria-describedby={templateHintId}
+            data-testid="create-task-template"
+          >
+            {TASK_TEMPLATES.map((t) => (
+              <option key={t.key} value={t.key}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <span id={templateHintId} className="field-hint" data-testid="create-task-template-hint">
+            {selectedTemplate.hint}
+          </span>
+        </div>
         <label className="field">
           Tiêu đề <input name="title" required maxLength={200} aria-describedby={error ? errorId : undefined} />
         </label>
         <label className="field input-md">
-          Mô tả <textarea name="description" maxLength={10000} rows={3} />
+          Mô tả{" "}
+          <textarea
+            name="description"
+            maxLength={10000}
+            rows={3}
+            placeholder={selectedTemplate.descriptionPlaceholder}
+          />
         </label>
+        {isTemplateActive ? (
+          <div className="field">
+            <label htmlFor="create-task-allowed-paths">File agent được phép sửa</label>
+            <textarea
+              id="create-task-allowed-paths"
+              name="allowedPaths"
+              rows={3}
+              required
+              value={allowedPathsText}
+              onChange={(e) => setAllowedPathsText(e.target.value)}
+              disabled={busy}
+              className="input-mono"
+              placeholder={"apps/web/**\npackages/contracts/*.ts"}
+              aria-describedby={error ? `${allowedPathsHintId} ${errorId}` : allowedPathsHintId}
+              data-testid="create-task-allowed-paths"
+            />
+            <span id={allowedPathsHintId} className="field-hint">
+              Agent chỉ sửa được file có sẵn khớp các dòng này
+            </span>
+          </div>
+        ) : null}
       </div>
       <details data-testid="create-task-more-options">
         <summary>Tuỳ chọn khác</summary>
