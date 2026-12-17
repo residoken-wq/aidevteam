@@ -92,7 +92,8 @@ async function contextFor(browser, token) {
       );
 
       await page.getByText(/mock.*chạy giả để thử/i).waitFor();
-      await page.getByText(/remote_coding.*agent code thật/i).waitFor();
+      // The worker type <option> also mentions remote_coding, so scope to the explanatory paragraph.
+      await page.locator("p", { hasText: /remote_coding.*agent code thật/i }).first().waitFor();
 
       const fixedSelect = page.getByTestId("worker-fixed-project");
       await fixedSelect.waitFor();
