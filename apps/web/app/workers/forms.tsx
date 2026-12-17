@@ -4,7 +4,13 @@ import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
 
-export function CreateWorkerForm({ projects }: { projects: string[] }) {
+export function CreateWorkerForm({
+  projects = [],
+  fixedProjectSlug,
+}: {
+  projects?: string[];
+  fixedProjectSlug?: string;
+}) {
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +22,7 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
     const form = e.currentTarget;
     const d = new FormData(form);
     const description = String(d.get("description") ?? "");
-    const projectSlug = String(d.get("projectSlug") ?? "");
+    const projectSlug = fixedProjectSlug ?? String(d.get("projectSlug") ?? "");
     const r = await sendJson("POST", "/api/workers", {
       slug: String(d.get("slug") ?? ""),
       name: String(d.get("name") ?? ""),
@@ -53,14 +59,28 @@ export function CreateWorkerForm({ projects }: { projects: string[] }) {
         </label>
         <label className="field">
           Dự án{" "}
-          <select name="projectSlug" defaultValue="">
-            <option value="">(không gắn)</option>
-            {projects.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
+          {fixedProjectSlug ? (
+            <>
+              <input type="hidden" name="projectSlug" value={fixedProjectSlug} />
+              <select
+                value={fixedProjectSlug}
+                disabled
+                aria-label="Dự án"
+                data-testid="worker-fixed-project"
+              >
+                <option value={fixedProjectSlug}>{fixedProjectSlug}</option>
+              </select>
+            </>
+          ) : (
+            <select name="projectSlug" defaultValue="">
+              <option value="">(không gắn)</option>
+              {projects.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          )}
         </label>
         <label className="field">
           Mô tả <input name="description" maxLength={2000} />

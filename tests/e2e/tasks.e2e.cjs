@@ -69,6 +69,9 @@ async function contextFor(browser, token) {
       await page.getByLabel("Tên").fill("Kanban E2E");
       await page.getByRole("button", { name: "Tạo dự án" }).click();
       await page.getByRole("link", { name: "kanban-e2e" }).click();
+      // The project link opens the overview hub (UXR-1); the board is under the Task tab.
+      await page.waitForURL(`${BASE}/projects/kanban-e2e`);
+      await page.getByTestId("project-tab-tasks").click();
       await page.getByRole("heading", { name: "Task — Kanban E2E" }).waitFor();
       await createTask(page, "<b>Task một</b>", XSS);
       await inCol(page, "BACKLOG", 1).waitFor();

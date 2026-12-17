@@ -62,9 +62,11 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                     {data.items.map((p) => (
                       <tr key={p.slug} data-testid={`project-${p.slug}`}>
                         <td data-label="Mã">
-                          <Link href={`/projects/${p.slug}/tasks`}>{p.slug}</Link>
+                          <Link href={`/projects/${p.slug}`}>{p.slug}</Link>
                         </td>
-                        <td data-label="Tên">{p.name}</td>
+                        <td data-label="Tên">
+                          <Link href={`/projects/${p.slug}`}>{p.name}</Link>
+                        </td>
                         <td data-label="Mô tả" className="col-secondary">{p.description ?? ""}</td>
                         <td data-label="Trạng thái">{p.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
                         {canWrite ? <td data-label="Thao tác">{p.archivedAt ? null : <ProjectRowActions slug={p.slug} name={p.name} />}</td> : null}
