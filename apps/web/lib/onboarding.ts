@@ -1,18 +1,9 @@
 import type { Dashboard } from "@aidevteam/contracts";
 import { can, type Me } from "./server-api";
 
-export type OnboardingStepStatus = "done" | "pending" | "unknown" | "no_permission";
+import type { OnboardingStep, OnboardingStepStatus } from "./onboarding-step";
 
-export interface OnboardingStep {
-  id: "project" | "agent" | "worker" | "github" | "task";
-  order: number;
-  title: string;
-  description: string;
-  status: OnboardingStepStatus;
-  statusLabel: string;
-  href: string | null;
-  actionLabel: string;
-}
+export { isOnboardingComplete, type OnboardingStep, type OnboardingStepStatus } from "./onboarding-step";
 
 export interface OnboardingInput {
   me: Me | null;
@@ -151,8 +142,4 @@ export function computeOnboardingSteps(input: OnboardingInput): OnboardingStep[]
       actionLabel: firstProjectSlug ? "Mở Task dự án" : "Xem Task",
     }),
   ];
-}
-
-export function isOnboardingComplete(steps: readonly OnboardingStep[]): boolean {
-  return steps.length > 0 && steps.every((s) => s.status === "done");
 }

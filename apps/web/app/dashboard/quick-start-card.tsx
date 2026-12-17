@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { isOnboardingComplete, type OnboardingStep, type OnboardingStepStatus } from "../../lib/onboarding";
+import { isOnboardingComplete, type OnboardingStep, type OnboardingStepStatus } from "../../lib/onboarding-step";
 
 const STATUS_BADGE_CLASS: Record<OnboardingStepStatus, string> = {
   done: "badge badge-success",
