@@ -59,11 +59,11 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
       { href: "/runs", label: "Lượt chạy" },
     ]);
 
+    // /inbox needs approval:read (GET /owner-inbox), so it is absent without it.
     const limitedMe = makeMe(["dashboard:read", "project:read"]);
     const limitedSections = navSections(limitedMe);
     expect(getBottomNavItems(limitedSections.main)).toEqual([
       { href: "/dashboard", label: "Tổng quan" },
-      { href: "/inbox", label: "Việc chờ tôi" },
       { href: "/projects", label: "Dự án" },
     ]);
   });
@@ -119,7 +119,7 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     expect(html).toContain('data-testid="mobile-bottom-nav"');
     expect(html).toContain('data-testid="mobile-bottom-nav-more"');
     expect(html).toContain("Tổng quan");
-    expect(html).toContain("Việc chờ tôi");
+    expect(html).not.toContain('href="/inbox"');
     expect(html).toContain("Dự án");
     expect(html).toContain("Lượt chạy");
     expect(html).not.toContain('href="/approvals"');
@@ -128,6 +128,6 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     // Inactive /dashboard link does not have aria-current="page"
     expect(html).not.toMatch(/href="\/dashboard"[^>]*aria-current="page"/);
     // Sidebar items include explanatory title tooltips
-    expect(html).toMatch(/href="\/inbox"[^>]*title="[^"]+"/);
+    expect(html).toMatch(/href="\/runs"[^>]*title="Theo dõi[^"]+"/);
   });
 });

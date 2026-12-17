@@ -144,11 +144,10 @@ describe("navItems (AC-1)", () => {
     expect(items.map((i) => i.href)).not.toContain("/members");
   });
 
-  it("hides Việc chờ tôi (/inbox) when dashboard:read permission is missing", () => {
-    const permsWithoutDashboard = Array.from(ROLE_PERMISSIONS.viewer).filter(
-      (p) => p !== "dashboard:read",
-    );
-    const me = fakeMe({ roles: ["viewer"], permissions: permsWithoutDashboard });
+  it("hides Việc chờ tôi (/inbox) when approval:read permission is missing, even with dashboard:read", () => {
+    const permsWithoutApproval = Array.from(ROLE_PERMISSIONS.viewer).filter((p) => p !== "approval:read");
+    const me = fakeMe({ roles: ["viewer"], permissions: [...new Set([...permsWithoutApproval, "dashboard:read"])] });
+    expect(navItems(me).map((i) => i.href)).toContain("/dashboard");
     const items = navItems(me);
 
     expect(items.map((i) => i.href)).not.toContain("/inbox");

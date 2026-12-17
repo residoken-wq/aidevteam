@@ -15,6 +15,9 @@ export function navItems(me: Me | null): NavItem[] {
   if (me.activeOrg) {
     if (can(me, "dashboard:read")) {
       items.push({ href: "/dashboard", label: "Tổng quan", section: "main" });
+    }
+    // GET /owner-inbox requires approval:read (apps/api/src/owner-inbox/owner-inbox.controller.ts).
+    if (can(me, "approval:read")) {
       items.push({ href: "/inbox", label: "Việc chờ tôi", section: "main" });
     }
     if (can(me, "project:read")) {
