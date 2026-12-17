@@ -794,8 +794,8 @@ function CreateTaskForm({
         contractPayload,
       );
       if (!putRes.ok) {
-        const msg = putRes.error.slice(0, 300);
-        contractErrorQuery = `?contractError=${encodeURIComponent(msg || "1")}`;
+        // Only a flag travels in the URL: query text is attacker-controllable, so the page shows a fixed message.
+        contractErrorQuery = "?contractError=1";
       }
     }
 

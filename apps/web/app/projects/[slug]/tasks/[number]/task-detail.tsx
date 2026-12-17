@@ -253,9 +253,7 @@ export function TaskDetailView({
     <div className="stack">
       {initialContractError ? (
         <div role="alert" className="alert-error" data-testid="task-contract-save-error">
-          {initialContractError === "1"
-            ? "Đã tạo task nhưng chưa lưu được hợp đồng."
-            : `Đã tạo task nhưng chưa lưu được hợp đồng: ${initialContractError}`}
+          Đã tạo task nhưng chưa lưu được hợp đồng. Bấm &quot;Soạn hợp đồng&quot; ở bước 1 để thử lại.
         </div>
       ) : null}
       <section aria-labelledby="agent-dispatch-steps-heading" className="card stack" data-testid="agent-dispatch-steps-card">

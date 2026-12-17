@@ -29,10 +29,8 @@ export default async function TaskDetailPage({
 }) {
   const { slug, number: numberStr } = await params;
   const sp = searchParams ? await searchParams : {};
-  const initialContractError =
-    typeof sp.contractError === "string" && sp.contractError.trim().length > 0
-      ? sp.contractError.trim()
-      : null;
+  // Flag only: never render query text (content spoofing via crafted links).
+  const initialContractError = sp.contractError === "1" ? "1" : null;
   if (!SLUG_RE.test(slug) || !NUMBER_RE.test(numberStr)) notFound();
 
   const me = await apiGet<Me>("/auth/me");
