@@ -28,6 +28,7 @@ import {
   filterKanbanTasks,
   hasActiveKanbanFilters,
 } from "../../../../lib/kanban-filter";
+import { getKanbanCardPrimaryAction } from "../../../../lib/kanban-card-action";
 import {
   loadScrollPosition,
   saveScrollPosition,
@@ -537,6 +538,7 @@ export function Board({
               {items.map((t) => {
                 const taskDeps = deps[t.number];
                 const isBlocked = (taskDeps?.blockedBy?.length ?? 0) > 0;
+                const primaryAction = getKanbanCardPrimaryAction(projectSlug, t.number, t.status);
                 return (
                   <article
                     key={t.number}
@@ -587,94 +589,108 @@ export function Board({
                         {t.agentSlug ? ` · Agent: ${t.agentSlug}` : ""}
                       </small>
                     </div>
-                    {t.requiredCapabilities && t.requiredCapabilities.length > 0 ? (
-                      <div>
-                        <small className="muted">Yêu cầu: {t.requiredCapabilities.join(", ")}</small>
-                      </div>
-                    ) : null}
-                    {t.description ? (
-                      <details>
-                        <summary>Mô tả</summary>
-                        <p className="pre-wrap">{t.description}</p>
-                      </details>
-                    ) : null}
-                    {t.cancelReason ? (
-                      <div>
-                        <small>Lý do hủy: {t.cancelReason}</small>
-                      </div>
-                    ) : null}
-                    <details data-testid={`task-${t.number}-deps`}>
-                      <summary>Phụ thuộc ({taskDeps?.dependsOn?.length ?? 0})</summary>
-                      <div className="card-subtle mt-1">
+                    <div>
+                      <Link
+                        href={primaryAction.href}
+                        data-testid={`task-${t.number}-primary-action`}
+                        className={primaryAction.variant === "primary" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
+                      >
+                        {primaryAction.label}
+                      </Link>
+                    </div>
+                    <details data-testid={`task-${t.number}-actions`}>
+                      <summary>Thao tác</summary>
+                      <div className="stack-sm mt-1">
+                        {t.requiredCapabilities && t.requiredCapabilities.length > 0 ? (
+                          <div>
+                            <small className="muted">Yêu cầu: {t.requiredCapabilities.join(", ")}</small>
+                          </div>
+                        ) : null}
+                        {t.description ? (
+                          <details>
+                            <summary>Mô tả</summary>
+                            <p className="pre-wrap">{t.description}</p>
+                          </details>
+                        ) : null}
+                        {t.cancelReason ? (
+                          <div>
+                            <small>Lý do hủy: {t.cancelReason}</small>
+                          </div>
+                        ) : null}
+                        <details data-testid={`task-${t.number}-deps`}>
+                          <summary>Phụ thuộc ({taskDeps?.dependsOn?.length ?? 0})</summary>
+                          <div className="card-subtle mt-1">
+                            <div>
+                              <small><strong>Phụ thuộc vào:</strong></small>
+                              {(!taskDeps?.dependsOn || taskDeps.dependsOn.length === 0) ? (
+                                <div><small>(Không có)</small></div>
+                              ) : (
+                                <ul className="list-compact">
+                                  {taskDeps.dependsOn.map((dep) => (
+                                    <li key={dep.number}>
+                                      #{dep.number} {dep.title} ({LABELS[dep.status]})
+                                      {canWrite ? (
+                                        <button
+                                          type="button"
+                                          className="btn-secondary btn-sm"
+                                          onClick={() => removeDep(t.number, dep.number)}
+                                          aria-label={`Gỡ phụ thuộc #${dep.number}`}
+                                        >
+                                          Gỡ
+                                        </button>
+                                      ) : null}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+
+                            {isBlocked ? (
+                              <div className="mt-1">
+                                <small className="alert-error">
+                                  <strong>Bị chặn bởi:</strong>{" "}
+                                  {(taskDeps?.blockedBy ?? []).map((b) => `#${b.number} (${LABELS[b.status]})`).join(", ")}
+                                </small>
+                              </div>
+                            ) : null}
+
+                            {taskDeps?.dependents && taskDeps.dependents.length > 0 ? (
+                              <div className="mt-1">
+                                <small><strong>Task phụ thuộc vào task này:</strong></small>
+                                <ul className="list-compact">
+                                  {taskDeps.dependents.map((dep) => (
+                                    <li key={dep.number}>
+                                      #{dep.number} {dep.title} ({LABELS[dep.status]})
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+
+                            {canWrite && t.status !== "DONE" && t.status !== "CANCELLED" ? (
+                              <AddDependencyForm
+                                projectSlug={projectSlug}
+                                taskNumber={t.number}
+                                onBeforeRefresh={recordScrollForRefresh}
+                                onAdded={async () => {
+                                  await reloadDeps(t.number);
+                                  router.refresh();
+                                }}
+                              />
+                            ) : null}
+                          </div>
+                        </details>
                         <div>
-                          <small><strong>Phụ thuộc vào:</strong></small>
-                          {(!taskDeps?.dependsOn || taskDeps.dependsOn.length === 0) ? (
-                            <div><small>(Không có)</small></div>
-                          ) : (
-                            <ul className="list-compact">
-                              {taskDeps.dependsOn.map((dep) => (
-                                <li key={dep.number}>
-                                  #{dep.number} {dep.title} ({LABELS[dep.status]})
-                                  {canWrite ? (
-                                    <button
-                                      type="button"
-                                      className="btn-secondary btn-sm"
-                                      onClick={() => removeDep(t.number, dep.number)}
-                                      aria-label={`Gỡ phụ thuộc #${dep.number}`}
-                                    >
-                                      Gỡ
-                                    </button>
-                                  ) : null}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
+                          <small>
+                            <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${t.number}/runs`}>Lịch sử chạy</Link>
+                          </small>
                         </div>
-
-                        {isBlocked ? (
-                          <div className="mt-1">
-                            <small className="alert-error">
-                              <strong>Bị chặn bởi:</strong>{" "}
-                              {(taskDeps?.blockedBy ?? []).map((b) => `#${b.number} (${LABELS[b.status]})`).join(", ")}
-                            </small>
-                          </div>
-                        ) : null}
-
-                        {taskDeps?.dependents && taskDeps.dependents.length > 0 ? (
-                          <div className="mt-1">
-                            <small><strong>Task phụ thuộc vào task này:</strong></small>
-                            <ul className="list-compact">
-                              {taskDeps.dependents.map((dep) => (
-                                <li key={dep.number}>
-                                  #{dep.number} {dep.title} ({LABELS[dep.status]})
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : null}
-
-                        {canWrite && t.status !== "DONE" && t.status !== "CANCELLED" ? (
-                          <AddDependencyForm
-                            projectSlug={projectSlug}
-                            taskNumber={t.number}
-                            onBeforeRefresh={recordScrollForRefresh}
-                            onAdded={async () => {
-                              await reloadDeps(t.number);
-                              router.refresh();
-                            }}
-                          />
+                        {canWrite && TASK_TRANSITIONS[t.status].length > 0 ? <MoveControl task={t} onMove={move} /> : null}
+                        {canDispatch && (t.status === "TODO" || t.status === "IN_PROGRESS") ? (
+                          <DispatchMockForm projectSlug={projectSlug} taskNumber={t.number} workers={workers} />
                         ) : null}
                       </div>
                     </details>
-                    <div>
-                      <small>
-                        <Link href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${t.number}/runs`}>Lịch sử chạy</Link>
-                      </small>
-                    </div>
-                    {canWrite && TASK_TRANSITIONS[t.status].length > 0 ? <MoveControl task={t} onMove={move} /> : null}
-                    {canDispatch && (t.status === "TODO" || t.status === "IN_PROGRESS") ? (
-                      <DispatchMockForm projectSlug={projectSlug} taskNumber={t.number} workers={workers} />
-                    ) : null}
                   </article>
                 );
               })}

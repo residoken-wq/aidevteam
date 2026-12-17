@@ -95,6 +95,10 @@ async function contextFor(browser, token) {
 
       // Move Task 1 to TODO (taking the single active slot)
       const card = page.getByTestId("task-1");
+      const actions = card.getByTestId("task-1-actions");
+      if ((await actions.getAttribute("open")) === null) {
+        await actions.locator("summary", { hasText: "Thao tác" }).click();
+      }
       await card.getByLabel("Chuyển sang").selectOption({ label: "Cần làm" });
       const done = page.waitForResponse(
         (r) => r.request().method() === "POST" && r.url().includes("/tasks/1/transitions"),
