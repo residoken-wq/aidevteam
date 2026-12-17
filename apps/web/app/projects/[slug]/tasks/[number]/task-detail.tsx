@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
+import { getRunStatusMeta, runStatusBadgeClass } from "../../../../../lib/run-status";
 import { DispatchMockForm, type DispatchWorkerOption } from "../dispatch-form";
 
 const LABELS: Record<TaskStatus, string> = {
@@ -80,6 +81,7 @@ export function TaskDetailView({
   canDispatch = false,
   workers = [],
   contract = null,
+  initialContractError = null,
   latestRun = null,
   initialPublishConfirmReviewId = null,
   initialFixConfirmPrKey = null,
@@ -97,6 +99,7 @@ export function TaskDetailView({
   canDispatch?: boolean;
   workers?: DispatchWorkerOption[];
   contract?: TaskContract | null;
+  initialContractError?: string | null;
   latestRun?: Run | null;
   initialPublishConfirmReviewId?: string | null;
   initialFixConfirmPrKey?: string | null;
@@ -249,6 +252,11 @@ export function TaskDetailView({
 
   return (
     <div className="stack">
+      {initialContractError ? (
+        <div role="alert" className="alert-error" data-testid="task-contract-save-error">
+          Đã tạo task nhưng chưa lưu được hợp đồng. Bấm &quot;Soạn hợp đồng&quot; ở bước 1 để thử lại.
+        </div>
+      ) : null}
       <section aria-labelledby="agent-dispatch-steps-heading" className="card stack" data-testid="agent-dispatch-steps-card">
         <h2 id="agent-dispatch-steps-heading">Giao việc cho agent</h2>
         <ol className="stack">
@@ -319,18 +327,17 @@ export function TaskDetailView({
               <div className="cluster-sm">
                 <strong>3. Lượt chạy</strong>
                 {latestRun ? (
-                  <span
-                    className={
-                      latestRun.status === "SUCCEEDED"
-                        ? "badge badge-success"
-                        : latestRun.status === "FAILED" || latestRun.status === "CANCELLED"
-                          ? "badge badge-danger"
-                          : "badge badge-info"
-                    }
-                    data-testid="step-latest-run-status"
-                  >
-                    {latestRun.status}
-                  </span>
+                  (() => {
+                    const runMeta = getRunStatusMeta(latestRun.status);
+                    return (
+                      <span
+                        className={runStatusBadgeClass(runMeta.tone)}
+                        data-testid="step-latest-run-status"
+                      >
+                        {runMeta.label} <code className="text-xs">{latestRun.status}</code>
+                      </span>
+                    );
+                  })()
                 ) : (
                   <span className="badge badge-neutral" data-testid="step-latest-run-status">
                     Chưa chạy
