@@ -57,12 +57,12 @@ async function contextFor(browser, token) {
       await maintPage.getByRole("link", { name: "act-e2e-proj" }).first().waitFor();
 
       await maintPage.goto(`${BASE}/projects/act-e2e-proj/tasks`);
+      await maintPage.getByTestId("toggle-create-task-panel").click();
       const form = maintPage.getByRole("form", { name: "Tạo task" });
       await form.getByLabel("Tiêu đề").fill("Activity E2E Task");
       await form.getByRole("button", { name: "Tạo task" }).click();
 
-      // The board has no link to the detail page: wait for the card, then open the detail URL directly.
-      await maintPage.getByTestId("task-1").waitFor();
+      await maintPage.waitForURL(`${BASE}/projects/act-e2e-proj/tasks/1`);
       taskUrl = "/projects/act-e2e-proj/tasks/1";
     });
 

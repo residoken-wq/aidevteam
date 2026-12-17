@@ -133,11 +133,15 @@ async function contextFor(browser, token) {
       await maintPage.getByRole("heading", { name: /Task — Acceptance E2E Project/ }).waitFor();
 
       // Create Task A via UI form and assign agent
+      await maintPage.getByTestId("toggle-create-task-panel").click();
       const f = maintPage.getByRole("form", { name: "Tạo task" });
       await f.getByLabel("Tiêu đề").fill("Task A Prerequisite");
+      await f.getByTestId("create-task-more-options").locator("summary").click();
       await f.locator('select[name="agentSlug"]').selectOption("agent-accept-e2e");
       await f.getByLabel("Năng lực yêu cầu (cách nhau bởi dấu phẩy)").fill("backend");
       await f.getByRole("button", { name: "Tạo task" }).click();
+      await maintPage.waitForURL(`${BASE}/projects/${PROJ}/tasks/1`);
+      await maintPage.goto(`${BASE}/projects/${PROJ}/tasks`);
 
       // Verify Task A card appears in BACKLOG with agent assigned
       await inCol(maintPage, "BACKLOG", 1).waitFor();
@@ -145,9 +149,12 @@ async function contextFor(browser, token) {
       await cardA.filter({ hasText: "Agent: agent-accept-e2e" }).waitFor();
 
       // Create Task B via UI form
-      await f.getByLabel("Tiêu đề").fill("Task B Dependent");
-      await f.locator('select[name="agentSlug"]').selectOption("");
-      await f.getByRole("button", { name: "Tạo task" }).click();
+      await maintPage.getByTestId("toggle-create-task-panel").click();
+      const f2 = maintPage.getByRole("form", { name: "Tạo task" });
+      await f2.getByLabel("Tiêu đề").fill("Task B Dependent");
+      await f2.getByRole("button", { name: "Tạo task" }).click();
+      await maintPage.waitForURL(`${BASE}/projects/${PROJ}/tasks/2`);
+      await maintPage.goto(`${BASE}/projects/${PROJ}/tasks`);
 
       // Verify Task B card appears in BACKLOG
       await inCol(maintPage, "BACKLOG", 2).waitFor();
@@ -203,8 +210,10 @@ async function contextFor(browser, token) {
       await inCol(maintPage, "TODO", 1).waitFor();
 
       // Attempt to assign agent-accept-e2e to task B via UI create form -> rejected
+      await maintPage.getByTestId("toggle-create-task-panel").click();
       const f = maintPage.getByRole("form", { name: "Tạo task" });
       await f.getByLabel("Tiêu đề").fill("Task C Capacity Rejection");
+      await f.getByTestId("create-task-more-options").locator("summary").click();
       await f.locator('select[name="agentSlug"]').selectOption("agent-accept-e2e");
       await f.getByLabel("Năng lực yêu cầu (cách nhau bởi dấu phẩy)").fill("backend");
       await f.getByRole("button", { name: "Tạo task" }).click();
