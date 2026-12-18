@@ -95,15 +95,15 @@ async function claimNewRun(): Promise<{ runId: string; instanceId: string; claim
   ).rows[0]!.id;
 
   const reg = await request(app.getHttpServer())
-    .post("/worker-api/v1/register")
+    .post("/worker-api/v1/instances")
     .set(workerAuth)
-    .send({ label: "runner-patch-test", concurrency: 1 })
+    .send({ label: "runner-patch-test", maxConcurrency: 1 })
     .expect(201);
 
   const claim = await request(app.getHttpServer())
-    .post("/worker-api/v1/claim")
+    .post(`/worker-api/v1/instances/${reg.body.instanceId}/claim`)
     .set(workerAuth)
-    .send({ instanceId: reg.body.instanceId })
+    .send({})
     .expect(200);
 
   expect(claim.body.run.runId).toBe(runId);

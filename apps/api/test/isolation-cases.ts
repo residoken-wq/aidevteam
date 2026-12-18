@@ -1306,6 +1306,7 @@ export function isProjectScopedPath(path: string): boolean {
     path.startsWith("/projects/{slug}") ||
     path.startsWith("/projects/{projectSlug}") ||
     path === "/runs/{id}" ||
+    path === "/runs/{id}/patch-proposals" ||
     path === "/runs/{id}/cancel"
   );
 }
