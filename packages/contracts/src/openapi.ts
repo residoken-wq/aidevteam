@@ -130,7 +130,13 @@ import {
   WorkerApiRegisterRequestSchema,
   WorkerApiRegisterResponseSchema,
 } from "./worker-api";
-import { ProjectGithubQuerySchema, ProjectGithubResponseSchema } from "./github-project";
+import {
+  LinkableGithubReposResponseSchema,
+  ProjectGithubQuerySchema,
+  ProjectGithubRepoLinkBodySchema,
+  ProjectGithubRepoLinkResultSchema,
+  ProjectGithubResponseSchema,
+} from "./github-project";
 import { TaskPullRequestsResponseSchema } from "./task-branch";
 import { PrReviewSchema, TaskPrReviewsResponseSchema } from "./pr-review";
 import {
@@ -602,6 +608,45 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/github/linkable-repos",
+    summary: "List synced GitHub repositories eligible to link to a project in the active org",
+    permission: "project:repo_link",
+    responses: {
+      200: LinkableGithubReposResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/projects/{slug}/github/repos",
+    summary: "Link a synced GitHub repository to a project",
+    permission: "project:repo_link",
+    request: ProjectGithubRepoLinkBodySchema,
+    responses: {
+      200: ProjectGithubRepoLinkResultSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/projects/{slug}/github/repos/{owner}/{name}",
+    summary: "Unlink a GitHub repository from a project",
+    permission: "project:repo_link",
+    responses: {
+      200: ProjectGithubRepoLinkResultSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
 

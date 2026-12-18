@@ -19,6 +19,7 @@
 | `project:read` | ✅ | ✅ | ✅ | ✅ | P2-13: project_member lọc theo assignment |
 | `project:write` | ✅ | ✅ | ❌ | ❌ | P2-10 |
 | `project:assign` | ✅ | ❌ | ❌ | ❌ | P2-13 (REQUIRES_OWNER_APPROVAL) |
+| `project:repo_link` | ✅ | ❌ | ❌ | ❌ | UXR-13: gắn/gỡ repo GitHub cho dự án |
 | `agent:read` | ✅ | ✅ | ✅ | ✅ | |
 | `agent:write` | ✅ | ✅ | ❌ | ❌ | P2-05 |
 | `provider_account:read` | ✅ | ✅ | ✅ | ❌ | Chỉ thấy `secret_ref`, không bao giờ thấy secret (P1-07) |

@@ -1,5 +1,9 @@
 import type { INestApplication } from "@nestjs/common";
-import { ProjectGithubResponseSchema } from "@aidevteam/contracts";
+import {
+  LinkableGithubReposResponseSchema,
+  ProjectGithubRepoLinkResultSchema,
+  ProjectGithubResponseSchema,
+} from "@aidevteam/contracts";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
 import request from "supertest";
@@ -343,9 +347,201 @@ describe("P5-11 GET /projects/:slug/github", () => {
     });
   });
 
-  it("is strictly read-only (no write routes)", async () => {
+  it("is strictly read-only on base /github path (no write routes)", async () => {
     await api().post("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).send({}).expect(404);
     await api().patch("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).send({}).expect(404);
     await api().delete("/projects/proj-gh-main/github").set("Origin", ORIGIN).set("Cookie", as("adminA")).expect(404);
+  });
+});
+
+describe("UXR-13 project repo link/unlink API", () => {
+  it("denies maintainer, viewer, project_member, noRole (403) and unauthenticated (401)", async () => {
+    await api().get("/projects/proj-gh-main/github/linkable-repos").expect(401);
+    await api()
+      .post("/projects/proj-gh-main/github/repos")
+      .set("Origin", ORIGIN)
+      .send({ fullName: "example-org/repo-unlinked" })
+      .expect(401);
+    await api()
+      .delete("/projects/proj-gh-main/github/repos/example-org/repo-unlinked")
+      .set("Origin", ORIGIN)
+      .expect(401);
+
+    for (const who of ["maintA", "viewerA", "pmAssigned", "pmUnassigned", "noRole"]) {
+      await api().get("/projects/proj-gh-main/github/linkable-repos").set("Cookie", as(who)).expect(403);
+      await api()
+        .post("/projects/proj-gh-main/github/repos")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(who))
+        .send({ fullName: "example-org/repo-unlinked" })
+        .expect(403);
+      await api()
+        .delete("/projects/proj-gh-main/github/repos/example-org/repo-unlinked")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(who))
+        .expect(403);
+    }
+  });
+
+  it("rejects cross-org project access (404) and orgId injection in body (422 strict)", async () => {
+    await api().get("/projects/proj-gh-b/github/linkable-repos").set("Cookie", as("adminA")).expect(404);
+    await api()
+      .post("/projects/proj-gh-b/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-unlinked" })
+      .expect(404);
+    await api()
+      .delete("/projects/proj-gh-b/github/repos/example-org/repo-main")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .expect(404);
+
+    await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-unlinked", orgId: orgBId })
+      .expect(422);
+  });
+
+  it("enforces cross-org repo isolation in linkable-repos and POST, handles errors, and records audits", async () => {
+    await pool.query(
+      `INSERT INTO github_repositories (id, full_name, private, archived, removed_at)
+       VALUES
+         (9000000913, 'example-org/repo-org-b', true, false, NULL),
+         (9000000914, 'example-org/repo-link-uxr13', false, false, NULL)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+
+    // Link repo-org-b to Org B's project
+    const linkOrgBRes = await api()
+      .post("/projects/proj-gh-b/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminB"))
+      .send({ fullName: "example-org/repo-org-b" })
+      .expect(200);
+    expect(ProjectGithubRepoLinkResultSchema.parse(linkOrgBRes.body)).toEqual({ changed: true });
+
+    // Org A linkable-repos MUST NOT include Org B's repo (9000000913) or removed repo (9000000911),
+    // and MUST include linkedProjectSlug for repos linked in Org A
+    const listRes = await api()
+      .get("/projects/proj-gh-empty/github/linkable-repos")
+      .set("Cookie", as("adminA"))
+      .expect(200);
+    const linkable = LinkableGithubReposResponseSchema.parse(listRes.body);
+    const names = linkable.repos.map((r) => r.fullName);
+    expect(names).not.toContain("example-org/repo-org-b");
+    expect(names).not.toContain("example-org/repo-other");
+    expect(linkable.repos.find((r) => r.fullName === "example-org/repo-main")).toEqual({
+      fullName: "example-org/repo-main",
+      private: false,
+      linkedProjectSlug: "proj-gh-main",
+    });
+    expect(linkable.repos.find((r) => r.fullName === "example-org/repo-link-uxr13")).toEqual({
+      fullName: "example-org/repo-link-uxr13",
+      private: false,
+      linkedProjectSlug: null,
+    });
+
+    // Org A cannot link Org B's repo even by direct POST -> 409 repo_linked_other_org
+    const crossOrgLink = await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-org-b" })
+      .expect(409);
+    expect(crossOrgLink.body.message).toBe("repo_linked_other_org");
+
+    // Org A cannot link repo already linked to another project in Org A -> 409 repo_linked_other_project
+    const sameOrgConflict = await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-main" })
+      .expect(409);
+    expect(sameOrgConflict.body.message).toBe("repo_linked_other_project");
+
+    // Missing repo -> 404 repo_not_found
+    const missingRes = await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/does-not-exist" })
+      .expect(404);
+    expect(missingRes.body.message).toBe("repo_not_found");
+
+    // Org A links repo-link-uxr13 to proj-gh-empty -> 200 { changed: true }, audit recorded with actor
+    const linkRes = await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-link-uxr13" })
+      .expect(200);
+    expect(ProjectGithubRepoLinkResultSchema.parse(linkRes.body)).toEqual({ changed: true });
+
+    // Idempotent second link -> { changed: false }
+    const linkAgainRes = await api()
+      .post("/projects/proj-gh-empty/github/repos")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ fullName: "example-org/repo-link-uxr13" })
+      .expect(200);
+    expect(ProjectGithubRepoLinkResultSchema.parse(linkAgainRes.body)).toEqual({ changed: false });
+
+    const linkedAudits = await pool.query<{
+      org_id: string;
+      actor_github_user_id: string;
+      actor_user_id: string;
+      metadata: { repoFullName?: string; projectSlug?: string };
+    }>(
+      `SELECT org_id, actor_github_user_id::text, actor_user_id, metadata
+         FROM audit_events
+        WHERE action = 'project.repo_linked' AND org_id = $1
+        ORDER BY id DESC`,
+      [orgAId],
+    );
+    expect(linkedAudits.rows).toHaveLength(1);
+    expect(linkedAudits.rows[0]!.actor_github_user_id).toBe("900000001");
+    expect(linkedAudits.rows[0]!.actor_user_id).toBeTruthy();
+    expect(linkedAudits.rows[0]!.metadata).toMatchObject({
+      projectSlug: "proj-gh-empty",
+      repoFullName: "example-org/repo-link-uxr13",
+    });
+
+    // Org A cannot unlink Org B's repo via Org A's project -> { changed: false } and Org B remains linked
+    const crossUnlink = await api()
+      .delete("/projects/proj-gh-empty/github/repos/example-org/repo-org-b")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .expect(200);
+    expect(ProjectGithubRepoLinkResultSchema.parse(crossUnlink.body)).toEqual({ changed: false });
+
+    // Org A unlinks repo-link-uxr13 -> { changed: true }, audit recorded with actor
+    const unlinkRes = await api()
+      .delete("/projects/proj-gh-empty/github/repos/example-org/repo-link-uxr13")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .expect(200);
+    expect(ProjectGithubRepoLinkResultSchema.parse(unlinkRes.body)).toEqual({ changed: true });
+
+    const unlinkedAudits = await pool.query<{
+      actor_github_user_id: string;
+      actor_user_id: string;
+      metadata: { repoFullName?: string; projectSlug?: string };
+    }>(
+      `SELECT actor_github_user_id::text, actor_user_id, metadata
+         FROM audit_events
+        WHERE action = 'project.repo_unlinked' AND org_id = $1
+        ORDER BY id DESC`,
+      [orgAId],
+    );
+    expect(unlinkedAudits.rows).toHaveLength(1);
+    expect(unlinkedAudits.rows[0]!.actor_github_user_id).toBe("900000001");
+    expect(unlinkedAudits.rows[0]!.actor_user_id).toBeTruthy();
+    expect(unlinkedAudits.rows[0]!.metadata).toMatchObject({
+      projectSlug: "proj-gh-empty",
+      repoFullName: "example-org/repo-link-uxr13",
+    });
   });
 });

@@ -1,7 +1,13 @@
-import type { Project, ProjectGithubPrState, ProjectGithubResponse } from "@aidevteam/contracts";
+import type {
+  LinkableGithubReposResponse,
+  Project,
+  ProjectGithubPrState,
+  ProjectGithubResponse,
+} from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
-import { apiGet } from "../../../../lib/server-api";
+import { apiGet, can, type Me } from "../../../../lib/server-api";
 import { ProjectGithubView } from "./github-view";
+import { ProjectGithubRepoManager } from "./repo-link-controls";
 
 export const dynamic = "force-dynamic";
 
@@ -26,10 +32,19 @@ export default async function ProjectGithubPage({
   const sp = (await searchParams) ?? {};
   const state = parseStateParam(sp.state);
 
-  const project = await apiGet<Project>(`/projects/${slug}`);
+  const [me, project] = await Promise.all([
+    apiGet<Me>("/auth/me"),
+    apiGet<Project>(`/projects/${slug}`),
+  ]);
   if (project === null) notFound();
 
-  const githubData = await apiGet<ProjectGithubResponse>(`/projects/${slug}/github?state=${state}`);
+  const canLinkRepo = can(me, "project:repo_link");
+  const [githubData, linkableData] = await Promise.all([
+    apiGet<ProjectGithubResponse>(`/projects/${slug}/github?state=${state}`),
+    canLinkRepo
+      ? apiGet<LinkableGithubReposResponse>(`/projects/${slug}/github/linkable-repos`)
+      : Promise.resolve(null),
+  ]);
 
   return (
     <div className="stack">
@@ -37,6 +52,15 @@ export default async function ProjectGithubPage({
 
       {githubData === null ? (
         <p role="status">Bạn chưa có quyền xem dữ liệu GitHub của dự án này.</p>
+      ) : canLinkRepo ? (
+        <>
+          <ProjectGithubRepoManager
+            slug={slug}
+            linkedRepos={githubData.repos}
+            linkableRepos={linkableData?.repos ?? []}
+          />
+          <ProjectGithubView slug={slug} state={state} data={githubData} hideReposSection />
+        </>
       ) : (
         <ProjectGithubView slug={slug} state={state} data={githubData} />
       )}

@@ -105,6 +105,11 @@ describe("AC-7 project repository admin commands (P5-03)", () => {
       /already linked/,
     );
 
+    // Same repo cannot be linked to a project in ANOTHER org (UXR-13 cross-org CLI guard)
+    await expect(linkProjectRepo(pool, "org-repo-b", "proj-b1", "example-org/example-repo")).rejects.toThrow(
+      /another org/,
+    );
+
     // List writes audit and returns linked repo
     const listed = await listProjectRepos(pool, "org-admin-test");
     expect(listed).toHaveLength(1);

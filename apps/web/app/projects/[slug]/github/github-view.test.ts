@@ -105,6 +105,7 @@ describe("ProjectGithubView security & rendering (AC-4 / P5-11)", () => {
 
     expect(html).toContain("Project chưa liên kết repository GitHub. Liên kết bằng CLI admin");
     expect(html).toContain("admin repo link");
+    expect(html).toContain("Cần quyền quản trị tổ chức để gắn repo.");
   });
 
   it("renders removed label, all summary labels, and omits unsafe/null htmlUrl", () => {
