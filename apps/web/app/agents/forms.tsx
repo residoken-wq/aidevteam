@@ -1,9 +1,20 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { AGENT_TEMPLATES, getAgentTemplate, type AgentTemplateKey } from "../../lib/agent-templates";
 import { sendJson } from "../../lib/api-errors";
+
+export function formatAgentProviderError(
+  error: string,
+  issues?: Array<{ path?: string; message?: string }>,
+): string {
+  if (issues?.some((i) => i.message === "provider_account_not_licensed")) {
+    return "Không thể gắn tài khoản provider: tài khoản chưa được duyệt giấy phép, đã bị cấm hoặc đã lưu trữ (mã lỗi: provider_account_not_licensed). Hãy kiểm tra trạng thái giấy phép tại trang Tài khoản provider.";
+  }
+  return error;
+}
 
 function Select({ name, label, options, empty, defaultValue = "" }: { name: string; label: string; options: string[]; empty: string; defaultValue?: string }) {
   return (
@@ -71,7 +82,7 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
       ...(capabilities.length > 0 ? { capabilities } : {}),
       ...(maxActiveTasks !== undefined && !Number.isNaN(maxActiveTasks) ? { maxActiveTasks } : {}),
     });
-    if (!r.ok) return setError(r.error);
+    if (!r.ok) return setError(formatAgentProviderError(r.error, r.issues));
     setError(null);
     setSuccess("Đã tạo agent.");
     form.reset();
@@ -80,7 +91,15 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
   }
 
   return (
-    <form onSubmit={onSubmit} aria-label="Tạo agent" className="form-inline card">
+    <div className="stack">
+      {accounts.length === 0 ? (
+        <div className="banner-info" role="note" data-testid="no-approved-provider-guidance">
+          <strong>Cần một tài khoản provider đã duyệt trước.</strong>{" "}
+          Thứ tự thiết lập: tạo tài khoản provider → người có thẩm quyền duyệt giấy phép → quay lại gắn cho agent.{" "}
+          <Link href="/provider-accounts">Đi tới Tài khoản provider</Link>
+        </div>
+      ) : null}
+      <form onSubmit={onSubmit} aria-label="Tạo agent" className="form-inline card">
       <label className="field">
         Mẫu{" "}
         <select
@@ -155,7 +174,8 @@ export function CreateAgentForm({ accounts, managers }: { accounts: string[]; ma
       <button type="submit" className="btn-primary">Tạo agent</button>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
       {success ? <p role="status" className="alert-success">{success}</p> : null}
-    </form>
+      </form>
+    </div>
   );
 }
 
@@ -166,7 +186,7 @@ export function AgentRowActions({ slug, name, enabled, reportsTo, managers }: { 
 
   async function patch(body: Record<string, unknown>) {
     const r = await sendJson("PATCH", `/api/agents/${encodeURIComponent(slug)}`, body);
-    if (!r.ok) return setError(r.error);
+    if (!r.ok) return setError(formatAgentProviderError(r.error, r.issues));
     setError(null);
     router.refresh();
   }
@@ -180,7 +200,7 @@ export function AgentRowActions({ slug, name, enabled, reportsTo, managers }: { 
   async function archive() {
     if (!window.confirm(`Lưu trữ agent "${name}"?`)) return;
     const r = await sendJson("POST", `/api/agents/${encodeURIComponent(slug)}/archive`);
-    if (!r.ok) return setError(r.error);
+    if (!r.ok) return setError(formatAgentProviderError(r.error, r.issues));
     setError(null);
     router.refresh();
   }
