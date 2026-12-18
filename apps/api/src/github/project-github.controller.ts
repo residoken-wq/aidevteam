@@ -1,17 +1,21 @@
-import { Controller, Get, Inject, NotFoundException, Param, Query, Req } from "@nestjs/common";
+import { Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req } from "@nestjs/common";
 import {
   computePullRequestCheckSummary,
   ProjectGithubQuerySchema,
+  ProjectGithubRepoLinkBodySchema,
   safeGithubHtmlUrl,
   SlugSchema,
+  ValidGithubRepoFullNameSchema,
   type GithubCommitStatusState,
   type GithubIssuePrState,
+  type LinkableGithubReposResponse,
   type ProjectGithubPullRequest,
   type ProjectGithubRepo,
+  type ProjectGithubRepoLinkResult,
   type ProjectGithubResponse,
   type ProjectGithubStatus,
 } from "@aidevteam/contracts";
-import type { Pool } from "@aidevteam/db";
+import { linkProjectRepoById, ProjectRepoLinkError, unlinkProjectRepoById, type Pool } from "@aidevteam/db";
 import type { Request } from "express";
 import type { AppConfig } from "../config";
 import { getAuth, getOrg } from "../rbac/auth-context";
@@ -54,10 +58,15 @@ interface StatusRow {
   gh_updated_at: Date;
 }
 
+interface LinkableRepoRow {
+  full_name: string;
+  private: boolean | null;
+  linked_project_slug: string | null;
+}
+
 /**
- * Read-only GitHub PR, check run, and commit status view for a project (P5-11).
- * Always derives org_id from the session and verifies project_id via verifyProjectScope,
- * then joins every query through project_repositories on both org_id and project_id.
+ * Project GitHub PR, check run, commit status, and repo link management controller (P5-11, UXR-13).
+ * Always derives org_id from the session and verifies project_id via verifyProjectScope.
  */
 @Controller("projects/:slug/github")
 export class ProjectGithubController {
@@ -240,5 +249,166 @@ export class ProjectGithubController {
     });
 
     return { repos, pulls };
+  }
+
+  @RequirePermission("project:repo_link")
+  @Get("linkable-repos")
+  async listLinkableRepos(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+  ): Promise<LinkableGithubReposResponse> {
+    if (!SlugSchema.safeParse(slug).success) {
+      throw new NotFoundException();
+    }
+
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    const r = await this.pool.query<LinkableRepoRow>(
+      `SELECT gr.full_name,
+              COALESCE(gr.private, false) AS private,
+              p_self.slug AS linked_project_slug
+         FROM github_repositories gr
+         LEFT JOIN project_repositories pr_self
+           ON pr_self.repo_id = gr.id
+          AND pr_self.org_id = $1
+         LEFT JOIN projects p_self
+           ON p_self.id = pr_self.project_id
+          AND p_self.org_id = pr_self.org_id
+        WHERE gr.removed_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1
+              FROM project_repositories pr_other
+             WHERE pr_other.repo_id = gr.id
+               AND pr_other.org_id <> $1
+          )
+        ORDER BY gr.full_name ASC, gr.id ASC`,
+      [org.orgId],
+    );
+
+    return {
+      repos: r.rows.map((row) => ({
+        fullName: row.full_name,
+        private: Boolean(row.private),
+        linkedProjectSlug: row.linked_project_slug,
+      })),
+    };
+  }
+
+  @RequirePermission("project:repo_link")
+  @Post("repos")
+  @HttpCode(200)
+  async linkRepo(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+    @Body() body: unknown,
+  ): Promise<ProjectGithubRepoLinkResult> {
+    if (!SlugSchema.safeParse(slug).success) {
+      throw new NotFoundException();
+    }
+
+    const input = parseOr422(ProjectGithubRepoLinkBodySchema, body);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    const archivedRes = await this.pool.query<{ archived_at: Date | null }>(
+      "SELECT archived_at FROM projects WHERE org_id = $1 AND id = $2",
+      [org.orgId, project.id],
+    );
+    if (archivedRes.rows[0]?.archived_at !== null) {
+      throw new ConflictException({ statusCode: 409, message: "project_archived" });
+    }
+
+    try {
+      const changed = await linkProjectRepoById(this.pool, {
+        orgId: org.orgId,
+        projectId: project.id,
+        projectSlug: project.slug,
+        repoFullName: input.fullName,
+        audit: {
+          action: "project.repo_linked",
+          actorUserId: auth.userId,
+          actorGithubUserId: auth.githubUserId,
+          source: "api",
+        },
+      });
+      return { changed };
+    } catch (err) {
+      if (err instanceof ProjectRepoLinkError) {
+        if (err.code === "repo_not_found") {
+          throw new NotFoundException({ statusCode: 404, message: err.code });
+        }
+        throw new ConflictException({ statusCode: 409, message: err.code });
+      }
+      throw err;
+    }
+  }
+
+  @RequirePermission("project:repo_link")
+  @Delete("repos/:owner/:name")
+  @HttpCode(200)
+  async unlinkRepo(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+    @Param("owner") owner: string,
+    @Param("name") name: string,
+  ): Promise<ProjectGithubRepoLinkResult> {
+    if (!SlugSchema.safeParse(slug).success) {
+      throw new NotFoundException();
+    }
+
+    const fullName = `${owner}/${name}`;
+    if (!ValidGithubRepoFullNameSchema.safeParse(fullName).success) {
+      throw new NotFoundException({ statusCode: 404, message: "repo_not_found" });
+    }
+
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    try {
+      const changed = await unlinkProjectRepoById(this.pool, {
+        orgId: org.orgId,
+        projectId: project.id,
+        projectSlug: project.slug,
+        repoFullName: fullName,
+        audit: {
+          action: "project.repo_unlinked",
+          actorUserId: auth.userId,
+          actorGithubUserId: auth.githubUserId,
+          source: "api",
+        },
+      });
+      return { changed };
+    } catch (err) {
+      if (err instanceof ProjectRepoLinkError && err.code === "repo_not_found") {
+        throw new NotFoundException({ statusCode: 404, message: err.code });
+      }
+      throw err;
+    }
   }
 }
