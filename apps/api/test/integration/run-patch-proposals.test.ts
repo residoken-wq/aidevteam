@@ -134,6 +134,8 @@ beforeAll(async () => {
     await pool.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = 900000001")
   ).rows[0]!.id;
 
+  await grantRole(pool, 900000001, "org-test-a", "org_admin");
+
   // project_member in orgId WITHOUT assignment to projectId
   await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES (900000091, 'test')");
   await grantRole(pool, 900000091, "org-test-a", "project_member");
