@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { INestApplication } from "@nestjs/common";
 import { canonicalContractSha256, type CodingPatchProposal, type TaskContract } from "@aidevteam/contracts";
-import { createPool, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { createOrg, createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SESSION_COOKIE } from "../../src/cookies";
@@ -66,12 +66,12 @@ const cookies = {
 
 const workerAuth = { Authorization: `Bearer ${TOKEN}` };
 
-async function sessionFor(githubUserId: number): Promise<string> {
+async function sessionFor(githubUserId: number, activeOrgId: string): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   await pool.query(
-    `INSERT INTO sessions (user_id, token_hash, expires_at)
-     SELECT id, $2, now() + interval '1 hour' FROM users WHERE github_user_id = $1`,
-    [githubUserId, createHash("sha256").update(token).digest()],
+    `INSERT INTO sessions (user_id, token_hash, expires_at, active_org_id)
+     SELECT id, $2, now() + interval '1 hour', $3 FROM users WHERE github_user_id = $1`,
+    [githubUserId, createHash("sha256").update(token).digest(), activeOrgId],
   );
   return `${SESSION_COOKIE}=${token}`;
 }
@@ -134,50 +134,18 @@ beforeAll(async () => {
     await pool.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = 900000001")
   ).rows[0]!.id;
 
-  // Add project_member in orgId WITHOUT assignment to projectId
-  const pmUserId = (
-    await pool.query<{ id: string }>(
-      `INSERT INTO users (github_user_id, github_login, display_name)
-       VALUES (900000091, 'pm-outsider', 'Test User 91')
-       RETURNING id`,
-    )
-  ).rows[0]!.id;
+  // project_member in orgId WITHOUT assignment to projectId
   await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES (900000091, 'test')");
-  const pmRoleId = (
-    await pool.query<{ id: string }>("SELECT id FROM roles WHERE name = 'project_member'")
-  ).rows[0]!.id;
-  await pool.query("INSERT INTO role_bindings (org_id, user_id, role_id) VALUES ($1, $2, $3)", [
-    orgId,
-    pmUserId,
-    pmRoleId,
-  ]);
+  await grantRole(pool, 900000091, "org-test-a", "project_member");
 
-  // Add another org + user with org_admin role in that other org
-  otherOrgId = (
-    await pool.query<{ id: string }>(
-      "INSERT INTO orgs (slug, name) VALUES ('other-org', 'Other Org') RETURNING id",
-    )
-  ).rows[0]!.id;
-  const otherUserId = (
-    await pool.query<{ id: string }>(
-      `INSERT INTO users (github_user_id, github_login, display_name)
-       VALUES (900000092, 'other-admin', 'Test User 92')
-       RETURNING id`,
-    )
-  ).rows[0]!.id;
+  // Another org + org_admin of that other org
+  otherOrgId = await createOrg(pool, "other-org", "Other Org");
   await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES (900000092, 'test')");
-  const orgAdminRoleId = (
-    await pool.query<{ id: string }>("SELECT id FROM roles WHERE name = 'org_admin'")
-  ).rows[0]!.id;
-  await pool.query("INSERT INTO role_bindings (org_id, user_id, role_id) VALUES ($1, $2, $3)", [
-    otherOrgId,
-    otherUserId,
-    orgAdminRoleId,
-  ]);
+  await grantRole(pool, 900000092, "other-org", "org_admin");
 
-  cookies.admin = await sessionFor(900000001);
-  cookies.pmOutsider = await sessionFor(900000091);
-  cookies.otherOrgAdmin = await sessionFor(900000092);
+  cookies.admin = await sessionFor(900000001, orgId);
+  cookies.pmOutsider = await sessionFor(900000091, orgId);
+  cookies.otherOrgAdmin = await sessionFor(900000092, otherOrgId);
 
   workerId = (
     await pool.query<{ id: string }>(
