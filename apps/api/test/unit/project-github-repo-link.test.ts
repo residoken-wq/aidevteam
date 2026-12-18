@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
+import { NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import type { Request } from "express";
 import { describe, expect, it } from "vitest";
