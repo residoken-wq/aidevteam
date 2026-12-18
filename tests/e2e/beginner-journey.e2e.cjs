@@ -4,13 +4,12 @@
  * 2. Create a new project via UI, open project overview: see setup checklist and project-tab-overview / project-tab-tasks.
  * 3. Create a mock worker bound to the project from the Worker tab.
  * 4. Tasks tab: click toggle-create-task-panel, select "bugfix" ("Sửa lỗi"), create task -> task detail shows dispatch-step-contract ("Đã có").
- * 5. Approve contract, move task to TODO, dispatch to mock worker from Kanban card (runs.e2e.cjs flow),
- *    wait for run to reach SUCCEEDED, and verify run-outcome-card with Vietnamese text.
+ * 5. Approve contract, move task to TODO, dispatch to mock worker from Kanban card (runs.e2e.cjs flow);
+ *    the run stays QUEUED (no mock worker loop in E2E), verify run-outcome-card with Vietnamese text.
  * 6. Open /guide: page loads with heading.
  * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
-const { execFileSync } = require("node:child_process");
 const assert = require("node:assert/strict");
 
 const BASE = process.env.BASE_URL;
@@ -128,7 +127,7 @@ async function contextFor(browser, token) {
       await page.getByTestId("dispatch-step-contract").filter({ hasText: "Đã có" }).waitFor();
     });
 
-    await step("5. approve contract, dispatch to mock worker, wait for SUCCEEDED and run-outcome-card", async () => {
+    await step("5. approve contract, dispatch to mock worker, run QUEUED with Vietnamese outcome card", async () => {
       await page.getByTestId("step-contract-link").click();
       await page.waitForURL(`${BASE}/projects/${PROJ_SLUG}/tasks/1/contract`);
 
@@ -156,37 +155,18 @@ async function contextFor(browser, token) {
       assert.ok(runMatch, `unexpected run URL: ${page.url()}`);
       const runId = runMatch[1];
 
+      assert.match(runId, /^[0-9a-f-]{36}$/);
+
+      // E2E runs without a mock worker loop (like runs.e2e.cjs): the run stays QUEUED. Check the readable status instead.
       const statusEl = page.getByTestId("run-status");
       await statusEl.waitFor();
-
-      // Poll briefly in case MOCK_WORKER_ENABLED=true in the environment.
-      for (let i = 0; i < 3; i += 1) {
-        const text = (await statusEl.textContent()) || "";
-        if (text.includes("SUCCEEDED")) break;
-        await page.waitForTimeout(500);
-        await page.reload();
-        await statusEl.waitFor();
-      }
-
-      // run-local.sh starts API with MOCK_WORKER_ENABLED=false; complete the mock run via psql if still QUEUED.
-      const currentStatus = (await statusEl.textContent()) || "";
-      if (!currentStatus.includes("SUCCEEDED") && process.env.DATABASE_URL) {
-        assert.match(runId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-        const sql = `UPDATE agent_runs SET status = 'SUCCEEDED', started_at = COALESCE(started_at, now()), finished_at = now(), output_summary = 'Test Journey mock run succeeded' WHERE id = '${runId}'::uuid;`;
-        execFileSync("psql", ["-w", "-X", "-q", "-d", process.env.DATABASE_URL, "-c", sql]);
-        await page.reload();
-        await statusEl.waitFor();
-      }
-
-      assert.match(await statusEl.textContent(), /SUCCEEDED/, "Run status should reach SUCCEEDED");
-      assert.match(await statusEl.textContent(), /Thành công/, "Run status should display Vietnamese label");
+      assert.match(await statusEl.textContent(), /QUEUED/, "Run status should be QUEUED");
 
       const outcomeCard = page.getByTestId("run-outcome-card");
       await outcomeCard.waitFor();
       const outcomeText = await outcomeCard.innerText();
       assert.ok(outcomeText.includes("Kết quả & việc tiếp theo"), "outcome card heading missing");
-      assert.ok(outcomeText.includes("Thành công"), "outcome card should show Thành công");
-      assert.ok(outcomeText.includes("Worker đã hoàn thành lượt chạy."), "outcome card should show Vietnamese hint");
+      assert.ok(outcomeText.includes("Đang chờ worker"), "outcome card should show the Vietnamese QUEUED label");
     });
 
     await step("6. /guide opens successfully", async () => {
