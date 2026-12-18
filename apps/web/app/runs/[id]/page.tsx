@@ -1,4 +1,4 @@
-import type { Run } from "@aidevteam/contracts";
+import type { Run, RunPatchProposalsResponse } from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
 import { canCancelRun, isValidRunId } from "../../../lib/runs";
 import { apiGet, can, type Me } from "../../../lib/server-api";
@@ -19,10 +19,13 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     );
   }
 
-  const run = await apiGet<Run>(`/runs/${id}`);
+  const [run, proposalsRes] = await Promise.all([
+    apiGet<Run>(`/runs/${id}`),
+    apiGet<RunPatchProposalsResponse>(`/runs/${id}/patch-proposals`).catch(() => null),
+  ]);
   if (!run) notFound();
 
   const canCancel = canCancelRun(run.status, can(me, "dispatch:execute"));
 
-  return <RunDetail run={run} canCancel={canCancel} />;
+  return <RunDetail run={run} canCancel={canCancel} patchProposals={proposalsRes?.items ?? []} />;
 }

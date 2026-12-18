@@ -1,4 +1,4 @@
-import type { Run } from "@aidevteam/contracts";
+import type { Run, RunPatchProposal } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -116,5 +116,56 @@ describe("RunDetail component (AC-8)", () => {
     };
     const html = renderToStaticMarkup(createElement(RunDetail, { run: failedRun, canCancel: false }));
     expect(html).toContain("some_future_code");
+  });
+
+  it("omits patch proposals section when none exist", () => {
+    const html = renderToStaticMarkup(createElement(RunDetail, { run: baseRun, canCancel: false, patchProposals: [] }));
+    expect(html).not.toContain("Patch agent đề xuất");
+  });
+
+  it("renders patch proposals with copy/download actions, apply guide, and redaction warning", () => {
+    const proposal: RunPatchProposal = {
+      id: "c0000000-0000-4000-a000-000000000001",
+      runId: baseRun.id,
+      summary: "Đổi cấu hình và thêm log",
+      patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+[REDACTED]\n",
+      touchedPaths: ["src/a.ts"],
+      notes: ["Cần kiểm tra lại env"],
+      redacted: true,
+      createdAt: "2026-12-18T00:00:00.000Z",
+    };
+    const html = renderToStaticMarkup(
+      createElement(RunDetail, { run: baseRun, canCancel: false, patchProposals: [proposal] }),
+    );
+    expect(html).toContain("Patch agent đề xuất");
+    expect(html).toContain("Patch do AI đề xuất, cần người đọc kỹ trước khi áp dụng.");
+    expect(html).toContain("Một số dòng giống secret đã được che; patch có thể không áp dụng nguyên vẹn");
+    expect(html).toContain("Đổi cấu hình và thêm log");
+    expect(html).toContain("src/a.ts");
+    expect(html).toContain("Cần kiểm tra lại env");
+    expect(html).toContain("Sao chép patch");
+    expect(html).toContain("Tải file .patch");
+    expect(html).toContain(`run-${baseRun.id}-1.patch`);
+    expect(html).toContain("git apply --check");
+    expect(html).toContain("diff-line-add");
+    expect(html).toContain("diff-line-del");
+  });
+
+  it("renders <script> in patch as literal text (XSS protection)", () => {
+    const xssProposal: RunPatchProposal = {
+      id: "c0000000-0000-4000-a000-000000000002",
+      runId: baseRun.id,
+      summary: "XSS test",
+      patch: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n+<script>alert('xss')</script>\n",
+      touchedPaths: ["src/a.ts"],
+      notes: [],
+      redacted: false,
+      createdAt: "2026-12-18T00:00:00.000Z",
+    };
+    const html = renderToStaticMarkup(
+      createElement(RunDetail, { run: baseRun, canCancel: false, patchProposals: [xssProposal] }),
+    );
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;");
   });
 });

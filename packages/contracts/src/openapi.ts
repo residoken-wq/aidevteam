@@ -60,6 +60,7 @@ import { CreateGithubIssueRequestSchema } from "./github-issue";
 import {
   DispatchRunSchema,
   RunListQuerySchema,
+  RunPatchProposalsResponseSchema,
   RunSchema,
   RunsQuerySchema,
   RunsResponseSchema,
@@ -1443,6 +1444,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "run:read",
     responses: {
       200: RunSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/runs/{id}/patch-proposals",
+    summary: "List stored patch proposals for an agent run",
+    permission: "run:read",
+    responses: {
+      200: RunPatchProposalsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

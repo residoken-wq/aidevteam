@@ -1612,6 +1612,31 @@ export const supportTicketSeverityDecisions = pgTable(
   ],
 );
 
+export const runPatchProposals = pgTable(
+  "run_patch_proposals",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    runId: uuid("run_id").notNull(),
+    summary: text("summary").notNull(),
+    patch: text("patch").notNull(),
+    touchedPaths: text("touched_paths").array().notNull(),
+    notes: text("notes").array().notNull(),
+    redacted: boolean("redacted").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "run_patch_proposals_run_same_org_fk",
+      columns: [t.runId, t.orgId],
+      foreignColumns: [agentRuns.id, agentRuns.orgId],
+    }),
+    index("run_patch_proposals_org_run_created_idx").on(t.orgId, t.runId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1644,6 +1669,7 @@ export const allTables = {
   release_trains: releaseTrains,
   role_bindings: roleBindings,
   roles,
+  run_patch_proposals: runPatchProposals,
   sessions,
   sprints,
   support_conversations: supportConversations,
