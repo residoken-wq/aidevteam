@@ -37,8 +37,15 @@ async function contextFor(browser, token) {
   const GRAB = { sourcePosition: { x: 8, y: 6 } };
   // The board moves the card optimistically, so the target column shows before the server commits. Wait for the
   // transition response, otherwise the next move can be sent with an expectedFrom the server does not have yet (409).
+  const openCardActions = async (card, n) => {
+    const actions = card.getByTestId(`task-${n}-actions`);
+    if ((await actions.getAttribute("open")) === null) {
+      await actions.locator("summary", { hasText: "Thao tác" }).click();
+    }
+  };
   const moveVia = async (page, n, label) => {
     const card = page.getByTestId(`task-${n}`);
+    await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
     await card.getByRole("button", { name: "Chuyển", exact: true }).click();
@@ -69,6 +76,9 @@ async function contextFor(browser, token) {
       await page.getByLabel("Tên").fill("Kanban E2E");
       await page.getByRole("button", { name: "Tạo dự án" }).click();
       await page.getByRole("link", { name: "kanban-e2e" }).click();
+      // The project link opens the overview hub (UXR-1); the board is under the Task tab.
+      await page.waitForURL(`${BASE}/projects/kanban-e2e`);
+      await page.getByTestId("project-tab-tasks").click();
       await page.getByRole("heading", { name: "Task — Kanban E2E" }).waitFor();
       await createTask(page, "<b>Task một</b>", XSS);
       await inCol(page, "BACKLOG", 1).waitFor();
@@ -78,6 +88,7 @@ async function contextFor(browser, token) {
       await inCol(page, "BACKLOG", 3).waitFor();
       const card = page.getByTestId("task-1");
       await card.getByText("<b>Task một</b>").waitFor();
+      await openCardActions(card, 1);
       await card.locator("summary", { hasText: "Mô tả" }).click();
       await card.getByText(XSS).waitFor();
       assert.equal(await card.locator("script, img, b").count(), 0, "HTML from task text was rendered");

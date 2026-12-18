@@ -1,5 +1,4 @@
 import type { Epic, Milestone, Project, Sprint } from "@aidevteam/contracts";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
 import { TableWrap } from "../../../components/ui";
@@ -44,22 +43,7 @@ export default async function PlanningPage({ params }: { params: Promise<{ slug:
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/projects">← Dự án</Link>
-      </p>
-      <h1>Kế hoạch — {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" className="tabs-nav">
-        <Link href={`/projects/${slug}/tasks`}>
-          Task
-        </Link>
-        <strong>Kế hoạch</strong>
-        <Link href={`/projects/${slug}/github`}>
-          GitHub
-        </Link>
-        {can(me, "project:assign") ? (
-          <Link href={`/projects/${slug}/members`}>Thành viên dự án</Link>
-        ) : null}
-      </nav>
+      <h2>Kế hoạch — {project.name} ({slug})</h2>
 
       {project.archivedAt ? <p role="status">Dự án đã lưu trữ: chỉ xem, không sửa được.</p> : null}
 

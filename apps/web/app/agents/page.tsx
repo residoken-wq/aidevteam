@@ -2,7 +2,8 @@ import type { Agent, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
-import { EmptyState, TableWrap } from "../components/ui";
+import { GuidedEmptyState } from "../../lib/empty-state";
+import { TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { AgentRowActions, CreateAgentForm } from "./forms";
 
@@ -27,7 +28,9 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
       subtitle="Quản lý cấu hình agent, phân cấp báo cáo và tài khoản provider."
       createForm={
         data !== null && canWrite ? (
-          <CreateAgentForm accounts={accounts} managers={activeAgents} />
+          <div id="create-agent-form">
+            <CreateAgentForm accounts={accounts} managers={activeAgents} />
+          </div>
         ) : undefined
       }
       actions={
@@ -58,14 +61,14 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
       ) : (
         <>
           {data.items.length === 0 ? (
-            <EmptyState
+            <GuidedEmptyState
               testId="empty-agents"
               title="Chưa có agent nào."
-              description={
-                canWrite
-                  ? "Tạo agent mới bằng biểu mẫu ở trên để phân công và thực thi task."
-                  : "Chưa có agent nào trong tổ chức này."
-              }
+              description="Tạo agent mới bằng biểu mẫu ở trên để phân công và thực thi task."
+              readonlyDescription="Chưa có agent nào trong tổ chức này."
+              actionHref="#create-agent-form"
+              actionLabel="Tạo agent đầu tiên"
+              canAction={canWrite}
             />
           ) : (
               <TableWrap label="Danh sách agent" responsive>

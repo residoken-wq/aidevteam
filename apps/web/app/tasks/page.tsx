@@ -3,7 +3,8 @@ import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
-import { EmptyState, PageHeader, TableWrap } from "../components/ui";
+import { GuidedEmptyState } from "../../lib/empty-state";
+import { PageHeader, TableWrap } from "../components/ui";
 import { FilterToolbar } from "../components/filter-toolbar";
 
 export const dynamic = "force-dynamic";
@@ -246,15 +247,25 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
             </p>
 
             {searchResults.items.length === 0 ? (
-              <EmptyState
-                title="Không tìm thấy task nào phù hợp."
-                description="Thử thay đổi bộ lọc hoặc xóa điều kiện tìm kiếm."
-                action={
-                  <Link href="/tasks" className="btn btn-secondary btn-sm">
-                    Xóa bộ lọc
-                  </Link>
-                }
-              />
+              activeFilterCount > 0 ? (
+                <GuidedEmptyState
+                  title="Không tìm thấy task nào phù hợp."
+                  description="Thử thay đổi bộ lọc hoặc xóa điều kiện tìm kiếm để xem tất cả task."
+                  actionHref="/tasks"
+                  actionLabel="Xóa bộ lọc"
+                  canAction
+                />
+              ) : (
+                <GuidedEmptyState
+                  testId="empty-tasks"
+                  title="Chưa có task nào."
+                  description="Tạo task trong một dự án để bắt đầu lập kế hoạch và giao việc cho agent."
+                  readonlyDescription="Chưa có task nào trong tổ chức này."
+                  actionHref="/projects"
+                  actionLabel="Đi tới dự án"
+                  canAction={canReadProject}
+                />
+              )
             ) : (
                 <TableWrap label="Kết quả tìm kiếm task" responsive>
                   <table>

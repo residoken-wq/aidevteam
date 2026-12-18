@@ -1,10 +1,11 @@
-import type { Project, Worker } from "@aidevteam/contracts";
+import type { AgentMonitorResponse, Project, Worker } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
-import { EmptyState, TableWrap } from "../components/ui";
+import { EmptyState } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
-import { CreateWorkerForm, WorkerRowActions } from "./forms";
+import { CreateWorkerForm } from "./forms";
+import { WorkersTable } from "./workers-table";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,8 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
   const me = await apiGet<Me>("/auth/me");
   const data = await apiGet<{ items: Worker[] }>(`/workers?archived=${showArchived ? "true" : "false"}`);
   const canWrite = can(me, "worker:write");
+  const canReadMonitor = can(me, "agent:read");
+  const monitor = data !== null && canReadMonitor ? await apiGet<AgentMonitorResponse>("/agents/monitor") : null;
   const projects = canWrite ? ((await apiGet<{ items: Project[] }>("/projects?limit=100"))?.items ?? []) : [];
   const projectSlugs = projects.map((p) => p.slug);
 
@@ -20,7 +23,7 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
     <PageWithCreate
       breadcrumbs={[...homeCrumb(me), { label: "Worker" }]}
       title={`Worker${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
-      subtitle="Release 0.1 chỉ có worker loại mock; chưa chạy agent thật."
+      subtitle="Quản lý worker mock và worker từ xa (remote_coding)."
       createForm={
         data !== null && canWrite ? <CreateWorkerForm projects={projectSlugs} /> : undefined
       }
@@ -49,41 +52,20 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
               title="Chưa có worker nào."
               description={
                 canWrite
-                  ? "Đăng ký worker mock ở biểu mẫu phía trên để chạy thử luồng dispatch task."
+                  ? "Đăng ký worker ở biểu mẫu phía trên để chạy thử luồng dispatch task."
                   : "Chưa có worker nào trong tổ chức này."
               }
             />
           ) : (
-              <TableWrap label="Danh sách worker" responsive>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Mã</th>
-                      <th>Tên</th>
-                      <th>Loại</th>
-                      <th className="col-secondary">Thư mục làm việc</th>
-                      <th>Dự án</th>
-                      <th>Trạng thái</th>
-                      {canWrite ? <th>Thao tác</th> : null}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.items.map((w) => (
-                      <tr key={w.slug} data-testid={`worker-${w.slug}`}>
-                        <td data-label="Mã">{w.slug}</td>
-                        <td data-label="Tên">{w.name}</td>
-                        <td data-label="Loại">{w.type}</td>
-                        <td data-label="Thư mục làm việc" className="col-secondary">
-                          <code>{w.workspacePath}</code>
-                        </td>
-                        <td data-label="Dự án">{w.projectSlug ?? "—"}</td>
-                        <td data-label="Trạng thái">{w.archivedAt ? "Đã lưu trữ" : w.enabled ? "Đang bật" : "Đã tắt"}</td>
-                        {canWrite ? <td data-label="Thao tác">{w.archivedAt ? null : <WorkerRowActions slug={w.slug} name={w.name} enabled={w.enabled} />}</td> : null}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableWrap>
+              <WorkersTable
+                workers={data.items}
+                tableLabel="Danh sách worker"
+                projectColumnHeader="Dự án"
+                projectFallback="—"
+                monitor={canReadMonitor ? monitor : null}
+                canWrite={canWrite}
+                responsive
+              />
           )}
         </>
       )}

@@ -2,7 +2,8 @@ import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
-import { EmptyState, TableWrap } from "../components/ui";
+import { GuidedEmptyState } from "../../lib/empty-state";
+import { TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
 
@@ -27,7 +28,11 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
       title={`Tài khoản provider${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý tài khoản provider, tham chiếu secret và trạng thái giấy phép."
       createForm={
-        data !== null && canWrite ? <CreateProviderAccountForm /> : undefined
+        data !== null && canWrite ? (
+          <div id="create-provider-account-form">
+            <CreateProviderAccountForm />
+          </div>
+        ) : undefined
       }
       actions={
         showArchived ? (
@@ -49,14 +54,14 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
       ) : (
         <>
           {data.items.length === 0 ? (
-            <EmptyState
+            <GuidedEmptyState
               testId="empty-provider-accounts"
               title="Chưa có tài khoản provider nào."
-              description={
-                canWrite
-                  ? "Thêm tài khoản provider với secret_ref ở biểu mẫu phía trên để gắn cho agent."
-                  : "Chưa có tài khoản provider nào trong tổ chức này."
-              }
+              description="Thêm tài khoản provider với tham chiếu secret ở biểu mẫu phía trên để gắn cho agent."
+              readonlyDescription="Chưa có tài khoản provider nào trong tổ chức này."
+              actionHref="#create-provider-account-form"
+              actionLabel="Thêm tài khoản provider"
+              canAction={canWrite}
             />
           ) : (
               <TableWrap label="Danh sách tài khoản provider" responsive>

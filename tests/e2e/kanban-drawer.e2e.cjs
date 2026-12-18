@@ -278,6 +278,10 @@ async function contextFor(browser, token) {
       assert.ok(scrollBefore > 100, `test setup: page should be scrolled down (scrollY=${scrollBefore})`);
 
       // Move the card to TODO
+      const actions = card.getByTestId(`task-${n}-actions`);
+      if ((await actions.getAttribute("open")) === null) {
+        await actions.locator("summary", { hasText: "Thao tác" }).click();
+      }
       await card.getByLabel("Chuyển sang").selectOption({ label: "Cần làm" });
       const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
       await card.getByRole("button", { name: "Chuyển", exact: true }).click();

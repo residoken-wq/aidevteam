@@ -250,9 +250,11 @@ async function assertRouteLayout(page, route) {
       // Check Kanban board at 375x812 if a project link is available
       await page.goto(`${BASE}/projects`);
       await page.locator("h1").waitFor();
-      const firstProjectLink = page.locator('a[href^="/projects/"][href$="/tasks"]').first();
+      const firstProjectLink = page.locator('table tbody a[href^="/projects/"]').first();
       if ((await firstProjectLink.count()) > 0) {
         await firstProjectLink.click();
+        await page.getByTestId("project-setup-checklist").waitFor();
+        await page.getByTestId("project-tab-tasks").click();
         await page.getByTestId("kanban-board-container").waitFor();
         const kanbanCheck = await page.evaluate(() => {
           const doc = globalThis.document;

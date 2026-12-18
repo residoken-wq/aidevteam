@@ -1,4 +1,9 @@
 import { TaskContractSchema, type TaskContract } from "@aidevteam/contracts";
+import {
+  buildContractFromTemplate,
+  getTaskTemplate,
+  type TaskTemplateKey,
+} from "../../../../../../lib/task-templates";
 
 export interface AcceptanceCriterionItem {
   id: string;
@@ -197,4 +202,55 @@ export function validateContractWithZod(
     fieldErrors,
     generalError: "Hợp đồng chưa hợp lệ. Vui lòng kiểm tra lại các trường bên dưới: " + firstMsg,
   };
+}
+
+export function hasContractFormData(state: ContractFormState): boolean {
+  if (state.objective.trim().length > 0) return true;
+  if (state.acceptanceCriteria.some((ac) => ac.text.trim().length > 0)) return true;
+  if (state.allowedPathsText.trim().length > 0) return true;
+  if (state.forbiddenPathsText.trim().length > 0) return true;
+  if (state.outOfScopeText.trim().length > 0) return true;
+  if (state.notes.trim().length > 0) return true;
+  const testCmd = state.testCommandsText.trim();
+  if (testCmd.length > 0 && testCmd !== "pnpm test") return true;
+  return false;
+}
+
+export function applyTemplateToFormState(
+  key: TaskTemplateKey,
+  current: ContractFormState,
+): ContractFormState {
+  if (key === "custom") {
+    return contractToFormState(null);
+  }
+  const template = getTaskTemplate(key);
+  const contract = buildContractFromTemplate(key, {
+    title: current.objective.trim() || template.label,
+    description: "",
+    allowedPaths: splitNonEmptyLines(current.allowedPathsText),
+  });
+  return contractToFormState(contract);
+}
+
+export function parseAndValidateContractJson(
+  rawText: string,
+): { ok: true; contract: TaskContract } | { ok: false; error: string } {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Vui lòng dán nội dung JSON hợp đồng." };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, error: "Cú pháp JSON không hợp lệ." };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: "JSON hợp đồng phải là một object." };
+  }
+  const validation = validateContractWithZod(parsed);
+  if (!validation.ok) {
+    return { ok: false, error: validation.generalError };
+  }
+  return { ok: true, contract: validation.contract };
 }

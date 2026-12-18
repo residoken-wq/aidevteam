@@ -1,7 +1,12 @@
 import type { Run } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: () => undefined }),
+}));
+
 import { RunDetail } from "./run-detail";
 
 const baseRun: Run = {
@@ -62,5 +67,54 @@ describe("RunDetail component (AC-8)", () => {
     };
     const html = renderToStaticMarkup(createElement(RunDetail, { run: deadLetteredRun, canCancel: false }));
     expect(html).toContain("Đã ngừng thử lại: worker lỗi liên tiếp");
+  });
+
+  it("renders outcome card with Tải lại for QUEUED and collapsible log", () => {
+    const html = renderToStaticMarkup(createElement(RunDetail, { run: baseRun, canCancel: false }));
+    expect(html).toContain("Kết quả &amp; việc tiếp theo");
+    expect(html).toContain("Đang chờ worker");
+    expect(html).toContain("QUEUED");
+    expect(html).toContain("Tải lại");
+    expect(html).toContain("<details><summary>Log chi tiết</summary>");
+    expect(html).not.toContain("<details open");
+  });
+
+  it("renders summary and Về task link for SUCCEEDED run", () => {
+    const okRun: Run = {
+      ...baseRun,
+      status: "SUCCEEDED",
+      outputSummary: "Đã sửa xong bug login",
+    };
+    const html = renderToStaticMarkup(createElement(RunDetail, { run: okRun, canCancel: false }));
+    expect(html).toContain("Thành công");
+    expect(html).toContain("Đã sửa xong bug login");
+    expect(html).toContain('href="/projects/test-proj/tasks/1"');
+    expect(html).toContain("Về task");
+  });
+
+  it("renders readable error explanation, Sửa hợp đồng and Giao lại for FAILED run", () => {
+    const failedRun: Run = {
+      ...baseRun,
+      status: "FAILED",
+      errorCode: "no_matching_files",
+    };
+    const html = renderToStaticMarkup(createElement(RunDetail, { run: failedRun, canCancel: false }));
+    expect(html).toContain("Thất bại");
+    expect(html).toContain("Kiểm tra mục File được phép sửa trong hợp đồng.");
+    expect(html).toContain("no_matching_files");
+    expect(html).toContain('href="/projects/test-proj/tasks/1/contract"');
+    expect(html).toContain("Sửa hợp đồng");
+    expect(html).toContain('href="/projects/test-proj/tasks/1"');
+    expect(html).toContain("Giao lại");
+  });
+
+  it("renders raw error code when errorCode is unknown", () => {
+    const failedRun: Run = {
+      ...baseRun,
+      status: "FAILED",
+      errorCode: "some_future_code",
+    };
+    const html = renderToStaticMarkup(createElement(RunDetail, { run: failedRun, canCancel: false }));
+    expect(html).toContain("some_future_code");
   });
 });
