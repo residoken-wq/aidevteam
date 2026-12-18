@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  LinkableGithubReposResponseSchema,
   ProjectGithubCheckSchema,
   ProjectGithubPullRequestSchema,
   ProjectGithubQuerySchema,
+  ProjectGithubRepoLinkBodySchema,
+  ProjectGithubRepoLinkResultSchema,
   ProjectGithubRepoSchema,
   ProjectGithubResponseSchema,
   ProjectGithubStatusSchema,
@@ -114,6 +117,34 @@ describe("ProjectGithubResponseSchema (.strict())", () => {
     expect(ProjectGithubPullRequestSchema.safeParse({ ...validResponse.pulls[0], body: "leak" }).success).toBe(false);
     expect(ProjectGithubCheckSchema.safeParse({ ...validResponse.pulls[0]!.checks[0], detailsUrl: "x" }).success).toBe(false);
     expect(ProjectGithubStatusSchema.safeParse({ ...validResponse.pulls[0]!.statuses[0], targetUrl: "x" }).success).toBe(false);
+  });
+});
+
+describe("Project repo link contracts (UXR-13)", () => {
+  it("accepts valid fullName and rejects orgId or invalid owner/name (.strict())", () => {
+    expect(ProjectGithubRepoLinkBodySchema.parse({ fullName: "example-org/repo-1" })).toEqual({
+      fullName: "example-org/repo-1",
+    });
+    expect(ProjectGithubRepoLinkBodySchema.safeParse({ fullName: "example-org/repo-1", orgId: "org-1" }).success).toBe(
+      false,
+    );
+    expect(ProjectGithubRepoLinkBodySchema.safeParse({ fullName: "no-slash" }).success).toBe(false);
+    expect(ProjectGithubRepoLinkBodySchema.safeParse({ fullName: "../evil" }).success).toBe(false);
+    expect(ProjectGithubRepoLinkBodySchema.safeParse({ fullName: "owner/.." }).success).toBe(false);
+  });
+
+  it("validates linkable repos response and link result schemas", () => {
+    expect(
+      LinkableGithubReposResponseSchema.parse({
+        repos: [
+          { fullName: "example-org/repo-a", private: false, linkedProjectSlug: null },
+          { fullName: "example-org/repo-b", private: true, linkedProjectSlug: "proj-1" },
+        ],
+      }).repos,
+    ).toHaveLength(2);
+    expect(LinkableGithubReposResponseSchema.safeParse({ repos: [], extra: 1 }).success).toBe(false);
+    expect(ProjectGithubRepoLinkResultSchema.parse({ changed: true })).toEqual({ changed: true });
+    expect(ProjectGithubRepoLinkResultSchema.safeParse({ changed: true, extra: 1 }).success).toBe(false);
   });
 });
 

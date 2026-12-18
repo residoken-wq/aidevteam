@@ -79,6 +79,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "PATCH /projects/{slug}",
       "POST /projects/{slug}/members",
       "DELETE /projects/{slug}/members",
+      "POST /projects/{slug}/github/repos",
       "POST /projects/{slug}/epics",
       "PATCH /projects/{slug}/epics/{epicSlug}",
       "POST /projects/{slug}/milestones",
