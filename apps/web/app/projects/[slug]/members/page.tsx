@@ -1,5 +1,4 @@
 import type { Project, ProjectMember } from "@aidevteam/contracts";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet, can, type Me } from "../../../../lib/server-api";
 import { TableWrap } from "../../../components/ui";
@@ -22,22 +21,7 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
 
   return (
     <div className="stack">
-      <p>
-        <Link href="/projects">← Dự án</Link>
-      </p>
-      <h1>Dự án: {project.name} ({slug})</h1>
-      <nav aria-label="Project tabs" className="tabs-nav">
-        <Link href={`/projects/${slug}/tasks`}>
-          Task
-        </Link>
-        <Link href={`/projects/${slug}/planning`}>
-          Kế hoạch
-        </Link>
-        <Link href={`/projects/${slug}/github`}>
-          GitHub
-        </Link>
-        <strong>Thành viên dự án</strong>
-      </nav>
+      <h2>Thành viên dự án — {project.name} ({slug})</h2>
 
       {!canAssign ? (
         <p role="status">Bạn chưa có quyền quản lý thành viên dự án này.</p>

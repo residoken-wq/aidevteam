@@ -38,8 +38,15 @@ async function contextFor(browser, token) {
   };
 
   const inCol = (page, status, n) => page.getByTestId(`col-${status}`).getByTestId(`task-${n}`);
+  const openCardActions = async (card, n) => {
+    const actions = card.getByTestId(`task-${n}-actions`);
+    if ((await actions.getAttribute("open")) === null) {
+      await actions.locator("summary", { hasText: "Thao tác" }).click();
+    }
+  };
   const moveVia = async (page, n, label) => {
     const card = page.getByTestId(`task-${n}`);
+    await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     const done = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
@@ -101,6 +108,7 @@ async function contextFor(browser, token) {
 
     await step("B depends on A → B displays 'Bị chặn' (blocked)", async () => {
       const cardB = inCol(page, "TODO", 2);
+      await openCardActions(cardB, 2);
 
       // Open dependencies details
       const depsDetails = cardB.getByTestId("task-2-deps");
@@ -124,6 +132,7 @@ async function contextFor(browser, token) {
 
     await step("dispatch B is refused with task_blocked error message", async () => {
       const cardB = inCol(page, "TODO", 2);
+      await openCardActions(cardB, 2);
 
       // Submit dispatch form
       const dispatchForm = cardB.getByRole("form", { name: "Chạy mock task #2" });
@@ -148,6 +157,7 @@ async function contextFor(browser, token) {
 
     await step("add A depends on B → cycle detected error reported", async () => {
       const cardA = inCol(page, "BACKLOG", 1);
+      await openCardActions(cardA, 1);
 
       // Open dependencies details for task A
       const depsDetailsA = cardA.getByTestId("task-1-deps");

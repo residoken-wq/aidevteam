@@ -1,4 +1,4 @@
-import type { LiveStatus } from "@aidevteam/contracts";
+import type { AgentMonitorResponse, LiveStatus, Worker } from "@aidevteam/contracts";
 
 export interface WorkerStatusBadge {
   label: string;
@@ -37,4 +37,26 @@ export function getWorkerStatusBadge(status: LiveStatus | null | undefined): Wor
     return WORKER_STATUS_MAP.unknown;
   }
   return WORKER_STATUS_MAP[status];
+}
+
+export function isWorkerOnlineStatus(status: LiveStatus | null | undefined): boolean {
+  return status === "running" || status === "idle" || status === "queued";
+}
+
+export function buildWorkerLiveStatusMap(
+  monitor: Pick<AgentMonitorResponse, "workers"> | null | undefined,
+): Map<string, LiveStatus> {
+  return new Map<string, LiveStatus>(
+    (monitor?.workers ?? []).map((w) => [w.slug, w.status]),
+  );
+}
+
+export function resolveWorkerLiveStatus(
+  worker: Pick<Worker, "slug" | "enabled" | "archivedAt">,
+  liveStatusBySlug: ReadonlyMap<string, LiveStatus>,
+): LiveStatus {
+  return (
+    liveStatusBySlug.get(worker.slug) ??
+    (worker.archivedAt || !worker.enabled ? "disabled" : "unknown")
+  );
 }

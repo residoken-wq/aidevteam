@@ -38,8 +38,15 @@ async function contextFor(browser, token) {
   };
 
   const inCol = (page, status, n) => page.getByTestId(`col-${status}`).getByTestId(`task-${n}`);
+  const openCardActions = async (card, n) => {
+    const actions = card.getByTestId(`task-${n}-actions`);
+    if ((await actions.getAttribute("open")) === null) {
+      await actions.locator("summary", { hasText: "Thao tác" }).click();
+    }
+  };
   const moveVia = async (page, n, label) => {
     const card = page.getByTestId(`task-${n}`);
+    await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     const done = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
@@ -167,6 +174,7 @@ async function contextFor(browser, token) {
 
       // Open dependency details on card B and add dependency on 1
       const cardB = inCol(maintPage, "TODO", 2);
+      await openCardActions(cardB, 2);
       const depsDetails = cardB.getByTestId("task-2-deps");
       await depsDetails.locator("summary").click();
 
@@ -233,6 +241,7 @@ async function contextFor(browser, token) {
     await step("Step 5: dispatch A -> run in /runs; walk A to DONE -> B unblocks -> dispatch B succeeds", async () => {
       // Dispatch task A
       const cardA = inCol(maintPage, "TODO", 1);
+      await openCardActions(cardA, 1);
       const dispFormA = cardA.getByRole("form", { name: "Chạy mock task #1" });
       await dispFormA.getByRole("button", { name: "Chạy mock" }).click();
 
@@ -273,6 +282,7 @@ async function contextFor(browser, token) {
       assert.equal(await cardB.getByTestId("task-2-blocked").count(), 0, "Task B should no longer show Bị chặn");
 
       // Dispatch task B now succeeds
+      await openCardActions(cardB, 2);
       const dispFormB = cardB.getByRole("form", { name: "Chạy mock task #2" });
       await dispFormB.getByRole("button", { name: "Chạy mock" }).click();
 
