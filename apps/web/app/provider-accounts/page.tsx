@@ -64,6 +64,10 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
               canAction={canWrite}
             />
           ) : (
+            <>
+              <p className="field-hint">
+                <strong>Giấy phép:</strong> <code>Đã duyệt</code> mới gắn được vào agent; <code>Chưa xác minh</code> hoặc <code>Cấm</code> thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền (thứ tự: tạo tài khoản provider → duyệt giấy phép → gắn vào agent).
+              </p>
               <TableWrap label="Danh sách tài khoản provider" responsive>
                 <table>
                   <thead>
@@ -72,7 +76,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                       <th>Tên</th>
                       <th>Provider</th>
                       <th className="col-secondary">Tham chiếu secret</th>
-                      <th>Giấy phép</th>
+                      <th title="Đã duyệt mới gắn được vào agent; Chưa xác minh hoặc Cấm thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền.">Giấy phép</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
                     </tr>
@@ -101,6 +105,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                   </tbody>
                 </table>
               </TableWrap>
+            </>
           )}
         </>
       )}
