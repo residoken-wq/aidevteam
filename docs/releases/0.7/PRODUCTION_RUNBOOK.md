@@ -97,9 +97,9 @@
   ```
   **Mong đợi:** `0046` (`workers_remote_coding_type`). Khác thì dừng, báo Claude.
 
-- [ ] **A7. Dry-run `release.sh`.** URL approval giả nhưng đúng định dạng, đặt trong ngoặc kép. Thay `<PR>` bằng số PR manifest này:
+- [ ] **A7. Dry-run `release.sh`.** URL approval giả nhưng đúng định dạng, đặt trong ngoặc kép. PR manifest là #251:
   ```bash
-  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.7.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/<PR>#issuecomment-1" --manual-approval --dry-run
+  sudo /opt/aidevteam/release.sh --release-env /etc/aidevteam/release-0.7.env --approval-ref "https://github.com/residoken-wq/aidevteam/pull/251#issuecomment-1" --manual-approval --dry-run
   ```
   - Ở dry-run, bước 3 chỉ in lệnh kiểm cờ (`DRY-RUN: docker run … node -e …`), **không** hỏi `yes`. Cờ được kiểm thật ở C1.
   - **Mong đợi:**
@@ -132,7 +132,7 @@
   /approve-production sha256:a210f24dc8f15048b75302b49a227cd9f9c4aaf48bdd867a7c65b3d47cee7206
   ```
   Approval có hiệu lực **120 phút** từ lúc comment. Comment bị sửa thì không hợp lệ; khi đó comment lại một dòng mới.
-- [ ] **B2.** Claude đối chiếu qua GitHub API: tác giả ID `228839459`, digest khớp, comment chưa sửa, còn trong TTL. Người vận hành lấy link comment (nút `…` → "Copy link", dạng `…/pull/<PR>#issuecomment-<ID>`).
+- [ ] **B2.** Claude đối chiếu qua GitHub API: tác giả ID `228839459`, digest khớp, comment chưa sửa, còn trong TTL. Người vận hành lấy link comment (nút `…` → "Copy link", dạng `…/pull/251#issuecomment-<ID>`).
 
 ## C. Release (một lệnh, không sớm hơn 13:45)
 
