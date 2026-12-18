@@ -53,6 +53,9 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
         </>
       }
     >
+      <p className="muted">
+        Agent là vai trò AI (ví dụ dev, reviewer) với năng lực và tài khoản provider dùng để chạy.
+      </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem agent trong tổ chức này.</p>
       ) : (

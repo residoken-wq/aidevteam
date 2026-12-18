@@ -46,6 +46,9 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
         )
       }
     >
+      <p className="muted">
+        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng; hệ thống chỉ lưu tham chiếu secret.
+      </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
       ) : (

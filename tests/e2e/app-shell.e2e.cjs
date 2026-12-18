@@ -51,10 +51,14 @@ async function contextFor(browser, token) {
       const navMain = maintPage.getByRole("navigation", { name: "Điều hướng chính" });
       await navMain.waitFor();
 
+      await navMain.getByRole("link", { name: "Việc chờ tôi" }).waitFor();
       await navMain.getByRole("link", { name: "Dự án" }).waitFor();
       await navMain.getByRole("link", { name: "Agent" }).waitFor();
       await navMain.getByRole("link", { name: "Worker" }).waitFor();
       await navMain.getByRole("link", { name: "Tài khoản provider" }).waitFor();
+
+      const groupTitles = await navMain.locator(".nav-section-title").allTextContents();
+      assert.deepEqual(groupTitles.map((t) => t.trim()), ["Làm việc", "Theo dõi", "Cấu hình"]);
 
       assert.equal(await navMain.getByRole("link", { name: "Thành viên" }).count(), 0);
       assert.equal(await maintPage.getByRole("link", { name: "Thành viên" }).count(), 0);

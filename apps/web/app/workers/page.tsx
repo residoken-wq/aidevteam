@@ -39,6 +39,9 @@ export default async function WorkersPage({ searchParams }: { searchParams: Prom
         )
       }
     >
+      <p className="muted">
+        Worker là nơi chạy việc: <code>mock</code> chạy giả để thử, <code>remote_coding</code> là agent code thật trên VPS runner; gắn worker vào dự án để giao task.
+      </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem worker trong tổ chức này.</p>
       ) : (

@@ -15,6 +15,7 @@ const COOKIE = "__Host-cc_session";
 
 const ROUTES = [
   "/dashboard",
+  "/inbox",
   "/projects",
   "/tasks",
   "/runs",
@@ -180,6 +181,10 @@ async function assertRouteLayout(page, route) {
 
       const bottomNav = page.getByTestId("mobile-bottom-nav");
       assert.equal(await bottomNav.isVisible(), true, "Mobile bottom nav must be visible at 375x812");
+      await bottomNav.getByRole("link", { name: "Tổng quan" }).waitFor();
+      await bottomNav.getByRole("link", { name: "Việc chờ tôi" }).waitFor();
+      await bottomNav.getByRole("link", { name: "Dự án" }).waitFor();
+      await bottomNav.getByRole("link", { name: "Lượt chạy" }).waitFor();
 
       const sidebar = page.locator("#app-sidebar-nav");
       assert.equal(await sidebar.isVisible(), false, "Sidebar must be hidden by default at 375x812");
