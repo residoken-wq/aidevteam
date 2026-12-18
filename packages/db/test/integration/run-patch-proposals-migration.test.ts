@@ -83,13 +83,13 @@ describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, ()
     ).rows[0]!.id;
     const workerId = (
       await pool.query<{ id: string }>(
-        "INSERT INTO workers (org_id, slug, name, worker_type) VALUES ($1, 'w1', 'Worker 1', 'mock') RETURNING id",
+        "INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'w1', 'Worker 1', 'mock', '/tmp/w1') RETURNING id",
         [orgId],
       )
     ).rows[0]!.id;
     const runId = (
       await pool.query<{ id: string }>(
-        "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'RUNNING') RETURNING id",
+        "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
         [orgId, taskId, workerId],
       )
     ).rows[0]!.id;

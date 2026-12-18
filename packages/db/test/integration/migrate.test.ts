@@ -38,6 +38,7 @@ const EXPECTED_TABLES = [
   "release_trains",
   "role_bindings",
   "roles",
+  "run_patch_proposals",
   "schema_migrations",
   "sessions",
   "sprints",

@@ -181,7 +181,7 @@ beforeAll(async () => {
 
   workerId = (
     await pool.query<{ id: string }>(
-      "INSERT INTO workers (org_id, slug, name, worker_type) VALUES ($1, 'remote-p', 'Remote Patch', 'remote_coding') RETURNING id",
+      "INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled) VALUES ($1, 'remote-p', 'Remote Patch', 'remote_coding', '/srv/workers/remote-p', true) RETURNING id",
       [orgId],
     )
   ).rows[0]!.id;
