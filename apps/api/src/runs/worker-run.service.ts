@@ -131,7 +131,7 @@ export class WorkerRunService {
     if (new Set(paths).size !== paths.length || !selection.ok || selection.paths.length !== paths.length) {
       fail(422, "files_outside_contract");
     }
-    await this.reserveOnce(held, ctx, "worker_api.patch_proposal_requested", "proposal_already_used");
+    await this.reserveOnce(held, ctx, "worker_api.patch_proposed", "proposal_already_used");
     let proposal: CodingPatchProposal;
     try {
       proposal = await this.proposer(deps).proposePatch(ctx.orgId, {
@@ -178,7 +178,7 @@ export class WorkerRunService {
       );
       const proposalId = inserted.rows[0]!.id;
       await writeAudit(this.pool, {
-        action: "worker_api.patch_proposed",
+        action: "worker_api.patch_proposal_stored",
         orgId: ctx.orgId,
         targetType: "agent_run",
         targetId: held.runId,

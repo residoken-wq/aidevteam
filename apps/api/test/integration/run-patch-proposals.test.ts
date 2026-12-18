@@ -246,7 +246,7 @@ describe("Run patch proposals integration (UXR-14)", { timeout: 60_000 }, () => 
 
     const audit = await pool.query<{ metadata: { proposalId?: string; patch?: unknown } }>(
       `SELECT metadata FROM audit_events
-        WHERE org_id = $1 AND target_type = 'agent_run' AND target_id = $2 AND action = 'worker_api.patch_proposed'`,
+        WHERE org_id = $1 AND target_type = 'agent_run' AND target_id = $2 AND action = 'worker_api.patch_proposal_stored'`,
       [orgId, held.runId],
     );
     expect(audit.rows).toHaveLength(1);
