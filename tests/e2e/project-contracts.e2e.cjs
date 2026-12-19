@@ -2,7 +2,7 @@
  * UXR-17 — browser E2E for project Contracts tab (/projects/[slug]/contracts):
  * - maintainer/org_admin opens Contracts tab, sees pending contract and missing contract;
  * - approves contract from tab -> status transitions to approved;
- * - updates contract via API after approval -> tab shows stale ("Đã đổi sau khi duyệt");
+ * - updates contract via API after approval -> approval is reset by DB trigger (0026), tab shows pending;
  * - viewer sees contract list without approve/revoke buttons;
  * - unassigned project_member gets 404 on both page and API.
  * Fake data only. See tests/e2e/README.md.
@@ -113,7 +113,7 @@ async function contextFor(browser, token) {
       assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Đã duyệt");
     });
 
-    await step("updating contract via API after approval marks it stale on tab", async () => {
+    await step("updating contract via API after approval resets it to pending (DB trigger 0026), never stale", async () => {
       const putRes = await maint.request.put(`${BASE}/api/projects/${SLUG}/tasks/1/contract`, {
         data: { ...sampleContract, objective: "E2E Updated Contract Objective" },
         headers: { Origin: BASE },
@@ -123,13 +123,15 @@ async function contextFor(browser, token) {
       const listRes = await maint.request.get(`${BASE}/api/projects/${SLUG}/contracts?status=all&limit=50`);
       assert.ok(listRes.ok(), `list contracts: ${listRes.status()}`);
       const listed = (await listRes.json()).items.find((i) => i.number === 1);
-      assert.equal(listed && listed.contractState, "stale", `API state of task #1: ${JSON.stringify(listed)}`);
+      assert.equal(listed && listed.contractState, "pending", `API state of task #1: ${JSON.stringify(listed)}`);
+      assert.equal(listed.approvedAt, null);
 
       // Reload from the server: the tab's client-side list does not know about the API update.
-      await page.goto(`${BASE}/projects/${SLUG}/contracts?status=stale`);
+      await page.goto(`${BASE}/projects/${SLUG}/contracts?status=pending`);
       await page.getByTestId("contract-card-1").waitFor();
-      assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Đã đổi sau khi duyệt");
-      assert.match(await page.getByTestId("contracts-filter-stale").innerText(), /\(1\)/);
+      assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Chờ duyệt");
+      assert.match(await page.getByTestId("contracts-filter-stale").innerText(), /\(0\)/);
+      assert.match(await page.getByTestId("contracts-filter-approved").innerText(), /\(0\)/);
     });
 
     const viewer = await contextFor(browser, process.env.VIEWER_TOKEN);
