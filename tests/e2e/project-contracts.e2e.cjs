@@ -120,6 +120,11 @@ async function contextFor(browser, token) {
       });
       assert.ok(putRes.ok(), `update contract 1: ${putRes.status()} ${await putRes.text()}`);
 
+      const listRes = await maint.request.get(`${BASE}/api/projects/${SLUG}/contracts?status=all&limit=50`);
+      assert.ok(listRes.ok(), `list contracts: ${listRes.status()}`);
+      const listed = (await listRes.json()).items.find((i) => i.number === 1);
+      assert.equal(listed && listed.contractState, "stale", `API state of task #1: ${JSON.stringify(listed)}`);
+
       // Reload from the server: the tab's client-side list does not know about the API update.
       await page.goto(`${BASE}/projects/${SLUG}/contracts?status=stale`);
       await page.getByTestId("contract-card-1").waitFor();
