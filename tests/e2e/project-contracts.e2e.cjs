@@ -120,7 +120,8 @@ async function contextFor(browser, token) {
       });
       assert.ok(putRes.ok(), `update contract 1: ${putRes.status()} ${await putRes.text()}`);
 
-      await page.getByTestId("contracts-filter-stale").click();
+      // Reload from the server: the tab's client-side list does not know about the API update.
+      await page.goto(`${BASE}/projects/${SLUG}/contracts?status=stale`);
       await page.getByTestId("contract-card-1").waitFor();
       assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Đã đổi sau khi duyệt");
       assert.match(await page.getByTestId("contracts-filter-stale").innerText(), /\(1\)/);
