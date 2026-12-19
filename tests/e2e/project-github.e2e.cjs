@@ -100,6 +100,91 @@ async function contextFor(browser, token) {
       assert.equal((await vpage.getByTestId("pr-9000000901-1-summary").innerText()).trim(), "Lỗi");
     });
 
+    const admin = await contextFor(browser, process.env.ADMIN_TOKEN);
+    const apage = await admin.newPage();
+
+    await step("UXR-19: org_admin (project:repo_link) sees GitHub connection status card", async () => {
+      await apage.goto(`${BASE}/projects/example-project/github`);
+      const card = apage.getByTestId("github-connection-status-card");
+      await card.waitFor();
+      assert.match(await card.getByTestId("github-status-app").innerText(), /GitHub App: Chưa cấu hình/);
+      assert.match(
+        await card.getByTestId("github-status-app").innerText(),
+        /GitHub App chưa được cấu hình trên server\. Liên hệ người vận hành\./,
+      );
+      assert.match(await card.getByTestId("github-status-webhook").innerText(), /Webhook: Đang tắt/);
+      assert.match(
+        await card.getByTestId("github-status-webhook").innerText(),
+        /Webhook đang tắt: repo mới được cấp quyền sẽ không tự hiện\. Bấm Đồng bộ từ GitHub sau khi cấp quyền\./,
+      );
+    });
+
+    await step("E2E-11: org_admin sees sync button, gets friendly error when App not configured, and can retry", async () => {
+      const syncBtn = apage.getByTestId("sync-github-repos-btn");
+      await syncBtn.waitFor();
+      assert.equal((await syncBtn.innerText()).trim(), "Đồng bộ từ GitHub");
+      assert.equal(await syncBtn.isDisabled(), false);
+
+      await syncBtn.click();
+
+      const alert = apage.getByTestId("link-repo-block").getByRole("alert");
+      await alert.waitFor();
+      assert.equal(
+        (await alert.innerText()).trim(),
+        "GitHub App chưa được cấu hình trên máy chủ (github_app_not_configured).",
+      );
+
+      await apage.getByRole("heading", { name: /GitHub — Example Project/ }).waitFor();
+      assert.equal(await syncBtn.isDisabled(), false);
+      assert.equal((await syncBtn.innerText()).trim(), "Đồng bộ từ GitHub");
+
+      // Retry click works without breaking the page
+      await syncBtn.click();
+      await alert.waitFor();
+      assert.equal(
+        (await alert.innerText()).trim(),
+        "GitHub App chưa được cấu hình trên máy chủ (github_app_not_configured).",
+      );
+      assert.equal(await syncBtn.isDisabled(), false);
+    });
+
+    await step("E2E-11: org_admin direct sync API returns 503 github_app_not_configured without leaking secrets", async () => {
+      const syncRes = await admin.request.post(`${BASE}/api/projects/example-project/github/linkable-repos/sync`, {
+        headers: { Origin: BASE },
+        data: {},
+      });
+      assert.equal(syncRes.status(), 503);
+      const syncText = await syncRes.text();
+      const syncBody = JSON.parse(syncText);
+      assert.equal(syncBody.message, "github_app_not_configured");
+      assert.doesNotMatch(
+        syncText,
+        /appId|app_id|installationId|installation_id|privateKey|private_key|privateKeyFile|\.pem|BEGIN .*PRIVATE KEY/i,
+      );
+    });
+
+    await step("E2E-11: org_admin sync API without Origin header is blocked by CSRF guard (403)", async () => {
+      const csrfRes = await admin.request.post(`${BASE}/api/projects/example-project/github/linkable-repos/sync`, {
+        data: {},
+      });
+      assert.equal(csrfRes.status(), 403);
+    });
+
+    await step("UXR-19: viewer does not see status card and gets 403 from status API", async () => {
+      assert.equal(await vpage.getByTestId("github-connection-status-card").count(), 0);
+      const statusRes = await viewer.request.get(`${BASE}/api/projects/example-project/github/status`);
+      assert.equal(statusRes.status(), 403);
+    });
+
+    await step("E2E-11: viewer does not see sync button and gets 403 from sync API", async () => {
+      assert.equal(await vpage.getByTestId("sync-github-repos-btn").count(), 0);
+      const syncRes = await viewer.request.post(`${BASE}/api/projects/example-project/github/linkable-repos/sync`, {
+        headers: { Origin: BASE },
+        data: {},
+      });
+      assert.equal(syncRes.status(), 403);
+    });
+
     const pm = await contextFor(browser, process.env.PM_TOKEN);
     const pmpage = await pm.newPage();
 
