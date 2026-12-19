@@ -253,6 +253,13 @@ async function contextFor(browser, token) {
 
       // E2E-13-F1 fixed: the contract page heading is now <h2> under the project layout's single <h1>.
       await checkSingleH1AndLangVi(adminPage, contractRoute);
+
+      // Approve the fake contract so later specs (inbox.e2e) do not see a pending contract from this fixture.
+      const approveRes = await adminCtx.request.post(`${BASE}/api/projects/a11y-e2e/tasks/${taskNumber}/contract/approve`, {
+        data: {},
+        headers: { Origin: BASE },
+      });
+      assert.ok(approveRes.ok(), `approve fixture contract: ${approveRes.status()} ${await approveRes.text()}`);
     });
 
     await step("unauthenticated user opening /profile is redirected to /login (AC-5)", async () => {
