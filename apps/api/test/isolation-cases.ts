@@ -614,6 +614,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/projects/${b.projectSlug}/task-dependencies`,
   },
+  "GET /projects/{projectSlug}/contracts": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/contracts`,
+  },
   "GET /projects/{projectSlug}/tasks/{number}/dependencies": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -734,6 +739,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     mode: "direct_param",
     expectedStatus: 404,
     resolvePath: (b) => `/runs/${b.runId}`,
+  },
+  "GET /runs/{id}/patch-proposals": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/patch-proposals`,
   },
   "POST /runs/{id}/cancel": {
     mode: "direct_param",
@@ -1145,6 +1155,11 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "verifyProjectScope returns 404 for unassigned project",
     resolvePath: (x) => `/projects/${x.projectSlug}/task-dependencies`,
   },
+  "GET /projects/{projectSlug}/contracts": {
+    expectedStatus: 404,
+    reason: "verifyProjectScope returns 404 for unassigned project",
+    resolvePath: (x) => `/projects/${x.projectSlug}/contracts`,
+  },
   "GET /projects/{projectSlug}/tasks/{number}/dependencies": {
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for unassigned project",
@@ -1258,6 +1273,11 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
     resolvePath: (x) => `/runs/${x.runId}`,
   },
+  "GET /runs/{id}/patch-proposals": {
+    expectedStatus: 404,
+    reason: "requireReadableRun uses verifyProjectScope, returns 404 for run belonging to unassigned project",
+    resolvePath: (x) => `/runs/${x.runId}/patch-proposals`,
+  },
   "POST /runs/{id}/cancel": {
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
@@ -1340,6 +1360,7 @@ export function isProjectScopedPath(path: string): boolean {
     path.startsWith("/projects/{slug}") ||
     path.startsWith("/projects/{projectSlug}") ||
     path === "/runs/{id}" ||
+    path === "/runs/{id}/patch-proposals" ||
     path === "/runs/{id}/cancel"
   );
 }

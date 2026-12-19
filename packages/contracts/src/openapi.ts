@@ -56,10 +56,16 @@ import {
   TaskGithubIssueSchema,
   TaskPromptResponseSchema,
 } from "./task-contract";
+import {
+  ApproveTaskContractRequestSchema,
+  ProjectContractsQuerySchema,
+  ProjectContractsResponseSchema,
+} from "./project-contracts";
 import { CreateGithubIssueRequestSchema } from "./github-issue";
 import {
   DispatchRunSchema,
   RunListQuerySchema,
+  RunPatchProposalsResponseSchema,
   RunSchema,
   RunsQuerySchema,
   RunsResponseSchema,
@@ -1268,6 +1274,22 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // ProjectContractsController (/projects/:projectSlug/contracts)
+  {
+    method: "GET",
+    path: "/projects/{projectSlug}/contracts",
+    summary: "List task contracts of a project with state filter and cursor pagination",
+    permission: "task:read",
+    query: ProjectContractsQuerySchema,
+    responses: {
+      200: ProjectContractsResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+
   // TaskContractController (/projects/:projectSlug/tasks/:number/contract)
   {
     method: "GET",
@@ -1313,12 +1335,15 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     path: "/projects/{projectSlug}/tasks/{number}/contract/approve",
     summary: "Approve current task contract (org_admin or maintainer only)",
     permission: "task:write",
+    request: ApproveTaskContractRequestSchema,
     responses: {
       200: TaskContractResponseSchema,
+      400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
   {
@@ -1508,6 +1533,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "run:read",
     responses: {
       200: RunSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/runs/{id}/patch-proposals",
+    summary: "List stored patch proposals for an agent run",
+    permission: "run:read",
+    responses: {
+      200: RunPatchProposalsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { HttpException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import { HttpException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import {
+  REDACTED,
+  looksLikeSecret,
   selectCodingFiles,
   taskPullRequestTitle,
   type CodingFile,
@@ -51,6 +53,26 @@ function fail(status: number, message: string): never {
 }
 
 /**
+ * Scans added (`+`) lines of a unified diff with `looksLikeSecret` and replaces matching
+ * line contents with `[REDACTED]`. Diff file headers (`+++ ...`) are left untouched.
+ */
+export function redactPatchAddedLines(patch: string): { patch: string; redacted: boolean } {
+  let redacted = false;
+  const lines = patch.split("\n");
+  const out = lines.map((line) => {
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      const content = line.slice(1);
+      if (looksLikeSecret(content)) {
+        redacted = true;
+        return `+${REDACTED}`;
+      }
+    }
+    return line;
+  });
+  return { patch: out.join("\n"), redacted };
+}
+
+/**
  * D-6 slice D6-4b: run-scoped services for workers on the runner VPS (Q3, D-2026-12-12-14).
  * Every call requires the caller to hold the run (lease owner + claim token, status RUNNING) and an approved,
  * unchanged task contract. Tokens are scoped to the one linked repository; the Claude call and the draft PR are
@@ -58,6 +80,8 @@ function fail(status: number, message: string): never {
  */
 @Injectable()
 export class WorkerRunService {
+  private readonly logger = new Logger(WorkerRunService.name);
+
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -122,7 +146,55 @@ export class WorkerRunService {
     if (proposal.touchedPaths.length === 0 || proposal.touchedPaths.some((p) => !sent.has(p))) {
       fail(502, "patch_outside_selection");
     }
+    await this.storePatchProposal(held, ctx, proposal);
     return proposal;
+  }
+
+  /**
+   * Persists a secret-redacted copy of the proposal for human review on the run page.
+   * Storage failures are logged and audited without patch content, and never fail the run.
+   */
+  private async storePatchProposal(
+    held: HeldRun,
+    ctx: CodingRunContext,
+    proposal: CodingPatchProposal,
+  ): Promise<void> {
+    const claim = createHash("sha256").update(held.claimToken).digest("hex").slice(0, 16);
+    const sanitized = redactPatchAddedLines(proposal.patch);
+    try {
+      const inserted = await this.pool.query<{ id: string }>(
+        `INSERT INTO run_patch_proposals (org_id, run_id, summary, patch, touched_paths, notes, redacted)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id`,
+        [
+          ctx.orgId,
+          held.runId,
+          proposal.summary,
+          sanitized.patch,
+          proposal.touchedPaths,
+          proposal.notes,
+          sanitized.redacted,
+        ],
+      );
+      const proposalId = inserted.rows[0]!.id;
+      await writeAudit(this.pool, {
+        action: "worker_api.patch_proposal_stored",
+        orgId: ctx.orgId,
+        targetType: "agent_run",
+        targetId: held.runId,
+        metadata: { instanceId: held.instanceId, claim, proposalId },
+      });
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : "unknown_error";
+      this.logger.warn(`Failed to store patch proposal for run ${held.runId}: ${errName}`);
+      await writeAudit(this.pool, {
+        action: "worker_api.patch_store_failed",
+        orgId: ctx.orgId,
+        targetType: "agent_run",
+        targetId: held.runId,
+        metadata: { instanceId: held.instanceId, claim, error: errName },
+      }).catch(() => undefined);
+    }
   }
 
   /**

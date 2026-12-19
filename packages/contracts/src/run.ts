@@ -116,3 +116,27 @@ export const RunsResponseSchema = z
   .strict();
 export type RunsResponse = z.infer<typeof RunsResponseSchema>;
 
+/**
+ * UXR-14: Stored patch proposal returned by GET /runs/:id/patch-proposals (run:read).
+ */
+export const RunPatchProposalSchema = z
+  .object({
+    id: z.string().uuid(),
+    runId: z.string().uuid(),
+    summary: z.string(),
+    patch: z.string(),
+    touchedPaths: z.array(z.string()),
+    notes: z.array(z.string()),
+    redacted: z.boolean(),
+    createdAt: z.string(),
+  })
+  .strict();
+export type RunPatchProposal = z.infer<typeof RunPatchProposalSchema>;
+
+export const RunPatchProposalsResponseSchema = z
+  .object({
+    items: z.array(RunPatchProposalSchema),
+  })
+  .strict();
+export type RunPatchProposalsResponse = z.infer<typeof RunPatchProposalsResponseSchema>;
+

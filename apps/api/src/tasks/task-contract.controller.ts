@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -18,6 +19,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  ApproveTaskContractRequestSchema,
   buildAgentPrompt,
   canonicalContractSha256,
   CreateGithubIssueRequestSchema,
@@ -211,8 +213,24 @@ export class TaskContractController {
     @Req() req: Request,
     @Param("projectSlug") projectSlug: string,
     @Param("number") number: string,
+    @Body() body: unknown,
   ): Promise<TaskContractResponse> {
     const taskNumber = this.parseParams(projectSlug, number);
+    const parsedBody = ApproveTaskContractRequestSchema.safeParse(body ?? {});
+    if (!parsedBody.success) {
+      if (parsedBody.error.issues.some((i) => i.code === "unrecognized_keys")) {
+        throw new BadRequestException({ statusCode: 400, message: "unrecognized_keys" });
+      }
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: parsedBody.error.issues.map((i) => ({
+          path: i.path.map(String).join("."),
+          message: i.message,
+        })),
+      });
+    }
+    const { expectedSha256 } = parsedBody.data;
     const { org, auth, project } = await this.requireOrgWideWriteScope(req, projectSlug);
 
     const client = await this.pool.connect();
@@ -229,6 +247,12 @@ export class TaskContractController {
       }
 
       const sha256 = canonicalContractSha256(parsed.data);
+      if (expectedSha256 !== undefined && expectedSha256 !== sha256) {
+        await client.query("ROLLBACK");
+        settled = true;
+        throw new ConflictException({ statusCode: 409, message: "contract_changed" });
+      }
+
       if (task.contract_approved_at !== null && task.contract_approved_sha256 === sha256) {
         await client.query("COMMIT");
         settled = true;

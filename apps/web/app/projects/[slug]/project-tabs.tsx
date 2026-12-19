@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 export interface ProjectTabItem {
-  key: "overview" | "tasks" | "planning" | "workers" | "github" | "members";
+  key: "overview" | "tasks" | "contracts" | "planning" | "workers" | "github" | "members";
   label: string;
   href: string;
   exact?: boolean;
@@ -32,6 +32,7 @@ export function ProjectTabs({
   const tabs: ProjectTabItem[] = [
     { key: "overview", label: "Tổng quan", href: base, exact: true },
     ...(canReadTasks ? [{ key: "tasks" as const, label: "Task", href: `${base}/tasks` }] : []),
+    ...(canReadTasks ? [{ key: "contracts" as const, label: "Hợp đồng", href: `${base}/contracts` }] : []),
     { key: "planning", label: "Kế hoạch", href: `${base}/planning` },
     ...(canReadWorkers ? [{ key: "workers" as const, label: "Worker", href: `${base}/workers` }] : []),
     { key: "github", label: "GitHub", href: `${base}/github` },

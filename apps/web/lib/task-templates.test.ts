@@ -8,11 +8,12 @@ import {
 } from "./task-templates";
 
 describe("task-templates (UXR-4)", () => {
-  it("defines all 5 expected templates with Vietnamese labels and 1-sentence hints", () => {
+  it("defines all 6 expected templates with Vietnamese labels and 1-sentence hints", () => {
     expect(TASK_TEMPLATES.map((t) => t.key)).toEqual([
       "custom",
       "bugfix",
       "small-feature",
+      "large-feature",
       "docs",
       "tests",
     ]);
@@ -23,6 +24,8 @@ describe("task-templates (UXR-4)", () => {
     }
     expect(getTaskTemplate("bugfix").label).toBe("Sửa lỗi");
     expect(getTaskTemplate("small-feature").label).toBe("Tính năng nhỏ");
+    expect(getTaskTemplate("large-feature").label).toBe("Tính năng lớn");
+    expect(getTaskTemplate("large-feature").hint).toContain("tách");
     expect(getTaskTemplate("docs").label).toBe("Cập nhật tài liệu");
     expect(getTaskTemplate("tests").label).toBe("Viết thêm test");
     expect(getTaskTemplate("custom").label).toBe("Tuỳ chỉnh");
@@ -50,6 +53,16 @@ describe("task-templates (UXR-4)", () => {
       expectedAc: [
         "Tính năng hoạt động như mô tả",
         "Có test cho phần mới nếu repo có test",
+      ],
+    },
+    {
+      key: "large-feature",
+      expectedAc: [
+        "Ai được dùng tính năng? Người không có quyền nhận lỗi gì (có test âm)",
+        "Dữ liệu cá nhân nào được lưu, lưu bao lâu, có cần đồng ý không",
+        "Migration có rollback",
+        "Lệnh test và kết quả mong đợi",
+        "Hiệu năng: giới hạn thời gian/khối lượng",
       ],
     },
     {

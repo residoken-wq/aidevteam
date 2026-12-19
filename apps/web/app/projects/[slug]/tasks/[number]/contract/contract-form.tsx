@@ -2,14 +2,20 @@
 
 import type { TaskContract } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../../lib/api-errors";
-import { TASK_TEMPLATES, type TaskTemplateKey } from "../../../../../../lib/task-templates";
+import { getContractWarnings } from "../../../../../../lib/contract-warnings";
+import {
+  TASK_TEMPLATES,
+  type TaskTemplateKey,
+} from "../../../../../../lib/task-templates";
 import {
   addAcceptanceCriterion,
   applyTemplateToFormState,
   contractToFormState,
+  detectAppliedTemplate,
   formStateToContract,
+  getTemplateSelectionStatus,
   hasContractFormData,
   parseAndValidateContractJson,
   removeAcceptanceCriterion,
@@ -40,8 +46,13 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState(false);
 
-  // Template / copy / paste states (UXR-4)
-  const [templateKey, setTemplateKey] = useState<TaskTemplateKey>("bugfix");
+  // Template / copy / paste states (UXR-4, UXR-18)
+  const [appliedTemplateKey, setAppliedTemplateKey] = useState<TaskTemplateKey | null>(() =>
+    detectAppliedTemplate(initialContract),
+  );
+  const [templateKey, setTemplateKey] = useState<TaskTemplateKey>(
+    () => detectAppliedTemplate(initialContract) ?? "bugfix",
+  );
   const [confirmTemplateOpen, setConfirmTemplateOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
@@ -69,6 +80,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     const nextState = applyTemplateToFormState(templateKey, formState);
     setFormState(nextState);
     setJsonText(JSON.stringify(formStateToContract(nextState), null, 2));
+    setAppliedTemplateKey(templateKey);
     setFieldErrors({});
     setError(null);
     setIssues(null);
@@ -109,8 +121,13 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
       return;
     }
     const nextState = contractToFormState(res.contract);
+    const detected = detectAppliedTemplate(res.contract);
     setFormState(nextState);
     setJsonText(JSON.stringify(res.contract, null, 2));
+    setAppliedTemplateKey(detected);
+    if (detected) {
+      setTemplateKey(detected);
+    }
     setFieldErrors({});
     setError(null);
     setIssues(null);
@@ -193,6 +210,29 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     router.refresh();
   }
 
+  const templateStatus = getTemplateSelectionStatus(appliedTemplateKey, templateKey);
+
+  const warnings = useMemo(() => {
+    if (!jsonMode) {
+      return getContractWarnings(formStateToContract(formState));
+    }
+    try {
+      const parsed = JSON.parse(jsonText);
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const p = parsed as Partial<TaskContract>;
+        return getContractWarnings({
+          objective: typeof p.objective === "string" ? p.objective : "",
+          acceptanceCriteria: Array.isArray(p.acceptanceCriteria) ? p.acceptanceCriteria : [],
+          allowedPaths: Array.isArray(p.allowedPaths) ? p.allowedPaths : [],
+          testCommands: Array.isArray(p.testCommands) ? p.testCommands : [],
+        });
+      }
+    } catch {
+      // Invalid JSON is reported on submit/mode toggle
+    }
+    return [];
+  }, [jsonMode, formState, jsonText]);
+
   return (
     <form onSubmit={onSubmit} aria-label="Biểu mẫu hợp đồng task" className="card stack">
       <div className="cluster-between">
@@ -256,6 +296,15 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
             {jsonMode ? "Chuyển sang biểu mẫu" : "JSON nâng cao"}
           </button>
         </div>
+      </div>
+
+      <div className="cluster-between text-sm muted" data-testid="contract-template-status">
+        <span>{templateStatus.appliedLabel}</span>
+        {templateStatus.pendingNotice ? (
+          <span className="badge badge-warning" data-testid="contract-template-unapplied">
+            {templateStatus.pendingNotice}
+          </span>
+        ) : null}
       </div>
 
       {copyStatus ? (
@@ -480,7 +529,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
               onChange={(e) => setFormState({ ...formState, allowedPathsText: e.target.value })}
               disabled={busy}
               className="input-mono"
-              placeholder={"apps/web/**\npackages/contracts/*.ts"}
+              placeholder="Ví dụ: src/visitor/** — đường dẫn theo repo của dự án"
               aria-describedby={fieldErrors.allowedPaths ? "err-allowed-paths" : "hint-allowed-paths"}
             />
             <span id="hint-allowed-paths" className="field-hint">
@@ -583,6 +632,17 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
           </div>
         </div>
       )}
+
+      {warnings.length > 0 ? (
+        <div className="banner-warning stack-sm" role="status" data-testid="contract-warnings">
+          <strong className="text-sm">Cảnh báo chất lượng hợp đồng (không chặn lưu):</strong>
+          <ul className="text-sm">
+            {warnings.map((w) => (
+              <li key={w.code}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="sticky-form-actions">
         <button type="submit" disabled={busy} className="btn-primary">

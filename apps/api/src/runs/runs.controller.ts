@@ -19,6 +19,8 @@ import {
   RunListQuerySchema,
   RunsQuerySchema,
   type Run,
+  type RunPatchProposal,
+  type RunPatchProposalsResponse,
   type RunsResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
@@ -199,6 +201,47 @@ export class RunsController {
   @RequirePermission("run:read")
   @Get("runs/:id")
   async getRun(@Req() req: Request, @Param("id") id: string): Promise<Run> {
+    const row = await this.requireReadableRun(req, id);
+    return toRunDto(row);
+  }
+
+  @RequirePermission("run:read")
+  @Get("runs/:id/patch-proposals")
+  async listPatchProposals(@Req() req: Request, @Param("id") id: string): Promise<RunPatchProposalsResponse> {
+    const org = getOrg(req);
+    await this.requireReadableRun(req, id);
+
+    const res = await this.pool.query<{
+      id: string;
+      run_id: string;
+      summary: string;
+      patch: string;
+      touched_paths: string[];
+      notes: string[];
+      redacted: boolean;
+      created_at: Date;
+    }>(
+      `SELECT id, run_id, summary, patch, touched_paths, notes, redacted, created_at
+         FROM run_patch_proposals
+        WHERE org_id = $1 AND run_id = $2
+        ORDER BY created_at DESC, id DESC`,
+      [org.orgId, id],
+    );
+
+    const items: RunPatchProposal[] = res.rows.map((p) => ({
+      id: p.id,
+      runId: p.run_id,
+      summary: p.summary,
+      patch: p.patch,
+      touchedPaths: p.touched_paths,
+      notes: p.notes,
+      redacted: p.redacted,
+      createdAt: p.created_at.toISOString(),
+    }));
+    return { items };
+  }
+
+  private async requireReadableRun(req: Request, id: string): Promise<RunRow & { project_id: string }> {
     if (!UUID_RE.test(id)) throw new NotFoundException({ statusCode: 404, message: "run_not_found" });
     const org = getOrg(req);
     const auth = getAuth(req);
@@ -227,7 +270,7 @@ export class RunsController {
       projectId: r.rows[0].project_id,
     });
 
-    return toRunDto(r.rows[0]);
+    return r.rows[0];
   }
 
   @RequirePermission("dispatch:execute")
