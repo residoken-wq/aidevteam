@@ -349,6 +349,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) => `/projects/${b.projectSlug}/github`,
     query: () => ({ state: "all" }),
   },
+  "GET /projects/{slug}/github/status": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/github/status`,
+  },
   "GET /projects/{slug}/github/linkable-repos": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -1017,6 +1022,11 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for unassigned project",
     resolvePath: (x) => `/projects/${x.projectSlug}/github`,
+  },
+  "GET /projects/{slug}/github/status": {
+    expectedStatus: 403,
+    reason: "project_member lacks project:repo_link at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/github/status`,
   },
   "GET /projects/{slug}/github/linkable-repos": {
     expectedStatus: 403,
