@@ -49,6 +49,7 @@ const CONFLICTS: Record<string, string> = {
   rate_limit_exceeded: "Quá nhiều bình luận trong thời gian ngắn (tối đa 30 bình luận/phút). Vui lòng thử lại sau.",
   pr_review_rate_limit_exceeded: "Quá nhiều yêu cầu review PR trong thời gian ngắn (tối đa 10 lần/giờ). Vui lòng thử lại sau.",
   contract_not_approved: "Hợp đồng chưa được duyệt hoặc đã thay đổi sau khi duyệt.",
+  contract_changed: "Hợp đồng vừa thay đổi, tải lại để xem bản mới",
   contract_missing: "Task chưa có hợp đồng hợp lệ để duyệt.",
   review_not_completed: "Review chưa hoàn tất hoặc thiếu commit SHA, không thể đăng lên GitHub.",
   review_stale: "Review đã cũ so với commit hiện tại của PR.",
@@ -125,7 +126,10 @@ export async function sendJson<T = unknown>(
   method: "POST" | "PATCH" | "DELETE" | "PUT",
   url: string,
   body?: unknown,
-): Promise<{ ok: true; data: T } | { ok: false; error: string; issues?: Array<{ path?: string; message?: string }> }> {
+): Promise<
+  | { ok: true; data: T }
+  | { ok: false; status: number; code?: string; error: string; issues?: Array<{ path?: string; message?: string }> }
+> {
   const res = await fetch(url, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -137,9 +141,13 @@ export async function sendJson<T = unknown>(
     return { ok: true, data };
   }
   const errBody = await res.json().catch(() => null);
+  const code =
+    errBody && typeof errBody === "object" && typeof (errBody as { message?: unknown }).message === "string"
+      ? (errBody as { message: string }).message
+      : undefined;
   const issues =
     errBody && typeof errBody === "object" && Array.isArray((errBody as { issues?: unknown }).issues)
       ? ((errBody as { issues: Array<{ path?: string; message?: string }> }).issues)
       : undefined;
-  return { ok: false, error: apiErrorMessage(res.status, errBody), issues };
+  return { ok: false, status: res.status, code, error: apiErrorMessage(res.status, errBody), issues };
 }

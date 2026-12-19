@@ -608,6 +608,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/projects/${b.projectSlug}/task-dependencies`,
   },
+  "GET /projects/{projectSlug}/contracts": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/contracts`,
+  },
   "GET /projects/{projectSlug}/tasks/{number}/dependencies": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -1137,6 +1142,11 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for unassigned project",
     resolvePath: (x) => `/projects/${x.projectSlug}/task-dependencies`,
+  },
+  "GET /projects/{projectSlug}/contracts": {
+    expectedStatus: 404,
+    reason: "verifyProjectScope returns 404 for unassigned project",
+    resolvePath: (x) => `/projects/${x.projectSlug}/contracts`,
   },
   "GET /projects/{projectSlug}/tasks/{number}/dependencies": {
     expectedStatus: 404,
