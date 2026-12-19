@@ -1,6 +1,6 @@
 /**
- * UXR-9 — browser E2E for /guide:
- * maintainer opens /guide, sees 6 steps and glossary section, clicks step 1 button to /projects.
+ * UXR-9 / UXR-20 — browser E2E for /guide:
+ * maintainer opens /guide, sees 7 steps and glossary section, clicks step 1 button to /projects.
  * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
@@ -40,11 +40,11 @@ async function contextFor(browser, token) {
     const maint = await contextFor(browser, process.env.MAINT_TOKEN);
     const page = await maint.newPage();
 
-    await step("maintainer opens /guide and sees 6 steps and glossary", async () => {
+    await step("maintainer opens /guide and sees 7 steps and glossary", async () => {
       await page.goto(`${BASE}/guide`);
       await page.getByRole("heading", { name: "Hướng dẫn sử dụng" }).waitFor();
 
-      for (let i = 1; i <= 6; i += 1) {
+      for (let i = 1; i <= 7; i += 1) {
         await page.getByTestId(`guide-step-${i}`).waitFor();
       }
 

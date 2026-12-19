@@ -666,6 +666,138 @@ else
   bad "Test 26: new feature flag check failed ($f26)"
 fi
 
+write_manifest() {
+  local target="$1" ver="$2" sha="$3" api_ref="$4" web_ref="$5"
+  cat > "$target" <<EOF
+{
+  "manifest_version": 1,
+  "project_slug": "aidevteam",
+  "release_version": "$ver",
+  "kind": "release_train",
+  "target_sha": "$sha",
+  "images": [
+    {
+      "name": "api",
+      "ref": "$api_ref"
+    },
+    {
+      "name": "web",
+      "ref": "$web_ref"
+    }
+  ]
+}
+EOF
+}
+
+MAN_VER="0.8.0"
+MAN_SHA="0123456789abcdef0123456789abcdef01234567"
+D3="sha256:$(printf 'e%.0s' {1..64})"
+D4="sha256:$(printf 'f%.0s' {1..64})"
+API_OTHER="ghcr.io/example-org/aidevteam-api@$D3"
+WEB_OTHER="ghcr.io/example-org/aidevteam-web@$D4"
+
+# 27. --manifest matching images passes preflight in --dry-run (manual and gate), prints release_version & target_sha, no warning
+T27_ENV="$TMP/rel27.env"; write_manual_env "$T27_ENV"
+T27_MAN="$TMP/man27.json"; write_manifest "$T27_MAN" "$MAN_VER" "$MAN_SHA" "$API" "$WEB"
+T27_LOG="$TMP/t27.log"; T27_MARK="$TMP/t27.mark"; : > "$T27_LOG"; rm -f "$T27_MARK"
+out="$(run_release "$T27_LOG" "$T27_MARK" --release-env "$T27_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T27_MAN" --dry-run)"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && grep -qF "$MAN_VER" <<<"$out" \
+  && grep -qF "$MAN_SHA" <<<"$out" \
+  && grep -qF "manifest_version: $MAN_VER" <<<"$out" \
+  && grep -qF "manifest_target_sha: $MAN_SHA" <<<"$out" \
+  && ! grep -qF "WARNING: --manifest not given" <<<"$out" \
+  && grep -qE "^deploy\.sh .*--dry-run" "$T27_LOG"; then
+  ok "Test 27: --manifest matching images passes preflight in --dry-run and prints version & target_sha"
+else
+  bad "Test 27: --manifest dry-run failed (rc=$rc)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T27_LOG")"
+fi
+
+# 28. --manifest with mismatched api image exits non-zero, prints both refs and 'do not match manifest', runs no backup/deploy
+T28_ENV="$TMP/rel28.env"; write_manual_env "$T28_ENV"
+T28_MAN="$TMP/man28.json"; write_manifest "$T28_MAN" "$MAN_VER" "$MAN_SHA" "$API_OTHER" "$WEB"
+T28_LOG="$TMP/t28.log"; T28_MARK="$TMP/t28.mark"; : > "$T28_LOG"; rm -f "$T28_MARK"
+out="$(run_release "$T28_LOG" "$T28_MARK" --release-env "$T28_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T28_MAN")"; rc=$?
+if [ "$rc" -ne 0 ] \
+  && grep -qF "do not match manifest" <<<"$out" \
+  && grep -qF "$API" <<<"$out" \
+  && grep -qF "$API_OTHER" <<<"$out" \
+  && [ ! -e "$T28_MARK" ] && [ ! -s "$T28_LOG" ]; then
+  ok "Test 28: --manifest api image mismatch stops in preflight without calling backup/deploy"
+else
+  bad "Test 28: --manifest api mismatch was not rejected properly (rc=$rc)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T28_LOG")"
+fi
+
+# 29. --manifest with mismatched web image exits non-zero, prints both refs and 'do not match manifest', runs no backup/deploy
+T29_ENV="$TMP/rel29.env"; write_manual_env "$T29_ENV"
+T29_MAN="$TMP/man29.json"; write_manifest "$T29_MAN" "$MAN_VER" "$MAN_SHA" "$API" "$WEB_OTHER"
+T29_LOG="$TMP/t29.log"; T29_MARK="$TMP/t29.mark"; : > "$T29_LOG"; rm -f "$T29_MARK"
+out="$(run_release "$T29_LOG" "$T29_MARK" --release-env "$T29_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T29_MAN")"; rc=$?
+if [ "$rc" -ne 0 ] \
+  && grep -qF "do not match manifest" <<<"$out" \
+  && grep -qF "$WEB" <<<"$out" \
+  && grep -qF "$WEB_OTHER" <<<"$out" \
+  && [ ! -e "$T29_MARK" ] && [ ! -s "$T29_LOG" ]; then
+  ok "Test 29: --manifest web image mismatch stops in preflight without calling backup/deploy"
+else
+  bad "Test 29: --manifest web mismatch was not rejected properly (rc=$rc)" "$out"$'\n'"LOG:"$'\n'"$(cat "$T29_LOG")"
+fi
+
+# 30. Missing or malformed JSON manifest exits non-zero without running commands
+T30_ENV="$TMP/rel30.env"; write_manual_env "$T30_ENV"
+T30_BAD="$TMP/man30_bad.json"; printf '{bad json' > "$T30_BAD"
+T30_MISSING_IMG="$TMP/man30_no_web.json"
+cat > "$T30_MISSING_IMG" <<EOF
+{"release_version":"$MAN_VER","target_sha":"$MAN_SHA","images":[{"name":"api","ref":"$API"}]}
+EOF
+T30_LOG="$TMP/t30.log"; T30_MARK="$TMP/t30.mark"; : > "$T30_LOG"; rm -f "$T30_MARK"
+out_nofile="$(run_release "$T30_LOG" "$T30_MARK" --release-env "$T30_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$TMP/does_not_exist.json")"; rc_nofile=$?
+out_badjson="$(run_release "$T30_LOG" "$T30_MARK" --release-env "$T30_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T30_BAD")"; rc_badjson=$?
+out_noimg="$(run_release "$T30_LOG" "$T30_MARK" --release-env "$T30_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T30_MISSING_IMG")"; rc_noimg=$?
+if [ "$rc_nofile" -ne 0 ] && grep -qF "manifest file not found" <<<"$out_nofile" \
+  && [ "$rc_badjson" -ne 0 ] && grep -qF "invalid manifest JSON" <<<"$out_badjson" \
+  && [ "$rc_noimg" -ne 0 ] && grep -qF "images must contain both api and web" <<<"$out_noimg" \
+  && [ ! -e "$T30_MARK" ] && [ ! -s "$T30_LOG" ]; then
+  ok "Test 30: rejects missing, malformed JSON, or incomplete manifest without running commands"
+else
+  bad "Test 30: invalid manifest check failed (rc_nofile=$rc_nofile rc_badjson=$rc_badjson rc_noimg=$rc_noimg)" "$out_nofile"$'\n'"$out_badjson"$'\n'"$out_noimg"
+fi
+
+# 31. --manual-approval without --manifest prints warning and continues as before
+T31_ENV="$TMP/rel31.env"; write_manual_env "$T31_ENV"
+T31_LOG="$TMP/t31.log"; T31_MARK="$TMP/t31.mark"; T31_CNT="$TMP/t31.cnt"; : > "$T31_LOG"; rm -f "$T31_MARK" "$T31_CNT"
+out="$(FAKE_MIGRATE_COUNT_FILE="$T31_CNT" run_release "$T31_LOG" "$T31_MARK" --release-env "$T31_ENV" --approval-ref "$APPROVAL" --manual-approval)"; rc=$?
+if [ "$rc" -eq 0 ] \
+  && grep -qF "WARNING: --manifest not given" <<<"$out" \
+  && grep -qF "gate: manual" <<<"$out" \
+  && grep -q "^deploy.sh " "$T31_LOG"; then
+  ok "Test 31: --manual-approval without --manifest prints warning and succeeds"
+else
+  bad "Test 31: --manual-approval without --manifest failed (rc=$rc)" "$out"
+fi
+
+# 32. Full run with --manifest (both manual and gate mode) includes manifest_version and manifest_target_sha in RELEASE SUMMARY
+T32_MAN="$TMP/man32.json"; write_manifest "$T32_MAN" "$MAN_VER" "$MAN_SHA" "$API" "$WEB"
+T32A_ENV="$TMP/rel32a.env"; write_manual_env "$T32A_ENV"
+T32A_LOG="$TMP/t32a.log"; T32A_MARK="$TMP/t32a.mark"; T32A_CNT="$TMP/t32a.cnt"; : > "$T32A_LOG"; rm -f "$T32A_MARK" "$T32A_CNT"
+out_man="$(FAKE_MIGRATE_COUNT_FILE="$T32A_CNT" run_release "$T32A_LOG" "$T32A_MARK" --release-env "$T32A_ENV" --approval-ref "$APPROVAL" --manual-approval --manifest "$T32_MAN")"; rc_man=$?
+
+T32B_ENV="$TMP/rel32b.env"; write_valid_env "$T32B_ENV"
+T32B_LOG="$TMP/t32b.log"; T32B_MARK="$TMP/t32b.mark"; T32B_CNT="$TMP/t32b.cnt"; : > "$T32B_LOG"; rm -f "$T32B_MARK" "$T32B_CNT"
+out_gate="$(FAKE_MIGRATE_COUNT_FILE="$T32B_CNT" run_release "$T32B_LOG" "$T32B_MARK" --release-env "$T32B_ENV" --approval-ref "$APPROVAL" --manifest "$T32_MAN")"; rc_gate=$?
+
+if [ "$rc_man" -eq 0 ] && [ "$rc_gate" -eq 0 ] \
+  && grep -qF "manifest_version: $MAN_VER" <<<"$out_man" \
+  && grep -qF "manifest_target_sha: $MAN_SHA" <<<"$out_man" \
+  && ! grep -qF "WARNING: --manifest not given" <<<"$out_man" \
+  && grep -qF "manifest_version: $MAN_VER" <<<"$out_gate" \
+  && grep -qF "manifest_target_sha: $MAN_SHA" <<<"$out_gate" \
+  && grep -q "admin-cli.js release gate" "$T32B_LOG"; then
+  ok "Test 32: RELEASE SUMMARY includes manifest_version and manifest_target_sha in both manual and gate modes"
+else
+  bad "Test 32: RELEASE SUMMARY manifest fields failed (rc_man=$rc_man rc_gate=$rc_gate)" "$out_man"$'\n'"---"$'\n'"$out_gate"
+fi
+
 echo "---"
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]
