@@ -18,7 +18,7 @@
 
 | ID | Vai trò đăng nhập | Bước thao tác | Kết quả mong đợi | Kết quả | Ghi chú |
 |---|---|---|---|---|---|
-| UAT-09-01 | `org_admin` (hoặc operator) | Kiểm tra phiên bản đang chạy trên production khớp `target_sha` và `manifest digest`; kiểm tra `/health/ready` (API) và `/health` (Web) | `target_sha` và digest khớp release `0.9.0`; `/health/ready` và `/health` trả `200`, DB đã chạy đủ migration tới `0047_run_patch_proposals` | | |
+| UAT-09-01 | operator (trên VPS) | So `api_image`/`web_image` trong RELEASE SUMMARY của `release.sh` với `images[]` của `docs/releases/0.9/manifest.json` (app không công bố phiên bản qua `/health`); chạy `deploy/smoke.sh` | Image khớp đúng digest của manifest 0.9.0; preflight in `Manifest OK (release_version=0.9.0, …)`; smoke đạt; `migrate status` cho thấy đã áp tới `0047` | | |
 | UAT-09-02 | — | Chuẩn bị tài khoản thử trong allowlist: `org_admin`, `maintainer`, `viewer`, và `project_member` (chưa được gán vào dự án UAT) | Có đủ 4 vai trò để kiểm tra ca dương và ca âm phân quyền | | |
 
 ---
