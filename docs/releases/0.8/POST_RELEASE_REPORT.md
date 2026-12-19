@@ -36,7 +36,8 @@
 | trước 05:40 | C1 lần 0: `--approval-ref` vẫn là chữ giữ chỗ, `release.sh` từ chối ở bước kiểm tham số | `history` Owner dán |
 | 05:40:17–05:41:07 | C1 lần 1: **nhầm `release-0.6.env`**, deploy lại 0.6, `result=OK` | `release.sh` summary |
 | ~05:45 | Claude đối chiếu B2 (đạt) và phát hiện image trong summary là 0.6; Owner xác nhận `release-0.8.env` đúng, `history` cho thấy nhầm file | Phiên |
-| ~05:48 | C1 lần 2 với `release-0.8.env` | Phiên |
+| 05:48:11 | C1 lần 2 với `release-0.8.env`: `deploy.log` ghi approval `…#issuecomment-7861680184` và 2 image 0.8 | `deploy.log` Owner dán |
+| 05:49:12 | `action=deploy result=OK` | `deploy.log` Owner dán |
 | 05:49:08–09 | api `policy_loaded version=1.0.3`; worker `worker started: … concurrency=1` | Log container (D1) |
 | ~05:5x | D1–D3, E1 | Output Owner dán |
 | 05:57 | D4: heartbeat `remote:soc-1` cách 26 giây; `soc-1` Online trên giao diện | Output Owner dán |
@@ -46,7 +47,7 @@
 
 | Mục | Kết quả | Ghi chú |
 |---|---|---|
-| Smoke `release.sh` lần 2 | `CHƯA CÓ` | Owner chưa dán summary lần 2; xem §7 |
+| Deploy `release.sh` lần 2 | PASS | `deploy.log` `05:49:12Z result=OK`. `deploy.sh` chỉ ghi `OK` sau khi health check qua; smoke chi tiết nằm trong thư mục bằng chứng |
 | D1 container | PASS | `api`, `web`, `notifier`, `worker` `Up`, image 0.8; `policy_loaded version=1.0.3`; `worker started`, không lỗi |
 | D2 header `api` | PASS | `200`, đủ 5 header |
 | D3 gateway | PASS | `404` |
@@ -62,8 +63,8 @@
 |---|---|---|
 | Migration áp | Không có (schema giữ `0046`) | Manifest; `release.sh` lần 1 `none (0 pending)` |
 | Backup lần 1 (nhầm file) | `aidevteam-20261219T054017Z.dump`, SHA-256 `c0a850f475f812d5fa8d2f066bd9b8ab4556df56093a498145144b7eca95bad4` | `release.sh` summary |
-| Backup lần 2 (deploy 0.8) | `CHƯA CÓ` | Chờ Owner dán summary lần 2 |
-| Bằng chứng | Lần 1: `/opt/aidevteam/evidence/20261219T053743Z`; lần 2: `CHƯA CÓ` | `release.sh` |
+| Backup lần 2 (deploy 0.8) | `CHƯA CÓ` (tên file + SHA-256 nằm trong summary lần 2, chưa dán). Backup lần 1 lúc 05:40Z là bản trước deploy 0.8 gần nhất, không có migration ở giữa | `release.sh` |
+| Bằng chứng | Lần 1: `/opt/aidevteam/evidence/20261219T053743Z`; lần 2: `/opt/aidevteam/evidence/20261219T054648Z` | `release.sh` |
 
 ## 6. Ghi nhận
 
@@ -78,7 +79,7 @@
 
 ## 7. Owner cần kiểm tra
 
-- [ ] Dán summary `release.sh` lần 2 (hoặc `sudo tail -3 /opt/aidevteam/deploy.log` và tên thư mục bằng chứng mới nhất) để điền §4–§5.
+- [ ] (Không chặn) Tên file + SHA-256 backup lần 2: `sudo ls -1t <BACKUP_DIR> | head -2` nếu muốn bổ sung.
 - [ ] Xác nhận các số liệu VPS ở §3–§5 khớp output đã dán.
 - [ ] Xác nhận `APPROVAL_RECORD.md`, gồm mục §3 về lần chạy nhầm.
 - [ ] Review PR #256 (D-2026-12-19-01, deploy trễ trong khung).
