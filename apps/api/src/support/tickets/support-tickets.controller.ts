@@ -2,6 +2,7 @@ import type {
   SupportAdminTicket,
   SupportAdminTicketListResponse,
   SupportTicketSeverityDecisionResponse,
+  SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
   SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
@@ -73,6 +74,25 @@ export class SupportTicketsController {
       },
       productId,
       ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Get(":ticketId/status-feedback")
+  async getTicketStatusFeedback(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Query() query: unknown,
+  ): Promise<SupportTicketStatusFeedbackResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.getTicketStatusFeedback(
+      org.orgId,
+      { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      ticketId,
+      query,
     );
   }
 

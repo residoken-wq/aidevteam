@@ -3,7 +3,7 @@
  * 1. Open /dashboard with fake session: see QuickStartCard and nav groups (Làm việc / Theo dõi / Cấu hình).
  * 2. Create a new project via UI, open project overview: see setup checklist and project-tab-overview / project-tab-tasks.
  * 3. Create a mock worker bound to the project from the Worker tab.
- * 4. Tasks tab: click toggle-create-task-panel, select "bugfix" ("Sửa lỗi"), create task -> task detail shows dispatch-step-contract ("Đã có").
+ * 4. Tasks tab: click toggle-create-task-panel, select "bugfix" ("Sửa lỗi"), create task -> task detail shows dispatch-step-contract ("Chờ duyệt").
  * 5. Approve contract, move task to TODO, dispatch to mock worker from Kanban card (runs.e2e.cjs flow);
  *    the run stays QUEUED (no mock worker loop in E2E), verify run-outcome-card with Vietnamese text.
  * 6. Open /guide: page loads with heading.
@@ -124,7 +124,7 @@ async function contextFor(browser, token) {
       await page.getByRole("button", { name: "Tạo task" }).click();
 
       await page.waitForURL(`${BASE}/projects/${PROJ_SLUG}/tasks/1`);
-      await page.getByTestId("dispatch-step-contract").filter({ hasText: "Đã có" }).waitFor();
+      await page.getByTestId("dispatch-step-contract").filter({ hasText: "Chờ duyệt" }).waitFor();
     });
 
     await step("5. approve contract, dispatch to mock worker, run QUEUED with Vietnamese outcome card", async () => {

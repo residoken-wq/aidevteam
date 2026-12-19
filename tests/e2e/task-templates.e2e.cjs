@@ -1,7 +1,7 @@
 /**
  * UXR-4 — browser E2E for quick task creation from template & contract copy/paste:
  * Maintainer selects "Sửa lỗi" template, enters 1 allowed path, submits ->
- * navigates to task detail page where step 1 "Hợp đồng" shows "Đã có".
+ * navigates to task detail page where step 1 "Hợp đồng" shows "Chờ duyệt".
  * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
@@ -61,7 +61,7 @@ async function contextFor(browser, token) {
       await maintPage.getByRole("button", { name: "Tạo task" }).click();
 
       await maintPage.waitForURL(`${BASE}/projects/task-templates-e2e/tasks/1`);
-      await maintPage.getByTestId("dispatch-step-contract").filter({ hasText: "Đã có" }).waitFor();
+      await maintPage.getByTestId("dispatch-step-contract").filter({ hasText: "Chờ duyệt" }).waitFor();
     });
 
     await step("contract form supports paste validation and template confirmation", async () => {
