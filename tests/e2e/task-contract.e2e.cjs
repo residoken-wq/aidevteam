@@ -154,8 +154,11 @@ async function contextFor(browser, token) {
 
       await maintPage.getByTestId("step-contract-link").click();
       await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1/contract`);
+      await maintPage.getByTestId("contract-approved-save-notice").waitFor();
       await maintPage.getByLabel("Ghi chú").fill("E2E test note edited after approval");
       await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
+      await maintPage.getByTestId("save-reapproval-confirm").waitFor();
+      await maintPage.getByTestId("confirm-save-reapproval-btn").click();
       await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1`);
       await maintPage.getByTestId("step-contract-badge").filter({ hasText: "Chờ duyệt" }).waitFor();
       await maintPage.getByTestId("step-contract-approve-link").waitFor();
