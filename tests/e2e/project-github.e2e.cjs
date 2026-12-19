@@ -100,6 +100,30 @@ async function contextFor(browser, token) {
       assert.equal((await vpage.getByTestId("pr-9000000901-1-summary").innerText()).trim(), "Lỗi");
     });
 
+    await step("UXR-19: org_admin (project:repo_link) sees GitHub connection status card", async () => {
+      const admin = await contextFor(browser, process.env.ADMIN_TOKEN);
+      const apage = await admin.newPage();
+      await apage.goto(`${BASE}/projects/example-project/github`);
+      const card = apage.getByTestId("github-connection-status-card");
+      await card.waitFor();
+      assert.match(await card.getByTestId("github-status-app").innerText(), /GitHub App: Chưa cấu hình/);
+      assert.match(
+        await card.getByTestId("github-status-app").innerText(),
+        /GitHub App chưa được cấu hình trên server\. Liên hệ người vận hành\./,
+      );
+      assert.match(await card.getByTestId("github-status-webhook").innerText(), /Webhook: Đang tắt/);
+      assert.match(
+        await card.getByTestId("github-status-webhook").innerText(),
+        /Webhook đang tắt: repo mới được cấp quyền sẽ không tự hiện\. Bấm Đồng bộ từ GitHub sau khi cấp quyền\./,
+      );
+    });
+
+    await step("UXR-19: viewer does not see status card and gets 403 from status API", async () => {
+      assert.equal(await vpage.getByTestId("github-connection-status-card").count(), 0);
+      const statusRes = await viewer.request.get(`${BASE}/api/projects/example-project/github/status`);
+      assert.equal(statusRes.status(), 403);
+    });
+
     const pm = await contextFor(browser, process.env.PM_TOKEN);
     const pmpage = await pm.newPage();
 
