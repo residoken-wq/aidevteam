@@ -21,6 +21,7 @@ import { TaskSearchController } from "./tasks/task-search.controller";
 import { TasksController } from "./tasks/tasks.controller";
 import { ProjectTaskDependenciesController, TaskDependenciesController } from "./tasks/task-dependencies.controller";
 import { TaskContractController } from "./tasks/task-contract.controller";
+import { ProjectContractsController } from "./tasks/project-contracts.controller";
 import { TaskActivityController } from "./tasks/task-activity.controller";
 import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
 import { TaskPrReviewsController } from "./tasks/task-pr-reviews.controller";
@@ -97,6 +98,7 @@ export const APP_CONTROLLERS: Type[] = [
   TaskDependenciesController,
   ProjectTaskDependenciesController,
   TaskContractController,
+  ProjectContractsController,
   TaskActivityController,
   TaskPullRequestsController,
   TaskPrReviewsController,
