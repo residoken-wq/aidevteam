@@ -15,6 +15,7 @@ export * from "./agent";
 export * from "./agent-monitor";
 export * from "./task";
 export * from "./task-contract";
+export * from "./project-contracts";
 export * from "./task-branch";
 export * from "./pr-review";
 export * from "./fix-loop";
