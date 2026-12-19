@@ -4,7 +4,9 @@ import {
   addAcceptanceCriterion,
   applyTemplateToFormState,
   contractToFormState,
+  detectAppliedTemplate,
   formStateToContract,
+  getTemplateSelectionStatus,
   hasContractFormData,
   parseAndValidateContractJson,
   parseTestCommands,
@@ -171,5 +173,39 @@ describe("contract-form-model (UXR-2)", () => {
     };
     const validRes = parseAndValidateContractJson(JSON.stringify(validContract));
     expect(validRes).toEqual({ ok: true, contract: validContract });
+  });
+
+  it("detects applied template from contract acceptance criteria (UXR-18)", () => {
+    expect(detectAppliedTemplate(null)).toBeNull();
+    expect(
+      detectAppliedTemplate({
+        objective: "Some feature",
+        acceptanceCriteria: [
+          { id: "AC-1", text: "Tính năng hoạt động như mô tả" },
+          { id: "AC-2", text: "Có test cho phần mới nếu repo có test" },
+        ],
+      }),
+    ).toBe("small-feature");
+    expect(
+      detectAppliedTemplate({
+        objective: "Custom work",
+        acceptanceCriteria: [{ id: "AC-1", text: "Tiêu chí tuỳ chỉnh riêng" }],
+      }),
+    ).toBe("custom");
+  });
+
+  it("formats applied template label and unapplied notice when selection differs (UXR-18)", () => {
+    expect(getTemplateSelectionStatus(null, "bugfix")).toEqual({
+      appliedLabel: "Đang dùng: Chưa chọn mẫu",
+      pendingNotice: "chưa áp dụng — bấm Áp dụng mẫu",
+    });
+    expect(getTemplateSelectionStatus("small-feature", "small-feature")).toEqual({
+      appliedLabel: "Đang dùng: Tính năng nhỏ",
+      pendingNotice: null,
+    });
+    expect(getTemplateSelectionStatus("small-feature", "bugfix")).toEqual({
+      appliedLabel: "Đang dùng: Tính năng nhỏ",
+      pendingNotice: "chưa áp dụng — bấm Áp dụng mẫu",
+    });
   });
 });

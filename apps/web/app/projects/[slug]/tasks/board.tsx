@@ -874,7 +874,7 @@ function CreateTaskForm({
               onChange={(e) => setAllowedPathsText(e.target.value)}
               disabled={busy}
               className="input-mono"
-              placeholder={"apps/web/**\npackages/contracts/*.ts"}
+              placeholder="Ví dụ: src/visitor/** — đường dẫn theo repo của dự án"
               aria-describedby={error ? `${allowedPathsHintId} ${errorId}` : allowedPathsHintId}
               data-testid="create-task-allowed-paths"
             />
