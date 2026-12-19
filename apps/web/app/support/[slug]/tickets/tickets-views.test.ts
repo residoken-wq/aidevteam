@@ -5,6 +5,7 @@ import {
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
   type SupportProduct,
+  type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import { createElement } from "react";
@@ -31,6 +32,13 @@ vi.mock("../../../../lib/server-api", async (importOriginal) => {
 import SupportTicketDetailPage from "./[ticketId]/page";
 import SupportTicketsPage from "./page";
 import { severityOptionsFor } from "./severity-decision-form";
+import {
+  BLOCKED_REASON_LABELS,
+  copyStatusFeedbackText,
+  fetchStatusFeedbackDraft,
+  formatBlockedReason,
+  StatusFeedbackPanel,
+} from "./status-feedback-panel";
 import {
   SupportTicketDetailView,
   SupportTicketsListView,
@@ -501,5 +509,122 @@ describe("Severity decision UI (P8-09B)", () => {
       params: Promise.resolve({ slug: "demo-project", ticketId: plainTicket.id }),
     });
     expect(renderToStaticMarkup(element)).toContain('data-testid="severity-decision-form"');
+  });
+
+  describe("StatusFeedbackPanel & helpers (P8-10B)", () => {
+    const sampleFeedbackVi: SupportTicketStatusFeedbackResponse = {
+      messageKind: "in_progress",
+      subject: "Yêu cầu hỗ trợ đang được xử lý",
+      body: "Đội ngũ kỹ thuật đang kiểm tra và xử lý yêu cầu bạn đã báo cáo.",
+      claims: ["investigation_in_progress"],
+      blocked: ["fixed_requires_deploy_evidence", "fixed_requires_verification"],
+      requiresHuman: true,
+      generatedAt: "2026-12-19T08:00:00.000Z",
+    };
+
+    const sampleFeedbackEn: SupportTicketStatusFeedbackResponse = {
+      messageKind: "in_progress",
+      subject: "Support request in progress",
+      body: "Our engineering team is actively investigating and working on your report.",
+      claims: ["investigation_in_progress"],
+      blocked: ["fixed_requires_deploy_evidence"],
+      requiresHuman: true,
+      generatedAt: "2026-12-19T08:01:00.000Z",
+    };
+
+    it("renders draft panel with human-review disclaimer, copy button, Vietnamese blockedReasons, and no Send button", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          statusFeedback: sampleFeedbackVi,
+          statusFeedbackUnavailable: false,
+        }),
+      );
+
+      expect(html).toContain('data-testid="ticket-status-feedback-panel"');
+      expect(html).toContain("Bản nháp phản hồi cho người dùng");
+      expect(html).toContain("Bản nháp — cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.");
+      expect(html).toContain('data-testid="status-feedback-locale-select"');
+      expect(html).toContain('data-testid="status-feedback-copy-btn"');
+      expect(html).toContain("Sao chép");
+      expect(html).toContain(sampleFeedbackVi.subject);
+      expect(html).toContain(sampleFeedbackVi.body);
+      expect(html).toContain('data-testid="status-feedback-blocked-list"');
+      expect(html).toContain("Chưa thể báo đã sửa: chưa có bằng chứng deploy");
+      expect(html).toContain("Chưa thể báo đã sửa: chưa có bằng chứng kiểm chứng sau deploy");
+      expect(html).not.toContain(">Gửi<");
+    });
+
+    it("maps all blocked reasons to readable Vietnamese labels", () => {
+      expect(formatBlockedReason("fixed_requires_deploy_evidence")).toBe(
+        BLOCKED_REASON_LABELS.fixed_requires_deploy_evidence,
+      );
+      expect(formatBlockedReason("fixed_requires_verification")).toBe(
+        BLOCKED_REASON_LABELS.fixed_requires_verification,
+      );
+      expect(formatBlockedReason("verification_before_deploy")).toBe(
+        BLOCKED_REASON_LABELS.verification_before_deploy,
+      );
+    });
+
+    it("fetches updated draft when locale changes and handles errors cleanly", async () => {
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => sampleFeedbackEn,
+      });
+
+      const okRes = await fetchStatusFeedbackDraft(
+        sampleProduct.id,
+        sampleTicket.id,
+        "en",
+        mockFetch as unknown as typeof fetch,
+      );
+      expect(mockFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/status-feedback?locale=en`,
+        { credentials: "same-origin" },
+      );
+      expect(okRes).toEqual({ ok: true, data: sampleFeedbackEn });
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ message: "invalid_locale" }),
+      });
+      const errRes = await fetchStatusFeedbackDraft(
+        sampleProduct.id,
+        sampleTicket.id,
+        "en",
+        errFetch as unknown as typeof fetch,
+      );
+      expect(errRes.ok).toBe(false);
+    });
+
+    it("copies subject and body via clipboard and handles unavailable clipboard", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      const ok = await copyStatusFeedbackText(sampleFeedbackVi, { writeText });
+      expect(ok).toBe(true);
+      expect(writeText).toHaveBeenCalledWith(
+        `${sampleFeedbackVi.subject}\n\n${sampleFeedbackVi.body}`,
+      );
+
+      const fail = await copyStatusFeedbackText(sampleFeedbackVi, undefined);
+      expect(fail).toBe(false);
+    });
+
+    it("renders compact error notice without breaking the page when statusFeedbackUnavailable is true", () => {
+      const html = renderToStaticMarkup(
+        createElement(StatusFeedbackPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialDraft: null,
+          initialUnavailable: true,
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-status-feedback-panel"');
+      expect(html).toContain('data-testid="status-feedback-error"');
+      expect(html).toContain("Không thể tải bản nháp phản hồi trạng thái");
+    });
   });
 });

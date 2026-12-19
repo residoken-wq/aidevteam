@@ -4,6 +4,7 @@ import type {
   SupportProduct,
   SupportTicketKind,
   SupportTicketStatus,
+  SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
@@ -11,6 +12,7 @@ import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { SeverityDecisionForm } from "./severity-decision-form";
+import { StatusFeedbackPanel } from "./status-feedback-panel";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
 export interface SupportTicketsListViewProps {
@@ -24,6 +26,8 @@ export interface SupportTicketDetailViewProps {
   ticket: SupportAdminTicket;
   suggestions?: SupportTicketSuggestionsResponse | null;
   suggestionsUnavailable?: boolean;
+  statusFeedback?: SupportTicketStatusFeedbackResponse | null;
+  statusFeedbackUnavailable?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
 }
@@ -265,6 +269,8 @@ export function SupportTicketDetailView({
   ticket,
   suggestions = null,
   suggestionsUnavailable = false,
+  statusFeedback = null,
+  statusFeedbackUnavailable = false,
   canDecideSeverity = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -496,6 +502,13 @@ export function SupportTicketDetailView({
           </div>
         </section>
       ) : null}
+
+      <StatusFeedbackPanel
+        productId={product.id}
+        ticketId={ticket.id}
+        initialDraft={statusFeedback}
+        initialUnavailable={statusFeedbackUnavailable}
+      />
     </div>
   );
 }

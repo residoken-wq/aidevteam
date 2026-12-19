@@ -1,6 +1,7 @@
 import type {
   SupportAdminTicket,
   SupportProduct,
+  SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
@@ -46,12 +47,27 @@ export default async function SupportTicketDetailPage({
     suggestionsUnavailable = true;
   }
 
+  let statusFeedback: SupportTicketStatusFeedbackResponse | null = null;
+  let statusFeedbackUnavailable = false;
+  try {
+    statusFeedback = await apiGet<SupportTicketStatusFeedbackResponse>(
+      `/support/products/${encodeURIComponent(product.id)}/tickets/${encodeURIComponent(ticketId)}/status-feedback?locale=vi`,
+    );
+    if (statusFeedback === null) {
+      statusFeedbackUnavailable = true;
+    }
+  } catch {
+    statusFeedbackUnavailable = true;
+  }
+
   return (
     <SupportTicketDetailView
       product={product}
       ticket={ticket}
       suggestions={suggestions}
       suggestionsUnavailable={suggestionsUnavailable}
+      statusFeedback={statusFeedback}
+      statusFeedbackUnavailable={statusFeedbackUnavailable}
       canDecideSeverity={can(me, "task:write")}
     />
   );
