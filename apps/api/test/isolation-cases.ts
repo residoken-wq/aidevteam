@@ -349,6 +349,22 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) => `/projects/${b.projectSlug}/github`,
     query: () => ({ state: "all" }),
   },
+  "GET /projects/{slug}/github/linkable-repos": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/github/linkable-repos`,
+  },
+  "POST /projects/{slug}/github/repos": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/github/repos`,
+    body: (b) => ({ fullName: b.repoFullName }),
+  },
+  "DELETE /projects/{slug}/github/repos/{owner}/{name}": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/github/repos/${b.repoFullName}`,
+  },
 
   // Planning: Epics, Milestones, Sprints
   "GET /projects/{slug}/epics": {
@@ -990,6 +1006,22 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for unassigned project",
     resolvePath: (x) => `/projects/${x.projectSlug}/github`,
+  },
+  "GET /projects/{slug}/github/linkable-repos": {
+    expectedStatus: 403,
+    reason: "project_member lacks project:repo_link at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/github/linkable-repos`,
+  },
+  "POST /projects/{slug}/github/repos": {
+    expectedStatus: 403,
+    reason: "project_member lacks project:repo_link at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/github/repos`,
+    body: (x) => ({ fullName: x.repoFullName }),
+  },
+  "DELETE /projects/{slug}/github/repos/{owner}/{name}": {
+    expectedStatus: 403,
+    reason: "project_member lacks project:repo_link at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/github/repos/${x.repoFullName}`,
   },
   "GET /projects/{slug}/epics": {
     expectedStatus: 404,

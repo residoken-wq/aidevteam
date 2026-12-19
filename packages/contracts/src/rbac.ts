@@ -9,6 +9,7 @@ export const PERMISSIONS = [
   "project:read",
   "project:write",
   "project:assign",
+  "project:repo_link",
   "agent:read",
   "agent:write",
   "provider_account:read",
@@ -73,6 +74,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<RoleKey, ReadonlySet<Permission>>
   org_admin: new Set<Permission>([
     ...MAINTAINER,
     "project:assign",
+    "project:repo_link",
     "provider_account:license",
     "audit:read",
     "member:read",

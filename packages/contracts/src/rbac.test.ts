@@ -23,6 +23,7 @@ describe("permissionsFor", () => {
     expect(ROLE_KEYS.filter((r) => ROLE_PERMISSIONS[r].has("member:read"))).toEqual(["org_admin"]);
     expect(ROLE_KEYS.filter((r) => ROLE_PERMISSIONS[r].has("member:write"))).toEqual(["org_admin"]);
     expect(ROLE_KEYS.filter((r) => ROLE_PERMISSIONS[r].has("project:assign"))).toEqual(["org_admin"]);
+    expect(ROLE_KEYS.filter((r) => ROLE_PERMISSIONS[r].has("project:repo_link"))).toEqual(["org_admin"]);
     expect(ROLE_KEYS.filter((r) => ROLE_PERMISSIONS[r].has("provider_account:license"))).toEqual(["org_admin"]);
   });
 

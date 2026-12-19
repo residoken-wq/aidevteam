@@ -50,36 +50,41 @@ export function ProjectGithubView({
   slug,
   state,
   data,
+  hideReposSection = false,
 }: {
   slug: string;
   state: ProjectGithubPrState;
   data: ProjectGithubResponse;
+  hideReposSection?: boolean;
 }) {
   return (
     <div className="stack">
-      <section className="section-block">
-        <h2>Repository đã liên kết</h2>
-        {data.repos.length === 0 ? (
-          <p role="status">
-            Project chưa liên kết repository GitHub. Liên kết bằng CLI admin (<code>admin repo link</code>)
-          </p>
-        ) : (
-          <ul>
-            {data.repos.map((repo) => (
-              <li key={repo.id} data-testid={`repo-${repo.id}`}>
-                <strong>{repo.fullName}</strong>
-                {repo.private ? " · Private" : ""}
-                {repo.archived ? " · Đã lưu trữ" : ""}
-                {repo.removed ? (
-                  <span className="badge badge-danger ml-2">
-                    Đã gỡ khỏi App
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {!hideReposSection ? (
+        <section className="section-block">
+          <h2>Repository đã liên kết</h2>
+          {data.repos.length === 0 ? (
+            <p role="status">
+              Project chưa liên kết repository GitHub. Liên kết bằng CLI admin (<code>admin repo link</code>)
+            </p>
+          ) : (
+            <ul>
+              {data.repos.map((repo) => (
+                <li key={repo.id} data-testid={`repo-${repo.id}`}>
+                  <strong>{repo.fullName}</strong>
+                  {repo.private ? " · Private" : ""}
+                  {repo.archived ? " · Đã lưu trữ" : ""}
+                  {repo.removed ? (
+                    <span className="badge badge-danger ml-2">
+                      Đã gỡ khỏi App
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted">Cần quyền quản trị tổ chức để gắn repo.</p>
+        </section>
+      ) : null}
 
       {data.repos.length > 0 ? (
         <section>
