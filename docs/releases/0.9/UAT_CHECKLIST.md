@@ -100,6 +100,16 @@
 
 ---
 
+## 8. Báo trước "lưu sẽ huỷ duyệt" trên form hợp đồng — UXR-22 (#274)
+
+| ID | Vai trò đăng nhập | Bước thao tác | Kết quả mong đợi | Kết quả | Ghi chú |
+|---|---|---|---|---|---|
+| UAT-09-31 | `maintainer` | Mở `/projects/<slug>/tasks/<số>/contract` của task có hợp đồng **đã duyệt** | Thấy thông báo `"Hợp đồng này đã được duyệt. Lưu thay đổi sẽ huỷ duyệt — cần duyệt lại trước khi giao việc cho agent coding."`; với hợp đồng chưa duyệt thì không có thông báo này | | |
+| UAT-09-32 | `maintainer` | Trên hợp đồng đã duyệt, sửa một ô rồi bấm `"Lưu hợp đồng"`; ở hộp xác nhận bấm `"Huỷ"`, sau đó bấm lưu lại và chọn `"Lưu và huỷ duyệt"` | Bấm `"Huỷ"`: hợp đồng vẫn `"Đã duyệt"` (không lưu). Chọn `"Lưu và huỷ duyệt"`: lưu xong, trang task hiện `"Chờ duyệt"` | | |
+| UAT-09-33 | bất kỳ | Mở `/guide`, phần câu hỏi thường gặp | Có câu `"Vì sao hợp đồng đã duyệt lại về Chờ duyệt?"` | | |
+
+---
+
 ## Ngoài phạm vi UAT
 
 - **OPS-12 (#265)** (kiểm tra image digest trong release manifest) và **OPS-13 (#262)** (công cụ tạo release runbook): là công cụ vận hành CLI/script nội bộ, không có giao diện người dùng nên **không** nằm trong phạm vi UAT người dùng.
