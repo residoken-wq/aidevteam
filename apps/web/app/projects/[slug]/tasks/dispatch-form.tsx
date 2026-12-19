@@ -1,6 +1,6 @@
 "use client";
 
-import type { TaskStatus } from "@aidevteam/contracts";
+import type { ContractState, TaskStatus } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
@@ -18,19 +18,27 @@ export interface DispatchGuardState {
   reason: string | null;
 }
 
+const CODING_CONTRACT_LOCK_REASONS: Record<Exclude<ContractState, "approved">, string> = {
+  missing: "Cần hợp đồng trước",
+  pending: "Hợp đồng chưa được duyệt",
+  stale: "Hợp đồng đã sửa sau khi duyệt, cần duyệt lại",
+};
+
 /**
  * Pure helper to determine whether dispatching a task to a worker is allowed.
- * Used by both DispatchMockForm and unit tests (UXR-2).
+ * Used by both DispatchMockForm and unit tests (UXR-2, UXR-21).
  */
 export function getDispatchGuardState({
   workers,
   selectedWorkerSlug,
   taskStatus,
+  contractState,
   hasContract,
 }: {
   workers: DispatchWorkerOption[];
   selectedWorkerSlug: string;
   taskStatus?: TaskStatus;
+  contractState?: ContractState;
   hasContract?: boolean;
 }): DispatchGuardState {
   if (workers.length === 0) {
@@ -43,11 +51,16 @@ export function getDispatchGuardState({
     };
   }
   const selected = workers.find((w) => w.slug === selectedWorkerSlug);
-  if (selected?.type === "remote_coding" && hasContract === false) {
-    return {
-      disabled: true,
-      reason: "Cần hợp đồng trước",
-    };
+  // Server enforces approved contract_approved_sha256 only for "remote_coding" workers (worker-run.service.ts / coding-runner.ts).
+  if (selected?.type === "remote_coding") {
+    const effectiveState: ContractState | undefined =
+      contractState ?? (hasContract === false ? "missing" : hasContract === true ? "approved" : undefined);
+    if (effectiveState && effectiveState !== "approved") {
+      return {
+        disabled: true,
+        reason: CODING_CONTRACT_LOCK_REASONS[effectiveState],
+      };
+    }
   }
   return { disabled: false, reason: null };
 }
@@ -70,6 +83,7 @@ export function DispatchMockForm({
   taskNumber,
   workers,
   taskStatus,
+  contractState,
   hasContract,
   showRawErrorCode = false,
   emptyWorkersHint = false,
@@ -79,6 +93,7 @@ export function DispatchMockForm({
   taskNumber: number;
   workers: DispatchWorkerOption[];
   taskStatus?: TaskStatus;
+  contractState?: ContractState;
   hasContract?: boolean;
   showRawErrorCode?: boolean;
   emptyWorkersHint?: boolean;
@@ -97,6 +112,7 @@ export function DispatchMockForm({
     workers,
     selectedWorkerSlug,
     taskStatus,
+    contractState,
     hasContract,
   });
 

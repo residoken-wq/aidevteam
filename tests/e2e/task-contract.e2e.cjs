@@ -88,7 +88,7 @@ async function contextFor(browser, token) {
 
       await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
       await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1`);
-      await maintPage.getByTestId("dispatch-step-contract").filter({ hasText: "Đã có" }).waitFor();
+      await maintPage.getByTestId("dispatch-step-contract").filter({ hasText: "Chờ duyệt" }).waitFor();
       await maintPage.getByTestId("step-contract-link").click();
       await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1/contract`);
     });

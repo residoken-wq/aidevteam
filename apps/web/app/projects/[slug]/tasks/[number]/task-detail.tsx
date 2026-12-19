@@ -5,6 +5,7 @@ import {
   safeGithubHtmlUrl,
   taskBranchName,
   taskPullRequestTitle,
+  type ContractState,
   type FixLoopState,
   type PrReview,
   type Run,
@@ -68,6 +69,36 @@ function fixLoopBadgeClass(status: FixLoopState["status"] | undefined): string {
   return "badge badge-neutral";
 }
 
+const CONTRACT_STATE_META: Record<
+  ContractState,
+  { label: string; badgeClass: string; showApproveLink: boolean; hint: string }
+> = {
+  missing: {
+    label: "Chưa có",
+    badgeClass: "badge badge-warning",
+    showApproveLink: false,
+    hint: "Soạn hợp đồng để xác định mục tiêu, tiêu chí nghiệm thu và phạm vi file được phép sửa.",
+  },
+  pending: {
+    label: "Chờ duyệt",
+    badgeClass: "badge badge-warning",
+    showApproveLink: true,
+    hint: "Hợp đồng đã soạn nhưng chưa được duyệt. Duyệt ở tab Hợp đồng trước khi giao cho coding worker.",
+  },
+  stale: {
+    label: "Đã sửa sau khi duyệt — cần duyệt lại",
+    badgeClass: "badge badge-danger",
+    showApproveLink: true,
+    hint: "Hợp đồng đã thay đổi sau lần duyệt trước. Cần duyệt lại ở tab Hợp đồng trước khi giao cho coding worker.",
+  },
+  approved: {
+    label: "Đã duyệt",
+    badgeClass: "badge badge-success",
+    showApproveLink: false,
+    hint: "Hợp đồng đã được duyệt và sẵn sàng giao cho coding worker.",
+  },
+};
+
 export function TaskDetailView({
   projectSlug,
   task,
@@ -81,6 +112,7 @@ export function TaskDetailView({
   canDispatch = false,
   workers = [],
   contract = null,
+  contractState,
   initialContractError = null,
   latestRun = null,
   initialPublishConfirmReviewId = null,
@@ -99,6 +131,7 @@ export function TaskDetailView({
   canDispatch?: boolean;
   workers?: DispatchWorkerOption[];
   contract?: TaskContract | null;
+  contractState?: ContractState;
   initialContractError?: string | null;
   latestRun?: Run | null;
   initialPublishConfirmReviewId?: string | null;
@@ -124,6 +157,8 @@ export function TaskDetailView({
   const [loading, setLoading] = useState(false);
 
   const isBlocked = (deps.blockedBy?.length ?? 0) > 0;
+  const resolvedContractState: ContractState = contractState ?? (contract ? "pending" : "missing");
+  const contractMeta = CONTRACT_STATE_META[resolvedContractState];
 
   async function reloadReviews() {
     setReviewReloading(true);
@@ -264,26 +299,36 @@ export function TaskDetailView({
             <div className="cluster-between">
               <div className="cluster-sm">
                 <strong>1. Hợp đồng</strong>
-                <span className={contract ? "badge badge-success" : "badge badge-warning"}>
-                  {contract ? "Đã có" : "Chưa có"}
+                <span className={contractMeta.badgeClass} data-testid="step-contract-badge">
+                  {contractMeta.label}
                 </span>
               </div>
-              <Link
-                href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/contract`}
-                className={contract ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm"}
-                data-testid="step-contract-link"
-              >
-                {contract ? "Sửa hợp đồng" : "Soạn hợp đồng"}
-              </Link>
+              <div className="cluster-sm">
+                {contractMeta.showApproveLink ? (
+                  <Link
+                    href={`/projects/${encodeURIComponent(projectSlug)}/contracts`}
+                    className="btn btn-primary btn-sm"
+                    data-testid="step-contract-approve-link"
+                  >
+                    Duyệt ở tab Hợp đồng
+                  </Link>
+                ) : null}
+                <Link
+                  href={`/projects/${encodeURIComponent(projectSlug)}/tasks/${task.number}/contract`}
+                  className={resolvedContractState === "missing" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm"}
+                  data-testid="step-contract-link"
+                >
+                  {resolvedContractState === "missing" ? "Soạn hợp đồng" : "Sửa hợp đồng"}
+                </Link>
+              </div>
             </div>
             {contract ? (
               <p className="text-sm muted">
                 {contract.objective} ({contract.allowedPaths.length} file được phép)
+                {contractMeta.showApproveLink ? ` — ${contractMeta.hint}` : ""}
               </p>
             ) : (
-              <p className="text-sm muted">
-                Soạn hợp đồng để xác định mục tiêu, tiêu chí nghiệm thu và phạm vi file được phép sửa.
-              </p>
+              <p className="text-sm muted">{contractMeta.hint}</p>
             )}
           </li>
 
@@ -312,7 +357,7 @@ export function TaskDetailView({
                 taskNumber={task.number}
                 workers={workers}
                 taskStatus={task.status}
-                hasContract={contract !== null}
+                contractState={resolvedContractState}
                 showRawErrorCode={true}
                 emptyWorkersHint={true}
                 submitLabel="Giao việc"
