@@ -3,6 +3,7 @@ import {
   GITHUB_CHECK_RUN_STATUSES,
   GITHUB_COMMIT_STATUS_STATES,
   GITHUB_ISSUE_PR_STATES,
+  GithubRepoFullNameSchema,
   GithubSha40Schema,
 } from "./github-sync";
 import { CLAUDE_REVIEW_CHECK_NAME } from "./pr-review";
@@ -99,6 +100,48 @@ export const ProjectGithubResponseSchema = z
   .strict();
 
 export type ProjectGithubResponse = z.infer<typeof ProjectGithubResponseSchema>;
+
+export const ValidGithubRepoFullNameSchema = GithubRepoFullNameSchema.max(200).refine(
+  (v) => {
+    const [owner, name] = v.split("/");
+    return owner !== "." && owner !== ".." && name !== "." && name !== "..";
+  },
+  "invalid repository owner/name",
+);
+
+export const LinkableGithubRepoSchema = z
+  .object({
+    fullName: z.string(),
+    private: z.boolean(),
+    linkedProjectSlug: z.string().nullable(),
+  })
+  .strict();
+
+export type LinkableGithubRepo = z.infer<typeof LinkableGithubRepoSchema>;
+
+export const LinkableGithubReposResponseSchema = z
+  .object({
+    repos: z.array(LinkableGithubRepoSchema),
+  })
+  .strict();
+
+export type LinkableGithubReposResponse = z.infer<typeof LinkableGithubReposResponseSchema>;
+
+export const ProjectGithubRepoLinkBodySchema = z
+  .object({
+    fullName: ValidGithubRepoFullNameSchema,
+  })
+  .strict();
+
+export type ProjectGithubRepoLinkBody = z.infer<typeof ProjectGithubRepoLinkBodySchema>;
+
+export const ProjectGithubRepoLinkResultSchema = z
+  .object({
+    changed: z.boolean(),
+  })
+  .strict();
+
+export type ProjectGithubRepoLinkResult = z.infer<typeof ProjectGithubRepoLinkResultSchema>;
 
 interface UrlParts {
   protocol: string;

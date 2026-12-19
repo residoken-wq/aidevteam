@@ -191,6 +191,47 @@ export interface ProjectRepoBinding {
   createdAt: Date;
 }
 
+export type ProjectRepoLinkErrorCode =
+  | "repo_not_found"
+  | "repo_linked_other_org"
+  | "repo_linked_other_project";
+
+export class ProjectRepoLinkError extends Error {
+  constructor(
+    readonly code: ProjectRepoLinkErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ProjectRepoLinkError";
+  }
+}
+
+export interface ProjectRepoAuditContext {
+  action: string;
+  actorUserId?: string | null;
+  actorGithubUserId?: number | null;
+  source?: string;
+  orgSlug?: string;
+}
+
+export interface ProjectRepoTargetById {
+  orgId: string;
+  projectId: string;
+  projectSlug: string;
+  repoFullName: string;
+  audit?: ProjectRepoAuditContext;
+}
+
+function assertValidRepoFullName(repoFullName: string): void {
+  if (!REPO_FULL_NAME_RE.test(repoFullName)) {
+    throw new Error("repository must be in owner/name format");
+  }
+  const [owner, name] = repoFullName.split("/");
+  if (owner === "." || owner === ".." || name === "." || name === "..") {
+    throw new Error("repository must be in owner/name format");
+  }
+}
+
 async function resolveOrgAndProject(
   c: PoolClient | Pool,
   orgSlug: string,
@@ -213,28 +254,118 @@ async function resolveOrgAndProject(
   return { orgId, projectId };
 }
 
-async function resolveOrgProjectAndRepo(
-  c: PoolClient,
-  orgSlug: string,
-  projectSlug: string,
-  repoFullName: string,
-): Promise<{ orgId: string; projectId: string; repoId: number }> {
-  if (!REPO_FULL_NAME_RE.test(repoFullName)) throw new Error("repository must be in owner/name format");
-  const { orgId, projectId } = await resolveOrgAndProject(c, orgSlug, projectSlug);
-
+async function resolveRepoId(c: PoolClient, repoFullName: string): Promise<number> {
+  assertValidRepoFullName(repoFullName);
   const repo = await c.query<{ id: string }>(
     "SELECT id::text AS id FROM github_repositories WHERE full_name = $1",
     [repoFullName],
   );
-  if (!repo.rows[0]) throw new Error("repository not found in github_repositories");
-  const repoId = Number(repo.rows[0].id);
+  if (!repo.rows[0]) {
+    throw new ProjectRepoLinkError("repo_not_found", "repository not found in github_repositories");
+  }
+  return Number(repo.rows[0].id);
+}
 
-  return { orgId, projectId, repoId };
+async function writeProjectRepoAudit(
+  c: PoolClient,
+  target: ProjectRepoTargetById,
+  repoId: number,
+  defaultAction: string,
+): Promise<void> {
+  const auditCtx = target.audit ?? { action: defaultAction };
+  const metadata: Record<string, unknown> = {
+    ...(auditCtx.source ? { source: auditCtx.source } : {}),
+    ...(auditCtx.orgSlug ? { orgSlug: auditCtx.orgSlug } : {}),
+    projectSlug: target.projectSlug,
+    repoFullName: target.repoFullName,
+    repoId: String(repoId),
+  };
+  await c.query(
+    `INSERT INTO audit_events (org_id, actor_user_id, actor_github_user_id, action, target_type, target_id, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      target.orgId,
+      auditCtx.actorUserId ?? null,
+      auditCtx.actorGithubUserId ?? null,
+      auditCtx.action,
+      "project_repository",
+      `${target.projectId}:${repoId}`,
+      JSON.stringify(metadata),
+    ],
+  );
+}
+
+async function linkProjectRepoInTx(c: PoolClient, target: ProjectRepoTargetById): Promise<boolean> {
+  const repoId = await resolveRepoId(c, target.repoFullName);
+  // Serialize cross-org and cross-project link checks per repository without requiring a schema migration.
+  await c.query("SELECT pg_advisory_xact_lock(hashtext('project_repo_link:' || $1::text))", [repoId]);
+
+  const existing = await c.query<{ org_id: string; project_id: string }>(
+    "SELECT org_id, project_id FROM project_repositories WHERE repo_id = $1",
+    [repoId],
+  );
+  for (const row of existing.rows) {
+    if (row.org_id !== target.orgId) {
+      throw new ProjectRepoLinkError(
+        "repo_linked_other_org",
+        "repository is already linked to a project in another org",
+      );
+    }
+    if (row.project_id !== target.projectId) {
+      throw new ProjectRepoLinkError(
+        "repo_linked_other_project",
+        "repository is already linked to another project in this org",
+      );
+    }
+  }
+  if (existing.rows.length > 0) {
+    return false;
+  }
+
+  await c.query(
+    "INSERT INTO project_repositories (org_id, project_id, repo_id) VALUES ($1, $2, $3)",
+    [target.orgId, target.projectId, repoId],
+  );
+  await writeProjectRepoAudit(c, target, repoId, "project.repo_linked");
+  await relinkSyncedPullRequests(c, {
+    orgId: target.orgId,
+    projectId: target.projectId,
+    projectSlug: target.projectSlug,
+    repoId,
+  });
+  return true;
+}
+
+async function unlinkProjectRepoInTx(c: PoolClient, target: ProjectRepoTargetById): Promise<boolean> {
+  const repoId = await resolveRepoId(c, target.repoFullName);
+  const del = await c.query(
+    "DELETE FROM project_repositories WHERE org_id = $1 AND project_id = $2 AND repo_id = $3",
+    [target.orgId, target.projectId, repoId],
+  );
+  if (del.rowCount === 1) {
+    await writeProjectRepoAudit(c, target, repoId, "project.repo_unlinked");
+  }
+  return del.rowCount === 1;
+}
+
+/**
+ * Link a synced GitHub repository to a project identified by orgId/projectId (UXR-13).
+ * Enforces single-org ownership across installations and writes an audit event in the same transaction.
+ */
+export async function linkProjectRepoById(pool: Pool, target: ProjectRepoTargetById): Promise<boolean> {
+  return tx(pool, (c) => linkProjectRepoInTx(c, target));
+}
+
+/**
+ * Unlink a GitHub repository from a project identified by orgId/projectId (UXR-13).
+ */
+export async function unlinkProjectRepoById(pool: Pool, target: ProjectRepoTargetById): Promise<boolean> {
+  return tx(pool, (c) => unlinkProjectRepoInTx(c, target));
 }
 
 /**
  * Link a synced GitHub repository to a project within an org (P5-03).
- * Enforces one-project-per-repo-per-org via UNIQUE(org_id, repo_id) and writes an audit event.
+ * Enforces one-project-per-repo-per-org, blocks cross-org reuse, and writes an audit event.
  */
 export async function linkProjectRepo(
   pool: Pool,
@@ -243,30 +374,15 @@ export async function linkProjectRepo(
   repoFullName: string,
 ): Promise<boolean> {
   return tx(pool, async (c) => {
-    const { orgId, projectId, repoId } = await resolveOrgProjectAndRepo(c, orgSlug, projectSlug, repoFullName);
-    const existing = await c.query<{ project_id: string }>(
-      "SELECT project_id FROM project_repositories WHERE org_id = $1 AND repo_id = $2",
-      [orgId, repoId],
-    );
-    if (existing.rows[0]) {
-      if (existing.rows[0].project_id !== projectId) {
-        throw new Error("repository is already linked to another project in this org");
-      }
-      return false;
-    }
-
-    await c.query(
-      "INSERT INTO project_repositories (org_id, project_id, repo_id) VALUES ($1, $2, $3)",
-      [orgId, projectId, repoId],
-    );
-    await audit(c, "admin.repo_linked", orgId, "project_repository", `${projectId}:${repoId}`, {
-      orgSlug,
+    assertValidRepoFullName(repoFullName);
+    const { orgId, projectId } = await resolveOrgAndProject(c, orgSlug, projectSlug);
+    return linkProjectRepoInTx(c, {
+      orgId,
+      projectId,
       projectSlug,
       repoFullName,
-      repoId: String(repoId),
+      audit: { action: "admin.repo_linked", source: "cli", orgSlug },
     });
-    await relinkSyncedPullRequests(c, { orgId, projectId, projectSlug, repoId });
-    return true;
   });
 }
 
@@ -331,20 +447,15 @@ export async function unlinkProjectRepo(
   repoFullName: string,
 ): Promise<boolean> {
   return tx(pool, async (c) => {
-    const { orgId, projectId, repoId } = await resolveOrgProjectAndRepo(c, orgSlug, projectSlug, repoFullName);
-    const del = await c.query(
-      "DELETE FROM project_repositories WHERE org_id = $1 AND project_id = $2 AND repo_id = $3",
-      [orgId, projectId, repoId],
-    );
-    if (del.rowCount === 1) {
-      await audit(c, "admin.repo_unlinked", orgId, "project_repository", `${projectId}:${repoId}`, {
-        orgSlug,
-        projectSlug,
-        repoFullName,
-        repoId: String(repoId),
-      });
-    }
-    return del.rowCount === 1;
+    assertValidRepoFullName(repoFullName);
+    const { orgId, projectId } = await resolveOrgAndProject(c, orgSlug, projectSlug);
+    return unlinkProjectRepoInTx(c, {
+      orgId,
+      projectId,
+      projectSlug,
+      repoFullName,
+      audit: { action: "admin.repo_unlinked", source: "cli", orgSlug },
+    });
   });
 }
 

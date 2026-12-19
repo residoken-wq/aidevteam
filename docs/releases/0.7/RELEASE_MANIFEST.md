@@ -1,5 +1,7 @@
 # Release 0.7: Release manifest
 
+> **SUPERSEDED (18/12/2026):** Release 0.7 không deploy. Thay bằng Release 0.8 (`docs/releases/0.8/`). Không làm theo runbook này.
+
 > **Trạng thái: `FROZEN — CHỜ OWNER DUYỆT`** · Chốt 18/12/2026 (Asia/Ho_Chi_Minh) · Người soạn: Claude (AI, không phải người duyệt).
 > File này **không** phải approval. Owner duyệt bằng comment `/approve-production <digest>` trên PR chứa manifest này (policy 1.0.3). Đổi SHA, image hay `manifest.json` thì approval hết hiệu lực.
 > Khung và số liệu sinh bằng `pnpm release:dossier` (OPS-03, chỉ GET GitHub API). Claude điền phạm vi, gate và rủi ro. File này không chứa giá trị secret nào.

@@ -1,5 +1,7 @@
 # Release 0.7: Production runbook (train 18/12/2026, khung 14:00)
 
+> **SUPERSEDED (18/12/2026):** Release 0.7 không deploy. Thay bằng Release 0.8 (`docs/releases/0.8/`). Không làm theo runbook này.
+
 > Người thao tác: Owner/người vận hành, trên VPS `192.168.250.40`. Claude **không** deploy và không thao tác trên production (`CLAUDE.md` §0, §2-1).
 > SHA, image và digest lấy từ `RELEASE_MANIFEST.md` và `manifest.json` cùng thư mục. Không dán secret, token, mật khẩu hay `DATABASE_URL` vào chat, issue hay file này.
 > Soạn từ runbook 0.6 (`docs/releases/0.6/PRODUCTION_RUNBOOK.md`, policy 1.0.3). **Mỗi khối mã chỉ chứa một lệnh.**
