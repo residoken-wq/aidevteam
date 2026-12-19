@@ -134,6 +134,32 @@ async function contextFor(browser, token) {
       await maintPage.getByTestId("revoke-approval-btn").click();
       await maintPage.getByText("Chưa được duyệt.").waitFor();
     });
+
+    await step("UXR-21: task detail shows contract state transitions (pending -> approved -> pending after edit)", async () => {
+      await maintPage.goto(`${BASE}/projects/contract-e2e/tasks/1`);
+      await maintPage.getByTestId("step-contract-badge").filter({ hasText: "Chờ duyệt" }).waitFor();
+      const approveLink = maintPage.getByTestId("step-contract-approve-link");
+      await approveLink.waitFor();
+      assert.equal(await approveLink.getAttribute("href"), "/projects/contract-e2e/contracts");
+      assert.match(await approveLink.innerText(), /Duyệt ở tab Hợp đồng/);
+      await approveLink.click();
+      await maintPage.waitForURL(`${BASE}/projects/contract-e2e/contracts`);
+
+      await maintPage.goto(`${BASE}/projects/contract-e2e/tasks/1/contract`);
+      await maintPage.getByTestId("approve-contract-btn").click();
+      await maintPage.getByText(/Đã duyệt bởi/).waitFor();
+      await maintPage.goto(`${BASE}/projects/contract-e2e/tasks/1`);
+      await maintPage.getByTestId("step-contract-badge").filter({ hasText: "Đã duyệt" }).waitFor();
+      assert.equal(await maintPage.getByTestId("step-contract-approve-link").count(), 0);
+
+      await maintPage.getByTestId("step-contract-link").click();
+      await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1/contract`);
+      await maintPage.getByLabel("Ghi chú").fill("E2E test note edited after approval");
+      await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
+      await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1`);
+      await maintPage.getByTestId("step-contract-badge").filter({ hasText: "Chờ duyệt" }).waitFor();
+      await maintPage.getByTestId("step-contract-approve-link").waitFor();
+    });
   } finally {
     await browser.close();
   }

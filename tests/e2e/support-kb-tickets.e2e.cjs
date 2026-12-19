@@ -101,6 +101,7 @@ async function assertBasicA11y(page, path) {
   };
 
   let publishableKeyId = "";
+  let createdProductId = "";
   let createdTicketId = "";
 
   try {
@@ -136,6 +137,9 @@ async function assertBasicA11y(page, path) {
         }),
       });
       assert.equal(prodRes.status, 201, `create support product: ${prodRes.status}`);
+      const prodData = await prodRes.json();
+      createdProductId = prodData.id;
+      assert.ok(createdProductId, "support product id must be returned");
 
       const envRes = await fetch(
         `${BASE}/api/projects/${PROJECT_SLUG}/support-product/environments`,
@@ -348,6 +352,59 @@ async function assertBasicA11y(page, path) {
       assert.equal(detailHtml.includes(FULL_TENANT_HASH), false, "detail HTML must not expose full tenant_hash");
       assert.equal(detailHtml.includes(FULL_END_USER_REF), false, "detail HTML must not expose full end_user_ref");
       assert.equal(xssAlerted, false, "No XSS alert should have fired on tickets pages");
+    });
+
+    await step("P8-10B: status feedback panel shows draft disclaimer, switches to en, has no Send button, never fixed, and API rejects invalid locale with 400", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      const panel = adminPage.getByTestId("ticket-status-feedback-panel");
+      await panel.waitFor();
+      await panel.getByRole("heading", { name: "Bản nháp phản hồi cho người dùng" }).waitFor();
+
+      const disclaimer = await panel.getByTestId("status-feedback-disclaimer").innerText();
+      assert.ok(
+        disclaimer.includes("Bản nháp — cần người kiểm tra trước khi gửi"),
+        `Unexpected disclaimer: ${disclaimer}`,
+      );
+
+      const viKind = (await panel.locator("code").first().innerText()).trim();
+      assert.notEqual(viKind, "fixed", "status feedback messageKind must never be fixed");
+      const viSubject = (await panel.getByTestId("status-feedback-subject").innerText()).trim();
+      const viBody = (await panel.getByTestId("status-feedback-body").innerText()).trim();
+      assert.ok(viSubject.length > 0, "Vietnamese subject should not be empty");
+      assert.ok(viBody.length > 0, "Vietnamese body should not be empty");
+
+      assert.equal(await panel.getByRole("button", { name: /^Gửi/i }).count(), 0);
+      assert.equal(await panel.getByRole("button", { name: /^Send/i }).count(), 0);
+      assert.equal(await adminPage.getByRole("button", { name: /^Gửi$/i }).count(), 0);
+
+      await panel.getByTestId("status-feedback-locale-select").selectOption("en");
+      await adminPage.waitForFunction(
+        (prevBody) => {
+          const el = globalThis.document.querySelector('[data-testid="status-feedback-body"]');
+          return Boolean(el && el.textContent && el.textContent.trim() !== prevBody);
+        },
+        viBody,
+      );
+      assert.equal(await panel.getByTestId("status-feedback-error").count(), 0);
+
+      const enKind = (await panel.locator("code").first().innerText()).trim();
+      assert.notEqual(enKind, "fixed", "status feedback messageKind after locale switch must never be fixed");
+      const enSubject = (await panel.getByTestId("status-feedback-subject").innerText()).trim();
+      const enBody = (await panel.getByTestId("status-feedback-body").innerText()).trim();
+      assert.ok(enSubject.length > 0, "English subject should not be empty");
+      assert.ok(enBody.length > 0, "English body should not be empty");
+      assert.notEqual(enSubject, viSubject, "Subject should change when switching locale to en");
+      assert.notEqual(enBody, viBody, "Body should change when switching locale to en");
+
+      const badLocaleRes = await fetch(
+        `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/status-feedback?locale=xx`,
+        {
+          headers: {
+            cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}`,
+          },
+        },
+      );
+      assert.equal(badLocaleRes.status, 400, `Expected 400 for locale=xx, got ${badLocaleRes.status}`);
     });
 
     await step("first Tab on KB page focuses skip link", async () => {
