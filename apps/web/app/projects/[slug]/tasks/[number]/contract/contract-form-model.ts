@@ -2,6 +2,7 @@ import { TaskContractSchema, type TaskContract } from "@aidevteam/contracts";
 import {
   buildContractFromTemplate,
   getTaskTemplate,
+  TASK_TEMPLATES,
   type TaskTemplateKey,
 } from "../../../../../../lib/task-templates";
 
@@ -230,6 +231,50 @@ export function applyTemplateToFormState(
     allowedPaths: splitNonEmptyLines(current.allowedPathsText),
   });
   return contractToFormState(contract);
+}
+
+/**
+ * Infers which preset template was used for an existing contract based on its
+ * acceptance criteria, or returns "custom" / null when none matches.
+ */
+export function detectAppliedTemplate(
+  contract: Partial<TaskContract> | null | undefined,
+): TaskTemplateKey | null {
+  if (!contract) {
+    return null;
+  }
+  const acTexts = Array.isArray(contract.acceptanceCriteria)
+    ? contract.acceptanceCriteria.map((ac) => (typeof ac?.text === "string" ? ac.text.trim() : ""))
+    : [];
+
+  for (const tpl of TASK_TEMPLATES) {
+    if (tpl.key === "custom" || tpl.acceptanceCriteria.length === 0) {
+      continue;
+    }
+    if (
+      acTexts.length === tpl.acceptanceCriteria.length &&
+      tpl.acceptanceCriteria.every((text, idx) => acTexts[idx] === text)
+    ) {
+      return tpl.key;
+    }
+  }
+  return "custom";
+}
+
+/**
+ * Formats the currently applied template label and optional unapplied notice
+ * when the dropdown selection differs from what is currently applied.
+ */
+export function getTemplateSelectionStatus(
+  appliedKey: TaskTemplateKey | null,
+  selectedKey: TaskTemplateKey,
+): { appliedLabel: string; pendingNotice: string | null } {
+  const appliedLabel = appliedKey
+    ? `Đang dùng: ${getTaskTemplate(appliedKey).label}`
+    : "Đang dùng: Chưa chọn mẫu";
+  const pendingNotice =
+    appliedKey !== selectedKey ? "chưa áp dụng — bấm Áp dụng mẫu" : null;
+  return { appliedLabel, pendingNotice };
 }
 
 export function parseAndValidateContractJson(

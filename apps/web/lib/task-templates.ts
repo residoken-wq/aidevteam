@@ -4,6 +4,7 @@ export type TaskTemplateKey =
   | "custom"
   | "bugfix"
   | "small-feature"
+  | "large-feature"
   | "docs"
   | "tests";
 
@@ -47,6 +48,20 @@ export const TASK_TEMPLATES: readonly TaskTemplateDefinition[] = [
     acceptanceCriteria: [
       "Tính năng hoạt động như mô tả",
       "Có test cho phần mới nếu repo có test",
+    ],
+  },
+  {
+    key: "large-feature",
+    label: "Tính năng lớn",
+    hint: "Dùng cho tính năng nhiều phần; nên tách thành các task nhỏ hơn nếu quá lớn và nhớ sửa các câu hỏi AC thành tiêu chí cụ thể.",
+    descriptionPlaceholder:
+      "Mô tả tính năng, phân quyền, dữ liệu cần lưu, phạm vi ảnh hưởng và cân nhắc tách nhỏ nếu cần...",
+    acceptanceCriteria: [
+      "Ai được dùng tính năng? Người không có quyền nhận lỗi gì (có test âm)",
+      "Dữ liệu cá nhân nào được lưu, lưu bao lâu, có cần đồng ý không",
+      "Migration có rollback",
+      "Lệnh test và kết quả mong đợi",
+      "Hiệu năng: giới hạn thời gian/khối lượng",
     ],
   },
   {
