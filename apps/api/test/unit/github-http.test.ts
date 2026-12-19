@@ -431,4 +431,119 @@ describe("GithubHttpClient (AC-3)", () => {
       GithubHttpError,
     );
   });
+
+  it("UXR-16: listInstallationRepositories paginates via Link rel=next up to 10 pages and strips extra fields", async () => {
+    const capturedUrls: string[] = [];
+    let call = 0;
+    const fakeFetch = vi.fn(async (url: string | URL) => {
+      capturedUrls.push(String(url));
+      call++;
+      if (call === 1) {
+        return new Response(
+          JSON.stringify({
+            total_count: 2,
+            repositories: [
+              {
+                id: 9001,
+                full_name: "example-org/repo-one",
+                private: true,
+                archived: false,
+                default_branch: "main",
+                updated_at: "2026-12-01T10:00:00Z",
+                description: "UNTRUSTED_EXTRA_DESCRIPTION",
+                owner: { email: "leaked@example.com" },
+              },
+            ],
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              link: '<https://api.github.com/installation/repositories?per_page=100&page=2>; rel="next"',
+            },
+          },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          total_count: 2,
+          repositories: [
+            {
+              id: 9002,
+              full_name: "example-org/repo-two",
+              private: false,
+              archived: true,
+              default_branch: null,
+              updated_at: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const client = new GithubHttpClient({ fetchFn: fakeFetch });
+    const repos = await client.listInstallationRepositories("tok_test_install");
+    expect(capturedUrls).toEqual([
+      "https://api.github.com/installation/repositories?per_page=100",
+      "https://api.github.com/installation/repositories?per_page=100&page=2",
+    ]);
+    expect(repos).toEqual([
+      {
+        id: 9001,
+        full_name: "example-org/repo-one",
+        private: true,
+        archived: false,
+        default_branch: "main",
+        updated_at: "2026-12-01T10:00:00Z",
+      },
+      {
+        id: 9002,
+        full_name: "example-org/repo-two",
+        private: false,
+        archived: true,
+        default_branch: null,
+        updated_at: null,
+      },
+    ]);
+    expect(JSON.stringify(repos)).not.toContain("UNTRUSTED_EXTRA_DESCRIPTION");
+    expect(JSON.stringify(repos)).not.toContain("leaked@example.com");
+  });
+
+  it("UXR-16: listInstallationRepositories rejects invalid response and stops at 10 pages", async () => {
+    const badFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ wrong: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+    const tok = ["gh", "s_"].join("") + "SecretTokenValue1234";
+    const err = await new GithubHttpClient({ fetchFn: badFetch })
+      .listInstallationRepositories(tok)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GithubHttpError);
+    expect((err as GithubHttpError).kind).toBe("invalid_response");
+    expect((err as Error).message).not.toContain(tok);
+
+    let page = 0;
+    const pagedFetch = vi.fn(async () => {
+      page++;
+      return new Response(
+        JSON.stringify({
+          repositories: [{ id: 9100 + page, full_name: `example-org/repo-${page}` }],
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            link: `<https://api.github.com/installation/repositories?per_page=100&page=${page + 1}>; rel="next"`,
+          },
+        },
+      );
+    }) as unknown as typeof fetch;
+
+    const repos = await new GithubHttpClient({ fetchFn: pagedFetch }).listInstallationRepositories("tok_test");
+    expect(pagedFetch).toHaveBeenCalledTimes(10);
+    expect(repos).toHaveLength(10);
+  });
 });

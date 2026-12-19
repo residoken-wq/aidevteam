@@ -143,6 +143,19 @@ export const ProjectGithubRepoLinkResultSchema = z
 
 export type ProjectGithubRepoLinkResult = z.infer<typeof ProjectGithubRepoLinkResultSchema>;
 
+export const LinkableGithubReposSyncBodySchema = z.object({}).strict();
+
+export type LinkableGithubReposSyncBody = z.infer<typeof LinkableGithubReposSyncBodySchema>;
+
+export const LinkableGithubReposSyncResultSchema = z
+  .object({
+    seen: z.number().int().nonnegative(),
+    upserted: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type LinkableGithubReposSyncResult = z.infer<typeof LinkableGithubReposSyncResultSchema>;
+
 interface UrlParts {
   protocol: string;
   hostname: string;

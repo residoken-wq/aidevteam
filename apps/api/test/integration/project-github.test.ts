@@ -1,11 +1,15 @@
 import type { INestApplication } from "@nestjs/common";
 import {
   LinkableGithubReposResponseSchema,
+  LinkableGithubReposSyncResultSchema,
   ProjectGithubRepoLinkResultSchema,
   ProjectGithubResponseSchema,
 } from "@aidevteam/contracts";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
@@ -543,5 +547,265 @@ describe("UXR-13 project repo link/unlink API", () => {
       projectSlug: "proj-gh-empty",
       repoFullName: "example-org/repo-link-uxr13",
     });
+  });
+});
+
+describe("UXR-16 POST /projects/:slug/github/linkable-repos/sync", () => {
+  let syncApp: INestApplication;
+  let tmpDir: string;
+  let fetchMode: "ok" | "fail" = "ok";
+  let repoCallCount = 0;
+  let capturedTokenBody: unknown = null;
+  const fakeInstallToken = ["gh", "s_"].join("") + "FakeIntegrationToken987654";
+
+  const syncApi = () => request(syncApp.getHttpServer());
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "uxr16-int-"));
+    const pemPath = path.join(tmpDir, "app.pem");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    fs.writeFileSync(pemPath, privateKey.export({ type: "pkcs8", format: "pem" }).toString(), "utf8");
+
+    const fakeFetch = (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/access_tokens")) {
+        capturedTokenBody = init?.body ? JSON.parse(String(init.body)) : null;
+        return new Response(
+          JSON.stringify({ token: fakeInstallToken, expires_at: "2099-01-01T00:00:00Z" }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (u.includes("/installation/repositories")) {
+        repoCallCount++;
+        if (fetchMode === "fail") {
+          return new Response(JSON.stringify({ message: "upstream github error" }), {
+            status: 502,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (!u.includes("page=2")) {
+          return new Response(
+            JSON.stringify({
+              total_count: 3,
+              repositories: [
+                {
+                  id: 9000000951,
+                  full_name: "example-org/repo-synced-1",
+                  private: true,
+                  archived: false,
+                  default_branch: "main",
+                  updated_at: "2026-12-18T10:00:00Z",
+                  description: "UNTRUSTED_BODY_FIELD",
+                },
+                {
+                  // Re-sync a repo that had removed_at set (must clear removed_at)
+                  id: 9000000911,
+                  full_name: "example-org/repo-other",
+                  private: true,
+                  archived: false,
+                  default_branch: "main",
+                  updated_at: "2026-12-18T11:00:00Z",
+                },
+              ],
+            }),
+            {
+              status: 200,
+              headers: {
+                "content-type": "application/json",
+                link: '<https://api.github.com/installation/repositories?per_page=100&page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            total_count: 3,
+            repositories: [
+              {
+                id: 9000000952,
+                full_name: "example-org/repo-synced-2",
+                private: false,
+                archived: false,
+                default_branch: "develop",
+                updated_at: "2026-12-18T12:00:00Z",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${u}`);
+    }) as unknown as typeof fetch;
+
+    syncApp = await createApp({
+      config: testConfig({
+        databaseUrl: process.env.TEST_DATABASE_URL!,
+        githubIssues: {
+          enabled: false,
+          appId: 6002521,
+          installationId: 187716338,
+          privateKeyFile: pemPath,
+        },
+      }),
+      githubClient: noGithub,
+      githubRepoSyncFetch: fakeFetch,
+      pool,
+    });
+    await syncApp.init();
+  });
+
+  afterAll(async () => {
+    if (syncApp) await syncApp.close();
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("denies unauthenticated (401) and non-admin roles (403); rejects cross-org (404) and extra body fields (400)", async () => {
+    await api()
+      .post("/projects/proj-gh-main/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .send({})
+      .expect(401);
+
+    for (const who of ["maintA", "viewerA", "pmAssigned", "pmUnassigned", "noRole"]) {
+      await api()
+        .post("/projects/proj-gh-main/github/linkable-repos/sync")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(who))
+        .send({})
+        .expect(403);
+    }
+
+    await api()
+      .post("/projects/proj-gh-b/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({})
+      .expect(404);
+
+    await api()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ extraField: "nope" })
+      .expect(400);
+
+    await api()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({ orgId: orgBId })
+      .expect(400);
+  });
+
+  it("returns 503 github_app_not_configured when GitHub App is not configured", async () => {
+    const res = await api()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({})
+      .expect(503);
+    expect(res.body.message).toBe("github_app_not_configured");
+  });
+
+  it("returns 502 github_unavailable without partial writes when GitHub fails", async () => {
+    fetchMode = "fail";
+    const res = await syncApi()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({})
+      .expect(502);
+    expect(res.body.message).toBe("github_unavailable");
+    expect(JSON.stringify(res.body)).not.toContain(fakeInstallToken);
+
+    const auditCount = await pool.query<{ count: string }>(
+      "SELECT count(*)::text FROM audit_events WHERE action = 'github.repos_synced'",
+    );
+    expect(Number(auditCount.rows[0]!.count)).toBe(0);
+  });
+
+  it("returns 409 sync_in_progress when advisory lock github_repo_sync is held", async () => {
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      const lockRes = await holder.query<{ acquired: boolean }>(
+        "SELECT pg_try_advisory_xact_lock(hashtext('github_repo_sync')) AS acquired",
+      );
+      expect(lockRes.rows[0]!.acquired).toBe(true);
+
+      const res = await syncApi()
+        .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA"))
+        .send({})
+        .expect(409);
+      expect(res.body.message).toBe("sync_in_progress");
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined);
+      holder.release();
+    }
+  });
+
+  it("syncs paginated repos with minimal metadata:read token, records audit, updates linkable-repos, and enforces 30s cooldown (429)", async () => {
+    fetchMode = "ok";
+    const callsBefore = repoCallCount;
+
+    const res = await syncApi()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({})
+      .expect(200);
+
+    expect(LinkableGithubReposSyncResultSchema.parse(res.body)).toEqual({ seen: 3, upserted: 3 });
+    expect(capturedTokenBody).toEqual({ permissions: { metadata: "read" } });
+    expect(repoCallCount - callsBefore).toBe(2);
+
+    // Newly synced repos and re-added repo-other (removed_at cleared) appear in linkable-repos;
+    // absent repo-unlinked remains intact (not marked removed).
+    const listRes = await syncApi()
+      .get("/projects/proj-gh-empty/github/linkable-repos")
+      .set("Cookie", as("adminA"))
+      .expect(200);
+    const linkable = LinkableGithubReposResponseSchema.parse(listRes.body);
+    const names = linkable.repos.map((r) => r.fullName);
+    expect(names).toContain("example-org/repo-synced-1");
+    expect(names).toContain("example-org/repo-synced-2");
+    expect(names).toContain("example-org/repo-other");
+    expect(names).toContain("example-org/repo-unlinked");
+
+    // Audit recorded with actor & counts, never containing token
+    const auditRes = await pool.query<{
+      org_id: string;
+      actor_user_id: string;
+      actor_github_user_id: string;
+      target_type: string;
+      target_id: string;
+      metadata: { count_seen?: number; count_upserted?: number };
+    }>(
+      `SELECT org_id, actor_user_id, actor_github_user_id::text, target_type, target_id, metadata
+         FROM audit_events
+        WHERE action = 'github.repos_synced'
+        ORDER BY id DESC`,
+    );
+    expect(auditRes.rows).toHaveLength(1);
+    expect(auditRes.rows[0]!.org_id).toBe(orgAId);
+    expect(auditRes.rows[0]!.actor_github_user_id).toBe("900000001");
+    expect(auditRes.rows[0]!.actor_user_id).toBeTruthy();
+    expect(auditRes.rows[0]!.target_type).toBe("github_installation");
+    expect(auditRes.rows[0]!.target_id).toBe("187716338");
+    expect(auditRes.rows[0]!.metadata).toMatchObject({ count_seen: 3, count_upserted: 3 });
+    expect(JSON.stringify(auditRes.rows[0])).not.toContain(fakeInstallToken);
+
+    // Immediate second sync within 30s -> 429 sync_cooldown without calling GitHub again
+    const callsAfterSuccess = repoCallCount;
+    const cdRes = await syncApi()
+      .post("/projects/proj-gh-empty/github/linkable-repos/sync")
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("adminA"))
+      .send({})
+      .expect(429);
+    expect(cdRes.body.message).toBe("sync_cooldown");
+    expect(repoCallCount).toBe(callsAfterSuccess);
   });
 });

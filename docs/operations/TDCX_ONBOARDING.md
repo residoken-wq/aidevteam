@@ -101,14 +101,14 @@ Gửi Claude phần `ps` và các dòng log lỗi nếu có. Log không chứa s
 
 ## 6. Gắn repo vào project tdcx
 
-Repo xuất hiện trong bảng `github_repositories` sau khi webhook `installation_repositories` tới, hoặc sau một vòng reconcile. Sau đó gắn repo vào project:
+Repo xuất hiện trong bảng `github_repositories` sau khi webhook `installation_repositories` tới, hoặc sau khi bấm nút **Đồng bộ từ GitHub** trên tab GitHub của project. Sau đó gắn repo vào project (trên tab GitHub của project hoặc bằng CLI):
 
 ```bash
 docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo list <org_slug>
 docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo link <org_slug> <project_slug_tdcx> <owner>/<repo-tdcx>
 ```
 
-Nếu lệnh báo `repository not found in github_repositories`, chờ một vòng reconcile rồi chạy lại.
+Nếu lệnh báo `repository not found in github_repositories`, vào tab GitHub của project và bấm nút **Đồng bộ từ GitHub**, sau đó chạy lại.
 
 ## 7. Nghiệm thu bước 1
 

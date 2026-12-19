@@ -54,6 +54,10 @@ import { ProjectGithubController } from "./github/project-github.controller";
 import { WebhookController } from "./github/webhook.controller";
 import { WebhookService } from "./github/webhook.service";
 import { GithubCheckRunService } from "./github/check-run.service";
+import {
+  GithubInstallationRepoSyncService,
+  type InstallationRepoSyncClient,
+} from "./github/installation-repo-sync.service";
 import { GithubIssueService } from "./github/issue.service";
 import { SupportEmbedController } from "./support/support-embed.controller";
 import { SupportEmbedService } from "./support/support-embed.service";
@@ -76,6 +80,9 @@ import {
   GITHUB_CLIENT,
   GITHUB_ISSUE_FETCH,
   GITHUB_ISSUE_PRIVATE_KEY,
+  GITHUB_REPO_SYNC_CLIENT,
+  GITHUB_REPO_SYNC_FETCH,
+  GITHUB_REPO_SYNC_PRIVATE_KEY,
   MOCK_RUNNER,
   SUPPORT_SECRET_RESOLVER,
   WORKER_RUN_DEPS,
@@ -143,6 +150,12 @@ export interface AppOptions {
   mockRunner?: MockRunner;
   /** Test-only: override support secret resolver (e.g. for file:/run/secrets/support-* on Windows). */
   supportSecretResolver?: SupportSecretResolverFn;
+  /** Tests inject a fake fetch for GitHub App installation repo sync (UXR-16). */
+  githubRepoSyncFetch?: typeof fetch;
+  /** Tests inject a preloaded PEM key for GitHub App installation repo sync. */
+  githubRepoSyncPrivateKey?: string | null;
+  /** Tests inject a mock client for GitHub App installation repo sync. */
+  githubRepoSyncClient?: InstallationRepoSyncClient | null;
   /** D6-4b: GitHub token provider, GitHub client and Claude proposer for remote runs (built in createApp). */
   workerRunDeps?: WorkerRunDeps | null;
 }
@@ -186,6 +199,18 @@ export class AppModule {
           useValue: options.githubChecksPrivateKey ?? null,
         },
         {
+          provide: GITHUB_REPO_SYNC_FETCH,
+          useValue: options.githubRepoSyncFetch ?? globalThis.fetch,
+        },
+        {
+          provide: GITHUB_REPO_SYNC_PRIVATE_KEY,
+          useValue: options.githubRepoSyncPrivateKey ?? null,
+        },
+        {
+          provide: GITHUB_REPO_SYNC_CLIENT,
+          useValue: options.githubRepoSyncClient ?? null,
+        },
+        {
           provide: MOCK_RUNNER,
           useValue: options.mockRunner ?? defaultMockRunner,
         },
@@ -201,6 +226,7 @@ export class AppModule {
         WebhookService,
         GithubIssueService,
         GithubCheckRunService,
+        GithubInstallationRepoSyncService,
         RunDispatchService,
         FixLoopService,
         RunQueue,
