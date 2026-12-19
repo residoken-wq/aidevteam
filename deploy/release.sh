@@ -5,13 +5,14 @@
 # without modifying the behavior of deploy.sh, backup.sh, or smoke.sh.
 #
 # Usage:
-#   release.sh --release-env <file> --approval-ref <url> [--manual-approval] [--dry-run] [--skip-public-smoke]
+#   release.sh --release-env <file> --approval-ref <url> [--manifest <file>] [--manual-approval] [--dry-run] [--skip-public-smoke]
 #
-# Rules enforced here (OPS-04, CLAUDE.md §2, §9):
+# Rules enforced here (OPS-04, OPS-12, CLAUDE.md §2, §9):
 #   - Never uses `source`/`.`/`eval` on release-env; parses KEY=VALUE lines with strict allowlist & regexes.
 #   - Requires release-env to be a regular non-symlink file owned by root and not group/other writable.
 #   - Never reads APP_ENV_FILE or .pgpass; only passes APP_ENV_FILE to `docker run --env-file`.
 #   - Images must be immutable @sha256:<64 hex> digests; approval-ref must be a GitHub PR comment URL.
+#   - When --manifest is given, verifies API_IMAGE/WEB_IMAGE match manifest.json images[] in preflight.
 #   - Never runs `migrate down` automatically.
 
 set -euo pipefail
@@ -65,9 +66,15 @@ readonly -a FEATURE_FLAGS=(
 
 RELEASE_ENV_FILE=""
 APPROVAL_REF=""
+MANIFEST_FILE=""
 MANUAL_APPROVAL=0
 DRY_RUN=0
 SKIP_PUBLIC_SMOKE=0
+
+MANIFEST_VERSION=""
+MANIFEST_TARGET_SHA=""
+MANIFEST_API_IMAGE=""
+MANIFEST_WEB_IMAGE=""
 
 API_IMAGE=""
 WEB_IMAGE=""
@@ -179,7 +186,7 @@ init_evidence_dir() {
 }
 
 die() { echo "ERROR: $*" >&2; record_step_text "ERROR: $*"; exit 2; }
-usage() { sed -n '2,16p' "$0"; }
+usage() { sed -n '2,17p' "$0"; }
 
 validate_url() {
   local name="$1" val="$2" re="$3"
@@ -401,10 +408,140 @@ parse_release_env() {
   SMOKE_WEB_URL="${SMOKE_WEB_URL:-http://127.0.0.1:3301}"
 }
 
+parse_manifest_json() {
+  local file="$1"
+  [ -f "$file" ] && [ -r "$file" ] || die "manifest file not found or not readable: $file"
+
+  local parsed=""
+  local parser_rc=0
+  if command -v node >/dev/null 2>&1; then
+    parsed="$(node -e '
+const fs = require("fs");
+let data;
+try {
+  data = JSON.parse(fs.readFileSync(0, "utf8"));
+} catch (err) {
+  console.error("invalid manifest JSON: " + err.message);
+  process.exit(2);
+}
+if (!data || typeof data !== "object" || Array.isArray(data)) {
+  console.error("invalid manifest: root must be a JSON object");
+  process.exit(2);
+}
+const badStr = (v) => typeof v !== "string" || v.length === 0 || /[\r\n]/.test(v);
+if (badStr(data.release_version)) {
+  console.error("invalid manifest: missing or invalid release_version");
+  process.exit(2);
+}
+if (badStr(data.target_sha)) {
+  console.error("invalid manifest: missing or invalid target_sha");
+  process.exit(2);
+}
+if (!Array.isArray(data.images)) {
+  console.error("invalid manifest: images must be an array");
+  process.exit(2);
+}
+const found = Object.create(null);
+for (const entry of data.images) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+  if (entry.name === "api" || entry.name === "web") {
+    if (Object.prototype.hasOwnProperty.call(found, entry.name)) {
+      console.error("invalid manifest: duplicate image entry for " + entry.name);
+      process.exit(2);
+    }
+    if (badStr(entry.ref)) {
+      console.error("invalid manifest: missing or invalid ref for " + entry.name);
+      process.exit(2);
+    }
+    found[entry.name] = entry.ref;
+  }
+}
+if (!found.api || !found.web) {
+  console.error("invalid manifest: images must contain both api and web entries");
+  process.exit(2);
+}
+process.stdout.write([data.release_version, data.target_sha, found.api, found.web].join("\n") + "\n");
+' < "$file" 2>&1)" || parser_rc=$?
+  elif command -v python3 >/dev/null 2>&1; then
+    parsed="$(python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception as err:
+    sys.stderr.write("invalid manifest JSON: " + str(err) + "\n")
+    sys.exit(2)
+if not isinstance(data, dict):
+    sys.stderr.write("invalid manifest: root must be a JSON object\n")
+    sys.exit(2)
+def bad_str(v):
+    return not isinstance(v, str) or len(v) == 0 or "\n" in v or "\r" in v
+if bad_str(data.get("release_version")):
+    sys.stderr.write("invalid manifest: missing or invalid release_version\n")
+    sys.exit(2)
+if bad_str(data.get("target_sha")):
+    sys.stderr.write("invalid manifest: missing or invalid target_sha\n")
+    sys.exit(2)
+images = data.get("images")
+if not isinstance(images, list):
+    sys.stderr.write("invalid manifest: images must be an array\n")
+    sys.exit(2)
+found = {}
+for entry in images:
+    if not isinstance(entry, dict):
+        continue
+    name = entry.get("name")
+    if name in ("api", "web"):
+        if name in found:
+            sys.stderr.write("invalid manifest: duplicate image entry for " + name + "\n")
+            sys.exit(2)
+        ref = entry.get("ref")
+        if bad_str(ref):
+            sys.stderr.write("invalid manifest: missing or invalid ref for " + name + "\n")
+            sys.exit(2)
+        found[name] = ref
+if "api" not in found or "web" not in found:
+    sys.stderr.write("invalid manifest: images must contain both api and web entries\n")
+    sys.exit(2)
+sys.stdout.write("\n".join([data["release_version"], data["target_sha"], found["api"], found["web"]]) + "\n")
+' < "$file" 2>&1)" || parser_rc=$?
+  else
+    die "neither node nor python3 is available to parse manifest: $file"
+  fi
+
+  if [ "$parser_rc" -ne 0 ]; then
+    die "failed to parse manifest ($file): $parsed"
+  fi
+
+  local -a manifest_fields=()
+  mapfile -t manifest_fields <<< "$parsed"
+  [ "${#manifest_fields[@]}" -eq 4 ] || die "unexpected manifest parser output for $file"
+  MANIFEST_VERSION="${manifest_fields[0]}"
+  MANIFEST_TARGET_SHA="${manifest_fields[1]}"
+  MANIFEST_API_IMAGE="${manifest_fields[2]}"
+  MANIFEST_WEB_IMAGE="${manifest_fields[3]}"
+  [ -n "$MANIFEST_VERSION" ] && [ -n "$MANIFEST_TARGET_SHA" ] && [ -n "$MANIFEST_API_IMAGE" ] && [ -n "$MANIFEST_WEB_IMAGE" ] || die "manifest missing required fields: $file"
+}
+
+verify_manifest() {
+  local file="$1"
+  parse_manifest_json "$file"
+  local mismatch=""
+  if [ "$API_IMAGE" != "$MANIFEST_API_IMAGE" ]; then
+    mismatch="api=$API_IMAGE manifest_api=$MANIFEST_API_IMAGE"
+  fi
+  if [ "$WEB_IMAGE" != "$MANIFEST_WEB_IMAGE" ]; then
+    mismatch="${mismatch:+$mismatch }web=$WEB_IMAGE manifest_web=$MANIFEST_WEB_IMAGE"
+  fi
+  if [ -n "$mismatch" ]; then
+    die "release-env images do not match manifest: $mismatch"
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --release-env)       [ $# -ge 2 ] || die "--release-env needs a value"; RELEASE_ENV_FILE="$2"; shift 2 ;;
     --approval-ref)      [ $# -ge 2 ] || die "--approval-ref needs a value"; APPROVAL_REF="$2"; shift 2 ;;
+    --manifest)          [ $# -ge 2 ] && [ -n "$2" ] || die "--manifest needs a value"; MANIFEST_FILE="$2"; shift 2 ;;
     --manual-approval)   MANUAL_APPROVAL=1; shift ;;
     --dry-run)           DRY_RUN=1; shift ;;
     --skip-public-smoke) SKIP_PUBLIC_SMOKE=1; shift ;;
@@ -424,6 +561,9 @@ echo "==> [1/8] Preflight"
 [[ "$API_IMAGE" =~ $IMAGE_RE && "$API_IMAGE" =~ $API_IMAGE_RE ]] || die "invalid API_IMAGE"
 [[ "$WEB_IMAGE" =~ $IMAGE_RE && "$WEB_IMAGE" =~ $WEB_IMAGE_RE ]] || die "invalid WEB_IMAGE"
 [[ "$APPROVAL_REF" =~ $APPROVAL_RE ]] || die "invalid --approval-ref"
+if [ -n "$MANIFEST_FILE" ]; then
+  verify_manifest "$MANIFEST_FILE"
+fi
 
 [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || die "invalid COMPOSE_PROJECT: $PROJECT"
 if [ "$DEPLOY_DIR" = "$DEFAULT_DEPLOY_DIR" ]; then
@@ -453,6 +593,11 @@ if [ "$DRY_RUN" -eq 0 ]; then
   record_step_text "==> [1/8] Preflight"
 fi
 step_echo "Preflight OK (project=$PROJECT, deploy_dir=$DEPLOY_DIR)"
+if [ -n "$MANIFEST_FILE" ]; then
+  step_echo "Manifest OK (release_version=$MANIFEST_VERSION, target_sha=$MANIFEST_TARGET_SHA)"
+elif [ "$GATE_MODE" = "manual" ]; then
+  step_echo "WARNING: --manifest not given; images are not checked against the approved manifest"
+fi
 
 # ---------- Step 2: Pull ----------
 CURRENT_STEP="2_pull"
@@ -633,6 +778,10 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "DRY-RUN: skip smoke.sh"
   echo "==> [8/8] Summary"
   echo "gate: $GATE_SUMMARY"
+  if [ -n "$MANIFEST_FILE" ]; then
+    echo "manifest_version: $MANIFEST_VERSION"
+    echo "manifest_target_sha: $MANIFEST_TARGET_SHA"
+  fi
   echo "DRY-RUN complete (no pull, backup, migrate, or deploy performed)."
   exit 0
 fi
@@ -688,13 +837,18 @@ if [ -f "$LOG_FILE" ]; then
   deploy_log_last="$(tail -n 1 "$LOG_FILE")"
 fi
 
+manifest_summary_lines=""
+if [ -n "$MANIFEST_FILE" ]; then
+  manifest_summary_lines=$'\n'"manifest_version: $MANIFEST_VERSION"$'\n'"manifest_target_sha: $MANIFEST_TARGET_SHA"
+fi
+
 summary_block="$(cat <<EOF
 --- RELEASE SUMMARY (paste to Claude) ---
 timestamp_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 api_image: $API_IMAGE
 web_image: $WEB_IMAGE
 approval_ref: $APPROVAL_REF
-gate: $GATE_SUMMARY
+gate: $GATE_SUMMARY${manifest_summary_lines}
 backup_file: $BACKUP_FILE
 backup_sha256: $BACKUP_SHA256
 migrations_run: $MIGRATIONS_RUN
