@@ -212,8 +212,6 @@ async function contextFor(browser, token) {
         "/guide",
         "/projects/example-project/contracts",
         "/projects/example-project/github",
-        // FINDING E2E-13-F1: /projects/<slug>/tasks/<n>/contract has 2 <h1> elements
-        // (ProjectLayout PageHeader + tasks/[number]/contract/page.tsx <h1>); excluded from single-h1 check until fixed.
       ];
       for (const p of testPages) {
         await checkSingleH1AndLangVi(adminPage, p);
@@ -253,9 +251,8 @@ async function contextFor(browser, token) {
       const contractRoute = `/projects/a11y-e2e/tasks/${taskNumber}/contract`;
       await checkAccessibleControlNames(adminPage, contractRoute);
 
-      const lang = await adminPage.evaluate(() => globalThis.document.documentElement.getAttribute("lang"));
-      assert.equal(lang, "vi", `html lang must be 'vi' on ${contractRoute}`);
-      // FINDING E2E-13-F1: single-h1 check omitted for /projects/<slug>/tasks/<n>/contract (2 <h1> elements).
+      // E2E-13-F1 fixed: the contract page heading is now <h2> under the project layout's single <h1>.
+      await checkSingleH1AndLangVi(adminPage, contractRoute);
     });
 
     await step("unauthenticated user opening /profile is redirected to /login (AC-5)", async () => {
