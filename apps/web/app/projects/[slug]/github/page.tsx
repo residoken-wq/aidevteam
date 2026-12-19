@@ -1,6 +1,7 @@
 import type {
   LinkableGithubReposResponse,
   Project,
+  ProjectGithubConnectionStatus,
   ProjectGithubPrState,
   ProjectGithubResponse,
 } from "@aidevteam/contracts";
@@ -39,10 +40,13 @@ export default async function ProjectGithubPage({
   if (project === null) notFound();
 
   const canLinkRepo = can(me, "project:repo_link");
-  const [githubData, linkableData] = await Promise.all([
+  const [githubData, linkableData, statusData] = await Promise.all([
     apiGet<ProjectGithubResponse>(`/projects/${slug}/github?state=${state}`),
     canLinkRepo
       ? apiGet<LinkableGithubReposResponse>(`/projects/${slug}/github/linkable-repos`)
+      : Promise.resolve(null),
+    canLinkRepo
+      ? apiGet<ProjectGithubConnectionStatus>(`/projects/${slug}/github/status`)
       : Promise.resolve(null),
   ]);
 
@@ -58,6 +62,7 @@ export default async function ProjectGithubPage({
             slug={slug}
             linkedRepos={githubData.repos}
             linkableRepos={linkableData?.repos ?? []}
+            initialStatus={statusData}
           />
           <ProjectGithubView slug={slug} state={state} data={githubData} hideReposSection />
         </>

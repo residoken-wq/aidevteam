@@ -2,6 +2,7 @@ import type { INestApplication } from "@nestjs/common";
 import {
   LinkableGithubReposResponseSchema,
   LinkableGithubReposSyncResultSchema,
+  ProjectGithubConnectionStatusSchema,
   ProjectGithubRepoLinkResultSchema,
   ProjectGithubResponseSchema,
 } from "@aidevteam/contracts";
@@ -807,5 +808,95 @@ describe("UXR-16 POST /projects/:slug/github/linkable-repos/sync", () => {
       .expect(429);
     expect(cdRes.body.message).toBe("sync_cooldown");
     expect(repoCallCount).toBe(callsAfterSuccess);
+  });
+});
+
+describe("UXR-19 GET /projects/:slug/github/status", () => {
+  it("enforces 401, 403 for maintainer/viewer, and 404 for cross-org/missing project", async () => {
+    await api().get("/projects/proj-gh-main/github/status").expect(401);
+
+    for (const who of ["maintA", "viewerA"] as const) {
+      await api().get("/projects/proj-gh-main/github/status").set("Cookie", as(who)).expect(403);
+    }
+
+    await api().get("/projects/proj-gh-b/github/status").set("Cookie", as("adminA")).expect(404);
+    await api().get("/projects/does-not-exist/github/status").set("Cookie", as("adminA")).expect(404);
+  });
+
+  it("returns isolated org audit/repo counts, webhook timestamp, and never leaks App config secrets", async () => {
+    const fakeKeyPath = "/fake/secret/github-app-key.pem";
+    const fakeAppId = 999888777;
+    const fakeInstallationId = 187716338;
+
+    const statusApp = await createApp({
+      config: testConfig({
+        databaseUrl: process.env.TEST_DATABASE_URL!,
+        githubWebhook: { enabled: true, secret: "a".repeat(32), appId: fakeAppId },
+        githubIssues: {
+          enabled: false,
+          appId: fakeAppId,
+          installationId: fakeInstallationId,
+          privateKeyFile: fakeKeyPath,
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await statusApp.init();
+
+    try {
+      // Seed webhook delivery
+      const webhookTime = new Date("2026-12-19T07:30:00.000Z");
+      await pool.query(
+        `INSERT INTO github_webhook_deliveries (delivery_id, body_sha256, event, status, received_at)
+         VALUES ($1, $2, 'installation_repositories', 'received', $3)
+         ON CONFLICT (delivery_id) DO NOTHING`,
+        ["uxr19-delivery-1", "1".repeat(64), webhookTime],
+      );
+
+      // Seed an older sync audit for Org A and a NEWER sync audit for Org B
+      const orgASyncTime = new Date("2026-12-19T06:00:00.000Z");
+      const orgBSyncTime = new Date("2026-12-19T09:00:00.000Z");
+      await pool.query(
+        `INSERT INTO audit_events (org_id, action, target_type, target_id, occurred_at)
+         VALUES ($1, 'github.repos_synced', 'github_installation', '187716338', $2),
+                ($3, 'github.repos_synced', 'github_installation', '187716338', $4)`,
+        [orgAId, orgASyncTime, orgBId, orgBSyncTime],
+      );
+
+      // Query linkable-repos for Org A to verify exact count match
+      const linkableRes = await request(statusApp.getHttpServer())
+        .get("/projects/proj-gh-main/github/linkable-repos")
+        .set("Cookie", as("adminA"))
+        .expect(200);
+      const expectedLinkableCount = LinkableGithubReposResponseSchema.parse(linkableRes.body).repos.length;
+
+      const res = await request(statusApp.getHttpServer())
+        .get("/projects/proj-gh-main/github/status")
+        .set("Cookie", as("adminA"))
+        .expect(200);
+
+      const parsed = ProjectGithubConnectionStatusSchema.parse(res.body);
+      expect(parsed.appConfigured).toBe(true);
+      expect(parsed.webhookEnabled).toBe(true);
+      expect(typeof parsed.syncEnabled).toBe("boolean");
+      expect(parsed.lastWebhookAt).toBe(webhookTime.toISOString());
+      // Must NOT return Org B's newer 09:00 sync audit (note: UXR-16 test above may have written a newer audit for Org A)
+      expect(parsed.lastRepoSyncAt).not.toBe(orgBSyncTime.toISOString());
+      expect(parsed.lastRepoSyncAt).not.toBeNull();
+      expect(parsed.linkableRepoCount).toBe(expectedLinkableCount);
+      expect(parsed.linkedRepoCount).toBeGreaterThanOrEqual(1);
+
+      // Ensure no config IDs, paths, or secrets appear anywhere in the JSON response
+      const rawJson = JSON.stringify(res.body);
+      expect(rawJson).not.toContain(String(fakeAppId));
+      expect(rawJson).not.toContain(String(fakeInstallationId));
+      expect(rawJson).not.toContain(fakeKeyPath);
+      expect(rawJson).not.toContain("appId");
+      expect(rawJson).not.toContain("installationId");
+      expect(rawJson).not.toContain("privateKeyFile");
+    } finally {
+      await statusApp.close();
+    }
   });
 });
