@@ -299,3 +299,48 @@ export function parseAndValidateContractJson(
   }
   return { ok: true, contract: validation.contract };
 }
+
+/**
+ * Checks whether the current form or JSON editor state differs from the saved contract.
+ */
+export function isContractModified(
+  initialContract: TaskContract | null,
+  current: { jsonMode: boolean; formState: ContractFormState; jsonText: string },
+): boolean {
+  if (!initialContract) {
+    return false;
+  }
+  const baseline = JSON.stringify(formStateToContract(contractToFormState(initialContract)));
+  if (!current.jsonMode) {
+    return JSON.stringify(formStateToContract(current.formState)) !== baseline;
+  }
+  try {
+    const parsed: unknown = JSON.parse(current.jsonText);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return true;
+    }
+    return (
+      JSON.stringify(formStateToContract(contractToFormState(parsed as Partial<TaskContract>))) !==
+      baseline
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Guards contract saving when an approved contract has been modified:
+ * prompts for confirmation first unless already confirmed.
+ */
+export async function submitContractSave<T extends { ok: boolean }>(options: {
+  isApproved: boolean;
+  isModified: boolean;
+  confirmed: boolean;
+  saveFn: () => Promise<T>;
+}): Promise<{ action: "confirm" } | ({ action: "submitted" } & T)> {
+  if (options.isApproved && options.isModified && !options.confirmed) {
+    return { action: "confirm" };
+  }
+  const result = await options.saveFn();
+  return { action: "submitted", ...result };
+}

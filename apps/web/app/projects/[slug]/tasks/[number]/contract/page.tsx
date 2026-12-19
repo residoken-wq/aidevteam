@@ -161,6 +161,10 @@ export default async function TaskContractPage({
             slug={slug}
             taskNumber={numberStr}
             initialContract={contractData.contract}
+            isApproved={
+              contractData.approval.approvedAt !== null &&
+              contractData.approval.matchesCurrentContract
+            }
           />
         </section>
       ) : null}

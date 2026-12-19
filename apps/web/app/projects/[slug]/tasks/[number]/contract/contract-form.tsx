@@ -17,8 +17,10 @@ import {
   formStateToContract,
   getTemplateSelectionStatus,
   hasContractFormData,
+  isContractModified,
   parseAndValidateContractJson,
   removeAcceptanceCriterion,
+  submitContractSave,
   validateContractWithZod,
   type ContractFieldKey,
   type ContractFormState,
@@ -28,9 +30,58 @@ interface ContractEditFormProps {
   slug: string;
   taskNumber: string;
   initialContract: TaskContract | null;
+  isApproved?: boolean;
 }
 
-export function ContractEditForm({ slug, taskNumber, initialContract }: ContractEditFormProps) {
+export function ContractReapprovalConfirmDialog({
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      role="alertdialog"
+      aria-label="Xác nhận lưu và huỷ duyệt"
+      className="card-subtle stack-sm"
+      data-testid="save-reapproval-confirm"
+    >
+      <p className="text-sm">
+        Bạn đã sửa nội dung hợp đồng đã duyệt. Lưu thay đổi sẽ huỷ duyệt — cần duyệt lại trước khi giao việc cho agent coding. Tiếp tục?
+      </p>
+      <div className="cluster-sm">
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={busy}
+          className="btn btn-primary btn-sm"
+          data-testid="confirm-save-reapproval-btn"
+        >
+          Lưu và huỷ duyệt
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="btn btn-secondary btn-sm"
+          data-testid="cancel-save-reapproval-btn"
+        >
+          Huỷ
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ContractEditForm({
+  slug,
+  taskNumber,
+  initialContract,
+  isApproved = false,
+}: ContractEditFormProps) {
   const router = useRouter();
   const errorId = useId();
   const [jsonMode, setJsonMode] = useState(false);
@@ -54,6 +105,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     () => detectAppliedTemplate(initialContract) ?? "bugfix",
   );
   const [confirmTemplateOpen, setConfirmTemplateOpen] = useState(false);
+  const [confirmReapprovalOpen, setConfirmReapprovalOpen] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
   const copyFallbackRef = useRef<HTMLTextAreaElement | null>(null);
@@ -85,6 +137,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     setError(null);
     setIssues(null);
     setConfirmTemplateOpen(false);
+    setConfirmReapprovalOpen(false);
     setActionStatus("Đã áp dụng mẫu vào biểu mẫu.");
   }
 
@@ -140,6 +193,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     setError(null);
     setIssues(null);
     setFieldErrors({});
+    setConfirmReapprovalOpen(false);
     if (!jsonMode) {
       // Form -> JSON
       const contract = formStateToContract(formState);
@@ -163,8 +217,7 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     }
   }
 
-  async function onSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function executeSave(confirmed: boolean) {
     setError(null);
     setIssues(null);
     setFieldErrors({});
@@ -189,18 +242,38 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
       return;
     }
 
-    setBusy(true);
-    const r = await sendJson<TaskContract>(
-      "PUT",
-      `/api/projects/${encodeURIComponent(slug)}/tasks/${taskNumber}/contract`,
-      validation.contract,
-    );
-    setBusy(false);
+    const isModified = isContractModified(initialContract, {
+      jsonMode,
+      formState,
+      jsonText,
+    });
 
-    if (!r.ok) {
-      setError(r.error);
-      if (r.issues && r.issues.length > 0) {
-        setIssues(r.issues);
+    const outcome = await submitContractSave({
+      isApproved,
+      isModified,
+      confirmed,
+      saveFn: async () => {
+        setBusy(true);
+        const r = await sendJson<TaskContract>(
+          "PUT",
+          `/api/projects/${encodeURIComponent(slug)}/tasks/${taskNumber}/contract`,
+          validation.contract,
+        );
+        setBusy(false);
+        return r;
+      },
+    });
+
+    if (outcome.action === "confirm") {
+      setConfirmReapprovalOpen(true);
+      return;
+    }
+
+    setConfirmReapprovalOpen(false);
+    if (!outcome.ok) {
+      setError(outcome.error);
+      if (outcome.issues && outcome.issues.length > 0) {
+        setIssues(outcome.issues);
       }
       return;
     }
@@ -208,6 +281,11 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
     setSuccess(true);
     router.push(`/projects/${encodeURIComponent(slug)}/tasks/${taskNumber}`);
     router.refresh();
+  }
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await executeSave(false);
   }
 
   const templateStatus = getTemplateSelectionStatus(appliedTemplateKey, templateKey);
@@ -642,6 +720,22 @@ export function ContractEditForm({ slug, taskNumber, initialContract }: Contract
             ))}
           </ul>
         </div>
+      ) : null}
+
+      {isApproved ? (
+        <p className="banner-warning text-sm" role="status" data-testid="contract-approved-save-notice">
+          Hợp đồng này đã được duyệt. Lưu thay đổi sẽ huỷ duyệt — cần duyệt lại trước khi giao việc cho agent coding.
+        </p>
+      ) : null}
+
+      {confirmReapprovalOpen ? (
+        <ContractReapprovalConfirmDialog
+          busy={busy}
+          onConfirm={() => {
+            void executeSave(true);
+          }}
+          onCancel={() => setConfirmReapprovalOpen(false)}
+        />
       ) : null}
 
       <div className="sticky-form-actions">

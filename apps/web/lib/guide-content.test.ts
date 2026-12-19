@@ -29,10 +29,14 @@ describe("guide-content (UXR-20)", () => {
     }
   });
 
-  it("contains unique FAQ ids and non-empty answers including UXR-20 FAQs", () => {
-    expect(GUIDE_FAQS).toHaveLength(7);
+  it("contains unique FAQ ids and non-empty answers including UXR-20 and UXR-22 FAQs", () => {
+    expect(GUIDE_FAQS).toHaveLength(8);
     const ids = GUIDE_FAQS.map((faq) => faq.id.trim());
     expect(new Set(ids).size).toBe(ids.length);
+    const reapprovalFaq = GUIDE_FAQS.find((faq) => faq.id === "contract-reapproval-on-edit");
+    expect(reapprovalFaq).toBeDefined();
+    expect(reapprovalFaq?.question).toBe("Vì sao hợp đồng đã duyệt lại về Chờ duyệt?");
+    expect(reapprovalFaq?.answer).toContain("tab Hợp đồng");
     for (const faq of GUIDE_FAQS) {
       expect(faq.id.trim().length).toBeGreaterThan(0);
       expect(faq.question.trim().length).toBeGreaterThan(0);

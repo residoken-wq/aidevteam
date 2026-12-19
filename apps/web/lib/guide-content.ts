@@ -192,4 +192,10 @@ export const GUIDE_FAQS: readonly GuideFaqItem[] = [
     answer:
       "Cần ghi rõ loại dữ liệu thu thập, thời gian lưu trữ, ai được quyền xem và có cần người dùng đồng ý trước hay không. Phần yêu cầu pháp lý liên quan phải do người phụ trách xác nhận trước khi duyệt hợp đồng.",
   },
+  {
+    id: "contract-reapproval-on-edit",
+    question: "Vì sao hợp đồng đã duyệt lại về Chờ duyệt?",
+    answer:
+      "Sửa nội dung hợp đồng sẽ tự huỷ duyệt để đảm bảo agent chỉ chạy đúng bản đã được người duyệt; hãy duyệt lại ở tab Hợp đồng.",
+  },
 ];
