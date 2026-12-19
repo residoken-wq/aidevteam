@@ -15,7 +15,7 @@ export default async function GuidePage() {
       <PageHeader
         breadcrumbs={[...homeCrumb(me), { label: "Hướng dẫn sử dụng" }]}
         title="Hướng dẫn sử dụng"
-        subtitle="Quy trình 6 bước để bắt đầu giao việc cho agent, giải thích thuật ngữ và câu hỏi thường gặp."
+        subtitle={`Quy trình ${GUIDE_STEPS.length} bước để bắt đầu giao việc cho agent, giải thích thuật ngữ và câu hỏi thường gặp.`}
         actions={
           <Link href="/dashboard" className="btn btn-secondary btn-sm">
             Về Tổng quan
@@ -28,7 +28,7 @@ export default async function GuidePage() {
         aria-labelledby="guide-steps-heading"
         data-testid="guide-steps"
       >
-        <h2 id="guide-steps-heading">Quy trình 6 bước</h2>
+        <h2 id="guide-steps-heading">Quy trình {GUIDE_STEPS.length} bước</h2>
         <p className="muted">
           Đi theo thứ tự bên dưới để chuẩn bị dự án, agent, worker và giao task đầu tiên.
         </p>

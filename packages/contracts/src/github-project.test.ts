@@ -4,6 +4,7 @@ import {
   LinkableGithubReposSyncBodySchema,
   LinkableGithubReposSyncResultSchema,
   ProjectGithubCheckSchema,
+  ProjectGithubConnectionStatusSchema,
   ProjectGithubPullRequestSchema,
   ProjectGithubQuerySchema,
   ProjectGithubRepoLinkBodySchema,
@@ -157,6 +158,49 @@ describe("Project repo link contracts (UXR-13)", () => {
     });
     expect(LinkableGithubReposSyncResultSchema.safeParse({ seen: -1, upserted: 0 }).success).toBe(false);
     expect(LinkableGithubReposSyncResultSchema.safeParse({ seen: 1, upserted: 1, extra: 1 }).success).toBe(false);
+
+    expect(
+      ProjectGithubConnectionStatusSchema.parse({
+        appConfigured: true,
+        webhookEnabled: false,
+        syncEnabled: true,
+        lastWebhookAt: "2026-12-19T08:00:00.000Z",
+        lastRepoSyncAt: null,
+        linkableRepoCount: 3,
+        linkedRepoCount: 1,
+      }),
+    ).toEqual({
+      appConfigured: true,
+      webhookEnabled: false,
+      syncEnabled: true,
+      lastWebhookAt: "2026-12-19T08:00:00.000Z",
+      lastRepoSyncAt: null,
+      linkableRepoCount: 3,
+      linkedRepoCount: 1,
+    });
+    expect(
+      ProjectGithubConnectionStatusSchema.safeParse({
+        appConfigured: true,
+        webhookEnabled: false,
+        syncEnabled: false,
+        lastWebhookAt: null,
+        lastRepoSyncAt: null,
+        linkableRepoCount: -1,
+        linkedRepoCount: 0,
+      }).success,
+    ).toBe(false);
+    expect(
+      ProjectGithubConnectionStatusSchema.safeParse({
+        appConfigured: true,
+        webhookEnabled: false,
+        syncEnabled: false,
+        lastWebhookAt: null,
+        lastRepoSyncAt: null,
+        linkableRepoCount: 0,
+        linkedRepoCount: 0,
+        appId: 123,
+      }).success,
+    ).toBe(false);
   });
 });
 

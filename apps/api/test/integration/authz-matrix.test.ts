@@ -445,6 +445,7 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     await check404("get", "/projects/proj-b-tenant");
     await check404("patch", "/projects/proj-b-tenant", { name: "Attacked" });
     await check404("post", "/projects/proj-b-tenant/archive", {});
+    await check404("get", "/projects/proj-b-tenant/github/status");
     await check404("post", "/projects/proj-b-tenant/github/linkable-repos/sync", {});
 
     // Provider Account routes

@@ -32,6 +32,58 @@ import { orderSyncOperations, upsertRepository } from "./sync/upserts";
 export const GITHUB_REPO_SYNC_LOCK_KEY = "github_repo_sync";
 export const GITHUB_REPO_SYNC_COOLDOWN_SECONDS = 30;
 
+export interface GithubAppSyncConfigSelection {
+  appId: number | null;
+  installationId: number | null;
+  privateKeyFile: string | null;
+}
+
+/**
+ * Selects GitHub App credentials for installation repo sync using the same fallback order
+ * as `GithubInstallationRepoSyncService.resolveClient`.
+ */
+export function selectGithubAppSyncConfig(config: AppConfig): GithubAppSyncConfigSelection {
+  const appId =
+    config.githubIssues.appId ??
+    config.githubChecksPublish?.appId ??
+    config.claudePrReview?.appId ??
+    config.releaseApprovalVerify?.appId ??
+    config.workerApi?.coding?.appId ??
+    config.githubWebhook.appId ??
+    null;
+  const installationId =
+    config.githubIssues.installationId ??
+    config.githubChecksPublish?.installationId ??
+    config.claudePrReview?.installationId ??
+    config.releaseApprovalVerify?.installationId ??
+    config.workerApi?.coding?.installationId ??
+    null;
+  const privateKeyFile =
+    config.githubIssues.privateKeyFile ??
+    config.githubChecksPublish?.privateKeyFile ??
+    config.claudePrReview?.privateKeyFile ??
+    config.releaseApprovalVerify?.privateKeyFile ??
+    config.workerApi?.coding?.privateKeyFile ??
+    null;
+  return { appId, installationId, privateKeyFile };
+}
+
+/**
+ * Checks whether GitHub App credentials are configured without reading the private key file from disk.
+ */
+export function isGithubAppSyncConfigured(
+  config: AppConfig,
+  preloadedPem?: string | null,
+): boolean {
+  const { appId, installationId, privateKeyFile } = selectGithubAppSyncConfig(config);
+  if (appId === null || installationId === null) {
+    return false;
+  }
+  const hasPreloadedPem = typeof preloadedPem === "string" && preloadedPem.trim().length > 0;
+  const hasPrivateKeyFile = typeof privateKeyFile === "string" && privateKeyFile.trim().length > 0;
+  return hasPreloadedPem || hasPrivateKeyFile;
+}
+
 export interface InstallationRepoSyncClient {
   installationId: number;
   tokenProvider: Pick<InstallationTokenProvider, "getToken">;
@@ -62,6 +114,13 @@ export class GithubInstallationRepoSyncService {
     @Optional() @Inject(GITHUB_REPO_SYNC_CLIENT) private readonly injectedClient?: InstallationRepoSyncClient | null,
   ) {}
 
+  isAppConfigured(): boolean {
+    if (this.injectedClient) {
+      return true;
+    }
+    return isGithubAppSyncConfigured(this.config, this.preloadedPem);
+  }
+
   private resolveClient(): InstallationRepoSyncClient | null {
     if (this.injectedClient) {
       return this.injectedClient;
@@ -70,28 +129,7 @@ export class GithubInstallationRepoSyncService {
       return this.cachedClient;
     }
 
-    const appId =
-      this.config.githubIssues.appId ??
-      this.config.githubChecksPublish?.appId ??
-      this.config.claudePrReview?.appId ??
-      this.config.releaseApprovalVerify?.appId ??
-      this.config.workerApi?.coding?.appId ??
-      this.config.githubWebhook.appId ??
-      null;
-    const installationId =
-      this.config.githubIssues.installationId ??
-      this.config.githubChecksPublish?.installationId ??
-      this.config.claudePrReview?.installationId ??
-      this.config.releaseApprovalVerify?.installationId ??
-      this.config.workerApi?.coding?.installationId ??
-      null;
-    const privateKeyFile =
-      this.config.githubIssues.privateKeyFile ??
-      this.config.githubChecksPublish?.privateKeyFile ??
-      this.config.claudePrReview?.privateKeyFile ??
-      this.config.releaseApprovalVerify?.privateKeyFile ??
-      this.config.workerApi?.coding?.privateKeyFile ??
-      null;
+    const { appId, installationId, privateKeyFile } = selectGithubAppSyncConfig(this.config);
 
     if (appId === null || installationId === null) {
       return null;
