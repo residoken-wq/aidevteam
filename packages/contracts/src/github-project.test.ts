@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   LinkableGithubReposResponseSchema,
+  LinkableGithubReposSyncBodySchema,
+  LinkableGithubReposSyncResultSchema,
   ProjectGithubCheckSchema,
   ProjectGithubPullRequestSchema,
   ProjectGithubQuerySchema,
@@ -145,6 +147,16 @@ describe("Project repo link contracts (UXR-13)", () => {
     expect(LinkableGithubReposResponseSchema.safeParse({ repos: [], extra: 1 }).success).toBe(false);
     expect(ProjectGithubRepoLinkResultSchema.parse({ changed: true })).toEqual({ changed: true });
     expect(ProjectGithubRepoLinkResultSchema.safeParse({ changed: true, extra: 1 }).success).toBe(false);
+
+    expect(LinkableGithubReposSyncBodySchema.parse({})).toEqual({});
+    expect(LinkableGithubReposSyncBodySchema.safeParse({ orgId: "org-1" }).success).toBe(false);
+    expect(LinkableGithubReposSyncBodySchema.safeParse({ extra: true }).success).toBe(false);
+    expect(LinkableGithubReposSyncResultSchema.parse({ seen: 5, upserted: 5 })).toEqual({
+      seen: 5,
+      upserted: 5,
+    });
+    expect(LinkableGithubReposSyncResultSchema.safeParse({ seen: -1, upserted: 0 }).success).toBe(false);
+    expect(LinkableGithubReposSyncResultSchema.safeParse({ seen: 1, upserted: 1, extra: 1 }).success).toBe(false);
   });
 });
 

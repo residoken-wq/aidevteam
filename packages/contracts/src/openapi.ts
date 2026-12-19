@@ -132,6 +132,8 @@ import {
 } from "./worker-api";
 import {
   LinkableGithubReposResponseSchema,
+  LinkableGithubReposSyncBodySchema,
+  LinkableGithubReposSyncResultSchema,
   ProjectGithubQuerySchema,
   ProjectGithubRepoLinkBodySchema,
   ProjectGithubRepoLinkResultSchema,
@@ -620,6 +622,24 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/projects/{slug}/github/linkable-repos/sync",
+    summary: "Sync accessible repositories from the configured GitHub App installation",
+    permission: "project:repo_link",
+    request: LinkableGithubReposSyncBodySchema,
+    responses: {
+      200: LinkableGithubReposSyncResultSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+      502: ErrorResponseSchema,
+      503: ErrorResponseSchema,
     },
   },
   {
