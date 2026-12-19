@@ -54,3 +54,6 @@
 - Không hiển thị số liệu giả; org rỗng → trạng thái rỗng.
 - Thông báo lỗi cố định, không phản chiếu input.
 - Không có nút ghi approval (O-07); không có UI sửa role (P2-04 sau 0.1).
+
+## Xem thêm
+- [Vòng đời hợp đồng task (soạn → duyệt → giao việc)](./CONTRACT_LIFECYCLE.md)
