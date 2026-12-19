@@ -1,13 +1,14 @@
-import type {
-  Project,
-  Run,
-  Task,
-  TaskActivityResponse,
-  TaskContractResponse,
-  TaskDependencies,
-  TaskPrReviewsResponse,
-  TaskPullRequestsResponse,
-  Worker,
+import {
+  computeContractState,
+  type Project,
+  type Run,
+  type Task,
+  type TaskActivityResponse,
+  type TaskContractResponse,
+  type TaskDependencies,
+  type TaskPrReviewsResponse,
+  type TaskPullRequestsResponse,
+  type Worker,
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -84,6 +85,12 @@ export default async function TaskDetailPage({
         }))
     : [];
 
+  const contractState = computeContractState(
+    contractData?.contract ?? null,
+    contractData?.approval.approvedAt ?? null,
+    contractData?.approval.approvedSha256 ?? null,
+  ).contractState;
+
   return (
     <div className="stack">
       <p>
@@ -103,6 +110,7 @@ export default async function TaskDetailPage({
         canDispatch={canDispatch}
         workers={workers}
         contract={contractData?.contract ?? null}
+        contractState={contractState}
         initialContractError={initialContractError}
         latestRun={runsData?.items?.[0] ?? null}
         canWrite={canWrite}

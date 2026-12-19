@@ -743,10 +743,10 @@ describe("TaskDetailView Fix-Review Loop UI (AC-7 / P5-08)", () => {
   });
 });
 
-describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
-  it("getDispatchGuardState enforces workers, taskStatus, and contract for remote_coding", () => {
+describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2 / UXR-21)", () => {
+  it("getDispatchGuardState enforces workers, taskStatus, and 4 contractStates for remote_coding while leaving mock unaffected", () => {
     expect(
-      getDispatchGuardState({ workers: [], selectedWorkerSlug: "", taskStatus: "TODO", hasContract: false }),
+      getDispatchGuardState({ workers: [], selectedWorkerSlug: "", taskStatus: "TODO", contractState: "missing" }),
     ).toEqual({ disabled: true, reason: "Chưa có worker khả dụng." });
 
     expect(
@@ -754,13 +754,72 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
         workers: [{ slug: "w1", name: "Mock", type: "mock" }],
         selectedWorkerSlug: "w1",
         taskStatus: "BACKLOG",
-        hasContract: true,
+        contractState: "approved",
       }),
     ).toEqual({
       disabled: true,
       reason: "Chỉ có thể giao việc khi task ở trạng thái Cần làm (TODO) hoặc Đang làm (IN_PROGRESS).",
     });
 
+    // Coding worker ("remote_coding") requires approved contract
+    expect(
+      getDispatchGuardState({
+        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
+        selectedWorkerSlug: "rc1",
+        taskStatus: "TODO",
+        contractState: "missing",
+      }),
+    ).toEqual({ disabled: true, reason: "Cần hợp đồng trước" });
+
+    expect(
+      getDispatchGuardState({
+        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
+        selectedWorkerSlug: "rc1",
+        taskStatus: "TODO",
+        contractState: "pending",
+      }),
+    ).toEqual({ disabled: true, reason: "Hợp đồng chưa được duyệt" });
+
+    expect(
+      getDispatchGuardState({
+        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
+        selectedWorkerSlug: "rc1",
+        taskStatus: "IN_PROGRESS",
+        contractState: "stale",
+      }),
+    ).toEqual({ disabled: true, reason: "Hợp đồng đã sửa sau khi duyệt, cần duyệt lại" });
+
+    expect(
+      getDispatchGuardState({
+        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
+        selectedWorkerSlug: "rc1",
+        taskStatus: "IN_PROGRESS",
+        contractState: "approved",
+      }),
+    ).toEqual({ disabled: false, reason: null });
+
+    // Mock worker is not blocked by any contractState
+    for (const contractState of ["missing", "pending", "stale", "approved"] as const) {
+      expect(
+        getDispatchGuardState({
+          workers: [{ slug: "m1", name: "Mock", type: "mock" }],
+          selectedWorkerSlug: "m1",
+          taskStatus: "TODO",
+          contractState,
+        }),
+      ).toEqual({ disabled: false, reason: null });
+    }
+
+    // Backwards compatibility for callers like board.tsx (no contractState/hasContract passed)
+    expect(
+      getDispatchGuardState({
+        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
+        selectedWorkerSlug: "rc1",
+        taskStatus: "TODO",
+      }),
+    ).toEqual({ disabled: false, reason: null });
+
+    // Backwards compatibility for legacy hasContract boolean callers
     expect(
       getDispatchGuardState({
         workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
@@ -769,24 +828,6 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
         hasContract: false,
       }),
     ).toEqual({ disabled: true, reason: "Cần hợp đồng trước" });
-
-    expect(
-      getDispatchGuardState({
-        workers: [{ slug: "rc1", name: "Remote", type: "remote_coding" }],
-        selectedWorkerSlug: "rc1",
-        taskStatus: "IN_PROGRESS",
-        hasContract: true,
-      }),
-    ).toEqual({ disabled: false, reason: null });
-
-    expect(
-      getDispatchGuardState({
-        workers: [{ slug: "m1", name: "Mock", type: "mock" }],
-        selectedWorkerSlug: "m1",
-        taskStatus: "TODO",
-        hasContract: false,
-      }),
-    ).toEqual({ disabled: false, reason: null });
   });
 
   it("renders 3-step card with missing contract, no-worker link, and empty run state", () => {
@@ -798,6 +839,7 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
         canDispatch: true,
         workers: [],
         contract: null,
+        contractState: "missing",
         latestRun: null,
         canWrite: true,
       }),
@@ -808,6 +850,7 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
     expect(html).toContain("Chưa có");
     expect(html).toContain("Soạn hợp đồng");
     expect(html).toContain('href="/projects/core-app/tasks/42/contract"');
+    expect(html).not.toContain("Duyệt ở tab Hợp đồng");
     expect(html).toContain("2. Giao cho worker");
     expect(html).toContain('href="/workers"');
     expect(html).toContain("Tạo worker");
@@ -816,7 +859,7 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
     expect(html).toContain("Xem lịch sử chạy");
   });
 
-  it("renders contract summary, locks remote_coding without contract, and shows latest run", () => {
+  it("renders contract step states (missing, pending, stale, approved) and locks remote_coding unless approved", () => {
     const sampleContract: TaskContract = {
       version: 1,
       objective: "Build UXR-2 flow",
@@ -846,7 +889,7 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
       deadLetterReason: null,
     };
 
-    const withContract = renderToStaticMarkup(
+    const approvedHtml = renderToStaticMarkup(
       createElement(TaskDetailView, {
         projectSlug: "core-app",
         task: { ...baseTask, status: "TODO" },
@@ -854,19 +897,63 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
         canDispatch: true,
         workers: [{ slug: "rc-1", name: "Remote (agent code thật)", type: "remote_coding" }],
         contract: sampleContract,
+        contractState: "approved",
         latestRun: sampleRun,
         canWrite: true,
       }),
     );
 
-    expect(withContract).toContain("Đã có");
-    expect(withContract).toContain("Sửa hợp đồng");
-    expect(withContract).toContain("Build UXR-2 flow (2 file được phép)");
-    expect(withContract).toContain("SUCCEEDED");
-    expect(withContract).toContain('href="/runs/55555555-5555-4555-8555-555555555555"');
-    expect(withContract).not.toContain("Cần hợp đồng trước");
+    expect(approvedHtml).toContain("badge badge-success");
+    expect(approvedHtml).toContain("Đã duyệt");
+    expect(approvedHtml).toContain("Sửa hợp đồng");
+    expect(approvedHtml).not.toContain("Duyệt ở tab Hợp đồng");
+    expect(approvedHtml).toContain("Build UXR-2 flow (2 file được phép)");
+    expect(approvedHtml).toContain("SUCCEEDED");
+    expect(approvedHtml).toContain('href="/runs/55555555-5555-4555-8555-555555555555"');
+    expect(approvedHtml).not.toContain("Cần hợp đồng trước");
+    expect(approvedHtml).not.toContain("Hợp đồng chưa được duyệt");
+    expect(approvedHtml).not.toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
 
-    const withoutContract = renderToStaticMarkup(
+    const pendingHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: { ...baseTask, status: "TODO" },
+        initialDeps: emptyDeps,
+        canDispatch: true,
+        workers: [{ slug: "rc-1", name: "Remote (agent code thật)", type: "remote_coding" }],
+        contract: sampleContract,
+        contractState: "pending",
+        latestRun: null,
+        canWrite: true,
+      }),
+    );
+    expect(pendingHtml).toContain("Chờ duyệt");
+    expect(pendingHtml).toContain("Duyệt ở tab Hợp đồng");
+    expect(pendingHtml).toContain('href="/projects/core-app/contracts"');
+    expect(pendingHtml).toContain("Hợp đồng chưa được duyệt");
+    expect(pendingHtml).toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
+    expect(pendingHtml).not.toContain('data-testid="approve-contract-btn"');
+
+    const staleHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: { ...baseTask, status: "TODO" },
+        initialDeps: emptyDeps,
+        canDispatch: true,
+        workers: [{ slug: "rc-1", name: "Remote (agent code thật)", type: "remote_coding" }],
+        contract: sampleContract,
+        contractState: "stale",
+        latestRun: null,
+        canWrite: true,
+      }),
+    );
+    expect(staleHtml).toContain("Đã sửa sau khi duyệt — cần duyệt lại");
+    expect(staleHtml).toContain("Duyệt ở tab Hợp đồng");
+    expect(staleHtml).toContain('href="/projects/core-app/contracts"');
+    expect(staleHtml).toContain("Hợp đồng đã sửa sau khi duyệt, cần duyệt lại");
+    expect(staleHtml).toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
+
+    const missingHtml = renderToStaticMarkup(
       createElement(TaskDetailView, {
         projectSlug: "core-app",
         task: { ...baseTask, status: "TODO" },
@@ -874,11 +961,31 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2)", () => {
         canDispatch: true,
         workers: [{ slug: "rc-1", name: "Remote (agent code thật)", type: "remote_coding" }],
         contract: null,
+        contractState: "missing",
         latestRun: null,
         canWrite: true,
       }),
     );
-    expect(withoutContract).toContain("Cần hợp đồng trước");
-    expect(withoutContract).toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
+    expect(missingHtml).toContain("Chưa có");
+    expect(missingHtml).toContain("Soạn hợp đồng");
+    expect(missingHtml).not.toContain("Duyệt ở tab Hợp đồng");
+    expect(missingHtml).toContain("Cần hợp đồng trước");
+    expect(missingHtml).toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
+
+    const mockWithPendingHtml = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: { ...baseTask, status: "TODO" },
+        initialDeps: emptyDeps,
+        canDispatch: true,
+        workers: [{ slug: "m-1", name: "Mock Worker", type: "mock" }],
+        contract: sampleContract,
+        contractState: "pending",
+        latestRun: null,
+        canWrite: true,
+      }),
+    );
+    expect(mockWithPendingHtml).not.toContain("Hợp đồng chưa được duyệt");
+    expect(mockWithPendingHtml).not.toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
   });
 });
