@@ -4,11 +4,13 @@ import type {
   LinkableGithubRepo,
   LinkableGithubReposResponse,
   LinkableGithubReposSyncResult,
+  ProjectGithubConnectionStatus,
   ProjectGithubRepo,
 } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { apiErrorMessage } from "../../../../lib/api-errors";
+import { GithubConnectionStatusCard } from "./github-status-card";
 
 const REPO_LINK_ERROR_MESSAGES: Record<string, string> = {
   repo_linked_other_org:
@@ -36,6 +38,20 @@ export function formatRepoLinkError(status: number, body: unknown): string {
     return REPO_LINK_ERROR_MESSAGES[msg]!;
   }
   return apiErrorMessage(status, body);
+}
+
+export async function fetchGithubStatus(
+  slug: string,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<ProjectGithubConnectionStatus | null> {
+  const encodedSlug = encodeURIComponent(slug);
+  const res = await fetchFn(`/api/projects/${encodedSlug}/github/status`, {
+    credentials: "same-origin",
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  const body = (await res.json().catch(() => null)) as ProjectGithubConnectionStatus | null;
+  if (!body || typeof body.appConfigured !== "boolean") return null;
+  return body;
 }
 
 export async function executeSyncGithubRepos(
@@ -127,14 +143,17 @@ export function ProjectGithubRepoManager({
   slug,
   linkedRepos,
   linkableRepos,
+  initialStatus = null,
 }: {
   slug: string;
   linkedRepos: readonly ProjectGithubRepo[];
   linkableRepos: readonly LinkableGithubRepo[];
+  initialStatus?: ProjectGithubConnectionStatus | null;
 }) {
   const router = useRouter();
   const errorId = useId();
   const [currentLinkableRepos, setCurrentLinkableRepos] = useState<readonly LinkableGithubRepo[]>(linkableRepos);
+  const [currentStatus, setCurrentStatus] = useState<ProjectGithubConnectionStatus | null>(initialStatus);
   const [selectedRepo, setSelectedRepo] = useState("");
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -144,6 +163,10 @@ export function ProjectGithubRepoManager({
   useEffect(() => {
     setCurrentLinkableRepos(linkableRepos);
   }, [linkableRepos]);
+
+  useEffect(() => {
+    setCurrentStatus(initialStatus);
+  }, [initialStatus]);
 
   const selectableRepos = currentLinkableRepos.filter((r) => r.linkedProjectSlug !== slug);
 
@@ -204,6 +227,12 @@ export function ProjectGithubRepoManager({
     setSuccess(null);
 
     const res = await executeSyncGithubRepos(slug);
+    if (res.ok) {
+      const nextStatus = await fetchGithubStatus(slug);
+      if (nextStatus) {
+        setCurrentStatus(nextStatus);
+      }
+    }
     setSyncing(false);
 
     if (!res.ok) {
@@ -246,6 +275,8 @@ export function ProjectGithubRepoManager({
           ))}
         </ul>
       )}
+
+      <GithubConnectionStatusCard status={currentStatus} />
 
       <div className="card stack-sm" data-testid="link-repo-block">
         <div className="cluster-between">
