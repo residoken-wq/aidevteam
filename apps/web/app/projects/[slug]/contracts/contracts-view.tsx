@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { apiErrorMessage, sendJson } from "../../../../lib/api-errors";
 import { EmptyState } from "../../../components/ui";
-import { getContractWarnings } from "./contract-warnings";
+import { getContractWarnings } from "../../../../lib/contract-warnings";
 
 const FILTER_OPTIONS: ReadonlyArray<{
   key: ProjectContractStatusFilter;
@@ -209,7 +209,15 @@ export function ContractsView({
         <div className="stack" data-testid="contracts-list">
           {data.items.map((item) => {
             const badge = STATE_BADGE[item.contractState];
-            const warnings = getContractWarnings(item);
+            const warnings =
+              item.contractState === "missing"
+                ? []
+                : getContractWarnings({
+                    objective: item.objective ?? "",
+                    acceptanceCriteria: item.acceptanceCriteria,
+                    allowedPaths: item.allowedPaths,
+                    testCommands: item.testCommands,
+                  }).map((w) => w.message);
             const isBusy = busyTaskNumber === item.number;
             const taskHref = `/projects/${encodeURIComponent(slug)}/tasks/${item.number}`;
             const contractHref = `${taskHref}/contract`;
