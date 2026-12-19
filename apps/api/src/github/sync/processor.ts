@@ -125,18 +125,18 @@ function parseOptionalIsoDate(val: string | number | null | undefined): Date | n
   return Number.isNaN(ms) ? null : new Date(ms);
 }
 
-function buildMinimalRepoOp(
+export function buildMinimalRepoOp(
   repo: {
     id: number;
     full_name: string;
-    private?: boolean;
-    archived?: boolean;
-    default_branch?: string;
+    private?: boolean | null;
+    archived?: boolean | null;
+    default_branch?: string | null;
     updated_at?: string | number | null;
   },
   installationId: number | null,
   flags: { markRemoved: boolean; clearRemoved: boolean; removedAt: Date | null },
-): SyncOperation {
+): Extract<SyncOperation, { kind: "upsert_repository" }> {
   return {
     kind: "upsert_repository",
     repo: {

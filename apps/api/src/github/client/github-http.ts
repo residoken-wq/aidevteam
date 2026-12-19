@@ -3,9 +3,11 @@ import {
   GITHUB_COMMIT_STATUS_STATES,
   GITHUB_ISSUE_PR_STATES,
   GithubIdSchema,
+  GithubRepoFullNameSchema,
   GithubSha40Schema,
   GithubTimestampSchema,
   GithubUserRefSchema,
+  rejectNullBytes,
   safeGithubHtmlUrl,
 } from "@aidevteam/contracts";
 import { z } from "zod";
@@ -316,6 +318,20 @@ export const GithubApiCreatedCheckRunSchema = z.object({
 });
 export type GithubApiCreatedCheckRun = z.infer<typeof GithubApiCreatedCheckRunSchema>;
 
+export const GithubApiInstallationRepositorySchema = z.object({
+  id: GithubIdSchema,
+  full_name: GithubRepoFullNameSchema,
+  private: z.boolean().nullable().optional(),
+  archived: z.boolean().nullable().optional(),
+  default_branch: rejectNullBytes(z.string().min(1)).nullable().optional(),
+  updated_at: z.union([GithubTimestampSchema, z.number().int().nonnegative()]).nullable().optional(),
+});
+export type GithubApiInstallationRepository = z.infer<typeof GithubApiInstallationRepositorySchema>;
+
+const GithubApiInstallationRepositoriesResponseSchema = z.object({
+  repositories: z.array(GithubApiInstallationRepositorySchema),
+});
+
 export interface GithubHttpClientOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
@@ -508,6 +524,26 @@ export class GithubHttpClient {
           });
         }
         return parsed.data;
+      },
+    });
+  }
+
+  async listInstallationRepositories(token: string): Promise<GithubApiInstallationRepository[]> {
+    return this.requestPaginated({
+      request: { endpoint: GithubEndpoint.ListInstallationRepositories, perPage: 100 },
+      bearerToken: token,
+      secrets: [token],
+      extractItems: (raw) => {
+        const parsed = GithubApiInstallationRepositoriesResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new GithubHttpError({
+            kind: "invalid_response",
+            endpoint: GithubEndpoint.ListInstallationRepositories,
+            message: "invalid GitHub installation repositories response",
+            secrets: [token],
+          });
+        }
+        return parsed.data.repositories;
       },
     });
   }

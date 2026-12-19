@@ -1,6 +1,22 @@
-import { Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Query, Req } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Query,
+  Req,
+} from "@nestjs/common";
 import {
   computePullRequestCheckSummary,
+  LinkableGithubReposSyncBodySchema,
   ProjectGithubQuerySchema,
   ProjectGithubRepoLinkBodySchema,
   safeGithubHtmlUrl,
@@ -9,6 +25,7 @@ import {
   type GithubCommitStatusState,
   type GithubIssuePrState,
   type LinkableGithubReposResponse,
+  type LinkableGithubReposSyncResult,
   type ProjectGithubPullRequest,
   type ProjectGithubRepo,
   type ProjectGithubRepoLinkResult,
@@ -24,6 +41,7 @@ import { verifyProjectScope } from "../rbac/project-scope";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
 import { groupCheckRunsByRepoSha, type GithubCheckRunRow } from "./check-run-read";
+import { GithubInstallationRepoSyncService } from "./installation-repo-sync.service";
 
 interface RepoRow {
   id: string;
@@ -73,6 +91,7 @@ export class ProjectGithubController {
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Optional() private readonly repoSyncService?: GithubInstallationRepoSyncService,
   ) {}
 
   @RequirePermission("project:read")
@@ -301,6 +320,53 @@ export class ProjectGithubController {
         linkedProjectSlug: row.linked_project_slug,
       })),
     };
+  }
+
+  @RequirePermission("project:repo_link")
+  @Post("linkable-repos/sync")
+  @HttpCode(200)
+  async syncLinkableRepos(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+    @Body() body: unknown,
+  ): Promise<LinkableGithubReposSyncResult> {
+    if (!SlugSchema.safeParse(slug).success) {
+      throw new NotFoundException();
+    }
+
+    const parsedBody = LinkableGithubReposSyncBodySchema.safeParse(body === undefined ? {} : body);
+    if (!parsedBody.success) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: "validation_failed",
+        issues: parsedBody.error.issues.map((i) => ({
+          path: i.path.map(String).join("."),
+          message: i.message,
+        })),
+      });
+    }
+
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    const syncService = this.repoSyncService ?? new GithubInstallationRepoSyncService(this.pool, this.config);
+    const rawReqId = req.headers?.["x-request-id"];
+    const requestId = typeof rawReqId === "string" ? rawReqId : null;
+    return syncService.sync({
+      orgId: org.orgId,
+      projectSlug: project.slug,
+      actorUserId: auth.userId,
+      actorGithubUserId: auth.githubUserId,
+      requestId,
+    });
   }
 
   @RequirePermission("project:repo_link")

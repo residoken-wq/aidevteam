@@ -40,6 +40,10 @@ export const APPROVAL_VERIFY_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> 
   metadata: "read",
 };
 
+export const INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS: Readonly<GithubAppPermissions> = {
+  metadata: "read",
+};
+
 export const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 
 interface CachedToken {

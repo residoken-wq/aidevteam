@@ -354,6 +354,12 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/projects/${b.projectSlug}/github/linkable-repos`,
   },
+  "POST /projects/{slug}/github/linkable-repos/sync": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/github/linkable-repos/sync`,
+    body: () => ({}),
+  },
   "POST /projects/{slug}/github/repos": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -1006,6 +1012,12 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     expectedStatus: 403,
     reason: "project_member lacks project:repo_link at RBAC guard",
     resolvePath: (x) => `/projects/${x.projectSlug}/github/linkable-repos`,
+  },
+  "POST /projects/{slug}/github/linkable-repos/sync": {
+    expectedStatus: 403,
+    reason: "project_member lacks project:repo_link at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/github/linkable-repos/sync`,
+    body: () => ({}),
   },
   "POST /projects/{slug}/github/repos": {
     expectedStatus: 403,

@@ -445,6 +445,7 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     await check404("get", "/projects/proj-b-tenant");
     await check404("patch", "/projects/proj-b-tenant", { name: "Attacked" });
     await check404("post", "/projects/proj-b-tenant/archive", {});
+    await check404("post", "/projects/proj-b-tenant/github/linkable-repos/sync", {});
 
     // Provider Account routes
     await check404("get", "/provider-accounts/pa-b-tenant");
@@ -622,6 +623,13 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       path: "/projects/does-not-exist",
       actor: "admin_a",
       validBody: { name: "Renamed Project" },
+    },
+    {
+      name: "POST /projects/{slug}/github/linkable-repos/sync",
+      method: "post",
+      path: "/projects/does-not-exist/github/linkable-repos/sync",
+      actor: "admin_a",
+      validBody: {},
     },
     {
       name: "POST /provider-accounts",
