@@ -100,6 +100,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "sprints", orgCol: "org_id", hasUpdatedAt: true },
   { table: "tasks", orgCol: "org_id", hasUpdatedAt: true },
   { table: "agent_runs", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "run_patch_proposals", orgCol: "org_id", hasUpdatedAt: false },
   { table: "worktree_leases", orgCol: "org_id", hasUpdatedAt: false },
   { table: "project_assignments", orgCol: "org_id", hasUpdatedAt: false },
   { table: "task_dependencies", orgCol: "org_id", hasUpdatedAt: false },

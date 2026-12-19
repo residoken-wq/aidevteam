@@ -1,10 +1,20 @@
-import type { Run } from "@aidevteam/contracts";
+import type { Run, RunPatchProposal } from "@aidevteam/contracts";
 import Link from "next/link";
 import { getRunErrorMeta, getRunStatusMeta, runStatusBadgeClass } from "../../../lib/run-status";
 import { CancelRunButton } from "./cancel-button";
+import { PatchActions } from "./patch-actions";
+import { buildPatchFileName, diffLineClass, isLongPatch, parseDiffLines } from "./patch-diff";
 import { RefreshRunButton } from "./refresh-button";
 
-export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) {
+export function RunDetail({
+  run,
+  canCancel,
+  patchProposals = [],
+}: {
+  run: Run;
+  canCancel: boolean;
+  patchProposals?: RunPatchProposal[];
+}) {
   const statusMeta = getRunStatusMeta(run.status);
   const errorMeta = run.errorCode ? getRunErrorMeta(run.errorCode) : null;
   const taskHref = `/projects/${encodeURIComponent(run.projectSlug)}/tasks/${run.taskNumber}`;
@@ -163,6 +173,80 @@ export function RunDetail({ run, canCancel }: { run: Run; canCancel: boolean }) 
           </pre>
         </details>
       </section>
+
+      {patchProposals.length > 0 ? (
+        <section aria-label="Patch agent đề xuất" className="card stack" data-testid="run-patch-proposals">
+          <h2>Patch agent đề xuất</h2>
+          <p className="muted">Patch do AI đề xuất, cần người đọc kỹ trước khi áp dụng.</p>
+          {patchProposals.map((proposal, index) => {
+            const fileName = buildPatchFileName(run.id, index + 1);
+            const lines = parseDiffLines(proposal.patch);
+            const long = isLongPatch(proposal.patch);
+            return (
+              <article key={proposal.id} className="card-subtle stack-sm" data-testid="run-patch-proposal-item">
+                {proposal.redacted ? (
+                  <div role="alert" className="banner-warning" data-testid="patch-redacted-warning">
+                    Một số dòng giống secret đã được che; patch có thể không áp dụng nguyên vẹn
+                  </div>
+                ) : null}
+
+                <p className="pre-wrap" data-testid="patch-summary">
+                  {proposal.summary}
+                </p>
+
+                {proposal.touchedPaths.length > 0 ? (
+                  <div className="stack-sm">
+                    <span className="text-xs muted">File đề xuất sửa ({proposal.touchedPaths.length}):</span>
+                    <ul className="cluster-sm">
+                      {proposal.touchedPaths.map((p) => (
+                        <li key={p}>
+                          <code>{p}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {proposal.notes.length > 0 ? (
+                  <div className="stack-sm">
+                    <span className="text-xs muted">Ghi chú:</span>
+                    <ul>
+                      {proposal.notes.map((note, noteIdx) => (
+                        <li key={`${proposal.id}-note-${noteIdx}`} className="text-sm">
+                          {note}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                <PatchActions patch={proposal.patch} fileName={fileName} />
+
+                <ol className="text-xs muted">
+                  <li>
+                    Lưu file <code>{fileName}</code>
+                  </li>
+                  <li>
+                    Chạy <code>git apply --check {fileName}</code> rồi <code>git apply {fileName}</code> trong repo
+                  </li>
+                </ol>
+
+                <details open={!long}>
+                  <summary>Nội dung patch ({lines.length} dòng)</summary>
+                  <pre data-testid="patch-diff" className="code-block diff-block">
+                    {lines.map((line, lineIdx) => (
+                      <span key={`${proposal.id}-line-${lineIdx}`} className={diffLineClass(line.kind)}>
+                        {line.text}
+                        {"\n"}
+                      </span>
+                    ))}
+                  </pre>
+                </details>
+              </article>
+            );
+          })}
+        </section>
+      ) : null}
     </div>
   );
 }

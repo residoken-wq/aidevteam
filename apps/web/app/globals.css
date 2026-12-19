@@ -1183,6 +1183,34 @@ dialog {
   font-size: var(--text-sm);
 }
 
+.diff-block {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.diff-line {
+  display: block;
+}
+
+.diff-line-add {
+  background-color: var(--status-success-bg);
+  color: var(--status-success-text);
+}
+
+.diff-line-del {
+  background-color: var(--status-danger-bg);
+  color: var(--status-danger-text);
+}
+
+.diff-line-hunk {
+  background-color: var(--status-info-bg);
+  color: var(--status-info-text);
+}
+
+.diff-line-header {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
 .field {
   display: flex;
   flex-direction: column;
