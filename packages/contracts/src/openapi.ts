@@ -140,6 +140,7 @@ import {
   LinkableGithubReposResponseSchema,
   LinkableGithubReposSyncBodySchema,
   LinkableGithubReposSyncResultSchema,
+  ProjectGithubConnectionStatusSchema,
   ProjectGithubQuerySchema,
   ProjectGithubRepoLinkBodySchema,
   ProjectGithubRepoLinkResultSchema,
@@ -616,6 +617,18 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/github/status",
+    summary: "Get GitHub App, webhook, sync, and repository link status for a project",
+    permission: "project:repo_link",
+    responses: {
+      200: ProjectGithubConnectionStatusSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
   {
