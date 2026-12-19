@@ -487,6 +487,10 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     await check404("get", `/support/products/${supportProdBId}/tickets`);
     await check404("get", `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000`);
     await check404(
+      "get",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/status-feedback`,
+    );
+    await check404(
       "post",
       `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/task`,
       { confirm: true, title: "Cross-org", body: "Cross-org" },

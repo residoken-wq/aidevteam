@@ -193,6 +193,10 @@ import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
 } from "./support-ticket-severity-decision";
+import {
+  SupportTicketStatusFeedbackQuerySchema,
+  SupportTicketStatusFeedbackResponseSchema,
+} from "./support-status-feedback";
 import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
 import {
   SupportTicketTaskCreateResponseSchema,
@@ -2178,6 +2182,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "support_ticket:read",
     responses: {
       200: SupportTicketSuggestionsResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}/status-feedback",
+    summary: "Get read-only drafted status feedback message for a support ticket (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
+    query: SupportTicketStatusFeedbackQuerySchema,
+    responses: {
+      200: SupportTicketStatusFeedbackResponseSchema,
+      400: ErrorResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

@@ -22807,6 +22807,162 @@
         }
       }
     },
+    "/support/products/{id}/tickets/{ticketId}/status-feedback": {
+      "get": {
+        "summary": "Get read-only drafted status feedback message for a support ticket (org_admin, maintainer; audited)",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messageKind": {
+                      "type": "string",
+                      "enum": [
+                        "acknowledged",
+                        "in_progress",
+                        "fix_pending_release",
+                        "fixed",
+                        "closed"
+                      ]
+                    },
+                    "subject": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "body": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "claims": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "ticket_received",
+                          "ticket_triaged",
+                          "investigation_in_progress",
+                          "request_under_review",
+                          "fix_pending_release",
+                          "fixed_in_release",
+                          "verified_after_deploy",
+                          "ticket_closed",
+                          "workaround_included"
+                        ]
+                      }
+                    },
+                    "blocked": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "fixed_requires_deploy_evidence",
+                          "fixed_requires_verification",
+                          "verification_before_deploy"
+                        ]
+                      }
+                    },
+                    "requiresHuman": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "required": [
+                    "messageKind",
+                    "subject",
+                    "body",
+                    "claims",
+                    "blocked",
+                    "requiresHuman",
+                    "generatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "support_ticket:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ticketId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "default": "vi",
+              "type": "string",
+              "enum": [
+                "vi",
+                "en"
+              ]
+            }
+          }
+        ]
+      }
+    },
     "/support/products/{id}/tickets/{ticketId}/suggestions": {
       "get": {
         "summary": "Get read-only support suggestion bundle for a ticket (org_admin, maintainer; audited)",

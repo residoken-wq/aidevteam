@@ -2,6 +2,7 @@ import {
   applyHumanSeverityOverride,
   buildSupportSuggestionBundle,
   DEFAULT_SUPPORT_SLA_TARGETS,
+  draftStatusFeedback,
   isHotfixEligibleSeverity,
   redactDeep,
   resolveReleaseVersion,
@@ -16,16 +17,20 @@ import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSeverityDecisionSchema,
+  SupportTicketStatusFeedbackQuerySchema,
+  SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
   SupportTicketTaskCreateSchema,
   triageSupportReport,
+  type DraftStatusFeedbackInput,
   type Permission,
   type SupportAdminTicket,
   type SupportAdminTicketListResponse,
   type SupportEmbedTicket,
   type SupportEmbedTicketListResponse,
   type SupportEnvironment,
+  type SupportFeedbackLocale,
   type SupportSeverity,
   type SupportSuggestionBundleOutput,
   type SupportTaskBridgeRole,
@@ -33,11 +38,13 @@ import {
   type SupportTicketSeverityDecision,
   type SupportTicketSeverityDecisionResponse,
   type SupportTicketStatus,
+  type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
   type SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -153,6 +160,34 @@ function resolveSupportTaskBridgeRole(roles: readonly string[]): SupportTaskBrid
   if (roles.includes("org_admin")) return "org_admin";
   if (roles.includes("maintainer")) return "maintainer";
   return "viewer";
+}
+
+export interface StatusFeedbackTicketSource {
+  id: string;
+  kind: SupportTicketKind;
+  status: SupportTicketStatus;
+  release_version: string | null;
+}
+
+/**
+ * Builds the pure `draftStatusFeedback` input from a real `support_tickets` row (P8-10B).
+ * Note: `release_version` on `support_tickets` is unverified metadata without a trusted
+ * deployment + post-deploy verification record. Release/verification evidence is intentionally
+ * omitted here so `draftStatusFeedback` can never emit `"fixed"` (at most `"fix_pending_release"`).
+ */
+export function buildStatusFeedbackInputFromTicket(
+  ticket: StatusFeedbackTicketSource,
+  locale: SupportFeedbackLocale,
+): DraftStatusFeedbackInput {
+  void ticket.release_version;
+  return {
+    ticket: {
+      id: ticket.id,
+      kind: ticket.kind,
+      status: ticket.status,
+      locale,
+    },
+  };
 }
 
 @Injectable()
@@ -672,6 +707,59 @@ export class SupportTicketsService {
       linked_task: linkedTask,
       severity_decision: severityDecision,
       requiresHuman: true,
+    });
+  }
+
+  /**
+   * Generates a read-only, human-reviewed status feedback draft for a ticket (P8-10B).
+   * Does not write to the ticket, send notifications, call AI/network, or include user PII/content.
+   * Release and verification evidence are intentionally not passed (no trusted source yet), so
+   * the draft can never claim `"fixed"`.
+   */
+  async getTicketStatusFeedback(
+    orgId: string,
+    actor: { userId: string; githubUserId: number },
+    productId: string,
+    ticketId: string,
+    rawQuery: unknown,
+  ): Promise<SupportTicketStatusFeedbackResponse> {
+    const parsedQuery = SupportTicketStatusFeedbackQuerySchema.safeParse(rawQuery ?? {});
+    if (!parsedQuery.success) {
+      throw new BadRequestException({ statusCode: 400, message: "invalid_locale" });
+    }
+
+    const product = await this.requireProduct(orgId, productId);
+    if (!UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const row = await this.loadTicketRow(this.pool, orgId, product.id, ticketId);
+    if (!row) {
+      throw new NotFoundException();
+    }
+
+    const input = buildStatusFeedbackInputFromTicket(row, parsedQuery.data.locale);
+    const draft = draftStatusFeedback(input);
+
+    await writeAudit(this.pool, {
+      action: "support_ticket.read",
+      orgId,
+      actorUserId: actor.userId,
+      actorGithubUserId: actor.githubUserId,
+      targetType: "support_ticket",
+      targetId: row.id,
+      metadata: {
+        mode: "status_feedback",
+        productId: product.id,
+        ticketId: row.id,
+        locale: parsedQuery.data.locale,
+        messageKind: draft.messageKind,
+      },
+    });
+
+    return SupportTicketStatusFeedbackResponseSchema.parse({
+      ...draft,
+      generatedAt: new Date().toISOString(),
     });
   }
 
