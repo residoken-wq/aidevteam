@@ -156,6 +156,20 @@ export const LinkableGithubReposSyncResultSchema = z
 
 export type LinkableGithubReposSyncResult = z.infer<typeof LinkableGithubReposSyncResultSchema>;
 
+export const ProjectGithubConnectionStatusSchema = z
+  .object({
+    appConfigured: z.boolean(),
+    webhookEnabled: z.boolean(),
+    syncEnabled: z.boolean(),
+    lastWebhookAt: z.string().datetime().nullable(),
+    lastRepoSyncAt: z.string().datetime().nullable(),
+    linkableRepoCount: z.number().int().nonnegative(),
+    linkedRepoCount: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type ProjectGithubConnectionStatus = z.infer<typeof ProjectGithubConnectionStatusSchema>;
+
 interface UrlParts {
   protocol: string;
   hostname: string;

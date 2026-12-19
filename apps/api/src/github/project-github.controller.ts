@@ -24,8 +24,10 @@ import {
   ValidGithubRepoFullNameSchema,
   type GithubCommitStatusState,
   type GithubIssuePrState,
+  type LinkableGithubRepo,
   type LinkableGithubReposResponse,
   type LinkableGithubReposSyncResult,
+  type ProjectGithubConnectionStatus,
   type ProjectGithubPullRequest,
   type ProjectGithubRepo,
   type ProjectGithubRepoLinkResult,
@@ -41,7 +43,10 @@ import { verifyProjectScope } from "../rbac/project-scope";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
 import { groupCheckRunsByRepoSha, type GithubCheckRunRow } from "./check-run-read";
-import { GithubInstallationRepoSyncService } from "./installation-repo-sync.service";
+import {
+  GithubInstallationRepoSyncService,
+  isGithubAppSyncConfigured,
+} from "./installation-repo-sync.service";
 
 interface RepoRow {
   id: string;
@@ -270,6 +275,94 @@ export class ProjectGithubController {
     return { repos, pulls };
   }
 
+  private async queryLinkableRepos(orgId: string): Promise<LinkableGithubRepo[]> {
+    const r = await this.pool.query<LinkableRepoRow>(
+      `SELECT gr.full_name,
+              COALESCE(gr.private, false) AS private,
+              p_self.slug AS linked_project_slug
+         FROM github_repositories gr
+         LEFT JOIN project_repositories pr_self
+           ON pr_self.repo_id = gr.id
+          AND pr_self.org_id = $1
+         LEFT JOIN projects p_self
+           ON p_self.id = pr_self.project_id
+          AND p_self.org_id = pr_self.org_id
+        WHERE gr.removed_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1
+              FROM project_repositories pr_other
+             WHERE pr_other.repo_id = gr.id
+               AND pr_other.org_id <> $1
+          )
+        ORDER BY gr.full_name ASC, gr.id ASC`,
+      [orgId],
+    );
+
+    return r.rows.map((row) => ({
+      fullName: row.full_name,
+      private: Boolean(row.private),
+      linkedProjectSlug: row.linked_project_slug,
+    }));
+  }
+
+  @RequirePermission("project:repo_link")
+  @Get("status")
+  async getGithubStatus(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+  ): Promise<ProjectGithubConnectionStatus> {
+    if (!SlugSchema.safeParse(slug).success) {
+      throw new NotFoundException();
+    }
+
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    const [webhookRes, syncRes, linkableRepos, linkedRes] = await Promise.all([
+      this.pool.query<{ last_webhook_at: Date | string | null }>(
+        `SELECT max(received_at) AS last_webhook_at FROM github_webhook_deliveries`,
+      ),
+      this.pool.query<{ last_repo_sync_at: Date | string | null }>(
+        `SELECT max(occurred_at) AS last_repo_sync_at
+           FROM audit_events
+          WHERE org_id = $1
+            AND action = 'github.repos_synced'`,
+        [org.orgId],
+      ),
+      this.queryLinkableRepos(org.orgId),
+      this.pool.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt
+           FROM project_repositories
+          WHERE org_id = $1
+            AND project_id = $2`,
+        [org.orgId, project.id],
+      ),
+    ]);
+
+    const rawWebhookAt = webhookRes.rows[0]?.last_webhook_at ?? null;
+    const rawSyncAt = syncRes.rows[0]?.last_repo_sync_at ?? null;
+
+    return {
+      appConfigured: this.repoSyncService
+        ? this.repoSyncService.isAppConfigured()
+        : isGithubAppSyncConfigured(this.config),
+      webhookEnabled: Boolean(this.config.githubWebhook?.enabled),
+      syncEnabled: process.env.GITHUB_SYNC_ENABLED === "true",
+      lastWebhookAt: rawWebhookAt ? new Date(rawWebhookAt).toISOString() : null,
+      lastRepoSyncAt: rawSyncAt ? new Date(rawSyncAt).toISOString() : null,
+      linkableRepoCount: linkableRepos.length,
+      linkedRepoCount: linkedRes.rows[0]?.cnt ?? 0,
+    };
+  }
+
   @RequirePermission("project:repo_link")
   @Get("linkable-repos")
   async listLinkableRepos(
@@ -291,35 +384,8 @@ export class ProjectGithubController {
       projectSlug: slug,
     });
 
-    const r = await this.pool.query<LinkableRepoRow>(
-      `SELECT gr.full_name,
-              COALESCE(gr.private, false) AS private,
-              p_self.slug AS linked_project_slug
-         FROM github_repositories gr
-         LEFT JOIN project_repositories pr_self
-           ON pr_self.repo_id = gr.id
-          AND pr_self.org_id = $1
-         LEFT JOIN projects p_self
-           ON p_self.id = pr_self.project_id
-          AND p_self.org_id = pr_self.org_id
-        WHERE gr.removed_at IS NULL
-          AND NOT EXISTS (
-            SELECT 1
-              FROM project_repositories pr_other
-             WHERE pr_other.repo_id = gr.id
-               AND pr_other.org_id <> $1
-          )
-        ORDER BY gr.full_name ASC, gr.id ASC`,
-      [org.orgId],
-    );
-
-    return {
-      repos: r.rows.map((row) => ({
-        fullName: row.full_name,
-        private: Boolean(row.private),
-        linkedProjectSlug: row.linked_project_slug,
-      })),
-    };
+    const repos = await this.queryLinkableRepos(org.orgId);
+    return { repos };
   }
 
   @RequirePermission("project:repo_link")
