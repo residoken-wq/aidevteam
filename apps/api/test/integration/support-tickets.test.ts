@@ -1,5 +1,6 @@
 import {
   SupportTicketSeverityDecisionResponseSchema,
+  SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
 } from "@aidevteam/contracts";
@@ -1374,5 +1375,116 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(audit.rows[0]!.metadata.selected).toBe("SEV3");
     expect(JSON.stringify(audit.rows)).not.toContain("Impact limited");
     expect(JSON.stringify(audit.rows)).not.toContain("Report filter shows wrong totals");
+  });
+
+  it("serves read-only status feedback drafts with strict org/product isolation, 400 invalid locale, never fixed, and no PII (P8-10B)", async () => {
+    const stgPkA1ForFeedback = (
+      await api()
+        .post(`/support/products/${prodA1Id}/environments`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({
+          environment: "staging",
+          allowed_origins: ["https://app.example.com"],
+          identity_verification_secret_ref: FAKE_ENV_REF_STG,
+        })
+        .catch(() => null)
+    );
+    void stgPkA1ForFeedback;
+
+    // Look up existing staging publishable_key_id for prodA1Id
+    const envRes = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodA1Id],
+    );
+    const pkA1 = envRes.rows[0]!.publishable_key_id;
+
+    const hsFeedback = await handshake(
+      pkA1,
+      signIdentityToken(validClaims({ sub: "usr_feedback_a1" }), FAKE_SECRET_STG),
+    );
+
+    const userEmail = "feedback-user-01@example.com";
+    const userPhone = "0901234567";
+    const closedBugTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsFeedback.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: `Export crash for ${userEmail}`,
+          description: `Call ${userPhone} or email ${userEmail} when export fails`,
+        })
+        .expect(201)
+    ).body;
+
+    // Move ticket to closed via DB (trigger maintains closed_at per 0045 migration)
+    await pool.query("UPDATE support_tickets SET status = 'closed' WHERE id = $1", [
+      closedBugTicket.id,
+    ]);
+
+    const url = (pid: string, tid: string, qs = "") =>
+      `/support/products/${pid}/tickets/${tid}/status-feedback${qs}`;
+
+    // 401 unauthenticated
+    await api().get(url(prodA1Id, closedBugTicket.id)).expect(401);
+
+    // 403 viewer / project_member in same org
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .get(url(prodA1Id, closedBugTicket.id))
+        .set("Cookie", as(actor))
+        .expect(403);
+    }
+
+    // 404 viewer or admin of another org (orgB)
+    for (const actor of ["viewer_b", "admin_b"]) {
+      await api()
+        .get(url(prodA1Id, closedBugTicket.id))
+        .set("Cookie", as(actor))
+        .expect(404);
+    }
+
+    // 404 ticket belonging to another product (prodA2Id vs prodA1Id)
+    await api()
+      .get(url(prodA2Id, closedBugTicket.id))
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    // 400 invalid locale
+    await api()
+      .get(url(prodA1Id, closedBugTicket.id, "?locale=fr"))
+      .set("Cookie", as("admin_a"))
+      .expect(400);
+    await api()
+      .get(url(prodA1Id, closedBugTicket.id, "?locale="))
+      .set("Cookie", as("admin_a"))
+      .expect(400);
+
+    // 200 default locale (vi) for maintainer_a; never "fixed", no PII/user content
+    const resVi = await api()
+      .get(url(prodA1Id, closedBugTicket.id))
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
+    const parsedVi = SupportTicketStatusFeedbackResponseSchema.parse(resVi.body);
+    expect(parsedVi.requiresHuman).toBe(true);
+    expect(parsedVi.messageKind).not.toBe("fixed");
+    expect(parsedVi.blocked).toContain("fixed_requires_deploy_evidence");
+    expect(parsedVi.blocked).toContain("fixed_requires_verification");
+
+    const jsonVi = JSON.stringify(resVi.body);
+    expect(jsonVi).not.toContain(userEmail);
+    expect(jsonVi).not.toContain(userPhone);
+    expect(jsonVi).not.toContain("Export crash");
+
+    // 200 locale=en
+    const resEn = await api()
+      .get(url(prodA1Id, closedBugTicket.id, "?locale=en"))
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const parsedEn = SupportTicketStatusFeedbackResponseSchema.parse(resEn.body);
+    expect(parsedEn.requiresHuman).toBe(true);
+    expect(parsedEn.messageKind).not.toBe("fixed");
+    expect(parsedEn.subject).toBe("Support request in progress");
   });
 });

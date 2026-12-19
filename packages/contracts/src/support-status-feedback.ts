@@ -229,6 +229,28 @@ export const DraftStatusFeedbackOutputSchema = z
 
 export type DraftStatusFeedbackOutput = z.infer<typeof DraftStatusFeedbackOutputSchema>;
 
+export const SupportTicketStatusFeedbackQuerySchema = z
+  .object({
+    locale: SupportFeedbackLocaleSchema.default("vi"),
+  })
+  .strict();
+
+export type SupportTicketStatusFeedbackQuery = z.infer<
+  typeof SupportTicketStatusFeedbackQuerySchema
+>;
+
+export const SupportTicketStatusFeedbackResponseSchema = DraftStatusFeedbackOutputSchema.extend({
+  generatedAt: z
+    .string()
+    .min(1)
+    .max(64)
+    .refine((v) => Number.isFinite(Date.parse(v)), "generatedAt must be a valid ISO timestamp"),
+}).strict();
+
+export type SupportTicketStatusFeedbackResponse = z.infer<
+  typeof SupportTicketStatusFeedbackResponseSchema
+>;
+
 type TemplateKey =
   | "acknowledged"
   | "in_progress_bug"
