@@ -1,9 +1,11 @@
 /**
- * P2-11 — Browser E2E for accessibility, keyboard navigation, and profile page.
+ * P2-11 / E2E-13 — Browser E2E for accessibility, keyboard navigation, and profile page.
  * (a) /profile displays fake user GitHub ID number and role, read-only (no button/form in main), no @ email, no session token;
  * (b) First Tab on /dashboard focuses the skip link ("Bỏ qua tới nội dung chính"); Enter moves focus into #main-content;
  * (c) Keyboard navigation through sidebar to "Dự án" link, Enter navigates to /projects with aria-current="page";
- * (d) Accessible names on /projects, /agents, /provider-accounts, /workers, /members for all visible input, select, textarea;
+ * (d) Accessible names on /projects, /agents, /provider-accounts, /workers, /members, /guide,
+ *     /projects/example-project/contracts, /projects/example-project/github, and /projects/a11y-e2e/tasks/1/contract
+ *     for all visible input, select, textarea;
  * (e) Exactly 1 h1 per page and html[lang="vi"];
  * (f) Unauthenticated user visiting /profile redirected to /login.
  * Fake data only. See tests/e2e/README.md.
@@ -13,6 +15,41 @@ const assert = require("node:assert/strict");
 
 const BASE = process.env.BASE_URL;
 const COOKIE = "__Host-cc_session";
+
+async function checkAccessibleControlNames(page, route) {
+  await page.goto(`${BASE}${route}`);
+  await page.locator("h1").first().waitFor();
+
+  const missing = await page.evaluate(() => {
+    const controls = Array.from(globalThis.document.querySelectorAll('input:not([type="hidden"]), select, textarea'));
+    const unlabelled = [];
+    for (const el of controls) {
+      // Ignore hidden elements
+      if (el.offsetParent === null && el.type !== "file") continue;
+      const hasLabel = el.labels && el.labels.length > 0 && Array.from(el.labels).some((l) => l.textContent.trim().length > 0);
+      const hasAriaLabel = Boolean(el.getAttribute("aria-label")?.trim());
+      const ariaLabelledBy = el.getAttribute("aria-labelledby");
+      const hasAriaLabelledBy = Boolean(ariaLabelledBy && globalThis.document.getElementById(ariaLabelledBy)?.textContent?.trim());
+      if (!hasLabel && !hasAriaLabel && !hasAriaLabelledBy) {
+        unlabelled.push({ tag: el.tagName, name: el.getAttribute("name"), outerHTML: el.outerHTML });
+      }
+    }
+    return unlabelled;
+  });
+
+  assert.equal(missing.length, 0, `Controls without accessible names on ${route}: ${JSON.stringify(missing)}`);
+}
+
+async function checkSingleH1AndLangVi(page, route) {
+  await page.goto(`${BASE}${route}`);
+  await page.locator("h1").first().waitFor();
+
+  const lang = await page.evaluate(() => globalThis.document.documentElement.getAttribute("lang"));
+  assert.equal(lang, "vi", `html lang must be 'vi' on ${route}`);
+
+  const h1Count = await page.locator("h1").count();
+  assert.equal(h1Count, 1, `Expected exactly 1 h1 on ${route}, found ${h1Count}`);
+}
 
 async function contextFor(browser, token) {
   const ctx = await browser.newContext();
@@ -147,45 +184,82 @@ async function contextFor(browser, token) {
       assert.equal(ariaCurrent, "page", "'Dự án' link must have aria-current='page'");
     });
 
-    await step("form controls on /projects, /agents, /provider-accounts, /workers, /members have accessible names (AC-4)", async () => {
-      const routes = ["/projects", "/agents", "/provider-accounts", "/workers", "/members"];
+    await step("form controls on /projects, /agents, /provider-accounts, /workers, /members, /guide, /projects/example-project/contracts, /projects/example-project/github have accessible names (AC-4)", async () => {
+      const routes = [
+        "/projects",
+        "/agents",
+        "/provider-accounts",
+        "/workers",
+        "/members",
+        "/guide",
+        "/projects/example-project/contracts",
+        "/projects/example-project/github",
+      ];
       for (const r of routes) {
-        await adminPage.goto(`${BASE}${r}`);
-        await adminPage.locator("h1").waitFor();
-
-        const missing = await adminPage.evaluate(() => {
-          const controls = Array.from(globalThis.document.querySelectorAll('input:not([type="hidden"]), select, textarea'));
-          const unlabelled = [];
-          for (const el of controls) {
-            // Ignore hidden elements
-            if (el.offsetParent === null && el.type !== "file") continue;
-            const hasLabel = el.labels && el.labels.length > 0 && Array.from(el.labels).some((l) => l.textContent.trim().length > 0);
-            const hasAriaLabel = Boolean(el.getAttribute("aria-label")?.trim());
-            const ariaLabelledBy = el.getAttribute("aria-labelledby");
-            const hasAriaLabelledBy = Boolean(ariaLabelledBy && globalThis.document.getElementById(ariaLabelledBy)?.textContent?.trim());
-            if (!hasLabel && !hasAriaLabel && !hasAriaLabelledBy) {
-              unlabelled.push({ tag: el.tagName, name: el.getAttribute("name"), outerHTML: el.outerHTML });
-            }
-          }
-          return unlabelled;
-        });
-
-        assert.equal(missing.length, 0, `Controls without accessible names on ${r}: ${JSON.stringify(missing)}`);
+        await checkAccessibleControlNames(adminPage, r);
       }
     });
 
     await step("every tested page has exactly 1 h1 and html[lang='vi'] (AC-4)", async () => {
-      const testPages = ["/dashboard", "/projects", "/agents", "/provider-accounts", "/workers", "/members", "/profile"];
+      const testPages = [
+        "/dashboard",
+        "/projects",
+        "/agents",
+        "/provider-accounts",
+        "/workers",
+        "/members",
+        "/profile",
+        "/guide",
+        "/projects/example-project/contracts",
+        "/projects/example-project/github",
+      ];
       for (const p of testPages) {
-        await adminPage.goto(`${BASE}${p}`);
-        await adminPage.locator("h1").waitFor();
-
-        const lang = await adminPage.evaluate(() => globalThis.document.documentElement.getAttribute("lang"));
-        assert.equal(lang, "vi", `html lang must be 'vi' on ${p}`);
-
-        const h1Count = await adminPage.locator("h1").count();
-        assert.equal(h1Count, 1, `Expected exactly 1 h1 on ${p}, found ${h1Count}`);
+        await checkSingleH1AndLangVi(adminPage, p);
       }
+    });
+
+    await step("0.9.0 task contract page (/projects/a11y-e2e/tasks/1/contract) controls have accessible names and html[lang='vi'] (E2E-13)", async () => {
+      const p = await adminCtx.request.post(`${BASE}/api/projects`, {
+        data: { slug: "a11y-e2e", name: "A11y E2E Fake Project" },
+        headers: { Origin: BASE },
+      });
+      assert.ok(p.ok() || p.status() === 409, `create project a11y-e2e: ${p.status()} ${await p.text()}`);
+
+      const t = await adminCtx.request.post(`${BASE}/api/projects/a11y-e2e/tasks`, {
+        data: { title: "A11y E2E Fake Task" },
+        headers: { Origin: BASE },
+      });
+      assert.ok(t.ok(), `create task in a11y-e2e: ${t.status()} ${await t.text()}`);
+      const taskBody = await t.json();
+      const taskNumber = taskBody.number ?? 1;
+
+      const c = await adminCtx.request.put(`${BASE}/api/projects/a11y-e2e/tasks/${taskNumber}/contract`, {
+        data: {
+          version: 1,
+          objective: "A11y E2E Fake Objective",
+          acceptanceCriteria: [{ id: "AC-1", text: "A11y E2E Fake Acceptance Criterion" }],
+          allowedPaths: ["apps/web/**"],
+          forbiddenPaths: ["docs/**"],
+          testCommands: [["pnpm", "test"]],
+          outOfScope: ["A11y E2E out of scope"],
+          notes: "A11y E2E fake contract",
+        },
+        headers: { Origin: BASE },
+      });
+      assert.ok(c.ok(), `put contract in a11y-e2e: ${c.status()} ${await c.text()}`);
+
+      const contractRoute = `/projects/a11y-e2e/tasks/${taskNumber}/contract`;
+      await checkAccessibleControlNames(adminPage, contractRoute);
+
+      // E2E-13-F1 fixed: the contract page heading is now <h2> under the project layout's single <h1>.
+      await checkSingleH1AndLangVi(adminPage, contractRoute);
+
+      // Approve the fake contract so later specs (inbox.e2e) do not see a pending contract from this fixture.
+      const approveRes = await adminCtx.request.post(`${BASE}/api/projects/a11y-e2e/tasks/${taskNumber}/contract/approve`, {
+        data: {},
+        headers: { Origin: BASE },
+      });
+      assert.ok(approveRes.ok(), `approve fixture contract: ${approveRes.status()} ${await approveRes.text()}`);
     });
 
     await step("unauthenticated user opening /profile is redirected to /login (AC-5)", async () => {

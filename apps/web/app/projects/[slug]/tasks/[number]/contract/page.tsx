@@ -64,9 +64,9 @@ export default async function TaskContractPage({
       <p>
         <Link href={`/projects/${encodeURIComponent(slug)}/tasks`}>← Task dự án</Link>
       </p>
-      <h1>
+      <h2>
         Hợp đồng task #{numberStr} — {taskTitle}
-      </h1>
+      </h2>
 
       <ContractActions
         slug={slug}
