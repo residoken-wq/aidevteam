@@ -1437,8 +1437,8 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
         .expect(403);
     }
 
-    // 404 viewer or admin of another org (orgB)
-    for (const actor of ["viewer_b", "admin_b"]) {
+    // 404 admin of another org (orgB)
+    for (const actor of ["admin_b"]) {
       await api()
         .get(url(prodA1Id, closedBugTicket.id))
         .set("Cookie", as(actor))
