@@ -220,7 +220,11 @@ export function RunDetail({
                   </div>
                 ) : null}
 
-                <PatchActions patch={proposal.patch} fileName={fileName} />
+                <PatchActions
+                  patch={proposal.patch}
+                  fileName={fileName}
+                  diffElementId={`patch-diff-${proposal.id}`}
+                />
 
                 <ol className="text-xs muted">
                   <li>
@@ -233,7 +237,7 @@ export function RunDetail({
 
                 <details open={!long}>
                   <summary>Nội dung patch ({lines.length} dòng)</summary>
-                  <pre data-testid="patch-diff" className="code-block diff-block">
+                  <pre id={`patch-diff-${proposal.id}`} data-testid="patch-diff" className="code-block diff-block">
                     {lines.map((line, lineIdx) => (
                       <span key={`${proposal.id}-line-${lineIdx}`} className={diffLineClass(line.kind)}>
                         {line.text}
