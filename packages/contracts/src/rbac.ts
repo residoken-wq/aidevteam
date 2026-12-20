@@ -28,6 +28,9 @@ export const PERMISSIONS = [
   "support_product:read",
   "support_product:write",
   "support_ticket:read",
+  "support_kb_proposal:read",
+  "support_kb_proposal:create",
+  "support_kb_proposal:review",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -58,6 +61,9 @@ const MAINTAINER: Permission[] = [
   "dispatch:execute",
   // D-2026-12-11-02: maintainer (and org_admin via inheritance) may read support tickets; viewer may not.
   "support_ticket:read",
+  // D-2026-12-20-16: maintainer and org_admin may read/create KB edit proposals; viewer/project_member may not.
+  "support_kb_proposal:read",
+  "support_kb_proposal:create",
 ];
 
 const PROJECT_MEMBER: Permission[] = [
@@ -80,6 +86,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<RoleKey, ReadonlySet<Permission>>
     "member:read",
     "member:write",
     "support_product:write",
+    // D-2026-12-20-16: only org_admin may approve/reject KB edit proposals.
+    "support_kb_proposal:review",
   ]),
   maintainer: new Set<Permission>(MAINTAINER),
   viewer: new Set<Permission>(READ_ONLY),

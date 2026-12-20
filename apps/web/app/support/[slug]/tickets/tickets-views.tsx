@@ -1,6 +1,7 @@
 import type {
   SupportAdminTicket,
   SupportAdminTicketListResponse,
+  SupportKbDocument,
   SupportProduct,
   SupportTicketKind,
   SupportTicketStatus,
@@ -11,6 +12,7 @@ import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
@@ -30,6 +32,9 @@ export interface SupportTicketDetailViewProps {
   statusFeedbackUnavailable?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
+  canProposeKbEdit?: boolean;
+  kbDocuments?: readonly SupportKbDocument[];
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -272,6 +277,8 @@ export function SupportTicketDetailView({
   statusFeedback = null,
   statusFeedbackUnavailable = false,
   canDecideSeverity = false,
+  canProposeKbEdit = false,
+  kbDocuments = [],
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
 
@@ -509,6 +516,15 @@ export function SupportTicketDetailView({
         initialDraft={statusFeedback}
         initialUnavailable={statusFeedbackUnavailable}
       />
+
+      {canProposeKbEdit ? (
+        <ProposeKbEditForm
+          productId={product.id}
+          productSlug={slug}
+          ticketId={ticket.id}
+          documents={kbDocuments}
+        />
+      ) : null}
     </div>
   );
 }

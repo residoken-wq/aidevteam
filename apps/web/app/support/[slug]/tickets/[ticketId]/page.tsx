@@ -1,5 +1,7 @@
 import type {
   SupportAdminTicket,
+  SupportKbDocument,
+  SupportKbDocumentListResponse,
   SupportProduct,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
@@ -60,6 +62,19 @@ export default async function SupportTicketDetailPage({
     statusFeedbackUnavailable = true;
   }
 
+  const canProposeKbEdit = can(me, "support_kb_proposal:create");
+  let kbDocuments: SupportKbDocument[] = [];
+  if (canProposeKbEdit) {
+    try {
+      const kbRes = await apiGet<SupportKbDocumentListResponse>(
+        `/support/products/${encodeURIComponent(product.id)}/kb/documents?latest_only=true&limit=100`,
+      );
+      kbDocuments = kbRes?.items ?? [];
+    } catch {
+      kbDocuments = [];
+    }
+  }
+
   return (
     <SupportTicketDetailView
       product={product}
@@ -69,6 +84,8 @@ export default async function SupportTicketDetailPage({
       statusFeedback={statusFeedback}
       statusFeedbackUnavailable={statusFeedbackUnavailable}
       canDecideSeverity={can(me, "task:write")}
+      canProposeKbEdit={canProposeKbEdit}
+      kbDocuments={kbDocuments}
     />
   );
 }

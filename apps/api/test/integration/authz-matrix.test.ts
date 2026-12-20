@@ -495,6 +495,26 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/task`,
       { confirm: true, title: "Cross-org", body: "Cross-org" },
     );
+
+    // Support KB proposal routes
+    await check404("get", `/support/products/${supportProdBId}/kb/proposals`);
+    await check404(
+      "get",
+      `/support/products/${supportProdBId}/kb/proposals/00000000-0000-0000-0000-000000000000`,
+    );
+    await check404("post", `/support/products/${supportProdBId}/kb/proposals`, {
+      ticket_id: "00000000-0000-0000-0000-000000000000",
+      document_id: "00000000-0000-0000-0000-000000000000",
+      kind: "missing_step",
+    });
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/kb/proposals/00000000-0000-0000-0000-000000000000/approve`,
+    );
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/kb/proposals/00000000-0000-0000-0000-000000000000/reject`,
+    );
   });
 
   it("admin_a list endpoints never leak Org B resources", async () => {
@@ -810,6 +830,17 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       validBody: {
         severity: "SEV3",
         reason: "Strict severity decision reason.",
+      },
+    },
+    {
+      name: "POST /support/products/{id}/kb/proposals",
+      method: "post",
+      path: "/support/products/00000000-0000-0000-0000-000000000000/kb/proposals",
+      actor: "admin_a",
+      validBody: {
+        ticket_id: "00000000-0000-0000-0000-000000000000",
+        document_id: "00000000-0000-0000-0000-000000000000",
+        kind: "missing_step",
       },
     },
   ];

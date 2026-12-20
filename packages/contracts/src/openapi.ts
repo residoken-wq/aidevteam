@@ -181,6 +181,12 @@ import {
   SupportKbSearchResponseSchema,
 } from "./support-kb";
 import {
+  SupportKbProposalCreateSchema,
+  SupportKbProposalListQuerySchema,
+  SupportKbProposalListResponseSchema,
+  SupportKbProposalRecordSchema,
+} from "./support-kb-feedback";
+import {
   SupportAdminTicketListQuerySchema,
   SupportAdminTicketListResponseSchema,
   SupportAdminTicketSchema,
@@ -2145,6 +2151,75 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+
+  // SupportKbProposalsController (/support/products/:id/kb/proposals)
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals",
+    summary: "Create a Support KB edit proposal from a support ticket",
+    permission: "support_kb_proposal:create",
+    request: SupportKbProposalCreateSchema,
+    responses: {
+      201: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/proposals",
+    summary: "List Support KB edit proposals for a support product",
+    permission: "support_kb_proposal:read",
+    query: SupportKbProposalListQuerySchema,
+    responses: {
+      200: SupportKbProposalListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/proposals/{proposalId}",
+    summary: "Get a Support KB edit proposal with live stale status",
+    permission: "support_kb_proposal:read",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals/{proposalId}/approve",
+    summary: "Approve a pending Support KB edit proposal (org_admin four-eyes)",
+    permission: "support_kb_proposal:review",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals/{proposalId}/reject",
+    summary: "Reject a pending Support KB edit proposal (org_admin four-eyes)",
+    permission: "support_kb_proposal:review",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
   },
 
