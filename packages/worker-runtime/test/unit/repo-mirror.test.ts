@@ -44,7 +44,7 @@ describe("syncRepoMirror (D6-2)", { timeout: 60_000 }, () => {
 
   beforeEach(() => {
     calls = [];
-    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "repo-mirror-")));
+    tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repo-mirror-")));
     source = path.join(tmp, "source");
     repoRoot = path.join(tmp, "repos");
     mirror = path.join(repoRoot, "acme", "shop");
