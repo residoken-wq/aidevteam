@@ -325,3 +325,99 @@ describe("release-runbook (OPS-13)", () => {
     assert.doesNotMatch(contentWithout, /--manifest \/tmp\/aidevteam-src\/docs\/releases\/0\.9\/manifest\.json/);
   });
 });
+
+describe("release-runbook (OPS-14)", () => {
+  async function generateSampleRunbook() {
+    const dir = makeTempDir("ops14-runbook-");
+    const prevPath = writeManifest(
+      dir,
+      "0.8/manifest.json",
+      makeFakeManifest({ releaseVersion: "0.8.0", targetSha: PREV_SHA, apiRef: PREV_API_REF, webRef: PREV_WEB_REF }),
+    );
+    const currPath = writeManifest(dir, "0.9/manifest.json", makeFakeManifest({ migrations: [] }));
+    const outPath = path.join(dir, "RUNBOOK.md");
+
+    const result = await runReleaseRunbook([
+      "--manifest",
+      currPath,
+      "--prev-manifest",
+      prevPath,
+      "--manifest-pr",
+      "277",
+      "--window",
+      "14:00 20/12/2026",
+      "--expected-flags",
+      "CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED",
+      "--current-migration",
+      "0046",
+      "--out",
+      outPath,
+    ]);
+    assert.equal(result.exitCode, 0);
+    return fs.readFileSync(outPath, "utf8");
+  }
+
+  it("8. includes single-command summary.txt reprint after C1 and references it in F", async () => {
+    const content = await generateSampleRunbook();
+
+    const cStart = content.indexOf("## C. Release");
+    const dStart = content.indexOf("## D. Kiểm tra sau deploy");
+    const fStart = content.indexOf("## F. Ghi nhận");
+    const gStart = content.indexOf("## G. Rollback");
+    assert.ok(cStart !== -1 && dStart > cStart);
+    assert.ok(fStart > dStart && gStart > fStart);
+
+    const sectionC = content.slice(cStart, dStart);
+    assert.match(sectionC, /In lại khối tóm tắt/);
+    assert.match(sectionC, /```bash\r?\n[ \t]*sudo cat <evidence_dir>\/summary\.txt\r?\n[ \t]*```/);
+    assert.match(sectionC, /Evidence saved:/);
+    assert.match(sectionC, /\/opt\/aidevteam\/evidence\/<YYYYMMDDTHHMMSSZ>/);
+    const c1Idx = sectionC.indexOf("**C1.**");
+    const summaryIdx = sectionC.indexOf("sudo cat <evidence_dir>/summary.txt");
+    assert.ok(c1Idx !== -1 && summaryIdx > c1Idx);
+
+    const sectionF = content.slice(fStart, gStart);
+    assert.match(sectionF, /sudo cat <evidence_dir>\/summary\.txt/);
+    assert.match(sectionF, /không.*dán toàn bộ output C1/i);
+  });
+
+  it("9. keeps bash curl and adds PowerShell 5.1 one-liner (marked UNVERIFIED) in E1", async () => {
+    const content = await generateSampleRunbook();
+
+    const eStart = content.indexOf("## E. Sau deploy");
+    const fStart = content.indexOf("## F. Ghi nhận");
+    assert.ok(eStart !== -1 && fStart > eStart);
+
+    const sectionE = content.slice(eStart, fStart);
+    const e1Idx = sectionE.indexOf("**E1.");
+    const e2Idx = sectionE.indexOf("**E2.");
+    assert.ok(e1Idx !== -1 && e2Idx > e1Idx);
+
+    const sectionE1 = sectionE.slice(e1Idx, e2Idx);
+    assert.match(sectionE1, /```bash\r?\n[ \t]*curl -sSI https:\/\/<domain>\/ \| grep -iE/);
+    assert.match(sectionE1, /PowerShell 5\.1/);
+    assert.match(sectionE1, /UNVERIFIED/);
+    assert.match(sectionE1, /```powershell\r?\n[ \t]*[^\r\n]+\r?\n[ \t]*```/);
+    assert.match(
+      sectionE1,
+      /Invoke-WebRequest -Uri https:\/\/<domain>\/ -Method Head -MaximumRedirection 0 -UseBasicParsing/,
+    );
+    assert.match(sectionE1, /try\s*\{[\s\S]*catch\s*\{[\s\S]*\$_\.Exception\.Response/);
+    assert.match(sectionE1, /Strict-Transport-Security/);
+    assert.match(sectionE1, /X-Content-Type-Options/);
+    assert.match(sectionE1, /Content-Security-Policy/);
+  });
+
+  it("10. ensures every fenced code block contains exactly one non-empty command line", async () => {
+    const content = await generateSampleRunbook();
+    const fenceRegex = /^\s*```[a-z]*\r?\n([\s\S]*?)^\s*```/gm;
+    const blocks = [...content.matchAll(fenceRegex)];
+    assert.ok(blocks.length > 0);
+    for (const match of blocks) {
+      const inner = match[1].replace(/\r?\n$/, "");
+      const lines = inner.split(/\r?\n/);
+      assert.equal(lines.length, 1, `Expected 1 line in code block, got ${lines.length}: ${inner}`);
+      assert.ok(lines[0].trim().length > 0, "Code block line must not be empty");
+    }
+  });
+});
