@@ -27,6 +27,23 @@ function signIdentityToken(payload, secret) {
   return `${payloadB64}.${sigB64}`;
 }
 
+async function contextFor(browser, token) {
+  assert.ok(token, "session token env var is missing");
+  const ctx = await browser.newContext();
+  await ctx.addCookies([
+    {
+      name: COOKIE,
+      value: token,
+      domain: new URL(BASE).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+      sameSite: "Lax",
+    },
+  ]);
+  return ctx;
+}
+
 function startStaticHostServer(sdkCode) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -95,6 +112,8 @@ function startStaticHostServer(sdkCode) {
   };
 
   let publishableKeyId = "";
+  let productId = "";
+  let productSlug = "";
 
   try {
     await step("seed support product and environment via Control Center admin API", async () => {
@@ -117,6 +136,11 @@ function startStaticHostServer(sdkCode) {
         body: JSON.stringify({ product_slug: slug, display_name: "E2E Support" }),
       });
       assert.equal(prodRes.status, 201);
+      const prodData = await prodRes.json();
+      productId = prodData.id;
+      productSlug = prodData.product_slug;
+      assert.ok(productId);
+      assert.ok(productSlug);
 
       const envRes = await fetch(`${BASE}/api/projects/${slug}/support-product/environments`, {
         method: "POST",
@@ -253,6 +277,153 @@ function startStaticHostServer(sdkCode) {
         0,
       );
       await blockedPage.close();
+    });
+
+    await step("org_admin publishes status feedback to widget and end user receives plain-text system message", async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const identityToken = signIdentityToken(
+        {
+          v: 1,
+          product: productSlug,
+          env: "staging",
+          sub: "usr_e2e_002",
+          tenant: "a1".repeat(32),
+          iat: now - 10,
+          exp: now + 300,
+          nonce: `e2e_pub_${randomBytes(12).toString("hex")}`,
+        },
+        FAKE_SECRET,
+      );
+
+      const hsRes = await fetch(`${BASE}/api/support/embed/handshake`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          publishable_key_id: publishableKeyId,
+          host_origin: allowedHost.origin,
+          sdk_version: "1.0.0",
+          release_version: "1.4.0",
+          identity_token: identityToken,
+        }),
+      });
+      assert.equal(hsRes.status, 200, `handshake: ${hsRes.status}`);
+      const hsData = await hsRes.json();
+      const conversationToken = hsData.conversation_token;
+      assert.ok(conversationToken);
+
+      const tkRes = await fetch(`${BASE}/api/support/embed/tickets`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${conversationToken}`,
+        },
+        body: JSON.stringify({
+          kind: "bug",
+          title: "Lỗi đồng bộ widget <script>alert(1)</script>",
+          description: "Test User 01 báo lỗi hiển thị trạng thái.",
+          evidence: { page: "/dashboard" },
+          evidence_consent: true,
+        }),
+      });
+      assert.equal(tkRes.status, 201, `create ticket: ${tkRes.status}`);
+      const tkData = await tkRes.json();
+      const ticketId = tkData.id;
+      assert.ok(ticketId);
+
+      const beforeMsgsRes = await fetch(`${BASE}/api/support/embed/messages`, {
+        headers: { authorization: `Bearer ${conversationToken}` },
+      });
+      assert.equal(beforeMsgsRes.status, 200);
+      const beforeMsgs = await beforeMsgsRes.json();
+      const beforeCount = beforeMsgs.items.length;
+
+      const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+      try {
+        const adminPage = await adminCtx.newPage();
+        await adminPage.goto(`${BASE}/support/${encodeURIComponent(productSlug)}/tickets/${encodeURIComponent(ticketId)}`);
+
+        const panel = adminPage.getByTestId("ticket-status-feedback-panel");
+        await panel.waitFor();
+
+        const blockedCount = await panel.getByTestId("status-feedback-blocked-list").count();
+        if (blockedCount > 0) {
+          assert.equal(await panel.getByTestId("status-feedback-publish-btn").count(), 0);
+        } else {
+          const draftSubject = (await panel.getByTestId("status-feedback-subject").innerText()).trim();
+          assert.ok(draftSubject.length > 0);
+
+          await panel.getByTestId("status-feedback-publish-btn").click();
+          await panel.getByTestId("status-feedback-publish-confirm").waitFor();
+          await panel.getByTestId("status-feedback-confirm-publish-btn").click();
+
+          const publishedInfo = panel.getByTestId("status-feedback-published-info");
+          await publishedInfo.waitFor();
+          const infoText = await publishedInfo.innerText();
+          assert.match(infoText, /Đã gửi vào widget lúc/);
+          assert.match(infoText, /bởi GitHub ID \d+/);
+
+          const afterMsgsRes = await fetch(`${BASE}/api/support/embed/messages`, {
+            headers: { authorization: `Bearer ${conversationToken}` },
+          });
+          assert.equal(afterMsgsRes.status, 200);
+          const afterMsgs = await afterMsgsRes.json();
+          assert.equal(afterMsgs.items.length, beforeCount + 1);
+
+          const newMsg = afterMsgs.items[afterMsgs.items.length - 1];
+          assert.equal(newMsg.role, "system");
+          assert.ok(newMsg.body.startsWith(draftSubject), "published message must start with draft subject");
+          assert.ok(!newMsg.body.includes("<script>"), "published message must be plain text");
+        }
+      } finally {
+        await adminCtx.close();
+      }
+
+      const draftRes = await fetch(
+        `${BASE}/api/support/products/${encodeURIComponent(productId)}/tickets/${encodeURIComponent(ticketId)}/status-feedback?locale=vi`,
+        {
+          headers: { cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}` },
+        },
+      );
+      assert.equal(draftRes.status, 200);
+      const draftData = await draftRes.json();
+
+      const wrongSha = draftData.draftSha256 === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64);
+      const conflictRes = await fetch(
+        `${BASE}/api/support/products/${encodeURIComponent(productId)}/tickets/${encodeURIComponent(ticketId)}/status-feedback/publish`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: BASE,
+            cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}`,
+          },
+          body: JSON.stringify({
+            locale: "vi",
+            messageKind: draftData.messageKind,
+            expectedDraftSha256: wrongSha,
+          }),
+        },
+      );
+      assert.equal(conflictRes.status, 409, `expected 409 on stale draftSha256, got ${conflictRes.status}`);
+
+      assert.ok(process.env.VIEWER_TOKEN, "VIEWER_TOKEN is required");
+      const viewerRes = await fetch(
+        `${BASE}/api/support/products/${encodeURIComponent(productId)}/tickets/${encodeURIComponent(ticketId)}/status-feedback/publish`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: BASE,
+            cookie: `${COOKIE}=${process.env.VIEWER_TOKEN}`,
+          },
+          body: JSON.stringify({
+            locale: "vi",
+            messageKind: draftData.messageKind,
+            expectedDraftSha256: draftData.draftSha256,
+          }),
+        },
+      );
+      assert.equal(viewerRes.status, 403, `expected 403 for viewer, got ${viewerRes.status}`);
     });
 
     await step("SUPPORT_GATEWAY_ENABLED=false returns 404 on API frame-policy and web /embed", async () => {
