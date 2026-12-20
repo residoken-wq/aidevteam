@@ -66,6 +66,21 @@ Chạy tuần tự từng file (`--no-file-parallelism`) với `TEST_DATABASE_UR
 
 **Nhận xét:** `packages/db/vitest.config.mts` hiện đã nâng `hookTimeout` và `testTimeout` lên `120_000` (với ghi chú chạy 39+ migrations trên Windows/WSL2 vượt 30s). Với tốc độ hiện tại của `run-retries-migration.test.ts` (lên tới `97.1s`), file này đã đạt ~81% trần `120s`; nếu số lượng migration tiếp tục tăng hoặc I/O PostgreSQL tăng khi có tiến trình khác, test này có nguy cơ chạm timeout `120s`.
 
+### TEST-10 — Chặn timeout `30_000ms` ở các test migration (`ai/TEST-10-migration-test-timeouts`)
+
+- Lúc 02:50 ngày 21/12/2026 trên máy 1, `packages/db/test/integration/support-kb-migration.test.ts` (`applies 0040 up -> down -> up cleanly and creates GIN + status indexes`) bị lỗi `TestTimeoutError: Test timed out in 30000ms` do `describe(..., { timeout: 30_000 })` ghi đè `testTimeout: 120_000` của `vitest.config.mts` trong khi một lượt up → down → up phải chạy qua hơn 49 migrations.
+- Rà soát 31 file `*migration*.test.ts` / có gọi `migrateDown` trong `packages/db/test/integration/`: 25 file đã có `{ timeout: 120_000 }`; 6 file dưới đây chỉ đặt `{ timeout: 30_000 }` và dùng `beforeEach(resetSchema)`.
+- Đo tuần tự 1 lần (`--no-file-parallelism`) với `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/aidevteam_test` trên toàn bộ `packages/db/test/integration/` (40 files, 262 passed, 2 skipped): tổng thời gian giảm từ `1036.52s` xuống `953.75s`.
+
+| File | Số `it` | Trước | Sau | Cách xử lý |
+|---|---:|---:|---:|---|
+| `packages/db/test/integration/support-kb-migration.test.ts` | 3 | `26,050 ms` | `12,319 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; chuyển `resetSchema` từ `beforeEach` sang `beforeAll` (3 `it` dùng slug riêng, `it` #2/#3 tự gọi `migrateUp`). |
+| `packages/db/test/integration/support-tickets-migration.test.ts` | 2 | `14,593 ms` | `8,591 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; chuyển `resetSchema` từ `beforeEach` sang `beforeAll`. |
+| `packages/db/test/integration/support-ticket-task-links-migration.test.ts` | 2 | `25,272 ms` | `6,800 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; chuyển `resetSchema` từ `beforeEach` sang `beforeAll`. |
+| `packages/db/test/integration/support-ticket-severity-decisions-migration.test.ts` | 3 | `22,171 ms` | `30,292 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; giữ `beforeEach(resetSchema)` vì `seed()` dùng chung `github_user_id` và slug ở `it` #2/#3. |
+| `packages/db/test/integration/support-tickets-closed-at-migration.test.ts` | 2 | `24,139 ms` | `16,226 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; giữ `beforeEach(resetSchema)` vì `seedTicketDeps()` dùng chung slug `cat-org` ở cả 2 `it`. |
+| `packages/db/test/integration/workers-remote-coding-type-migration.test.ts` | 2 | `19,731 ms` | `15,529 ms` | Đổi `{ timeout: 30_000 }` → `{ timeout: 120_000 }`; giữ `beforeEach(resetSchema)` để cô lập trạng thái `workers` cho guard `migrateDown` ở `it` #2. |
+
 ---
 
 ## 4. Owner cần kiểm tra

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
-describe("0046_workers_remote_coding_type migration (D-6, D6-6a)", { timeout: 30_000 }, () => {
+describe("0046_workers_remote_coding_type migration (D-6, D6-6a)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {
