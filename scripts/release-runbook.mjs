@@ -438,6 +438,10 @@ ${expectedFlagsBullets}
     - backup (\`file=… sha256=…\`);
     - \`result=OK\`, smoke PASS;
     - \`Evidence saved: …\`.
+  - **In lại khối tóm tắt** (nếu terminal cắt phần đầu output C1; thay \`<evidence_dir>\` bằng đúng đường dẫn trên dòng \`Evidence saved:\` ở cuối C1, dạng \`/opt/aidevteam/evidence/<YYYYMMDDTHHMMSSZ>\`; quyền file \`600\` nên cần \`sudo\`):
+    \`\`\`bash
+    sudo cat <evidence_dir>/summary.txt
+    \`\`\`
 
 Lỗi ở bất kỳ bước nào: giữ nguyên trạng thái, rồi gom bằng chứng (chỉ đọc, không đọc \`app.env\`/\`.pgpass\`):
 \`\`\`bash
@@ -503,9 +507,15 @@ sudo /opt/aidevteam/collect-evidence.sh
 ${d5Section}
 ## E. Sau deploy (UAT)
 
-- [ ] **E1. Smoke domain công khai từ máy ngoài VPS** (chỉ GET, không đăng nhập). Thay \`<domain>\` bằng domain production:
+- [ ] **E1. Smoke domain công khai từ máy ngoài VPS** (chỉ GET/HEAD, không đăng nhập, không tự theo redirect). Thay \`<domain>\` bằng domain production:
+
+  Bash (Linux/macOS/Git Bash):
   \`\`\`bash
   curl -sSI https://<domain>/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
+  \`\`\`
+  PowerShell 5.1 (Windows; \`UNVERIFIED\` — chưa chạy thử trên máy Owner; bọc \`try/catch\` vì PowerShell 5.1 ném lỗi khi gặp 3xx với \`-MaximumRedirection 0\`):
+  \`\`\`powershell
+  try { $r = Invoke-WebRequest -Uri https://<domain>/ -Method Head -MaximumRedirection 0 -UseBasicParsing } catch { if ($_.Exception.Response) { $r = $_.Exception.Response } else { throw } }; "HTTP $([int]$r.StatusCode)"; 'Strict-Transport-Security','X-Content-Type-Options','Content-Security-Policy' | ForEach-Object { "\${_}: $($r.Headers[$_])" }
   \`\`\`
   **Mong đợi:** \`200\` hoặc redirect về \`/login\` cùng domain; đủ HSTS, \`X-Content-Type-Options\`, CSP.
 
@@ -531,7 +541,7 @@ ${d5Section}
 ## F. Ghi nhận
 
 Gửi Claude:
-- **khối tóm tắt** \`release.sh\` in ở bước C1;
+- **khối tóm tắt** lấy từ lệnh \`sudo cat <evidence_dir>/summary.txt\` ở bước C1 (chỉ gửi khối này, **không** dán toàn bộ output C1);
 - kết quả A5 (chỉ tên cờ), A8, A9, D1–${dMax}, E1, E2.
 
 **Không** gửi nội dung \`app.env\`. Claude chạy \`pnpm release:report\` để soạn \`POST_RELEASE_REPORT.md\` và \`APPROVAL_RECORD.md\`.
