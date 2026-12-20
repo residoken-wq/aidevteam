@@ -227,9 +227,9 @@ export function AuditExplorerView({
                         <td>
                           <code>{ev.action}</code>
                         </td>
-                        <td>{ev.actorGithubUserId ?? "—"}</td>
-                        <td>{ev.targetType ?? "—"}</td>
-                        <td>
+                        <td data-capture-mask="">{ev.actorGithubUserId ?? "—"}</td>
+                        <td data-capture-mask="">{ev.targetType ?? "—"}</td>
+                        <td data-capture-mask="">
                           <code>{ev.targetId ?? "—"}</code>
                         </td>
                       </tr>

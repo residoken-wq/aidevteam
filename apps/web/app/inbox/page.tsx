@@ -51,7 +51,7 @@ export default async function OwnerInboxPage() {
                       <th scope="col">Lệnh duyệt</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody data-capture-mask="">
                     {data.releases.items.map((rel) => (
                       <tr key={rel.id} data-testid={`inbox-release-${rel.digest}`}>
                         <td>{rel.projectSlug}</td>
@@ -103,7 +103,7 @@ export default async function OwnerInboxPage() {
                       <th scope="col">Cập nhật</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody data-capture-mask="">
                     {data.pullRequests.items.map((pr) => (
                       <tr key={`${pr.repoId}-${pr.number}`} data-testid={`inbox-pr-${pr.repoId}-${pr.number}`}>
                         <td>{pr.repoFullName}</td>
@@ -144,7 +144,7 @@ export default async function OwnerInboxPage() {
                       <th scope="col">Cập nhật</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody data-capture-mask="">
                     {data.taskContracts.items.map((t) => (
                       <tr key={t.id} data-testid={`inbox-contract-${t.id}`}>
                         <td>{t.projectName}</td>
@@ -180,7 +180,7 @@ export default async function OwnerInboxPage() {
                       <th scope="col">Thời điểm</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody data-capture-mask="">
                     {data.escalations.items.map((esc) => (
                       <tr key={esc.id} data-testid={`inbox-escalation-${esc.id}`}>
                         <td>{esc.projectName}</td>

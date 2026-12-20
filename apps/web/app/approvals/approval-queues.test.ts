@@ -112,6 +112,7 @@ describe("ApprovalQueuesSections (P6-06b)", () => {
     expect(html).toContain("2026-12-06 15:30:15 (UTC+7)");
     expect(html).toContain("Hết hạn");
     expect(html).toContain('href="https://github.com/owner/repo/pulls?q=');
+    expect(html).toMatch(new RegExp(`<code[^>]*data-capture-mask=""[^>]*>${digest}</code>`));
   });
 
   it("rejects non-github.com external URLs", () => {

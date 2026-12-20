@@ -45,8 +45,8 @@ export default async function PlatformOrgsPage({ searchParams }: { searchParams:
                 <tbody>
                   {data.items.map((o) => (
                     <tr key={o.slug} data-testid={`org-${o.slug}`}>
-                      <td>{o.slug}</td>
-                      <td>{o.name}</td>
+                      <td data-capture-mask="">{o.slug}</td>
+                      <td data-capture-mask="">{o.name}</td>
                       <td>{o.archivedAt ? "Đã lưu trữ" : "Đang hoạt động"}</td>
                       {canWrite ? (
                         <td>

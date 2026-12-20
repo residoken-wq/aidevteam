@@ -45,8 +45,8 @@ export default async function ProjectMembersPage({ params }: { params: Promise<{
                   <tbody>
                     {members.map((m) => (
                       <tr key={m.githubUserId} data-testid={`project-member-${m.githubUserId}`}>
-                        <td data-label="GitHub ID" className="num">{m.githubUserId}</td>
-                        <td data-label="Login">{m.githubLogin ?? "—"}</td>
+                        <td data-label="GitHub ID" className="num" data-capture-mask="">{m.githubUserId}</td>
+                        <td data-label="Login" data-capture-mask="">{m.githubLogin ?? "—"}</td>
                         <td data-label="Quyền truy cập">{m.access === "write" ? "Chỉnh sửa / Dispatch (write)" : "Chỉ xem (read)"}</td>
                         <td data-label="Ngày giao" className="col-secondary">{m.createdAt}</td>
                         <td data-label="Thao tác">
