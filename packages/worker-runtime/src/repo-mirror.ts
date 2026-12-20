@@ -166,7 +166,8 @@ async function withGithubCredentials(
   options: SyncRepoMirrorOptions,
   fn: (authArgs: string[]) => Promise<void>,
 ): Promise<void> {
-  const credDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-cred-"));
+  // realpathSync.native expands Windows 8.3 short names (e.g. ADMINI~1) that SAFE_HELPER_PATH_RE would reject.
+  const credDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "repo-cred-")));
   try {
     const credFile = path.join(credDir, "credentials");
     if (!SAFE_HELPER_PATH_RE.test(credFile)) {
