@@ -68,7 +68,7 @@ Hệ quả: mọi dự án dùng chung một key và một ngân sách. Không t
 
 ### 4.3 Ngân sách và thống kê
 
-- Migration mới (đề xuất `0047`):
+- Migration mới (số kế tiếp trên `main` lúc làm):
   - `provider_usage.provider_account_id` (nullable, FK cùng org);
   - `provider_accounts.monthly_budget_usd` (nullable; Owner tự nhập trên UI, `null` nghĩa là chỉ áp ngân sách org — Q4 = A, D-2026-12-20-04).
 - Khi giữ chỗ ngân sách, kiểm **cả hai** mức: ngân sách org hiện có và ngân sách của tài khoản (nếu có đặt). Vượt một trong hai thì từ chối và ghi audit, như `budget.ts` đang làm.
