@@ -84,12 +84,15 @@ describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { ti
     const legacyClosed = await deps.insert("closed");
     const legacyOpen = await deps.insert("open");
 
-    const before = Date.now();
+    // Take the reference time from PostgreSQL, the same clock that backfills closed_at with now().
+    // Date.now() on the test runner can differ from the DB server clock by seconds when PG is remote.
+    const before = (await pool.query<{ t: Date }>("SELECT now() AS t")).rows[0]!.t.getTime();
     await migrateUp(pool);
     expect(await columns()).toContain("closed_at");
     const backfilled = await closedAtOf(legacyClosed);
     expect(backfilled).not.toBeNull();
-    expect(backfilled!.getTime()).toBeGreaterThanOrEqual(before - 5_000);
+    // Same clock now; 1s only absorbs timestamp rounding.
+    expect(backfilled!.getTime()).toBeGreaterThanOrEqual(before - 1_000);
     expect(await closedAtOf(legacyOpen)).toBeNull();
 
     const reverted = await migrateDown(pool, all.length - idx);
