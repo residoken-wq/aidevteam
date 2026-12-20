@@ -92,7 +92,7 @@ export function ApprovalQueuesSections({
                         {TRAIN_STATE_LABELS[train.state]} ({train.state})
                       </td>
                       <td data-label="Manifest digest" className="col-secondary">
-                        {train.manifest_digest ? <code>{train.manifest_digest}</code> : "—"}
+                        {train.manifest_digest ? <code data-capture-mask="">{train.manifest_digest}</code> : "—"}
                       </td>
                       <td data-label="PR manifest">
                         {prUrl ? (
@@ -146,7 +146,7 @@ export function ApprovalQueuesSections({
                       <td data-label="Manifest digest" className="col-secondary">
                         {hf.manifest_digest ? (
                           <>
-                            <code>{hf.manifest_digest}</code>
+                            <code data-capture-mask="">{hf.manifest_digest}</code>
                             {prUrl ? (
                               <>
                                 {" "}
@@ -209,7 +209,7 @@ export function ApprovalQueuesSections({
                       </td>
                       <td data-label="Môi trường">{win.environment}</td>
                       <td data-label="Digest" className="col-secondary">
-                        <code>{win.digest}</code>
+                        <code data-capture-mask="">{win.digest}</code>
                       </td>
                       <td data-label="Trạng thái hiệu lực">
                         {win.eligible

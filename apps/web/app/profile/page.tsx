@@ -23,13 +23,13 @@ export default async function ProfilePage() {
 
       <dl className="card">
         <dt>GitHub User ID</dt>
-        <dd data-testid="profile-github-id" className="tabular-nums">{me.githubUserId}</dd>
+        <dd data-testid="profile-github-id" className="tabular-nums" data-capture-mask="">{me.githubUserId}</dd>
 
         <dt>GitHub Login</dt>
-        <dd data-testid="profile-github-login">{me.githubLogin ?? "—"}</dd>
+        <dd data-testid="profile-github-login" data-capture-mask="">{me.githubLogin ?? "—"}</dd>
 
         <dt>Tổ chức đang dùng</dt>
-        <dd data-testid="profile-active-org">
+        <dd data-testid="profile-active-org" data-capture-mask="">
           {me.activeOrg
             ? `${me.activeOrg.slug} (${me.activeOrg.roles.map(roleLabel).join(", ")})`
             : "—"}

@@ -59,6 +59,9 @@ describe("AuditExplorerView (P7-05)", () => {
     expect(html).toContain("before_id=41");
     expect(html).toContain("Trang sau");
     expect(html).not.toMatch(/<form[^>]*method="post"/i);
+    expect(html).toMatch(/<td[^>]*data-capture-mask=""[^>]*>900000001<\/td>/);
+    expect(html).toMatch(/<td[^>]*data-capture-mask=""[^>]*>approval_receipts_export<\/td>/);
+    expect(html).toMatch(/<td[^>]*data-capture-mask=""[^>]*><code>—<\/code><\/td>/);
   });
 
   it("hides export links when user lacks audit:read (e.g. viewer)", () => {

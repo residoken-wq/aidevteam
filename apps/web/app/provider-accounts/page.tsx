@@ -88,7 +88,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                         <td data-label="Tên">{a.name}</td>
                         <td data-label="Provider">{a.provider}</td>
                         <td data-label="Tham chiếu secret" className="col-secondary">
-                          <code>{a.secretRef}</code>
+                          <code data-capture-mask="">{a.secretRef}</code>
                         </td>
                         <td data-label="Giấy phép">
                           <div className="cluster-sm">

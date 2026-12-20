@@ -15,6 +15,8 @@ export const DOC_CAPTURE_DATASET = "seed_demo_v1" as const;
 export const DOC_CAPTURE_PLAN_MAX_STEPS = 100;
 export const DOC_CAPTURE_SELECTOR_MAX_CHARS = 200;
 export const DOC_CAPTURE_PLAN_LEVEL_STEP_ID = "__plan__" as const;
+export const CAPTURE_MASK_ATTRIBUTE = "data-capture-mask" as const;
+export const CAPTURE_MASK_SELECTOR = `[${CAPTURE_MASK_ATTRIBUTE}]` as const;
 
 export const DOC_CAPTURE_ACTIONS = ["visit", "click", "fill_fake", "wait_for"] as const;
 export type DocCaptureAction = (typeof DOC_CAPTURE_ACTIONS)[number];

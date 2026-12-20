@@ -124,6 +124,10 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(html).toContain("&lt;b&gt;bold&lt;/b&gt;");
     expect(html).toContain("Nội dung đã được che PII tự động");
+    expect(html).toMatch(/<pre[^>]*data-testid="ticket-description"[^>]*data-capture-mask=""/);
+    expect(html).toMatch(/<pre[^>]*data-testid="ticket-evidence"[^>]*data-capture-mask=""/);
+    expect(html).toMatch(/<code[^>]*data-testid="ticket-tenant-short"[^>]*data-capture-mask=""/);
+    expect(html).toMatch(/<code[^>]*data-testid="ticket-end-user-short"[^>]*data-capture-mask=""/);
   });
 
   it("truncates tenant_hash and end_user_ref to 8 chars + ellipsis and never exposes full values", () => {
@@ -161,6 +165,7 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(html).not.toContain(FULL_TENANT_HASH);
     expect(html).not.toContain(FULL_END_USER_REF);
     expect(html).not.toContain("<script>");
+    expect(html).toContain('data-capture-mask=""');
   });
 
   it("does not call product or ticket APIs on tickets list page when caller lacks support_ticket:read", async () => {

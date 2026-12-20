@@ -78,7 +78,7 @@ export default async function ApprovalsPage() {
 
                     <p>
                       SHA: <code title={rel.targetSha}>{rel.targetSha.slice(0, 7)}</code> · Digest:{" "}
-                      <code>{rel.digest}</code> · Tạo lúc: {rel.createdAt}
+                      <code data-capture-mask="">{rel.digest}</code> · Tạo lúc: {rel.createdAt}
                     </p>
 
                     {rel.invalid ? (
@@ -134,7 +134,7 @@ export default async function ApprovalsPage() {
                         <ul>
                           {rel.approvals.map((a) => (
                             <li key={a.id}>
-                              {a.environment}: {a.decision} · GitHub ID {a.approverGithubUserId} · {a.decidedAt}
+                              {a.environment}: {a.decision} · GitHub ID <span data-capture-mask="">{a.approverGithubUserId}</span> · {a.decidedAt}
                               {a.sourceCommentUrl ? (
                                 <>
                                   {" · "}
@@ -196,10 +196,10 @@ export default async function ApprovalsPage() {
                           <code>{item.targetSha}</code>
                         </td>
                         <td>
-                          <code>{item.releaseManifestDigest}</code>
+                          <code data-capture-mask="">{item.releaseManifestDigest}</code>
                         </td>
                         <td>{item.pipelineRunId}</td>
-                        <td>{item.approverGithubUserId}</td>
+                        <td data-capture-mask="">{item.approverGithubUserId}</td>
                         <td>{item.decidedAt}</td>
                         <td>{item.recordedAt}</td>
                         <td>

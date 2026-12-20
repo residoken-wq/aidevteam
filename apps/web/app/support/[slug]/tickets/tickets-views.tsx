@@ -197,7 +197,7 @@ export function SupportTicketsListView({
                 {items.map((ticket) => (
                   <tr key={ticket.id} data-testid={`ticket-row-${ticket.id}`}>
                     <td data-label="Loại">{TICKET_KIND_LABELS[ticket.kind]}</td>
-                    <td data-label="Tiêu đề">
+                    <td data-label="Tiêu đề" data-capture-mask="">
                       <Link
                         href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(ticket.id)}`}
                         data-testid={`ticket-link-${ticket.id}`}
@@ -315,13 +315,13 @@ export function SupportTicketDetailView({
           </dd>
           <dt>Mã tenant (rút gọn)</dt>
           <dd>
-            <code data-testid="ticket-tenant-short">
+            <code data-testid="ticket-tenant-short" data-capture-mask="">
               {truncateIdentityRef(ticket.tenant_hash)}
             </code>
           </dd>
           <dt>Mã người dùng cuối (rút gọn)</dt>
           <dd>
-            <code data-testid="ticket-end-user-short">
+            <code data-testid="ticket-end-user-short" data-capture-mask="">
               {truncateIdentityRef(ticket.end_user_ref)}
             </code>
           </dd>
@@ -337,7 +337,7 @@ export function SupportTicketDetailView({
 
       <section className="section-block card stack-sm">
         <h2>Mô tả</h2>
-        <pre className="code-block" data-testid="ticket-description">
+        <pre className="code-block" data-testid="ticket-description" data-capture-mask="">
           {ticket.description}
         </pre>
       </section>
@@ -347,7 +347,7 @@ export function SupportTicketDetailView({
         {ticket.evidence === null ? (
           <p data-testid="ticket-evidence-empty">Không có dữ liệu evidence đính kèm.</p>
         ) : (
-          <pre className="code-block code-block-scroll" data-testid="ticket-evidence">
+          <pre className="code-block code-block-scroll" data-testid="ticket-evidence" data-capture-mask="">
             {JSON.stringify(ticket.evidence, null, 2)}
           </pre>
         )}

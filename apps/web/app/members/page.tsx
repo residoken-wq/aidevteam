@@ -48,8 +48,8 @@ export default async function MembersPage() {
                   <tbody>
                     {members.map((m) => (
                       <tr key={m.githubUserId} data-testid={`member-${m.githubUserId}`}>
-                        <td data-label="GitHub ID" className="num">{m.githubUserId}</td>
-                        <td data-label="Login">{m.githubLogin ?? "—"}</td>
+                        <td data-label="GitHub ID" className="num" data-capture-mask="">{m.githubUserId}</td>
+                        <td data-label="Login" data-capture-mask="">{m.githubLogin ?? "—"}</td>
                         <td data-label="Vai trò">{m.roles.map(roleLabel).join(", ")}</td>
                         {canWrite ? (
                           <td data-label="Thao tác">

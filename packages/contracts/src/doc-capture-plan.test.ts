@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CAPTURE_MASK_ATTRIBUTE,
+  CAPTURE_MASK_SELECTOR,
   CAPTURE_SAFETY_VIOLATION_CODES,
   capturePlanDigest,
   DEFAULT_SENSITIVE_CAPTURE_ROUTES,
@@ -670,5 +672,59 @@ describe("P9-03A DocCapturePlanSchema & evaluateCapturePlanSafety", () => {
     });
     expect(safety.ok).toBe(false);
     expect(safety.violations).toEqual([{ step_id: "extra-segment", code: "route_not_allowed" }]);
+  });
+
+  it("23. exports CAPTURE_MASK_ATTRIBUTE and CAPTURE_MASK_SELECTOR and accepts CAPTURE_MASK_SELECTOR on sensitive routes", () => {
+    expect(CAPTURE_MASK_ATTRIBUTE).toBe("data-capture-mask");
+    expect(CAPTURE_MASK_SELECTOR).toBe("[data-capture-mask]");
+
+    const plan = DocCapturePlanSchema.parse(
+      makeValidPlan({
+        steps: [
+          {
+            id: "audit-masked",
+            route: "/audit",
+            action: "visit",
+            capture: "screenshot",
+            masks: [CAPTURE_MASK_SELECTOR],
+          },
+          {
+            id: "approvals-masked",
+            route: "/approvals",
+            action: "visit",
+            capture: "screenshot",
+            masks: [CAPTURE_MASK_SELECTOR],
+          },
+        ],
+      }),
+    );
+
+    const safety = evaluateCapturePlanSafety(plan, DEFAULT_OPTIONS);
+    expect(safety).toEqual({
+      ok: true,
+      violations: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("24. still rejects sensitive route screenshot with mask_required when masks is empty", () => {
+    const plan = DocCapturePlanSchema.parse(
+      makeValidPlan({
+        steps: [
+          {
+            id: "audit-unmasked",
+            route: "/audit",
+            action: "visit",
+            capture: "screenshot",
+            masks: [],
+          },
+        ],
+      }),
+    );
+
+    const safety = evaluateCapturePlanSafety(plan, DEFAULT_OPTIONS);
+    expect(safety.ok).toBe(false);
+    expect(safety.requiresHuman).toBe(true);
+    expect(safety.violations).toEqual([{ step_id: "audit-unmasked", code: "mask_required" }]);
   });
 });
