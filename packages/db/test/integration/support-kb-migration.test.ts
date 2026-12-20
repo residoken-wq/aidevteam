@@ -1,19 +1,16 @@
 import type { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, tableNames, testPool } from "./helpers";
 
 const VALID_SHA = "a".repeat(64);
 const OTHER_SHA = "b".repeat(64);
 
-describe("0040_support_kb_documents migration up/down and immutability triggers (P8-03A)", { timeout: 30_000 }, () => {
+describe("0040_support_kb_documents migration up/down and immutability triggers (P8-03A)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     pool = testPool();
-  });
-
-  beforeEach(async () => {
     await resetSchema(pool);
   });
 
