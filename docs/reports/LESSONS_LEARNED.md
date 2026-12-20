@@ -1,4 +1,4 @@
-# Bài học kinh nghiệm sau Release 0.1–0.4
+# Bài học kinh nghiệm sau Release 0.1–0.8
 
 > Tổng hợp thuần tuý từ các báo cáo sau release, manifest, runbook, báo cáo diễn tập và nhật ký quyết định đã có trong repo. Không bổ sung sự kiện ngoài nguồn; không có secret, mật khẩu, IP nội bộ mới hay thông tin cá nhân người thật (người duyệt chỉ ghi bằng GitHub user ID số).
 >
@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Bảng bài học theo Release (0.1 → 0.4)
+## 1. Bảng bài học theo Release (0.1 → 0.8)
 
 ### 1.1. Release 0.1 (`0.1.0`, `699365c`, 02/12/2026)
 
@@ -56,6 +56,40 @@
 | `scripts/post-release-report.mjs` còn tính digest kiểu cũ (SHA-256 của file) | `docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 3 & §8 | Chưa cập nhật script theo `D-2026-12-06-02` (digest JSON chuẩn hoá `computeReleaseManifestDigest`), làm script báo mọi comment 0.4 là "digest mismatch" | Phải soạn báo cáo 0.4 bằng tay từ GitHub API; script chuyển sang digest JSON mặc định, giữ `--digest-mode file-sha256` cho release cũ (OPS-07, **PR #182** đã merge `4f56108`) | **ĐÃ SỬA** (PR #182) |
 | `deploy/release.sh` chưa tự kiểm 3 cờ mới (`SUPPORT_GATEWAY_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`) | `docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 4 & §8; `docs/releases/0.4/RELEASE_MANIFEST.md` §10 | Danh sách `FEATURE_FLAGS` trong `release.sh` chỉ có 9 cờ cũ | Bước A5 trong `0.4/PRODUCTION_RUNBOOK.md` kiểm tay; 3 cờ được thêm vào `FEATURE_FLAGS` của `deploy/release.sh` (OPS-07, **PR #182** đã merge `4f56108`) | **ĐÃ SỬA** (PR #182) |
 
+### 1.5. Release 0.5 (`0.5.0`, `f51c5de`, 12/12/2026)
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| Khung train thực tế (`09:00`) khác khung ghi trong `RELEASE_MANIFEST.md` §1 (`14:00`) | `docs/releases/0.5/POST_RELEASE_REPORT.md` §1 & §6 S-2; `docs/releases/0.5/APPROVAL_RECORD.md` §2b | Owner (`228839459`) đổi sang khung `09:00` trong phiên 12/12 để test sớm; `manifest.json` không chứa giờ deploy nên digest không đổi nhưng `RELEASE_MANIFEST.md` §1 ghi cứng giờ dự kiến | Ghi khung thật vào `0.5/APPROVAL_RECORD.md` §2b; ở `docs/releases/0.8/RELEASE_MANIFEST.md` §1 đổi nhãn thành "Thời điểm production dự kiến" (không dẫn PR sửa script/mẫu dossier chung) | `UNVERIFIED` |
+| Output dán vào phiên bị cắt mất đầu khối tóm tắt `release.sh` | `docs/releases/0.5/POST_RELEASE_REPORT.md` §6 S-3 | Dán trực tiếp output terminal dài vào phiên; phải lấy lại từ `summary.txt` trong thư mục bằng chứng | Đề xuất bước C1 trong runbook in sẵn lệnh `cat` file `summary.txt` (chưa bổ sung trong `0.6`/`0.8 PRODUCTION_RUNBOOK.md` §C1) | **MỞ** |
+| `collect-evidence.sh` chưa gom log `worker` | `docs/releases/0.5/POST_RELEASE_REPORT.md` §6 S-4; `docs/releases/0.5/RELEASE_MANIFEST.md` §10; `docs/releases/0.6/RELEASE_MANIFEST.md` §2 & §3; `docs/releases/0.6/POST_RELEASE_REPORT.md` §3 (A2) | 0.5 mới thêm service `worker` vào `compose.yaml`, script gom bằng chứng cũ chưa cập nhật | Sửa `deploy/collect-evidence.sh` gom thêm log `worker` ở OPS-10 (**PR #212**, xác nhận đã merge trong phạm vi 0.6 tại `0.6/RELEASE_MANIFEST.md` §2–§3) và cài lên VPS ở bước A2 khi deploy 0.6 | **ĐÃ SỬA** (PR #212) |
+| Owner chạy lệnh kiểm tra trên PowerShell không có `grep` | `docs/releases/0.5/POST_RELEASE_REPORT.md` §4 (E1) & §6 S-5 | Máy Windows của Owner dùng PowerShell, runbook chỉ ghi lệnh bash dùng `grep` | Claude chạy `curl -sSI` kiểm tra E1 từ máy điều phối; đề xuất bổ sung biến thể PowerShell vào runbook (chưa bổ sung trong `0.6`/`0.8 PRODUCTION_RUNBOOK.md` §E1) | **MỞ** |
+| Thiếu output log D1 (`policy_loaded`, `notifier idle`), D2 (header bảo mật `api`) và trường người vận hành ghi (`UNVERIFIED`) | `docs/releases/0.5/POST_RELEASE_REPORT.md` §4 & §7; `docs/releases/0.5/APPROVAL_RECORD.md` §2 | Owner chưa gửi output 2 lệnh log D1, kết quả D2 và xác nhận cuối cho bản ghi `DRAFT` | `policy_loaded version=1.0.3` và D2 header `api` đã kiểm tra `PASS` ở 0.6 và 0.8 (`0.6/POST_RELEASE_REPORT.md` §3–§4, `0.8/POST_RELEASE_REPORT.md` §4); `notifier idle` và xác nhận bản ghi 0.5 vẫn chưa bổ sung | **MỞ** |
+
+### 1.6. Release 0.6 (`0.6.0`, `83df9e4`, 14/12/2026)
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| `release.sh` 0.6 chưa tự kiểm 3 cờ `CODING_RUNNER_*` | `docs/releases/0.6/POST_RELEASE_REPORT.md` §6; `docs/releases/0.6/RELEASE_MANIFEST.md` §2; `docs/releases/0.7/RELEASE_MANIFEST.md` §2 & §3; `docs/releases/0.8/RELEASE_MANIFEST.md` §2 & §3; `docs/releases/0.8/POST_RELEASE_REPORT.md` §3 | `release.sh` 0.6 mới kiểm 16 cờ, chưa thêm 3 cờ `CODING_RUNNER_*` | Bước A5 kiểm tay 19 cờ đều tắt; bổ sung 3 cờ `CODING_RUNNER_*` vào `deploy/release.sh` ở OPS-11 (**PR #233**, xác nhận đã merge trong phạm vi 0.7/0.8 tại `0.7/RELEASE_MANIFEST.md` §3, `0.8/RELEASE_MANIFEST.md` §3) và cài lên VPS ở bước A2 khi deploy 0.8 | **ĐÃ SỬA** (PR #233) |
+| Thiếu chi tiết UAT từng mục (1–5) và ca âm `remote_coding`; hồ sơ còn `DRAFT` | `docs/releases/0.6/POST_RELEASE_REPORT.md` §4 (E2) & §7; `docs/releases/0.6/APPROVAL_RECORD.md` §2 | Owner báo "UAT đạt" tổng quát trong phiên, chưa gửi chi tiết từng mục và xác nhận lưu trữ worker thử nghiệm `Test remote` | Ghi mục chờ Owner bổ sung chi tiết UAT và xác nhận `APPROVAL_RECORD.md` / `POST_RELEASE_REPORT.md` ở §7 | **MỞ** |
+
+### 1.7. Release 0.7 (`0.7.0`, `ac63f5f`, 18/12/2026 — đánh dấu `SUPERSEDED`, không deploy)
+
+> Kiểm tra thư mục `docs/releases/0.7/` bằng `ls`: chỉ có `manifest.json`, `PRODUCTION_RUNBOOK.md`, `RELEASE_MANIFEST.md`; **thiếu `POST_RELEASE_REPORT.md` và `APPROVAL_RECORD.md`** (không tự kết luận lý do). `RELEASE_MANIFEST.md` và `PRODUCTION_RUNBOOK.md` ghi `SUPERSEDED (18/12/2026): Release 0.7 không deploy. Thay bằng Release 0.8`, và `docs/releases/0.8/RELEASE_MANIFEST.md` ghi 0.7 chưa deploy.
+
+| Sự cố / Ghi nhận trong hồ sơ | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| Bản ghi quyết định D-6 nấc 2 (`D-2026-12-14-03`) chưa có trong `DECISION_LOG.md`; test PostgreSQL cục bộ không chạy trên máy điều phối | `docs/releases/0.7/RELEASE_MANIFEST.md` §2 & §10; `docs/releases/0.8/RELEASE_MANIFEST.md` §2 & §10; `docs/governance/DECISION_LOG.md` | Quyết định nấc 2 chốt trong phiên 14/12 còn chờ PR governance; cổng PostgreSQL test cục bộ bị Windows giữ nên test DB chỉ chạy trong CI | Ghi nhận trong danh sách rủi ro còn mở của manifest 0.7 và 0.8 | **MỞ** |
+
+### 1.8. Release 0.8 (`0.8.0`, `7b7bdec`, 19/12/2026)
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| C1 lần 0 giữ placeholder `--approval-ref` và C1 lần 1 chạy nhầm `release-0.6.env` với approval của 0.8 | `docs/releases/0.8/POST_RELEASE_REPORT.md` §3 & §6; `docs/releases/0.8/APPROVAL_RECORD.md` §3 | Gõ nhầm tên file ở `--release-env`; `release.sh --manual-approval` chưa đối chiếu `API_IMAGE`/`WEB_IMAGE` với `manifest.json` và runbook C1 chưa in sẵn lệnh đầy đủ. Lần 1 deploy lại image 0.6 nhưng `deploy.log` ghi `result=OK` dưới approval 0.8 | Claude phát hiện qua đối chiếu image trong summary; Owner chạy lại C1 lần 2 với `release-0.8.env` đạt `result=OK` (`05:49:12Z`) trong TTL; ghi sự cố vào `0.8/APPROVAL_RECORD.md` §3; đề xuất sửa `release.sh --manual-approval` và mẫu runbook C1 | **MỞ** |
+| Hướng dẫn runbook D4 kiểm `journalctl` trống và lệnh kiểm `release.env` dùng sai tên khoá (`API_IMAGE`) | `docs/releases/0.8/POST_RELEASE_REPORT.md` §4 (D4) & §6; `docs/releases/0.8/PRODUCTION_RUNBOOK.md` §D4 | Worker từ xa không ghi log mỗi heartbeat nên `journalctl` trống vẫn có thể bình thường; `deploy.sh` ghi `IMAGE_API`/`IMAGE_WEB` thay vì `API_IMAGE` | Kiểm tra heartbeat qua `worker_instances.last_heartbeat_at` (26 giây) và trạng thái `Online` trên giao diện; đề xuất sửa runbook D4 ở bản sau | **MỞ** |
+| Deploy 0.8 trễ hơn mốc khung `09:00` trong ngày | `docs/releases/0.8/POST_RELEASE_REPORT.md` §1 & §7; `docs/releases/0.8/APPROVAL_RECORD.md` §1; `docs/governance/DECISION_LOG.md` D-2026-12-19-01 | Trước 19/12 policy chưa quy định rõ trường hợp deploy trễ trong khung đã định | Owner (`228839459`) chốt không giới hạn thời gian deploy trễ trong khung (giữ trần 1 lô/khung, 2 lô/ngày/project và TTL 120 phút), đã ghi `D-2026-12-19-01` vào `DECISION_LOG.md` (PR #256 nêu tại `0.8/POST_RELEASE_REPORT.md` §1, §7) | **ĐÃ SỬA** (`D-2026-12-19-01`) |
+| Thiếu tên file + SHA-256 backup lần 2 (`CHƯA CÓ`) và chi tiết UAT từng mục (1–7); hồ sơ còn `DRAFT` | `docs/releases/0.8/POST_RELEASE_REPORT.md` §4 (E2), §5 & §7; `docs/releases/0.8/APPROVAL_RECORD.md` §2 | Summary lần 2 và chi tiết từng mục UAT chưa được dán vào phiên; mới có backup lần 1 (ngay trước deploy 0.8, không có migration ở giữa) | Đánh dấu `CHƯA CÓ` cho backup lần 2 và chờ Owner xác nhận `POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md` | **MỞ** |
+
 ---
 
 ## 2. Mẫu lặp lại được ghi nhận từ các nguồn
@@ -64,14 +98,15 @@
    - Lỗi `docker login --password-stdin` và placeholder `<...>` (`docs/releases/0.1/POST_RELEASE_REPORT.md` §4 mục 2, 4).
    - Mất biến môi trường `$API`/`$WEB` khi đổi shell (`docs/releases/0.2/POST_RELEASE_REPORT.md` §6 mục 1).
    - Dán nhiều dòng ở bước A2–A4 bị rơi dòng cuối mà không báo lỗi; nhờ bước `--dry-run` mới phát hiện (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 1).
+   - Từ 0.5 dùng mẫu mỗi khối một lệnh nhưng vẫn gặp cắt đầu khối tóm tắt khi dán vào phiên (`docs/releases/0.5/POST_RELEASE_REPORT.md` §6 S-3), lệch công cụ Windows PowerShell không có `grep` (`0.5/POST_RELEASE_REPORT.md` §6 S-5), và gõ nhầm `--release-env` ở bước C1 (`docs/releases/0.8/POST_RELEASE_REPORT.md` §6).
 2. **Lệch giữa chuẩn digest file Markdown và digest JSON chuẩn hoá / script chưa theo kịp thay đổi policy & cờ:**
    - `scripts/release-dossier.mjs` từng ghi cứng policy `1.0.1` khi chuyển sang `1.0.2` (`docs/releases/0.3/POST_RELEASE_REPORT.md` §7 mục 3).
    - `scripts/post-release-report.mjs` vẫn tính SHA-256 file Markdown khi 0.4 chuyển sang digest JSON (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 3; `docs/governance/DECISION_LOG.md` D-2026-12-06-02).
-   - `deploy/release.sh` chưa tự kiểm 3 cờ mới của 0.4 (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 4).
+   - `deploy/release.sh` chưa tự kiểm 3 cờ mới của 0.4 (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 4), `collect-evidence.sh` thiếu log `worker` ở 0.5 (sửa ở PR #212), `release.sh` 0.6 chưa kiểm 3 cờ `CODING_RUNNER_*` (sửa ở PR #233), và `release.sh --manual-approval` chưa đối chiếu image với `manifest.json` (`docs/releases/0.8/POST_RELEASE_REPORT.md` §6).
 3. **Approval hết hạn trước giờ train và lệch thứ tự quy trình thủ công:**
    - Comment `/approve-production` đầu tiên ở 0.4 hết hạn sau `ttl_minutes: 120` trước giờ train (`docs/releases/0.4/POST_RELEASE_REPORT.md` §6 S-4).
-   - `APPROVAL_RECORD.md` nhiều lần hoàn tất sau deploy (0.1 chưa điền ban đầu; 0.3 và 0.4 soạn sau deploy dù Policy 1.0.2 §4 yêu cầu trước C1: `docs/releases/0.1/POST_RELEASE_REPORT.md` §6, `docs/releases/0.4/POST_RELEASE_REPORT.md` §6 S-3).
-   - Đăng ký manifest vào `release_manifests` bị bỏ sót tới sau deploy 0.4 (`docs/releases/0.4/POST_RELEASE_REPORT.md` §6 S-2), và chế độ `--manual-approval` không chặn ngoại lệ 2 lô/ngày (`docs/releases/0.3/POST_RELEASE_REPORT.md` §3).
+   - `APPROVAL_RECORD.md` nhiều lần hoàn tất sau deploy (0.1 chưa điền ban đầu; 0.3 và 0.4 soạn sau deploy dù Policy 1.0.2 §4 yêu cầu trước C1: `docs/releases/0.1/POST_RELEASE_REPORT.md` §6, `docs/releases/0.4/POST_RELEASE_REPORT.md` §6 S-3; các bản 0.5, 0.6, 0.8 vẫn đang ở trạng thái `DRAFT — CHỜ OWNER XÁC NHẬN` và thiếu một số bằng chứng UAT/log/backup summary).
+   - Đăng ký manifest vào `release_manifests` bị bỏ sót tới sau deploy 0.4 (`docs/releases/0.4/POST_RELEASE_REPORT.md` §6 S-2), nhưng **đã được áp dụng đúng trước duyệt** từ 0.5 (`docs/releases/0.5/POST_RELEASE_REPORT.md` §6 S-1, `0.6/POST_RELEASE_REPORT.md` §3, `0.8/POST_RELEASE_REPORT.md` §3). Chế độ `--manual-approval` vẫn không chặn ngoại lệ 2 lô/ngày (`docs/releases/0.3/POST_RELEASE_REPORT.md` §3).
 4. **Lệnh `docker compose` thiếu `--env-file` (`host.env` + `release.env`):**
    - Ghi nhận ở hồ sơ 0.4 và 5 tài liệu vận hành (`docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 2), cũng như ghi chú từ đợt 0.1/0.2 trong `docs/operations/AUTH_SETUP.md` §3.
 5. **Khác biệt mạng/môi trường giữa kiểm thử cục bộ và VPS production:**
@@ -85,5 +120,6 @@
 
 - [ ] Xác nhận các mục đánh dấu `UNVERIFIED` ở 0.1 và 0.2 (các lần sửa runbook/cấu hình VPS/NPM không gắn số PR riêng trong báo cáo sau release) đã phản ánh đúng thực tế vận hành.
 - [ ] 5 tài liệu vận hành nêu tại `docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 2 đã được sửa `--env-file` ở PR #182; xác nhận khi dùng thực tế.
-- [ ] Ba việc sửa từ Release 0.4 (digest JSON cho `scripts/post-release-report.mjs`, 3 cờ mới trong `deploy/release.sh`, mẫu runbook mỗi khối một lệnh) đã merge ở PR #182; xác nhận dùng mẫu runbook mới cho release 0.5.
-- [ ] Xem xét kích hoạt các chốt tự động đang tắt (approval verify + email notification + `admin release gate` + quy tắc 0.5 đăng ký `manifest.json` trước khi duyệt) để giảm lệ thuộc thao tác tay.
+- [ ] Ba việc sửa từ Release 0.4 (digest JSON cho `scripts/post-release-report.mjs`, 3 cờ mới trong `deploy/release.sh`, mẫu runbook mỗi khối một lệnh) đã merge ở PR #182; mẫu runbook đã dùng ở 0.5, 0.6, 0.8 (`collect-evidence.sh` sửa ở PR #212, 3 cờ `CODING_RUNNER_*` sửa ở PR #233).
+- [ ] Xem xét kích hoạt các chốt tự động đang tắt (approval verify + email notification + `admin release gate`) để giảm lệ thuộc thao tác tay.
+- [ ] Xác nhận các bản ghi `DRAFT` của 0.5, 0.6, 0.8 (`POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md`) và các đề xuất cải tiến từ 0.5/0.8 (đối chiếu `manifest.json` trong `release.sh --manual-approval`, lệnh `cat summary.txt` ở C1, biến thể PowerShell ở E1, sửa bước D4 và bổ sung `D-2026-12-14-03` vào `DECISION_LOG.md`).
