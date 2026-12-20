@@ -30,7 +30,8 @@
 - **Phân quyền sử dụng**:
   - `org_admin`: Có quyền sử dụng nút **Đồng bộ từ GitHub** và gắn/gỡ repository trên tab **GitHub**, đồng thời thực hiện đầy đủ các thao tác quản lý dự án và duyệt hợp đồng.
   - `maintainer`: Có thể tạo/sửa task, soạn và duyệt hợp đồng, giao việc cho worker, xem lượt chạy cùng **Patch agent đề xuất** và xem bản nháp phản hồi ticket hỗ trợ (theo quyền tổ chức).
-  - `viewer`: Chỉ có quyền xem (chế độ chỉ đọc); không thể đồng bộ GitHub, sửa hoặc duyệt hợp đồng, hay giao việc cho worker.
+  - `viewer`: Chỉ có quyền xem (chế độ chỉ đọc), gồm cả lượt chạy và **Patch agent đề xuất** (log và patch đã che secret); không thể đồng bộ GitHub, sửa hoặc duyệt hợp đồng, giao việc cho worker, và không xem được ticket hỗ trợ.
+  - Thành viên dự án (`project_member`) có quyền theo dự án được giao, xem `docs/governance/RBAC_MATRIX.md`.
 - **Điều kiện đồng bộ GitHub**: Chức năng **Đồng bộ từ GitHub** yêu cầu GitHub App đã được cấu hình trên máy chủ. Nếu chưa cấu hình, thẻ **Tình trạng kết nối GitHub** sẽ hiển thị `GitHub App: Chưa cấu hình` và thao tác đồng bộ sẽ không thực hiện được.
 - **Huỷ duyệt khi sửa hợp đồng**: Mọi thay đổi nội dung trên hợp đồng đã duyệt đều tự động huỷ duyệt; bạn cần kiểm tra lại và duyệt lại hợp đồng ở tab **Hợp đồng** hoặc trang hợp đồng trước khi giao việc cho worker `remote_coding`.
 - **Phản hồi ticket hỗ trợ**: Bản nháp phản hồi chỉ phục vụ người hỗ trợ xem và sao chép nội bộ, không tự động gửi ra ngoài.
