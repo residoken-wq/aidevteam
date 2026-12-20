@@ -1,0 +1,75 @@
+# Báo cáo rà soát test chập chờn (KI-017 / TEST-07)
+
+> **Ngữ cảnh:** Thực hiện rà soát theo task `TEST-07` trên máy 2 (`WIN-4FRKS01RHKL`, Windows `win32`, Node `v24.22.3`, pnpm `10.34.9`, PostgreSQL `127.0.0.1:55432`) tại commit `713e8edacf1bb455038b0de9a63a2569ae0acdad` (branch `ai/TEST-07-flaky-audit`). Chỉ ghi số liệu đã chạy thật; các hạng mục không chạy trên máy này được đánh dấu `UNVERIFIED`.
+
+---
+
+## 1. Bảng tổng hợp kết quả kiểm tra
+
+| Nhóm / Test | Số lần fail / tổng chạy | Máy | Thời gian đo | Thông báo lỗi rút gọn | Giả thuyết nguyên nhân | Đề xuất sửa |
+|---|---:|---|---|---|---|---|
+| `pnpm --filter @aidevteam/contracts test` (63 files, 931 passed, 1 skipped) | `0 / 5` | `WIN-4FRKS01RHKL` (máy 2) | 8.80s – 17.08s | — | Ổn định trên máy 2. | Không cần sửa. |
+| `pnpm --filter @aidevteam/web test` (61 files, 319 passed) | `0 / 5` | `WIN-4FRKS01RHKL` (máy 2) | 13.15s – 18.31s | — | Ổn định trên máy 2. | Không cần sửa. |
+| `pnpm --filter @aidevteam/worker-runtime test` (11 files, 88 passed) | `0 / 5` | `WIN-4FRKS01RHKL` (máy 2) | 10.16s – 33.89s | — | Không fail, nhưng thời gian dao động mạnh (10.2s vs 33.9s; riêng test `refuses non-ai branches...` dao động 1.3s–9.1s) do chi phí spawn `git` trên Windows và I/O đĩa. | Theo dõi timeout khi chạy song song nhiều tiến trình `git` trên Windows. |
+| `pnpm --filter @aidevteam/api test` — 38/39 files (399 tests) | `0 / 5` | `WIN-4FRKS01RHKL` (máy 2) | 18.52s – 40.33s (toàn bộ) | — | 38 file còn lại ổn định. | Không cần sửa. |
+| `apps/api/test/unit/openapi-routes.test.ts` › `Route ↔ OpenAPI spec parity (AC-2)` | `5 / 5` *(deterministic fail)* | `WIN-4FRKS01RHKL` (máy 2) | ~0.08s (test) | `Route ↔ OpenAPI spec mismatch: Routes in OpenAPI spec but MISSING in Nest controllers: POST /support/products/{id}/tickets/{ticketId}/status-feedback/publish` | **Không phải flaky**: lệch giữa OpenAPI spec và Nest controller trên nhánh hiện tại (route đã khai báo trong spec nhưng chưa có handler/controller tương ứng). | Đồng bộ OpenAPI spec hoặc bổ sung route controller trong task riêng (ngoài phạm vi `TEST-07`). |
+| `apps/api/test/unit/coding-runner.test.ts` › `D6-2` | `0 / 5` | `WIN-4FRKS01RHKL` (máy 2) | 3.67s – 3.85s (test ~1.82s–1.88s) | Trước đây fail trên máy 2; hiện tại PASS 5/5 trên `713e8ed`. | Xem §2 bên dưới: nguyên nhân gốc từ đường dẫn 8.3 `ADMINI~1` của `os.tmpdir()` đã được vá ở `c76f1bb` / `006b0ad` (`[TEST-02]`); `git` global config (`core.autocrlf=true`, `init.defaultBranch=master`) đã được cô lập trong test và `safeGit`. | Giữ `fs.realpathSync.native` cho mọi temp path dùng với `SAFE_HELPER_PATH_RE`; cân nhắc cô lập `HOME` / `GIT_CONFIG_NOSYSTEM=1` cho cả helper `git()` trong test. |
+| `packages/db/test/integration/run-retries-migration.test.ts` (5 tests) | `0 / 2` | `WIN-4FRKS01RHKL` (máy 2) | `#1: 97,139 ms` (`95.83s`)<br>`#2: 70,260 ms` (`69.06s`) | Vượt xa ngưỡng 30s (gần ngưỡng 120s). | Chạy `resetSchema` + `migrateUp` toàn bộ 47+ migrations (mỗi file 1 transaction `fsync`) trong `beforeEach` cho cả 5 `it(...)`, cộng thêm 1 vòng `down` → `up` ở `it #1` (~7 lượt migrate). | Giảm số lần `resetSchema` + `migrateUp` lặp lại (gộp setup hoặc dùng snapshot/template DB nếu được phép) để tránh chạm trần 120s. |
+| `packages/db/test/integration/provider-usage-coding-migration.test.ts` (1 test) | `0 / 2` | `WIN-4FRKS01RHKL` (máy 2) | `#1: 27,791 ms` (`26.59s`)<br>`#2: 34,522 ms` (`33.35s`) | Lượt #2 vượt 30s (đã được `vitest.config.mts` nâng lên 120s). | Chạy toàn bộ 47+ migrations `up` + rollback 1 phần trên PostgreSQL Windows với `fsync` mỗi migration. | Giữ `hookTimeout`/`testTimeout = 120_000` ở `packages/db/vitest.config.mts`; chạy integration DB tuần tự (`--no-file-parallelism`). |
+| `packages/db/test/integration/run-patch-proposals-migration.test.ts` (2 tests) | `0 / 2` | `WIN-4FRKS01RHKL` (máy 2) | `#1: 32,580 ms` (`31.41s`)<br>`#2: 38,027 ms` (`36.78s`) | Cả 2 lượt đều vượt 30s (đã được `vitest.config.mts` nâng lên 120s). | `beforeEach(() => resetSchema(pool))` chạy lại toàn bộ 47+ migrations cho 2 test liên tiếp. | Gộp các assertion không xung đột hoặc dùng 1 lần `migrateUp` trong `beforeAll` nếu không làm bẩn schema. |
+| E2E Playwright (`tests/e2e/run-local.sh`) & các bài chạy trên máy 1 / Linux CI | `UNVERIFIED` | — | — | — | Không chạy trên Windows trong phạm vi `TEST-07`. | Đối chiếu kết quả máy 1 / Linux CI nếu cần theo dõi tiếp `KI-017`. |
+
+---
+
+## 2. Phân tích chi tiết `coding-runner.test.ts` D6-2 trên máy 2
+
+### Số liệu đo được trên máy 2 (`WIN-4FRKS01RHKL`)
+- `os.tmpdir()` trả về: `C:\Users\ADMINI~1\AppData\Local\Temp`
+- `fs.realpathSync(os.tmpdir())` trả về: `C:\Users\ADMINI~1\AppData\Local\Temp` *(không bung tên ngắn 8.3 `ADMINI~1`)*
+- `git config core.autocrlf`: `true`
+- `git config init.defaultBranch`: `master`
+- Chạy riêng `vitest run test/unit/coding-runner.test.ts -t "D6-2"` **5/5 PASS**:
+  - `#1`: `3,852 ms` (test `1,858 ms`)
+  - `#2`: `3,690 ms` (test `1,828 ms`)
+  - `#3`: `3,673 ms` (test `1,816 ms`)
+  - `#4`: `3,827 ms` (test `1,879 ms`)
+  - `#5`: `3,796 ms` (test `1,860 ms`)
+
+### Giả thuyết & bằng chứng
+
+1. **Đường dẫn Windows & 8.3 short path (`ADMINI~1`) — Đã xác nhận là nguyên nhân gốc trước đó:**
+   - Trong `packages/worker-runtime/src/repo-mirror.ts`, `SAFE_HELPER_PATH_RE = /^[A-Za-z0-9_.:\\/-]+$/` không cho phép ký tự `~`.
+   - Trên máy 2, `os.tmpdir()` và `fs.realpathSync(os.tmpdir())` đều giữ nguyên `ADMINI~1`, khiến `credFile` bị `RepoMirrorError("unsafe_path")` từ chối trước khi commit `c76f1bb` (`fix(worker-runtime): expand 8.3 short tmpdir for repo credential file [TEST-02]`) và `006b0ad` chuyển sang dùng `fs.realpathSync.native(credDir)`.
+   - Hiện tại trên `713e8ed`, D6-2 đã có bản vá này nên pass 5/5.
+
+2. **`git` config toàn cục của máy 2 (`core.autocrlf=true`, `init.defaultBranch=master`):**
+   - Máy 2 đang đặt `core.autocrlf=true` và `init.defaultBranch=master`.
+   - Trong `coding-runner.test.ts` `beforeEach`, test đã tự đặt `git(repo, "init", "-q", "-b", "main")` và `git(repo, "config", "core.autocrlf", "false")`.
+   - Trong `packages/worker-runtime/src/git.ts`, `buildSafeGitEnv()` luôn gán `HOME` là thư mục tạm rỗng và `GIT_CONFIG_NOSYSTEM=1`, nên `CodingRunner` và `syncRepoMirror` không đọc `.gitconfig` toàn cục của máy 2.
+   - Rủi ro còn lại rất nhỏ: hàm helper `git()` trong `coding-runner.test.ts` không đặt `GIT_CONFIG_NOSYSTEM=1` hay `HOME` riêng, nên nếu sau này có test mới không gọi `-b main` hoặc `core.autocrlf false`, kết quả có thể phụ thuộc config máy.
+
+3. **Tốc độ đĩa và timeout:**
+   - `describe("CodingRunner (D-6, D6-1)")` đặt `timeout: 60_000`. Khi chạy lẻ, D6-2 mất ~1.8s–1.9s; khi chạy trong toàn bộ suite `@aidevteam/api`, các test của `coding-runner.test.ts` mất 0.4s–6.7s.
+   - Tuy nhiên trên Windows, chi phí spawn `git` dao động mạnh khi đĩa bận (ví dụ bộ `@aidevteam/worker-runtime` dao động từ `10.2s` đến `33.9s`), nên nếu chạy song song nhiều file test spawn `git` cùng lúc, thời gian có thể tăng gấp 3–4 lần.
+
+---
+
+## 3. Phân tích 3 file migration test chậm nhất (Integration DB)
+
+Chạy tuần tự từng file (`--no-file-parallelism`) với `TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/aidevteam_m2_test`, mỗi file 2 lượt:
+
+| File | Lượt 1 | Lượt 2 | Kết quả | Ghi chú |
+|---|---:|---:|---|---|
+| `packages/db/test/integration/run-retries-migration.test.ts` | `97,139 ms` (`95.83s`) | `70,260 ms` (`69.06s`) | `5/5 PASS` (2/2 lượt) | 5 test, mỗi test chạy `resetSchema` + `migrateUp` toàn bộ 47+ migrations; `it #1` thêm 1 vòng `down` → `up`. |
+| `packages/db/test/integration/provider-usage-coding-migration.test.ts` | `27,791 ms` (`26.59s`) | `34,522 ms` (`33.35s`) | `1/1 PASS` (2/2 lượt) | Lượt #2 vượt 30s. |
+| `packages/db/test/integration/run-patch-proposals-migration.test.ts` | `32,580 ms` (`31.41s`) | `38,027 ms` (`36.78s`) | `2/2 PASS` (2/2 lượt) | Cả 2 lượt vượt 30s do 2 test đều `resetSchema` + `migrateUp`. |
+
+**Nhận xét:** `packages/db/vitest.config.mts` hiện đã nâng `hookTimeout` và `testTimeout` lên `120_000` (với ghi chú chạy 39+ migrations trên Windows/WSL2 vượt 30s). Với tốc độ hiện tại của `run-retries-migration.test.ts` (lên tới `97.1s`), file này đã đạt ~81% trần `120s`; nếu số lượng migration tiếp tục tăng hoặc I/O PostgreSQL tăng khi có tiến trình khác, test này có nguy cơ chạm timeout `120s`.
+
+---
+
+## 4. Owner cần kiểm tra
+
+- [ ] Xác nhận giữ mở hay thu hẹp `KI-017` sau khi bản vá 8.3 short path (`c76f1bb` / `006b0ad`) đã giúp `coding-runner.test.ts` D6-2 pass 5/5 trên máy 2.
+- [ ] Duyệt mở task riêng để xử lý lỗi lệch `openapi-routes.test.ts` (`POST /support/products/{id}/tickets/{ticketId}/status-feedback/publish` có trong OpenAPI spec nhưng thiếu ở Nest controller) — phát hiện deterministic 5/5 trong quá trình chạy lặp `@aidevteam/api`.
+- [ ] Quyết định có mở task tối ưu `run-retries-migration.test.ts` (hiện 70s–97s, sát trần 120s) trước khi số lượng file migration tăng thêm hay không.
