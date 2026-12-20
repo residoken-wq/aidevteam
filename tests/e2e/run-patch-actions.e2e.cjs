@@ -98,7 +98,7 @@ async function contextFor(browser, token) {
         ),
         ins_run AS (
           INSERT INTO agent_runs (id, org_id, task_id, worker_id, status)
-          SELECT '${RUN_ID}', t.org_id, t.id, w.id, 'SUCCEEDED'
+          SELECT '${RUN_ID}', t.org_id, t.id, w.id, 'QUEUED'
             FROM task_row t
             CROSS JOIN worker_row w
           ON CONFLICT (id) DO NOTHING
@@ -169,9 +169,10 @@ async function contextFor(browser, token) {
     });
 
     await step("Step 3 (download .patch): click 'Tải file .patch' downloads .patch file with exact seeded content", async () => {
-      const downloadPromise = adminPage.waitForEvent("download");
-      await adminPage.getByRole("button", { name: "Tải file .patch" }).click();
-      const download = await downloadPromise;
+      const [download] = await Promise.all([
+        adminPage.waitForEvent("download"),
+        adminPage.getByRole("button", { name: "Tải file .patch" }).click(),
+      ]);
 
       const suggestedName = download.suggestedFilename();
       assert.ok(suggestedName.endsWith(".patch"), `Expected .patch filename, got: ${suggestedName}`);
