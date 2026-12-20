@@ -88,5 +88,17 @@
 ## Owner cần kiểm tra
 
 - [ ] Phê duyệt bảng ánh xạ trạng thái × bằng chứng → `messageKind` và 3 mã chặn `blocked`.
-- [ ] Trả lời 3 câu hỏi mục 4 (ai bấm gửi, kênh gửi, quy trình duyệt từng tin) trước khi triển khai **P8-10B**.
+- [x] Trả lời 3 câu hỏi mục 4 (ai bấm gửi, kênh gửi, quy trình duyệt từng tin) trước khi triển khai **P8-10B** / **P8-10C** (xem D-2026-12-09-04 và D-2026-12-20-12).
 - [ ] Xác nhận nội dung mẫu câu cố định `vi` / `en` trong `packages/contracts/src/support-status-feedback.ts`.
+
+---
+
+## 5. Gửi bản tin đã duyệt vào widget (P8-10C)
+
+- **Endpoint quản trị:** `POST /support/products/:id/tickets/:ticketId/status-feedback/publish` với body `{ locale, messageKind, expectedDraftSha256 }`. Không nhận `subject`/`body` tự do từ client.
+- **Chống sai lệch & Fail-closed:** Server dựng lại bản nháp từ trạng thái ticket hiện tại bằng `draftStatusFeedback`, tính `canonicalStatusFeedbackDraftSha256(draft)`:
+  - Nếu lệch `expectedDraftSha256` hoặc `messageKind` → trả `409 draft_changed`.
+  - Nếu `draft.blocked.length > 0` → trả `422 status_feedback_blocked` và không gửi.
+- **Quyền & cách ly:** Yêu cầu `support_ticket:read` + `task:write` (`org_admin`, `maintainer`), `org_id` lấy từ session (cross-org trả `404`).
+- **Kênh A (Widget):** Chèn một message vai trò `system` (text thuần, không HTML) vào `support_messages` gắn với `conversation_id` của ticket; người dùng cuối của đúng hội thoại đó xem qua `GET /support/embed/messages`.
+- **Audit:** Ghi sự kiện `support_ticket.status_published` với metadata chỉ gồm các ID, `messageKind`, `locale`, `draftSha256` (không chép nội dung tin nhắn).

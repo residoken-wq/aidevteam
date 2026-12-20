@@ -2,6 +2,7 @@ import type {
   SupportAdminTicket,
   SupportAdminTicketListResponse,
   SupportTicketSeverityDecisionResponse,
+  SupportTicketStatusFeedbackPublishResponse,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
   SupportTicketTaskCreateResponse,
@@ -93,6 +94,30 @@ export class SupportTicketsController {
       productId,
       ticketId,
       query,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/status-feedback/publish")
+  @HttpCode(201)
+  async publishTicketStatusFeedback(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketStatusFeedbackPublishResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.publishTicketStatusFeedback(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
     );
   }
 

@@ -30,6 +30,8 @@ export interface SupportTicketDetailViewProps {
   statusFeedbackUnavailable?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may publish an approved status feedback draft to the widget (support_ticket:read + task:write, P8-10C). */
+  canPublishStatusFeedback?: boolean;
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -272,6 +274,7 @@ export function SupportTicketDetailView({
   statusFeedback = null,
   statusFeedbackUnavailable = false,
   canDecideSeverity = false,
+  canPublishStatusFeedback = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
 
@@ -508,6 +511,7 @@ export function SupportTicketDetailView({
         ticketId={ticket.id}
         initialDraft={statusFeedback}
         initialUnavailable={statusFeedbackUnavailable}
+        canPublish={canPublishStatusFeedback}
       />
     </div>
   );

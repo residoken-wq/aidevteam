@@ -1,6 +1,7 @@
 import {
   applyHumanSeverityOverride,
   buildSupportSuggestionBundle,
+  canonicalStatusFeedbackDraftSha256,
   DEFAULT_SUPPORT_SLA_TARGETS,
   draftStatusFeedback,
   isHotfixEligibleSeverity,
@@ -17,6 +18,8 @@ import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSeverityDecisionSchema,
+  SupportTicketStatusFeedbackPublishBodySchema,
+  SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackQuerySchema,
   SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
@@ -38,6 +41,7 @@ import {
   type SupportTicketSeverityDecision,
   type SupportTicketSeverityDecisionResponse,
   type SupportTicketStatus,
+  type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
   type SupportTicketTaskCreateResponse,
@@ -759,8 +763,120 @@ export class SupportTicketsService {
 
     return SupportTicketStatusFeedbackResponseSchema.parse({
       ...draft,
+      draftSha256: canonicalStatusFeedbackDraftSha256(draft),
       generatedAt: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Publishes a human-approved status feedback draft as a plain-text system message
+   * into the ticket's widget conversation (P8-10C).
+   * - Requires support_ticket:read (controller) + task:write (here).
+   * - Recomputes the draft server-side and rejects stale hashes with 409 draft_changed.
+   * - Rejects blocked drafts with 422 status_feedback_blocked.
+   * - Audits metadata only (no message content).
+   */
+  async publishTicketStatusFeedback(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketStatusFeedbackPublishResponse> {
+    const input = parseOr422(SupportTicketStatusFeedbackPublishBodySchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      const draft = draftStatusFeedback(buildStatusFeedbackInputFromTicket(row, input.locale));
+      const draftSha256 = canonicalStatusFeedbackDraftSha256(draft);
+      if (draftSha256 !== input.expectedDraftSha256 || draft.messageKind !== input.messageKind) {
+        throw new ConflictException({ statusCode: 409, message: "draft_changed" });
+      }
+
+      if (draft.blocked.length > 0) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "status_feedback_blocked",
+          issues: draft.blocked.map((reason) => ({ path: "blocked", message: reason })),
+        });
+      }
+
+      const messageBody = `${draft.subject}\n\n${draft.body}`;
+      const insertedRes = await client.query<{ id: string; created_at: Date }>(
+        `INSERT INTO support_messages (conversation_id, org_id, role, body)
+         VALUES ($1, $2, 'system', $3)
+         RETURNING id, created_at`,
+        [row.conversation_id, orgId, messageBody],
+      );
+      const inserted = insertedRes.rows[0]!;
+
+      await client.query(
+        "UPDATE support_conversations SET updated_at = now() WHERE org_id = $1 AND id = $2",
+        [orgId, row.conversation_id],
+      );
+
+      await writeAudit(client, {
+        action: "support_ticket.status_published",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          productId: product.id,
+          ticketId: row.id,
+          conversationId: row.conversation_id,
+          messageId: inserted.id,
+          messageKind: draft.messageKind,
+          locale: input.locale,
+          draftSha256,
+        },
+      });
+
+      await client.query("COMMIT");
+
+      return SupportTicketStatusFeedbackPublishResponseSchema.parse({
+        messageId: inserted.id,
+        conversationId: row.conversation_id,
+        ticketId: row.id,
+        locale: input.locale,
+        messageKind: draft.messageKind,
+        draftSha256,
+        publishedAt: inserted.created_at.toISOString(),
+        publishedByGithubUserId: actor.githubUserId,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   /**

@@ -3,10 +3,13 @@
 import type {
   SupportFeedbackBlockedReason,
   SupportFeedbackLocale,
+  SupportTicketStatusFeedbackPublishBody,
+  SupportTicketStatusFeedbackPublishResponse,
   SupportTicketStatusFeedbackResponse,
 } from "@aidevteam/contracts";
 import { useId, useState } from "react";
 import { apiErrorMessage } from "../../../../lib/api-errors";
+import { formatUtcAndVn } from "../../support-views";
 
 export const BLOCKED_REASON_LABELS: Record<SupportFeedbackBlockedReason, string> = {
   fixed_requires_deploy_evidence: "Chưa thể báo đã sửa: chưa có bằng chứng deploy",
@@ -59,11 +62,42 @@ export async function copyStatusFeedbackText(
   }
 }
 
+export async function publishStatusFeedback(
+  productId: string,
+  ticketId: string,
+  body: SupportTicketStatusFeedbackPublishBody,
+  fetchFn: typeof fetch = fetch,
+): Promise<
+  | { ok: true; data: SupportTicketStatusFeedbackPublishResponse }
+  | { ok: false; error: string }
+> {
+  try {
+    const res = await fetchFn(
+      `/api/support/products/${encodeURIComponent(productId)}/tickets/${encodeURIComponent(ticketId)}/status-feedback/publish`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as SupportTicketStatusFeedbackPublishResponse;
+      return { ok: true, data };
+    }
+    const errBody = await res.json().catch(() => null);
+    return { ok: false, error: apiErrorMessage(res.status, errBody) };
+  } catch {
+    return { ok: false, error: "Không thể gửi bản tin trạng thái vào widget." };
+  }
+}
+
 export interface StatusFeedbackPanelProps {
   productId: string;
   ticketId: string;
   initialDraft?: SupportTicketStatusFeedbackResponse | null;
   initialUnavailable?: boolean;
+  canPublish?: boolean;
 }
 
 export function StatusFeedbackPanel({
@@ -71,6 +105,7 @@ export function StatusFeedbackPanel({
   ticketId,
   initialDraft = null,
   initialUnavailable = false,
+  canPublish = false,
 }: StatusFeedbackPanelProps) {
   const localeId = useId();
   const [locale, setLocale] = useState<SupportFeedbackLocale>("vi");
@@ -80,12 +115,22 @@ export function StatusFeedbackPanel({
     initialUnavailable ? "Không thể tải bản nháp phản hồi trạng thái." : null,
   );
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");
+  const [confirming, setConfirming] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [published, setPublished] = useState<SupportTicketStatusFeedbackPublishResponse | null>(
+    null,
+  );
+
+  const showPublishButton = canPublish && draft !== null && draft.blocked.length === 0;
 
   async function onLocaleChange(nextLocale: SupportFeedbackLocale) {
     setLocale(nextLocale);
     setLoading(true);
     setError(null);
     setCopied("idle");
+    setConfirming(false);
+    setPublishError(null);
 
     const result = await fetchStatusFeedbackDraft(productId, ticketId, nextLocale);
     setLoading(false);
@@ -101,6 +146,26 @@ export function StatusFeedbackPanel({
     if (!draft) return;
     const ok = await copyStatusFeedbackText(draft);
     setCopied(ok ? "done" : "failed");
+  }
+
+  async function onConfirmPublish() {
+    if (!draft || !showPublishButton || publishing) return;
+    setPublishing(true);
+    setPublishError(null);
+
+    const result = await publishStatusFeedback(productId, ticketId, {
+      locale,
+      messageKind: draft.messageKind,
+      expectedDraftSha256: draft.draftSha256,
+    });
+    setPublishing(false);
+
+    if (!result.ok) {
+      setPublishError(result.error);
+      return;
+    }
+    setConfirming(false);
+    setPublished(result.data);
   }
 
   return (
@@ -136,6 +201,20 @@ export function StatusFeedbackPanel({
             data-testid="status-feedback-copy-btn"
           >
             Sao chép
+          </button>
+        ) : null}
+        {showPublishButton ? (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={loading || publishing}
+            onClick={() => {
+              setConfirming(true);
+              setPublishError(null);
+            }}
+            data-testid="status-feedback-publish-btn"
+          >
+            Gửi vào widget
           </button>
         ) : null}
         {copied === "done" ? (
@@ -177,6 +256,50 @@ export function StatusFeedbackPanel({
             </div>
           ) : null}
         </div>
+      ) : null}
+
+      {confirming && showPublishButton ? (
+        <div
+          className="banner-warning stack-xs"
+          role="region"
+          aria-label="Xác nhận gửi bản tin trạng thái"
+          data-testid="status-feedback-publish-confirm"
+        >
+          <p>Người dùng cuối sẽ thấy nội dung này trong widget.</p>
+          <div className="cluster">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={publishing}
+              onClick={onConfirmPublish}
+              data-testid="status-feedback-confirm-publish-btn"
+            >
+              {publishing ? "Đang gửi..." : "Xác nhận gửi"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={publishing}
+              onClick={() => setConfirming(false)}
+              data-testid="status-feedback-cancel-publish-btn"
+            >
+              Hủy
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {publishError ? (
+        <p role="alert" className="alert-error" data-testid="status-feedback-publish-error">
+          {publishError}
+        </p>
+      ) : null}
+
+      {published ? (
+        <p role="status" className="text-sm" data-testid="status-feedback-published-info">
+          Đã gửi vào widget lúc {formatUtcAndVn(published.publishedAt)} bởi GitHub ID{" "}
+          <strong>{published.publishedByGithubUserId}</strong>.
+        </p>
       ) : null}
     </section>
   );

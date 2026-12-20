@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as barrel from "./index";
 import {
+  canonicalStatusFeedbackDraftSha256,
   draftStatusFeedback,
   DraftStatusFeedbackInputSchema,
   DraftStatusFeedbackOutputSchema,
@@ -11,6 +12,8 @@ import {
   SUPPORT_FEEDBACK_CLAIMS,
   SUPPORT_FEEDBACK_MESSAGE_KINDS,
   SUPPORT_FEEDBACK_WORKAROUND_MAX_CHARS,
+  SupportTicketStatusFeedbackPublishBodySchema,
+  SupportTicketStatusFeedbackPublishResponseSchema,
 } from "./support-status-feedback";
 
 const VALID_SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -550,9 +553,73 @@ describe("support-status-feedback (P8-10A)", () => {
       expect(source).not.toMatch(/child_process/);
 
       expect(barrel.draftStatusFeedback).toBe(draftStatusFeedback);
+      expect(barrel.canonicalStatusFeedbackDraftSha256).toBe(canonicalStatusFeedbackDraftSha256);
       expect(barrel.SUPPORT_FEEDBACK_MESSAGE_KINDS).toEqual(SUPPORT_FEEDBACK_MESSAGE_KINDS);
       expect(barrel.SUPPORT_FEEDBACK_CLAIMS).toEqual(SUPPORT_FEEDBACK_CLAIMS);
       expect(barrel.SUPPORT_FEEDBACK_BLOCKED_REASONS).toEqual(SUPPORT_FEEDBACK_BLOCKED_REASONS);
+    });
+  });
+
+  describe("publish schemas and canonicalStatusFeedbackDraftSha256 (P8-10C)", () => {
+    it("computes deterministic 64-char hex SHA-256 and changes when draft fields change", () => {
+      const viDraft = draftStatusFeedback({
+        ticket: { id: "t-sha", status: "open", kind: "bug", locale: "vi" },
+      });
+      const enDraft = draftStatusFeedback({
+        ticket: { id: "t-sha", status: "open", kind: "bug", locale: "en" },
+      });
+
+      const sha1 = canonicalStatusFeedbackDraftSha256(viDraft);
+      const sha2 = canonicalStatusFeedbackDraftSha256(viDraft);
+      const shaEn = canonicalStatusFeedbackDraftSha256(enDraft);
+
+      expect(sha1).toMatch(/^[0-9a-f]{64}$/);
+      expect(sha2).toBe(sha1);
+      expect(shaEn).not.toBe(sha1);
+    });
+
+    it("rejects free-form subject/body in SupportTicketStatusFeedbackPublishBodySchema", () => {
+      const validSha = "a".repeat(64);
+      expect(
+        SupportTicketStatusFeedbackPublishBodySchema.safeParse({
+          locale: "vi",
+          messageKind: "acknowledged",
+          expectedDraftSha256: validSha,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        SupportTicketStatusFeedbackPublishBodySchema.safeParse({
+          locale: "vi",
+          messageKind: "acknowledged",
+          expectedDraftSha256: validSha,
+          subject: "custom",
+          body: "custom",
+        }).success,
+      ).toBe(false);
+
+      expect(
+        SupportTicketStatusFeedbackPublishBodySchema.safeParse({
+          locale: "vi",
+          messageKind: "acknowledged",
+          expectedDraftSha256: "not-hex",
+        }).success,
+      ).toBe(false);
+    });
+
+    it("validates SupportTicketStatusFeedbackPublishResponseSchema", () => {
+      expect(
+        SupportTicketStatusFeedbackPublishResponseSchema.safeParse({
+          messageId: "11111111-1111-4111-8111-111111111111",
+          conversationId: "22222222-2222-4222-8222-222222222222",
+          ticketId: "33333333-3333-4333-8333-333333333333",
+          locale: "vi",
+          messageKind: "acknowledged",
+          draftSha256: "b".repeat(64),
+          publishedAt: "2026-12-20T10:00:00.000Z",
+          publishedByGithubUserId: 900000001,
+        }).success,
+      ).toBe(true);
     });
   });
 });

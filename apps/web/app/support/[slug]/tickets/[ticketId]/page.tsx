@@ -69,6 +69,7 @@ export default async function SupportTicketDetailPage({
       statusFeedback={statusFeedback}
       statusFeedbackUnavailable={statusFeedbackUnavailable}
       canDecideSeverity={can(me, "task:write")}
+      canPublishStatusFeedback={can(me, "task:write")}
     />
   );
 }
