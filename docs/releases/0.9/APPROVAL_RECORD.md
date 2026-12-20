@@ -14,7 +14,7 @@
 | Digest trong comment = digest manifest | `sha256:e36d87b4835357e5c0c5f09dff8b90b2d4d723f31eb5db41a5a893652a3ff867` (`docs/releases/0.9/manifest.json`, head `4c606d3` của PR #277) |
 | `target_sha` + image trên VPS khớp manifest | Đạt: `release.sh --manifest` in `Manifest OK` ở dry-run; sau deploy `/opt/aidevteam/release.env` có `IMAGE_API`/`IMAGE_WEB` đúng 2 digest 0.9 (kiểm D1, output Owner dán) |
 | `pipeline_run_id` là run xanh của đúng `target_sha` | Đạt: `50563085301` (ci) và `50563085266` (build-image) `success` trên `03e2df3` (GitHub API) |
-| Deploy trong TTL | Đạt: approval `06:48:08Z`, TTL 120 phút tới `08:48:08Z`; output kiểm sau deploy được dán trước `06:50Z` |
+| Deploy trong TTL | Đạt: approval `06:48:08Z`, TTL 120 phút tới `08:48:08Z`; `deploy.log` ghi `2026-12-20T06:49:30Z action=deploy result=OK` (api 0.9 khởi động `06:49:28Z`) |
 | Thứ tự B2 | Owner chạy bước release **trước** khi Claude đối chiếu comment. Claude đối chiếu ngay sau đó (khoảng `06:50Z`): đạt mọi điều kiện. Ghi lại để lần sau gửi link trước khi chạy |
 | Khung train | Khung `14:00` ngày 20/12/2026; comment `13:48` giờ VN, deploy sau `13:45` (script chặn trước `13:45`) |
 

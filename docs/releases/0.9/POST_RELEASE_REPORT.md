@@ -37,7 +37,11 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 | trước 06:48 | Bước 1 lần 1: dừng ở A1, `/tmp/aidevteam-src` cũ thuộc root, user vận hành không xoá được. Owner `sudo rm -rf` rồi chạy lại | Output Owner dán |
 | trước 06:48 | Bước 1 lần 2: dừng ở A6, user vận hành không có `~/.pgpass`. Claude sửa script: truy vấn chạy bằng root với cấu hình DB trong release-env, `psql -w`. Chạy lại đạt A1–A9 (gồm `Manifest OK` ở dry-run, A8 đăng ký manifest) | Output Owner dán |
 | 06:48:08 | `/approve-production` trên #277 | GitHub API |
-| 06:48–06:50 | Bước 3: `release.sh` (backup → migrate `0047` → deploy → smoke), rồi D1–D5 | Output Owner dán |
+| 06:48:43 | Bước 3: `release.sh` bắt đầu (thư mục bằng chứng `20261220T064843Z`) | `release.sh` summary |
+| 06:49:00 | Backup trước migrate `aidevteam-20261220T064900Z.dump` | `release.sh` summary |
+| 06:49:28 | api 0.9 khởi động: `policy_loaded version=1.0.3` | Log container (Owner dán) |
+| 06:49:30 | `action=deploy result=OK`; smoke PASS (bỏ smoke domain công khai) | `release.sh` summary |
+| 06:49–06:50 | D1–D5 | Output Owner dán |
 | ~06:50 | Claude đối chiếu comment production (sau khi đã chạy): đạt | GitHub API |
 | 06:51:17 | `/approve-uat` trên #277 | GitHub API |
 
@@ -45,10 +49,10 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 
 | Mục | Kết quả | Ghi chú |
 |---|---|---|
-| Deploy `release.sh` | PASS | Script dừng nếu `release.sh` exit ≠ 0; Owner dán tiếp output D1–D5, nên exit 0. Khối `RELEASE SUMMARY` chi tiết chưa dán |
+| Deploy `release.sh` | PASS | Summary: `gate: manual`, `manifest_version: 0.9.0`, `manifest_target_sha: 03e2df3…`, 2 image đúng manifest, `approval_ref` = comment `7882132450`, `deploy_log_last: 2026-12-20T06:49:30Z action=deploy result=OK`, `smoke_result: PASS (public smoke skipped)` |
 | D1 container | PASS | `api`, `notifier`, `web`, `worker` running |
 | D1 image | PASS | `IMAGE_API`/`IMAGE_WEB` trong `/opt/aidevteam/release.env` = 2 digest 0.9 |
-| D1 policy | **UNVERIFIED** | Script không thấy `policy_loaded version=1.0.3` trong 200 dòng log cuối của `api`. Có thể dòng này đã bị đẩy ra khỏi 200 dòng. Chưa có kết quả lệnh grep toàn bộ log |
+| D1 policy | PASS | Script đọc 200 dòng log cuối nên báo FAIL nhầm; grep toàn bộ log: `06:49:28 [PolicyService] policy_loaded version=1.0.3` |
 | D1 worker | PASS | `worker started`, không lỗi cấu hình |
 | D2 `api` | PASS | `/health/ready` `200`. Script chỉ in FAIL khi thiếu header; không có dòng FAIL nào cho 5 header |
 | D3 gateway | PASS | `404` |
@@ -65,8 +69,8 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 | Mục | Giá trị | Nguồn |
 |---|---|---|
 | Migration áp | `0047_run_patch_proposals` (D5 = `0047\|run_patch_proposals`) | Output Owner dán |
-| Backup trước migrate | `CHƯA CÓ`: tên file + SHA-256 nằm trong khối `RELEASE SUMMARY`, chưa dán. `release.sh` chỉ migrate sau khi backup thành công | `release.sh` |
-| Bằng chứng | `/opt/aidevteam/evidence/<UTC>/summary.txt` (đường dẫn cụ thể chưa dán) | `release.sh` |
+| Backup trước migrate | `aidevteam-20261220T064900Z.dump`, SHA-256 `38ac943fc8137f08a7aaf26c2757a42030f2c9aa250624a7cee1d4c3d0ec1f52` | `release.sh` summary |
+| Bằng chứng | `/opt/aidevteam/evidence/20261220T064843Z/summary.txt` | `release.sh` |
 
 ## 6. Ghi nhận
 
@@ -74,7 +78,7 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 - **Script gom bước (dùng lần đầu):** 3 lỗi thực địa, không ảnh hưởng production:
   - clone cũ thuộc root (A1);
   - user vận hành không có `.pgpass` (A6);
-  - kiểm `policy_loaded` chỉ đọc 200 dòng log cuối (D1).
+  - kiểm `policy_loaded` chỉ đọc 200 dòng log cuối (D1): báo FAIL nhầm, grep toàn bộ log cho thấy policy 1.0.3 đã nạp.
   Cả 3 được đưa vào công cụ chính thức OPS-15 (`deploy/release-prepare.sh`, `deploy/release-run.sh`) cho 0.9.1.
 - **Thứ tự B2:** bước release chạy trước khi Claude đối chiếu comment production. Kết quả đối chiếu sau vẫn đạt. Lần sau gửi link trước khi chạy bước 3.
 - **UAT một phần:** chỉ mục chặn 1–6. 33 ca chi tiết của tính năng mới chưa kiểm. Rủi ro: lỗi ở tính năng mới (patch đề xuất, tab Hợp đồng, mẫu task, đồng bộ repo, bản nháp phản hồi ticket) chưa được phát hiện trên production.
@@ -83,8 +87,6 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 
 ## 7. Owner cần kiểm tra
 
-- [ ] **D1 policy:** chạy `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs api 2>&1 | grep -m 3 'policy_'`; mong đợi `policy_loaded version=1.0.3`.
-- [ ] (Không chặn) Dán khối `RELEASE SUMMARY` để bổ sung tên file backup + SHA-256 và đường dẫn bằng chứng.
 - [ ] (Không chặn) E1 từ máy ngoài VPS.
 - [ ] Chạy 33 ca `UAT-09-01…33` khi có thời gian, hoặc quyết định bỏ qua.
 - [ ] Xác nhận `APPROVAL_RECORD.md`, gồm §3 phạm vi UAT.
