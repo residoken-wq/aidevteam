@@ -77,6 +77,7 @@ describe("GithubConnectionStatusCard & formatVietnamRelativeTime (UXR-19)", () =
 
     expect(html).toContain("GitHub App: Đã cấu hình");
     expect(html).toContain("Webhook: Đang tắt");
+    expect(html).toContain("Đồng bộ nền: Đang tắt");
     expect(html).toContain(
       "Webhook đang tắt: repo mới được cấp quyền sẽ không tự hiện. Bấm Đồng bộ từ GitHub sau khi cấp quyền.",
     );

@@ -59,9 +59,9 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 | D3 Worker API | PASS | `401` |
 | D4 worker từ xa | PASS | 3 worker có heartbeat mới sau deploy |
 | D5 migration | PASS | `0047\|run_patch_proposals` |
-| E1 domain công khai | UNVERIFIED | Chưa có output |
+| E1 domain công khai | PASS | Owner chạy `curl -sI https://<domain>/` từ máy Windows ngoài VPS (20/12): `HTTP/1.1 307`, có `X-Content-Type-Options: nosniff`, `Content-Security-Policy`, `Strict-Transport-Security: max-age=63072000; preload` |
 | E2 UAT mục chặn 1–6 | PASS | Owner xác nhận |
-| E2 UAT 33 ca chi tiết | **UNVERIFIED** | Chưa chạy. `UAT_CHECKLIST.md` chưa có kết quả |
+| E2 UAT 33 ca chi tiết | **UNVERIFIED** (không chạy) | Owner quyết định 20/12 không chạy 33 ca cho 0.9.0. `UAT_CHECKLIST.md` không có kết quả |
 | E3 ký UAT | `RECORDED` | §2 |
 
 ## 5. Migration và backup
@@ -87,6 +87,6 @@ Lần này Owner chạy 2 script gom bước do Claude soạn trong phiên (`/tm
 
 ## 7. Owner cần kiểm tra
 
-- [ ] (Không chặn) E1 từ máy ngoài VPS.
-- [ ] Chạy 33 ca `UAT-09-01…33` khi có thời gian, hoặc quyết định bỏ qua.
+- [x] E1 từ máy ngoài VPS: PASS (§4).
+- [x] 33 ca `UAT-09-01…33`: Owner quyết định không chạy (20/12). Rủi ro ở §6 vẫn còn.
 - [ ] Xác nhận `APPROVAL_RECORD.md`, gồm §3 phạm vi UAT.
