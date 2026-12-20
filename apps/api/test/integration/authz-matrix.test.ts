@@ -425,7 +425,7 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
 
   it("admin_a gets 404 accessing Org B resources directly", async () => {
     const check404 = async (
-      method: "get" | "patch" | "post",
+      method: "get" | "patch" | "post" | "put" | "delete",
       path: string,
       body?: Record<string, unknown>,
     ) => {
@@ -494,6 +494,15 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       "post",
       `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/task`,
       { confirm: true, title: "Cross-org", body: "Cross-org" },
+    );
+    await check404(
+      "put",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/duplicate-of`,
+      { duplicateOfTicketId: "00000000-0000-4000-8000-000000000001" },
+    );
+    await check404(
+      "delete",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/duplicate-of`,
     );
   });
 
@@ -594,7 +603,7 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
 describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
   interface WriteTestCase {
     name: string;
-    method: "post" | "patch" | "delete";
+    method: "post" | "patch" | "put" | "delete";
     path: string;
     actor: "admin_a" | "platform";
     validBody: Record<string, unknown>;
@@ -810,6 +819,15 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       validBody: {
         severity: "SEV3",
         reason: "Strict severity decision reason.",
+      },
+    },
+    {
+      name: "PUT /support/products/{id}/tickets/{ticketId}/duplicate-of",
+      method: "put",
+      path: "/support/products/00000000-0000-0000-0000-000000000000/tickets/00000000-0000-0000-0000-000000000000/duplicate-of",
+      actor: "admin_a",
+      validBody: {
+        duplicateOfTicketId: "00000000-0000-4000-8000-000000000001",
       },
     },
   ];
