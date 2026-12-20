@@ -3,7 +3,16 @@
 import { useEffect, useState } from "react";
 import { copyTextWithFallback } from "../../../lib/copy-block";
 
-export function PatchActions({ patch, fileName }: { patch: string; fileName: string }) {
+export function PatchActions({
+  patch,
+  fileName,
+  diffElementId,
+}: {
+  patch: string;
+  fileName: string;
+  /** id of the <pre> showing this patch; selected for manual Ctrl+C when clipboard write is blocked. */
+  diffElementId: string;
+}) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "selected" | "failed">("idle");
 
   useEffect(() => {
@@ -13,7 +22,10 @@ export function PatchActions({ patch, fileName }: { patch: string; fileName: str
   }, [copyStatus]);
 
   async function handleCopy() {
-    const result = await copyTextWithFallback(patch, null);
+    const element = document.getElementById(diffElementId);
+    const details = element?.closest("details");
+    if (details && !details.open) details.open = true;
+    const result = await copyTextWithFallback(patch, element);
     setCopyStatus(result);
   }
 
