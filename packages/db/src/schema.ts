@@ -1546,6 +1546,42 @@ export const supportTickets = pgTable(
       t.createdAt,
     ),
     unique("support_tickets_id_org_unique").on(t.id, t.orgId),
+    unique("support_tickets_id_org_product_unique").on(t.id, t.orgId, t.productId),
+  ],
+);
+
+export const supportTicketDuplicateLinks = pgTable(
+  "support_ticket_duplicate_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    ticketId: uuid("ticket_id").notNull(),
+    duplicateOfTicketId: uuid("duplicate_of_ticket_id").notNull(),
+    linkedByGithubUserId: bigint("linked_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_ticket_duplicate_links_org_ticket_unique").on(t.orgId, t.ticketId),
+    check("support_ticket_duplicate_links_no_self_link", sql`${t.ticketId} <> ${t.duplicateOfTicketId}`),
+    foreignKey({
+      name: "support_ticket_duplicate_links_ticket_same_org_product_fk",
+      columns: [t.ticketId, t.orgId, t.productId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.productId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_ticket_duplicate_links_target_same_org_product_fk",
+      columns: [t.duplicateOfTicketId, t.orgId, t.productId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.productId],
+    }).onDelete("cascade"),
+    index("support_ticket_duplicate_links_org_target_idx").on(
+      t.orgId,
+      t.duplicateOfTicketId,
+      t.createdAt,
+      t.id,
+    ),
   ],
 );
 
@@ -1679,6 +1715,7 @@ export const allTables = {
   support_product_releases: supportProductReleases,
   support_products: supportProducts,
   support_tenants: supportTenants,
+  support_ticket_duplicate_links: supportTicketDuplicateLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,
