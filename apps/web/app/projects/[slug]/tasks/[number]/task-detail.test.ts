@@ -988,4 +988,25 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2 / UXR-21)", () => 
     expect(mockWithPendingHtml).not.toContain("Hợp đồng chưa được duyệt");
     expect(mockWithPendingHtml).not.toMatch(/<button[^>]*disabled[^>]*data-testid="dispatch-submit-btn-42"/);
   });
+
+  it("shows 'Không có quyền' and hides dispatch form when canDispatch is false (viewer, UAT-09-21)", () => {
+    const html = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: { ...baseTask, status: "TODO" },
+        initialDeps: emptyDeps,
+        canDispatch: false,
+        workers: [{ slug: "rc-1", name: "Remote (agent code thật)", type: "remote_coding" }],
+        contract: null,
+        contractState: "missing",
+        latestRun: null,
+        canWrite: false,
+      }),
+    );
+
+    expect(html).toContain("2. Giao cho worker");
+    expect(html).toContain("Không có quyền");
+    expect(html).not.toContain('data-testid="dispatch-submit-btn-42"');
+    expect(html).not.toContain('name="workerSlug"');
+  });
 });

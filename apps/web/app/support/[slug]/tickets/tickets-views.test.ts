@@ -45,9 +45,15 @@ import {
   truncateIdentityRef,
 } from "./tickets-views";
 
-function makeMe(role: "org_admin" | "maintainer" | "viewer"): Me {
+function makeMe(role: "org_admin" | "maintainer" | "viewer" | "project_member"): Me {
+  const idMap = {
+    org_admin: 900000001,
+    viewer: 900000002,
+    maintainer: 900000003,
+    project_member: 900000005,
+  };
   return {
-    githubUserId: role === "org_admin" ? 900000001 : role === "maintainer" ? 900000003 : 900000002,
+    githubUserId: idMap[role],
     githubLogin: `test-${role}`,
     orgs: [{ slug: "org-test-a", roles: [role] }],
     activeOrg: {
@@ -187,6 +193,23 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
     expect(html).toContain("Bạn chưa có quyền xem ticket hỗ trợ");
     expect(html).not.toContain("Evidence");
+  });
+
+  it("denies project_member on ticket detail page without calling product or ticket APIs (UAT-09-30)", async () => {
+    mockApiGet.mockResolvedValueOnce(makeMe("project_member"));
+
+    const element = await SupportTicketDetailPage({
+      params: Promise.resolve({
+        slug: "demo-project",
+        ticketId: sampleTicket.id,
+      }),
+    });
+    const html = renderToStaticMarkup(element);
+
+    expect(mockApiGet).toHaveBeenCalledTimes(1);
+    expect(mockApiGet).toHaveBeenCalledWith("/auth/me");
+    expect(html).toContain("Bạn chưa có quyền xem ticket hỗ trợ");
+    expect(html).not.toContain("ticket-status-feedback-panel");
   });
 
   it("lets maintainer (support_ticket:read, D-2026-12-11-02) open the tickets list page", async () => {

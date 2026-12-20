@@ -96,6 +96,7 @@ async function contextFor(browser, token) {
       assert.equal(await page.getByTestId("contract-card-2").count(), 0);
       assert.match(await page.getByTestId("contracts-filter-pending").innerText(), /\(1\)/);
       assert.match(await page.getByTestId("contracts-filter-missing").innerText(), /\(1\)/);
+      assert.match(await page.getByTestId("contracts-filter-all").innerText(), /\(2\)/);
 
       await page.getByTestId("contracts-filter-missing").click();
       await page.getByTestId("contract-card-2").waitFor();
@@ -132,6 +133,19 @@ async function contextFor(browser, token) {
       assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Chờ duyệt");
       assert.match(await page.getByTestId("contracts-filter-stale").innerText(), /\(0\)/);
       assert.match(await page.getByTestId("contracts-filter-approved").innerText(), /\(0\)/);
+    });
+
+    await step("UAT-09-11: approving a stale contract in an unrefreshed tab shows conflict message and reloads", async () => {
+      const putRes = await maint.request.put(`${BASE}/api/projects/${SLUG}/tasks/1/contract`, {
+        data: { ...sampleContract, objective: "E2E Stale Tab Objective" },
+        headers: { Origin: BASE },
+      });
+      assert.ok(putRes.ok(), `update contract 1 for stale test: ${putRes.status()} ${await putRes.text()}`);
+
+      await page.getByTestId("approve-btn-1").click();
+      await page.getByTestId("contracts-error").filter({ hasText: "Hợp đồng vừa thay đổi, tải lại để xem bản mới" }).waitFor();
+      await page.getByTestId("contract-card-1").waitFor();
+      assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Chờ duyệt");
     });
 
     const viewer = await contextFor(browser, process.env.VIEWER_TOKEN);

@@ -321,6 +321,16 @@ async function assertBasicA11y(page, path) {
       assert.equal(await vpage.locator("main table").count(), 0);
     });
 
+    await step("UAT-09-30: unassigned project_member is denied access to ticket detail page", async () => {
+      const pmCtx = await contextFor(browser, process.env.PM_TOKEN);
+      const pmPage = await pmCtx.newPage();
+      const res = await pmPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      if (res.status() !== 404) {
+        await pmPage.getByTestId("tickets-forbidden-message").waitFor();
+      }
+      assert.equal(await pmPage.getByTestId("ticket-status-feedback-panel").count(), 0);
+    });
+
     await step("org_admin views ticket list & detail with truncated identity refs and plain-text evidence", async () => {
       await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets`);
       await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/tickets`);

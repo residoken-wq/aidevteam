@@ -180,6 +180,16 @@ function makeContract(notes) {
       });
       assert.ok(reAppRes.ok(), `re-approve contract: ${reAppRes.status()} ${await reAppRes.text()}`);
     });
+
+    const viewer = await contextFor(browser, process.env.VIEWER_TOKEN);
+    const vpage = await viewer.newPage();
+
+    await step("UAT-09-21: viewer sees 'Không có quyền' in worker step and has no dispatch form", async () => {
+      await vpage.goto(taskUrl);
+      await vpage.getByTestId("dispatch-step-worker").filter({ hasText: "Không có quyền" }).waitFor();
+      assert.equal(await vpage.getByTestId(`dispatch-submit-btn-${taskNumber}`).count(), 0);
+      assert.equal(await vpage.locator('select[name="workerSlug"]').count(), 0);
+    });
   } finally {
     if (maint) {
       for (const slug of [REMOTE_SLUG, MOCK_SLUG]) {
