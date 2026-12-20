@@ -295,16 +295,24 @@ export function runBranchName(taskNumber: number, title: string, runId: string):
   return `${base.slice(0, 103 - 13).replace(/[-.]+$/, "")}-${suffix}`;
 }
 
-export function approvedContract(ctx: CodingRunContext): TaskContract {
-  const parsed = TaskContractSchema.safeParse(ctx.contract);
+export function parseApprovedContract(contract: unknown, contractApprovedSha256: string | null): TaskContract | null {
+  const parsed = TaskContractSchema.safeParse(contract);
   if (
     !parsed.success ||
-    ctx.contractApprovedSha256 === null ||
-    canonicalContractSha256(parsed.data) !== ctx.contractApprovedSha256
+    contractApprovedSha256 === null ||
+    canonicalContractSha256(parsed.data) !== contractApprovedSha256
   ) {
-    throw new CodingRunFailure("contract_not_approved");
+    return null;
   }
   return parsed.data;
+}
+
+export function approvedContract(ctx: CodingRunContext): TaskContract {
+  const contract = parseApprovedContract(ctx.contract, ctx.contractApprovedSha256);
+  if (!contract) {
+    throw new CodingRunFailure("contract_not_approved");
+  }
+  return contract;
 }
 
 function readSelectedFiles(root: string, paths: string[]): CodingFile[] {
