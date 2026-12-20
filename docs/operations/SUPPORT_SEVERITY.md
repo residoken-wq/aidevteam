@@ -105,6 +105,6 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 
 ## 6. Câu hỏi cần Owner quyết định (`Owner cần kiểm tra`)
 
-1. **Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`):** Owner có đồng ý với các ngưỡng đề xuất ở mục 3 (`SEV1: 15/30 phút`, `SEV2: 60/120 phút`, `SEV3: 240/1440 phút`, `SEV4: 1440/4320 phút`) hay muốn điều chỉnh lại trước khi tích hợp ở P8-09B?
+1. **Mục tiêu SLA (`DEFAULT_SUPPORT_SLA_TARGETS`)** (*đã trả lời 09/12/2026, D-2026-12-09-02: duyệt các ngưỡng ở mục 3*)**:** Owner có đồng ý với các ngưỡng đề xuất ở mục 3 (`SEV1: 15/30 phút`, `SEV2: 60/120 phút`, `SEV3: 240/1440 phút`, `SEV4: 1440/4320 phút`) hay muốn điều chỉnh lại trước khi tích hợp ở P8-09B?
 2. **Quyền human override mức SEV** (*đã trả lời 12/12/2026, D-2026-12-12-01: `org_admin` và `maintainer`*)**:** Chỉ `org_admin` được quyền xác nhận/override mức SEV của ticket hay `maintainer` (hoặc vai trò CSKH Lead tương ứng) cũng được phép?
-3. **Phạm vi sử dụng `SEV3`/`SEV4`:** Tuyến hỗ trợ CSKH có dùng đủ 4 mức `SEV1..SEV4` (trong đó `SEV3`/`SEV4` gom theo release train chuẩn, còn `SEV1`/`SEV2` mới đủ điều kiện trình Owner xem xét hotfix theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7), hay chỉ gắn nhãn `SEV1`/`SEV2` cho sự cố nghiêm trọng?
+3. **Phạm vi sử dụng `SEV3`/`SEV4`** (*đã trả lời 20/12/2026, D-2026-12-20-11: dùng đủ 4 mức; `SEV3`/`SEV4` đi theo release train, `SEV1`/`SEV2` trình hotfix theo RELEASE_POLICY §7*)**:** Tuyến hỗ trợ CSKH có dùng đủ 4 mức `SEV1..SEV4` (trong đó `SEV3`/`SEV4` gom theo release train chuẩn, còn `SEV1`/`SEV2` mới đủ điều kiện trình Owner xem xét hotfix theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7), hay chỉ gắn nhãn `SEV1`/`SEV2` cho sự cố nghiêm trọng?
