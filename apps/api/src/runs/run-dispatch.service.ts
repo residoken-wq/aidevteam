@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from "@nestjs/common";
 import { redact, type Run, type RunStatus } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
@@ -12,6 +13,7 @@ import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { verifyProjectScope } from "../rbac/project-scope";
 import { APP_CONFIG, DB_POOL } from "../tokens";
+import { parseApprovedContract } from "./coding-runner";
 import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 
 export interface RunRow {
@@ -128,8 +130,17 @@ export class RunDispatchService {
     if (!projRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "project_not_found" });
     const projectId = projRes.rows[0].id;
 
-    const taskRes = await client.query<{ id: string; status: string; number: number; agent_id: string | null }>(
-      "SELECT id, status, number, agent_id FROM tasks WHERE org_id = $1 AND project_id = $2 AND number = $3",
+    const taskRes = await client.query<{
+      id: string;
+      status: string;
+      number: number;
+      agent_id: string | null;
+      contract: unknown;
+      contract_approved_sha256: string | null;
+    }>(
+      `SELECT id, status, number, agent_id, contract, contract_approved_sha256
+         FROM tasks
+        WHERE org_id = $1 AND project_id = $2 AND number = $3`,
       [params.orgId, projectId, params.taskNumber],
     );
     if (!taskRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "task_not_found" });
@@ -188,6 +199,10 @@ export class RunDispatchService {
 
     if (worker.project_id !== null && worker.project_id !== projectId) {
       throw new ConflictException({ statusCode: 409, message: "worker_project_mismatch" });
+    }
+
+    if (worker.type === "remote_coding" && !parseApprovedContract(task.contract, task.contract_approved_sha256)) {
+      throw new UnprocessableEntityException({ statusCode: 422, message: "contract_not_approved" });
     }
 
     if (task.agent_id !== null) {

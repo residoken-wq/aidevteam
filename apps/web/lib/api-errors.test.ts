@@ -18,6 +18,9 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "__proto__" })).toMatch(/Có lỗi/);
     expect(apiErrorMessage(409, { message: "kb_document_superseded" })).toMatch(/phiên bản.*mới hơn/);
     expect(apiErrorMessage(422, { message: "kb_content_contains_sensitive_data" })).toMatch(/dữ liệu nhạy cảm/);
+    expect(apiErrorMessage(422, { message: "contract_not_approved" })).toBe(
+      "Hợp đồng chưa được duyệt, không thể giao việc cho agent coding.",
+    );
   });
 
   it("has fixed messages for auth errors and garbage bodies", () => {

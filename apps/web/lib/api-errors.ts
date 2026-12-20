@@ -90,6 +90,7 @@ const SPECIFIC_422: Record<string, string> = {
   agent_capability_mismatch: "Agent không có đủ năng lực (capability) yêu cầu cho task.",
   path_forbidden: "Đường dẫn không được phép hoặc thuộc danh sách cấm (denylist).",
   kb_content_contains_sensitive_data: "Nội dung hoặc tiêu đề chứa dữ liệu nhạy cảm (token, secret, email, SĐT hoặc CCCD). Vui lòng xoá thông tin nhạy cảm trước khi lưu.",
+  contract_not_approved: "Hợp đồng chưa được duyệt, không thể giao việc cho agent coding.",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
