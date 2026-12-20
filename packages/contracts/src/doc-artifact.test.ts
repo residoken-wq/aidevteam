@@ -4,8 +4,11 @@ import {
   canonicalizeDocArtifactManifest,
   computeDocArtifactManifestDigest,
   diffDocArtifactManifests,
+  DOC_ARTIFACT_MAX_AUTHORS,
   DOC_PUBLISH_BLOCKED_REASONS,
   DocArtifactManifestSchema,
+  DocPublishReadinessResultSchema,
+  EvaluateDocPublishReadinessInputSchema,
   evaluateDocPublishReadiness,
   parseDocArtifactManifest,
   type DocArtifactManifest,
@@ -341,6 +344,7 @@ describe("evaluateDocPublishReadiness (P9-05A)", () => {
     expect(res).toEqual({
       ready: true,
       blocked: [],
+      overrides: [],
       requiresHuman: true,
     });
   });
@@ -405,6 +409,7 @@ describe("evaluateDocPublishReadiness (P9-05A)", () => {
     expect(res).toEqual({
       ready: true,
       blocked: [],
+      overrides: [],
       requiresHuman: true,
     });
   });
@@ -562,6 +567,7 @@ describe("evaluateDocPublishReadiness (P9-05A)", () => {
     expect(res).toEqual({
       ready: true,
       blocked: [],
+      overrides: [],
       requiresHuman: true,
     });
   });
@@ -778,5 +784,508 @@ describe("diffDocArtifactManifests (P9-05A)", () => {
     });
     expect(res.ready).toBe(false);
     expect(res.blocked).toEqual(["version_not_deployed", "target_sha_mismatch"]);
+  });
+});
+
+describe("evaluateDocPublishReadiness D-2026-12-20-14 eligibility & self-review exception (P9-05B)", () => {
+  const manifest = parseOrThrow(makeValidManifest());
+  const currentDigest = computeDocArtifactManifestDigest(manifest);
+  const oldDigest = `sha256:${"9".repeat(64)}`;
+  const INELIGIBLE_USER_ID = 900000004;
+  const OVERRIDE_APPROVER_ID = 900000005;
+  const VALID_EXCEPTION = {
+    enabled: true as const,
+    approved_by_github_user_id: OVERRIDE_APPROVER_ID,
+    reason: "Solo author emergency hotfix documentation approved by Owner override",
+    recorded_at: "2026-12-20T10:00:00Z",
+  };
+
+  it("26. keeps DOC_PUBLISH_BLOCKED_REASONS legacy order and appends new codes at the end", () => {
+    expect(DOC_PUBLISH_BLOCKED_REASONS).toEqual([
+      "review_missing",
+      "review_for_stale_digest",
+      "self_review_only",
+      "changes_requested_latest",
+      "version_not_deployed",
+      "target_sha_mismatch",
+      "reviewer_not_eligible",
+      "self_review_exception_invalid",
+    ]);
+  });
+
+  it("27. matches legacy behavior when optional fields are omitted (with overrides: [])", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: REVIEWER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-09T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: true,
+      blocked: [],
+      overrides: [],
+      requiresHuman: true,
+    });
+    expect(DocPublishReadinessResultSchema.parse(res)).toEqual(res);
+  });
+
+  it("28. blocks with reviewer_not_eligible (not review_missing) when approval comes from outside eligible list", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: INELIGIBLE_USER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [REVIEWER_ID],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: false,
+      blocked: ["reviewer_not_eligible"],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("29. fails closed with reviewer_not_eligible when eligible_reviewer_github_user_ids is empty", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: REVIEWER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: false,
+      blocked: ["reviewer_not_eligible"],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("30. becomes ready when one eligible non-author approval and one ineligible approval exist", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: INELIGIBLE_USER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+        {
+          id: 2,
+          reviewer_github_user_id: REVIEWER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:05:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [REVIEWER_ID],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: true,
+      blocked: [],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("31. blocks with self_review_only when author self-approves without exception (including when self_review_exception is null)", () => {
+    const resOmitted = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(resOmitted).toEqual({
+      ready: false,
+      blocked: ["self_review_only"],
+      overrides: [],
+      requiresHuman: true,
+    });
+
+    const resNull = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: null,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(resNull).toEqual({
+      ready: false,
+      blocked: ["self_review_only"],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("32. waives self_review_only and records overrides when author self-approves with a valid exception", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: true,
+      blocked: [],
+      overrides: ["self_review_exception"],
+      requiresHuman: true,
+    });
+  });
+
+  it("33. keeps self_review_only and adds self_review_exception_invalid when exception is approved by an author", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: {
+        ...VALID_EXCEPTION,
+        approved_by_github_user_id: AUTHOR_ID,
+      },
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: false,
+      blocked: ["self_review_only", "self_review_exception_invalid"],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("34. keeps self_review_only and adds self_review_exception_invalid when exception approver is not in eligible list", () => {
+    const res = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, REVIEWER_ID],
+      self_review_exception: {
+        ...VALID_EXCEPTION,
+        approved_by_github_user_id: INELIGIBLE_USER_ID,
+      },
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+
+    expect(res).toEqual({
+      ready: false,
+      blocked: ["self_review_only", "self_review_exception_invalid"],
+      overrides: [],
+      requiresHuman: true,
+    });
+  });
+
+  it("35. never allows self_review_exception to waive changes_requested_latest, version_not_deployed, review_for_stale_digest, review_missing, reviewer_not_eligible, or target_sha_mismatch", () => {
+    // 1) changes_requested_latest
+    const changesRequested = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+        {
+          id: 2,
+          reviewer_github_user_id: REVIEWER_ID,
+          manifest_digest: currentDigest,
+          decision: "request_changes",
+          reviewed_at: "2026-12-20T01:05:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(changesRequested.ready).toBe(false);
+    expect(changesRequested.blocked).toEqual(["changes_requested_latest"]);
+    expect(changesRequested.overrides).toEqual(["self_review_exception"]);
+    expect(changesRequested.requiresHuman).toBe(true);
+
+    // 2) version_not_deployed
+    const notDeployed = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: null,
+    });
+    expect(notDeployed.ready).toBe(false);
+    expect(notDeployed.blocked).toEqual(["version_not_deployed"]);
+    expect(notDeployed.overrides).toEqual(["self_review_exception"]);
+
+    // 3) review_for_stale_digest
+    const staleDigest = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: oldDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(staleDigest.ready).toBe(false);
+    expect(staleDigest.blocked).toEqual(["review_for_stale_digest"]);
+    expect(staleDigest.overrides).toEqual([]);
+
+    // 4) review_missing
+    const reviewMissing = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(reviewMissing.ready).toBe(false);
+    expect(reviewMissing.blocked).toEqual(["review_missing"]);
+    expect(reviewMissing.overrides).toEqual([]);
+
+    // 5) reviewer_not_eligible
+    const notEligible = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: INELIGIBLE_USER_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    });
+    expect(notEligible.ready).toBe(false);
+    expect(notEligible.blocked).toEqual(["reviewer_not_eligible"]);
+    expect(notEligible.overrides).toEqual([]);
+
+    // 6) target_sha_mismatch
+    const shaMismatch = evaluateDocPublishReadiness({
+      manifest,
+      reviews: [
+        {
+          id: 1,
+          reviewer_github_user_id: AUTHOR_ID,
+          manifest_digest: currentDigest,
+          decision: "approve",
+          reviewed_at: "2026-12-20T01:00:00Z",
+        },
+      ],
+      author_github_user_ids: [AUTHOR_ID],
+      eligible_reviewer_github_user_ids: [AUTHOR_ID, OVERRIDE_APPROVER_ID],
+      self_review_exception: VALID_EXCEPTION,
+      deployed: { version: "1.2.0", target_sha: OTHER_SHA },
+    });
+    expect(shaMismatch.ready).toBe(false);
+    expect(shaMismatch.blocked).toEqual(["target_sha_mismatch"]);
+    expect(shaMismatch.overrides).toEqual(["self_review_exception"]);
+  });
+
+  it("36. rejects invalid self_review_exception and eligible_reviewer_github_user_ids schemas (fail closed)", () => {
+    const baseInput = {
+      manifest,
+      reviews: [],
+      author_github_user_ids: [AUTHOR_ID],
+      deployed: { version: "1.2.0", target_sha: VALID_SHA },
+    };
+
+    // reason shorter than 10 chars (including whitespace-only padding)
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, reason: "too short" },
+      }).success,
+    ).toBe(false);
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, reason: "          " },
+      }).success,
+    ).toBe(false);
+
+    // reason longer than 500 chars
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, reason: "x".repeat(501) },
+      }).success,
+    ).toBe(false);
+
+    // null byte in reason or recorded_at
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, reason: "valid reason\u0000text" },
+      }).success,
+    ).toBe(false);
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: {
+          ...VALID_EXCEPTION,
+          recorded_at: "2026-12-20T10:00:00Z\u0000",
+        },
+      }).success,
+    ).toBe(false);
+
+    // enabled: false
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, enabled: false },
+      }).success,
+    ).toBe(false);
+
+    // extra key (strict)
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, extra_key: "nope" },
+      }).success,
+    ).toBe(false);
+
+    // invalid recorded_at or approved_by_github_user_id
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, recorded_at: "2026-12-20" },
+      }).success,
+    ).toBe(false);
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: { ...VALID_EXCEPTION, approved_by_github_user_id: 0 },
+      }).success,
+    ).toBe(false);
+
+    // eligible_reviewer_github_user_ids max bound and positive int check
+    const tooManyEligible = Array.from(
+      { length: DOC_ARTIFACT_MAX_AUTHORS + 1 },
+      (_, i) => 900000100 + i,
+    );
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        eligible_reviewer_github_user_ids: tooManyEligible,
+      }).success,
+    ).toBe(false);
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        eligible_reviewer_github_user_ids: [-1],
+      }).success,
+    ).toBe(false);
+
+    // valid self_review_exception and null are accepted
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: VALID_EXCEPTION,
+      }).success,
+    ).toBe(true);
+    expect(
+      EvaluateDocPublishReadinessInputSchema.safeParse({
+        ...baseInput,
+        self_review_exception: null,
+      }).success,
+    ).toBe(true);
   });
 });
