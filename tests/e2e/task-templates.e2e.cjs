@@ -175,11 +175,12 @@ async function contextFor(browser, token) {
       await maintPage.getByTestId("create-task-template-hint").filter({ hasText: "tách" }).waitFor();
       await maintPage.getByLabel("Tiêu đề").fill("Large feature create-task E2E");
       await maintPage.getByLabel("Mô tả").fill("Cần tách nhỏ module nếu quá lớn");
+      await maintPage.getByTestId("create-task-allowed-paths").fill("src/e2e-large-feature/**");
       await maintPage.getByRole("button", { name: "Tạo task" }).click();
 
-      await maintPage.waitForURL(`${BASE}/projects/task-templates-e2e/tasks/3`);
+      await maintPage.waitForURL(/\/projects\/task-templates-e2e\/tasks\/\d+$/);
       await maintPage.getByTestId("step-contract-link").click();
-      await maintPage.waitForURL(`${BASE}/projects/task-templates-e2e/tasks/3/contract`);
+      await maintPage.waitForURL(/\/projects\/task-templates-e2e\/tasks\/\d+\/contract$/);
 
       for (let i = 0; i < 5; i += 1) {
         const acVal = await maintPage.getByTestId(`contract-ac-input-${i}`).inputValue();

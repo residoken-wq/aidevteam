@@ -143,8 +143,9 @@ async function contextFor(browser, token) {
       assert.ok(putRes.ok(), `update contract 1 for stale test: ${putRes.status()} ${await putRes.text()}`);
 
       await page.getByTestId("approve-btn-1").click();
-      await page.getByTestId("contracts-status").filter({ hasText: "Hợp đồng vừa thay đổi, tải lại để xem bản mới" }).waitFor();
-      await page.getByTestId("contract-card-1").filter({ hasText: "E2E Stale Tab Objective" }).waitFor();
+      await page.getByTestId("contracts-error").filter({ hasText: "Hợp đồng vừa thay đổi, tải lại để xem bản mới" }).waitFor();
+      await page.getByTestId("contract-card-1").waitFor();
+      assert.equal((await page.getByTestId("contract-state-1").innerText()).trim(), "Chờ duyệt");
     });
 
     const viewer = await contextFor(browser, process.env.VIEWER_TOKEN);
