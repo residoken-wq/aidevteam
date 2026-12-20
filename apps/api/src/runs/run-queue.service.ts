@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { APP_CONFIG, DB_POOL } from "../tokens";
+import { parseApprovedContract } from "./coding-runner";
 import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 import { computeRetryDecision, isBreakerOpen, isRetryableErrorCode } from "./retry-policy";
 
@@ -518,6 +519,8 @@ export class RunQueue {
       worker_ok: boolean | null;
       worker_type: string | null;
       worker_project_ok: boolean | null;
+      contract: unknown;
+      contract_approved_sha256: string | null;
       agent_ok: boolean | null;
       provider_ok: boolean | null;
     }>(
@@ -532,6 +535,8 @@ export class RunQueue {
               (w.id IS NOT NULL AND w.enabled AND w.type IN ('mock', 'remote_coding') AND w.archived_at IS NULL) AS worker_ok,
               w.type AS worker_type,
               (w.project_id IS NULL OR w.project_id = t.project_id) AS worker_project_ok,
+              t.contract,
+              t.contract_approved_sha256,
               (t.agent_id IS NULL OR (a.id IS NOT NULL AND a.enabled AND a.archived_at IS NULL)) AS agent_ok,
               (a.provider_account_id IS NULL
                  OR (pa.id IS NOT NULL AND pa.archived_at IS NULL AND pa.license_status = 'approved')) AS provider_ok
@@ -553,6 +558,9 @@ export class RunQueue {
       return "remote_worker_disabled";
     }
     if (!g.worker_project_ok) return "worker_project_mismatch";
+    if (g.worker_type === "remote_coding" && !parseApprovedContract(g.contract, g.contract_approved_sha256)) {
+      return "contract_not_approved";
+    }
     if (!g.agent_ok) return "agent_not_dispatchable";
     if (!g.provider_ok) return "provider_account_not_licensed";
     return null;

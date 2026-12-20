@@ -717,6 +717,27 @@ describe("P2-09 AC-5 dispatch binding & license rules", () => {
       });
       await codingApp.init();
       try {
+        await request(codingApp.getHttpServer())
+          .put("/projects/alpha/tasks/1/contract")
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintA"))
+          .send({
+            version: 1,
+            objective: "D6-8 remote dispatch test",
+            acceptanceCriteria: [{ id: "AC-1", text: "Dispatch queues" }],
+            allowedPaths: ["apps/api/**"],
+            forbiddenPaths: ["packages/db/migrations/**"],
+            testCommands: [["pnpm", "test"]],
+            outOfScope: [],
+            notes: null,
+          })
+          .expect(200);
+        await request(codingApp.getHttpServer())
+          .post("/projects/alpha/tasks/1/contract/approve")
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintA"))
+          .expect(200);
+
         const res = await request(codingApp.getHttpServer())
           .post("/projects/alpha/tasks/1/dispatch")
           .set("Origin", ORIGIN)
@@ -731,11 +752,148 @@ describe("P2-09 AC-5 dispatch binding & license rules", () => {
         const run = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [res.body.id]);
         expect(run.rows[0]!.status).toBe("QUEUED");
       } finally {
+        await pool.query(
+          `UPDATE tasks
+              SET contract = NULL,
+                  contract_approved_at = NULL,
+                  contract_approved_by = NULL,
+                  contract_approved_sha256 = NULL
+            WHERE number = 1
+              AND project_id = (SELECT id FROM projects WHERE slug = 'alpha')`,
+        );
         await codingApp.close();
       }
     } finally {
       await pool.query("DELETE FROM agent_runs");
       await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE slug = 'remote-coding-a'");
+    }
+  });
+
+  it("FIX-04: remote_coding dispatch requires an approved contract (422 contract_not_approved)", async () => {
+    await pool.query(
+      `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+       SELECT id, 'remote-coding-contract', 'Remote Coding Contract', 'remote_coding', '/srv/workers/remote-coding-contract', true
+         FROM orgs WHERE slug = 'org-test-a'`,
+    );
+    const tokenSha256 = [createHash("sha256").update("fake-worker-token-for-fix-02").digest("hex")];
+    const codingApp = await createApp({
+      config: testConfig({
+        runnerTimeoutMs: 200,
+        workerApi: {
+          enabled: true,
+          tokenSha256,
+          leaseMs: 120_000,
+          heartbeatMs: 40_000,
+          coding: { enabled: true, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+      mockRunner,
+      workerRunDeps: null,
+    });
+    await codingApp.init();
+
+    const validContract = {
+      version: 1,
+      objective: "Fix dispatch contract gate",
+      acceptanceCriteria: [{ id: "AC-1", text: "Require approved contract" }],
+      allowedPaths: ["apps/api/**"],
+      forbiddenPaths: ["packages/db/migrations/**"],
+      testCommands: [["pnpm", "test"]],
+      outOfScope: [],
+      notes: null,
+    };
+
+    try {
+      const runsBefore = (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count;
+      const auditsBefore = (
+        await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched'")
+      ).rows[0]!.count;
+
+      // 1. No contract -> 422 contract_not_approved, no run, no audit
+      const noContract = await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/dispatch")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "remote-coding-contract" })
+        .expect(422);
+      expect(noContract.body.message).toBe("contract_not_approved");
+      expect((await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count).toBe(runsBefore);
+      expect(
+        (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched'"))
+          .rows[0]!.count,
+      ).toBe(auditsBefore);
+
+      // 2. Mock worker on task without contract -> still 201 QUEUED
+      const mockNoContract = await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/dispatch")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "mock-worker-a" })
+        .expect(201);
+      expect(mockNoContract.body.status).toBe("QUEUED");
+      await pool.query("DELETE FROM agent_runs");
+
+      // 3. Contract present but not approved -> 422 contract_not_approved
+      await request(codingApp.getHttpServer())
+        .put("/projects/alpha/tasks/1/contract")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send(validContract)
+        .expect(200);
+      const unapproved = await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/dispatch")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "remote-coding-contract" })
+        .expect(422);
+      expect(unapproved.body.message).toBe("contract_not_approved");
+      expect((await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count).toBe(0);
+
+      // 4. Contract approved -> 201 QUEUED
+      await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/contract/approve")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .expect(200);
+      const approved = await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/dispatch")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "remote-coding-contract" })
+        .expect(201);
+      expect(approved.body.status).toBe("QUEUED");
+      await pool.query("DELETE FROM agent_runs");
+
+      // 5. Contract edited after approval (trigger 0026 clears approval) -> 422 contract_not_approved
+      await request(codingApp.getHttpServer())
+        .put("/projects/alpha/tasks/1/contract")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ ...validContract, objective: "Edited objective after approval" })
+        .expect(200);
+      const editedAfterApprove = await request(codingApp.getHttpServer())
+        .post("/projects/alpha/tasks/1/dispatch")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA"))
+        .send({ workerSlug: "remote-coding-contract" })
+        .expect(422);
+      expect(editedAfterApprove.body.message).toBe("contract_not_approved");
+      expect((await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM agent_runs")).rows[0]!.count).toBe(0);
+    } finally {
+      await codingApp.close();
+      await pool.query("DELETE FROM agent_runs");
+      await pool.query(
+        `UPDATE tasks
+            SET contract = NULL,
+                contract_approved_at = NULL,
+                contract_approved_by = NULL,
+                contract_approved_sha256 = NULL
+          WHERE number = 1
+            AND project_id = (SELECT id FROM projects WHERE slug = 'alpha')`,
+      );
+      await pool.query("UPDATE workers SET archived_at = now(), enabled = false WHERE slug = 'remote-coding-contract'");
     }
   });
 });

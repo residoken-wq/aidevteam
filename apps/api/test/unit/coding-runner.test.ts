@@ -9,7 +9,7 @@ import { syncRepoMirror } from "@aidevteam/worker-runtime";
 import { pathToFileURL } from "node:url";
 import { RepoSyncError } from "../../src/github/repo-sync";
 import { ManagerError } from "../../src/manager/errors";
-import { CodingRunner, runBranchName, type CodingPatchProposer, type CodingRunContext } from "../../src/runs/coding-runner";
+import { CodingRunner, parseApprovedContract, runBranchName, type CodingPatchProposer, type CodingRunContext } from "../../src/runs/coding-runner";
 
 const RUN_ID = "3f2a9c1e-0000-4000-8000-000000000001";
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -329,5 +329,16 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(() => new CodingRunner({} as Pool, p, { repoRoot: "repos", worktreeRoot, baseRef: "main" })).toThrow(/absolute/);
     expect(() => new CodingRunner({} as Pool, p, { repoRoot, worktreeRoot, baseRef: "--upload-pack=x" })).toThrow(/baseRef/);
     expect(() => new CodingRunner({} as Pool, p, { repoRoot, worktreeRoot, baseRef: "main..x" })).toThrow(/baseRef/);
+  });
+});
+
+describe("parseApprovedContract (FIX-04)", () => {
+  it("returns parsed contract only when schema is valid and sha256 matches", () => {
+    const sha = canonicalContractSha256(contract);
+    expect(parseApprovedContract(contract, sha)).toEqual(contract);
+    expect(parseApprovedContract(null, sha)).toBeNull();
+    expect(parseApprovedContract(contract, null)).toBeNull();
+    expect(parseApprovedContract(contract, "0".repeat(64))).toBeNull();
+    expect(parseApprovedContract({ ...contract, objective: "modified" }, sha)).toBeNull();
   });
 });
