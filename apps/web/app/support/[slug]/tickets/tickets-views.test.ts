@@ -4,6 +4,7 @@ import {
   buildSupportSuggestionBundle,
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
+  type SupportAdminTicketDetail,
   type SupportProduct,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -30,6 +31,13 @@ vi.mock("../../../../lib/server-api", async (importOriginal) => {
 });
 
 import SupportTicketDetailPage from "./[ticketId]/page";
+import {
+  DUPLICATE_POLICY_NOTE,
+  DuplicateSuggestionsSection,
+  formatPendingConfirmation,
+  linkDuplicateTicket,
+  unlinkDuplicateTicket,
+} from "./duplicate-link-actions";
 import SupportTicketsPage from "./page";
 import { severityOptionsFor } from "./severity-decision-form";
 import {
@@ -233,9 +241,13 @@ describe("SupportTickets views & permission guards (P8-UI-01)", () => {
     const viewsSrc = fs.readFileSync(path.resolve(__dirname, "tickets-views.tsx"), "utf-8");
     const actionsSrc = fs.readFileSync(path.resolve(__dirname, "ticket-task-actions.tsx"), "utf-8");
     const severitySrc = fs.readFileSync(path.resolve(__dirname, "severity-decision-form.tsx"), "utf-8");
+    const dupSrc = fs.readFileSync(path.resolve(__dirname, "duplicate-link-actions.tsx"), "utf-8");
     expect(viewsSrc).not.toContain("dangerouslySetInnerHTML");
     expect(actionsSrc).not.toContain("dangerouslySetInnerHTML");
     expect(severitySrc).not.toContain("dangerouslySetInnerHTML");
+    expect(dupSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(dupSrc).not.toContain("window.confirm");
+    expect(dupSrc).not.toMatch(/\bconfirm\s*\(/);
   });
 
   it("renders suggestions panel with disabled create-task button until confirmed and escapes untrusted script strings (P8-08B AC-3)", () => {
@@ -648,6 +660,229 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(html).toContain('data-testid="ticket-status-feedback-panel"');
       expect(html).toContain('data-testid="status-feedback-error"');
       expect(html).toContain("Không thể tải bản nháp phản hồi trạng thái");
+    });
+  });
+
+  describe("Manual duplicate link UI (P8-07C)", () => {
+    const candA = "77777777-7777-4777-8777-777777777771";
+    const candB = "77777777-7777-4777-8777-777777777772";
+
+    const withCandidatesSuggestions = (): SupportTicketSuggestionsResponse => {
+      const bundle = buildSupportSuggestionBundle({
+        ticket: {
+          id: plainTicket.id,
+          product: sampleProduct.product_slug,
+          kind: plainTicket.kind,
+          status: plainTicket.status,
+          title: plainTicket.title,
+          description: plainTicket.description,
+          has_evidence: false,
+          release_version: plainTicket.release_version,
+          created_at: plainTicket.created_at,
+        },
+        candidates: [
+          {
+            id: candA,
+            product: sampleProduct.product_slug,
+            title: plainTicket.title,
+            description: plainTicket.description,
+            kind: plainTicket.kind,
+            release_version: plainTicket.release_version,
+            status: "open",
+            created_at: "2026-12-06T01:00:00.000Z",
+          },
+          {
+            id: candB,
+            product: sampleProduct.product_slug,
+            title: `${plainTicket.title} khác`,
+            description: plainTicket.description,
+            kind: plainTicket.kind,
+            release_version: plainTicket.release_version,
+            status: "open",
+            created_at: "2026-12-06T02:00:00.000Z",
+          },
+        ],
+        requested_by: { github_user_id: 900000003, role: "maintainer" },
+        locale: "vi",
+      });
+      return {
+        ticket_id: plainTicket.id,
+        generated_at: "2026-12-20T08:00:00.000Z",
+        bundle,
+        linked_task: null,
+        severity_decision: null,
+        requiresHuman: true,
+      };
+    };
+
+    it("shows mark/unmark buttons only when canManageDuplicates is true and renders policy note", () => {
+      const linkedTicket: SupportAdminTicketDetail = {
+        ...plainTicket,
+        duplicateOf: { id: candA, title: "Canonical <script>alert(9)</script>" },
+        duplicates: [{ id: candB, title: "Child ticket <img src=x>" }],
+      };
+      const suggestions = withCandidatesSuggestions();
+
+      const htmlWithWrite = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: linkedTicket,
+          suggestions,
+          canManageDuplicates: true,
+        }),
+      );
+      expect(htmlWithWrite).toContain(DUPLICATE_POLICY_NOTE);
+      expect(htmlWithWrite).toContain(`data-testid="duplicate-of-current"`);
+      expect(htmlWithWrite).toContain(`Trùng với ticket `);
+      expect(htmlWithWrite).toContain(`#${candA}`);
+      expect(htmlWithWrite).toContain(`data-testid="duplicate-unlink-btn"`);
+      expect(htmlWithWrite).toContain("Gỡ đánh dấu");
+      expect(htmlWithWrite).toContain(`data-testid="duplicate-mark-btn-${candB}"`);
+      expect(htmlWithWrite).toContain("Đánh dấu trùng với ticket này");
+      expect(htmlWithWrite).toContain(`data-testid="duplicate-backlinks"`);
+      expect(htmlWithWrite).not.toContain("<script>");
+      expect(htmlWithWrite).toContain("&lt;script&gt;alert(9)&lt;/script&gt;");
+      expect(htmlWithWrite).toContain("&lt;img src=x&gt;");
+
+      const htmlWithoutWrite = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: linkedTicket,
+          suggestions,
+          canManageDuplicates: false,
+        }),
+      );
+      expect(htmlWithoutWrite).toContain(DUPLICATE_POLICY_NOTE);
+      expect(htmlWithoutWrite).toContain(`data-testid="duplicate-of-current"`);
+      expect(htmlWithoutWrite).not.toContain("Đánh dấu trùng với ticket này");
+      expect(htmlWithoutWrite).not.toContain("Gỡ đánh dấu");
+      expect(htmlWithoutWrite).not.toContain("duplicate-unlink-btn");
+      expect(htmlWithoutWrite).not.toContain("duplicate-mark-btn-");
+    });
+
+    it("renders in-page confirmation box with confirm and cancel actions without window.confirm", () => {
+      const suggestions = withCandidatesSuggestions();
+      const linkConfirmHtml = renderToStaticMarkup(
+        createElement(DuplicateSuggestionsSection, {
+          productId: sampleProduct.id,
+          productSlug: sampleProduct.project_slug,
+          ticketId: plainTicket.id,
+          candidates: suggestions.bundle.duplicates.candidates,
+          globalReasons: suggestions.bundle.duplicates.reasons,
+          initialDuplicateOf: null,
+          duplicates: [],
+          canManageDuplicates: true,
+          initialPendingAction: { kind: "link", targetId: candA },
+        }),
+      );
+      expect(linkConfirmHtml).toContain('data-testid="duplicate-confirm-box"');
+      expect(linkConfirmHtml).toContain(formatPendingConfirmation({ kind: "link", targetId: candA }));
+      expect(linkConfirmHtml).toContain('data-testid="duplicate-confirm-submit"');
+      expect(linkConfirmHtml).toContain("Xác nhận");
+      expect(linkConfirmHtml).toContain('data-testid="duplicate-confirm-cancel"');
+      expect(linkConfirmHtml).toContain("Huỷ");
+
+      const hiddenForReadonly = renderToStaticMarkup(
+        createElement(DuplicateSuggestionsSection, {
+          productId: sampleProduct.id,
+          productSlug: sampleProduct.project_slug,
+          ticketId: plainTicket.id,
+          candidates: suggestions.bundle.duplicates.candidates,
+          globalReasons: suggestions.bundle.duplicates.reasons,
+          initialDuplicateOf: null,
+          duplicates: [],
+          canManageDuplicates: false,
+          initialPendingAction: { kind: "link", targetId: candA },
+        }),
+      );
+      expect(hiddenForReadonly).not.toContain('data-testid="duplicate-confirm-box"');
+    });
+
+    it("calls PUT/DELETE endpoints via linkDuplicateTicket and unlinkDuplicateTicket helpers", async () => {
+      const putFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ticket_id: plainTicket.id,
+          duplicateOf: { id: candA, title: "Canonical" },
+          linked_by_github_user_id: 900000003,
+          created_at: "2026-12-20T10:00:00.000Z",
+          requiresHuman: true,
+        }),
+      });
+      const putRes = await linkDuplicateTicket(
+        sampleProduct.id,
+        plainTicket.id,
+        candA,
+        putFetch as unknown as typeof fetch,
+      );
+      expect(putFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(plainTicket.id)}/duplicate-of`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ duplicateOfTicketId: candA }),
+          credentials: "same-origin",
+        },
+      );
+      expect(putRes.ok).toBe(true);
+
+      const delFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ticket_id: plainTicket.id,
+          removed: true,
+          requiresHuman: true,
+        }),
+      });
+      const delRes = await unlinkDuplicateTicket(
+        sampleProduct.id,
+        plainTicket.id,
+        delFetch as unknown as typeof fetch,
+      );
+      expect(delFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(plainTicket.id)}/duplicate-of`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        },
+      );
+      expect(delRes.ok).toBe(true);
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        json: async () => ({ message: "Forbidden" }),
+      });
+      const errRes = await linkDuplicateTicket(
+        sampleProduct.id,
+        plainTicket.id,
+        candA,
+        errFetch as unknown as typeof fetch,
+      );
+      expect(errRes.ok).toBe(false);
+    });
+
+    it("passes canManageDuplicates from task:write on SupportTicketDetailPage", async () => {
+      const detailTicket: SupportAdminTicketDetail = {
+        ...plainTicket,
+        duplicateOf: { id: candA, title: "Canonical issue" },
+        duplicates: [],
+      };
+      mockApiGet.mockResolvedValueOnce(makeMe("maintainer"));
+      mockApiGet.mockResolvedValueOnce(sampleProduct);
+      mockApiGet.mockResolvedValueOnce(detailTicket);
+      mockApiGet.mockResolvedValueOnce(withCandidatesSuggestions());
+      mockApiGet.mockResolvedValueOnce(null);
+
+      const element = await SupportTicketDetailPage({
+        params: Promise.resolve({ slug: "demo-project", ticketId: plainTicket.id }),
+      });
+      const html = renderToStaticMarkup(element);
+      expect(html).toContain("Đánh dấu trùng với ticket này");
+      expect(html).toContain("Gỡ đánh dấu");
     });
   });
 });
