@@ -151,6 +151,16 @@ async function contextFor(browser, token) {
       const resNotFound = await vpage.goto(`${BASE}/runs/00000000-0000-0000-0000-000000000000`);
       assert.equal(resNotFound.status(), 404, "non-existent uuid should return 404");
     });
+
+    const pmctx = await contextFor(browser, process.env.PM_TOKEN);
+    const pmpage = await pmctx.newPage();
+
+    await step("UAT-09-25: unassigned project_member gets 404 on /runs/<id>", async () => {
+      assert.ok(runUrl, "runUrl should have been set by maintainer step");
+      const res = await pmpage.goto(runUrl);
+      assert.equal(res.status(), 404, "unassigned project_member should get 404 on run page");
+      assert.equal(await pmpage.getByTestId("run-status").count(), 0);
+    });
   } finally {
     await browser.close();
   }

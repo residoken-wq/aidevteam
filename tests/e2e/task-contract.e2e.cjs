@@ -157,7 +157,14 @@ async function contextFor(browser, token) {
       await maintPage.getByTestId("contract-approved-save-notice").waitFor();
       await maintPage.getByLabel("Ghi chú").fill("E2E test note edited after approval");
       await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
-      await maintPage.getByTestId("save-reapproval-confirm").waitFor();
+      const reapprovalConfirm = maintPage.getByTestId("save-reapproval-confirm");
+      await reapprovalConfirm.waitFor();
+      await reapprovalConfirm.getByRole("button", { name: "Huỷ", exact: true }).click();
+      await reapprovalConfirm.waitFor({ state: "detached" });
+      assert.match(maintPage.url(), /\/projects\/contract-e2e\/tasks\/1\/contract$/);
+
+      await maintPage.getByRole("button", { name: "Lưu hợp đồng" }).click();
+      await reapprovalConfirm.waitFor();
       await maintPage.getByTestId("confirm-save-reapproval-btn").click();
       await maintPage.waitForURL(`${BASE}/projects/contract-e2e/tasks/1`);
       await maintPage.getByTestId("step-contract-badge").filter({ hasText: "Chờ duyệt" }).waitFor();

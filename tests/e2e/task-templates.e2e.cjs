@@ -168,6 +168,25 @@ async function contextFor(browser, token) {
       }).waitFor({ state: "detached" });
     });
 
+    await step("UAT-09-14: creating a task with large-feature template shows split hint and pre-fills 5 ACs", async () => {
+      await maintPage.goto(`${BASE}/projects/task-templates-e2e/tasks`);
+      await maintPage.getByTestId("toggle-create-task-panel").click();
+      await maintPage.getByTestId("create-task-template").selectOption("large-feature");
+      await maintPage.getByTestId("create-task-template-hint").filter({ hasText: "tách" }).waitFor();
+      await maintPage.getByLabel("Tiêu đề").fill("Large feature create-task E2E");
+      await maintPage.getByLabel("Mô tả").fill("Cần tách nhỏ module nếu quá lớn");
+      await maintPage.getByRole("button", { name: "Tạo task" }).click();
+
+      await maintPage.waitForURL(`${BASE}/projects/task-templates-e2e/tasks/3`);
+      await maintPage.getByTestId("step-contract-link").click();
+      await maintPage.waitForURL(`${BASE}/projects/task-templates-e2e/tasks/3/contract`);
+
+      for (let i = 0; i < 5; i += 1) {
+        const acVal = await maintPage.getByTestId(`contract-ac-input-${i}`).inputValue();
+        assert.ok(acVal.length > 0, `AC-${i + 1} should be pre-filled`);
+      }
+    });
+
     await maint.close();
   } finally {
     await browser.close();
