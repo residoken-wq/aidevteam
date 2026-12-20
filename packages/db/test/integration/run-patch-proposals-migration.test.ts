@@ -1,11 +1,11 @@
 import type { Pool } from "pg";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
 describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
+  beforeAll(() => resetSchema(pool));
   afterAll(() => pool.end());
 
   it("applies migrations up -> down -> up cleanly", async () => {
