@@ -16,23 +16,23 @@
   ```bash
   bash deploy/smoke.sh --api-url http://127.0.0.1:3001 --web-url http://192.168.250.40:3301 [--public-url https://...]
   ```
-- [ ] **Health probe nội bộ trên VPS** (kỳ vọng HTTP `200`; nếu `503` kiểm tra DB/migration, `docs/operations/CICD.md` §3.4, `docs/releases/0.1/PRODUCTION_RUNBOOK.md` §E1):
+- [ ] **Health probe nội bộ trên VPS** (kỳ vọng HTTP `200`; nếu `503` kiểm tra DB/migration, `docs/operations/CICD.md` §3.4, `release-run.sh` mục D2, `docs/operations/RELEASE_AUTOMATION.md` §5.0):
   ```bash
   curl -fsS http://127.0.0.1:3001/health/ready
   ```
-- [ ] **Header bảo mật API (`FIX-03`)** (kỳ vọng `200` và đủ 5 header bảo mật, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §D2):
+- [ ] **Header bảo mật API (`FIX-03`)** (kỳ vọng `200` và đủ 5 header bảo mật, `release-run.sh` mục D2, `docs/operations/RELEASE_AUTOMATION.md` §5.0):
   ```bash
   curl -sS -o /dev/null -D - http://127.0.0.1:3001/health/ready | grep -iE '^(HTTP/|x-content-type-options|x-frame-options|content-security-policy|referrer-policy|cross-origin-resource-policy)'
   ```
-- [ ] **Kiểm tra cờ tắt mặc định trên endpoint** (khi release cấu hình tắt Gateway, kỳ vọng `404`, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §D3):
+- [ ] **Kiểm tra cờ tắt mặc định trên endpoint** (khi release cấu hình tắt Gateway, kỳ vọng `404`, `release-run.sh` mục D3):
   ```bash
   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/support/embed/frame-policy
   ```
-- [ ] **Kiểm tra domain công khai & header từ máy ngoài VPS** (kỳ vọng `200` hoặc redirect `/login` cùng domain, đủ HSTS, `X-Content-Type-Options`, CSP, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §E1):
+- [ ] **Kiểm tra domain công khai & header từ máy ngoài VPS** (kỳ vọng `200` hoặc redirect `/login` cùng domain, đủ HSTS, `X-Content-Type-Options`, CSP, `RELEASE_AUTOMATION.md` §5.0, sau bước 3):
   ```bash
   curl -sSI https://aicenter.conix.cloud/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
   ```
-- [ ] **Kiểm tra trạng thái container `api`, `web`, `notifier` và log policy / notifier** (kỳ vọng các service `running`/`Up`, `policy_loaded version=1.0.2`, `notifier` nghỉ hoặc active đúng cấu hình, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §D1):
+- [ ] **Kiểm tra trạng thái container `api`, `web`, `notifier` và log policy / notifier** (kỳ vọng các service `running`/`Up`, `policy_loaded version=1.0.2`, `notifier` nghỉ hoặc active đúng cấu hình, `release-run.sh` mục D1):
   ```bash
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=200 api 2>&1 | grep -E 'policy_' | tail -3
@@ -42,7 +42,7 @@
   ```bash
   sudo /opt/aidevteam/collect-evidence.sh [--out <dir>] [--health-url <url>]
   ```
-- [ ] **UAT sau deploy trên production & ký `/approve-uat <digest>`**: thực hiện theo `PRODUCTION_RUNBOOK.md` mục E của release tương ứng; Owner (`228839459`) comment `/approve-uat <digest>` trên PR manifest nếu đạt (`docs/operations/RELEASE_POLICY.md` §2, §4).
+- [ ] **UAT sau deploy trên production & ký `/approve-uat <digest>`**: thực hiện theo `UAT_CHECKLIST.md` của release tương ứng (`docs/operations/RELEASE_AUTOMATION.md` §5.0, sau bước 3); Owner (`228839459`) comment `/approve-uat <digest>` trên PR manifest nếu đạt (`docs/operations/RELEASE_POLICY.md` §2, §4).
 - [ ] **Thu thập metrics realtime / cảnh báo T+0 đẩy tự động ra ngoài VPS**: **`CHƯA CÓ CÔNG CỤ`** (repo chưa có Prometheus/Grafana hoặc probe giám sát ngoài tự động; kiểm tra thủ công bằng các lệnh trên).
 
 ---
@@ -53,7 +53,7 @@
   ```bash
   curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/health/ready
   ```
-- [ ] **Kiểm tra domain công khai từ máy ngoài VPS** (không lỗi `502`/`504` qua NPM, giữ nguyên header bảo mật, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §E1):
+- [ ] **Kiểm tra domain công khai từ máy ngoài VPS** (không lỗi `502`/`504` qua NPM, giữ nguyên header bảo mật, `RELEASE_AUTOMATION.md` §5.0, sau bước 3):
   ```bash
   curl -sSI https://aicenter.conix.cloud/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
   ```
@@ -83,7 +83,7 @@
 
 ## 3. T+24h — Sau deploy 24 giờ (chu kỳ ngày, backup, cron)
 
-- [ ] **Kiểm tra smoke trên VPS và domain công khai từ máy ngoài VPS** (`docs/operations/POST_DEPLOY_RUNBOOK.md` §2, `docs/releases/0.4/PRODUCTION_RUNBOOK.md` §E1):
+- [ ] **Kiểm tra smoke trên VPS và domain công khai từ máy ngoài VPS** (`docs/operations/POST_DEPLOY_RUNBOOK.md` §2, `RELEASE_AUTOMATION.md` §5.0, sau bước 3):
   ```bash
   sudo /opt/aidevteam/smoke.sh --api-url ... --web-url ...
   curl -sSI https://aicenter.conix.cloud/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Tests for deploy/release-prepare.sh (OPS-15) with fakes from lib_release_steps.sh.
+set -uo pipefail
+. "$(dirname "$0")/lib_release_steps.sh"
+SCRIPT="$ROOT/deploy/release-prepare.sh"
+
+reset_vps() {
+  rm -rf "$STATE"/* "$ETC/release-$VERSION.env" "$OPT"/*.before-* "$OPT/evidence"
+  printf '#!/usr/bin/env bash\necho old release.sh\n' > "$OPT/release.sh"
+  for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh compose.yaml; do cp "$REPO/deploy/$f" "$OPT/$f"; done
+  : > "$CALLS"
+}
+run_prepare() {
+  bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json --manifest-sha256 "${M_SHA:-$MANIFEST_SHA}" \
+    --release-sh-sha256 "$RELEASE_SH_SHA" --manifest-digest "$DIGEST" \
+    --expected-flags "${FLAGS:-WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED}" --prev-env "$ETC/release-9.8.env" \
+    --not-before "2026-12-20 14:00" --github-user-id 1001 "$@" 2>&1
+}
+
+# 1. happy path
+reset_vps
+out="$(run_prepare)"; rc=$?
+expect "happy path" 0 "$rc" "$out" "OK   A1 checksums" "OK   A5 CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" \
+  "expected after release 0048|fake_table" "OK   A7 dry-run" "/approve-production $DIGEST"
+st="$(cat "$STATE/$VERSION.state" 2>/dev/null)"
+for line in "VERSION=$VERSION" "MANIFEST_DIGEST=$DIGEST" "API_IMAGE=$API" "WEB_IMAGE=$WEB" "EXPECTED_MIGRATION=0048|fake_table" \
+  "EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" "NOT_BEFORE=2026-12-20 14:00" "REMOTE_WORKERS=1" "RELEASE_SH_SHA256=$RELEASE_SH_SHA"; do
+  printf '%s\n' "$st" | grep -qxF "$line" && pass "state has $line" || fail "state lacks $line"
+done
+grep -qxF "API_IMAGE=$API" "$ETC/release-$VERSION.env" && grep -qxF "WEB_IMAGE=$WEB" "$ETC/release-$VERSION.env" \
+  && pass "release-env images replaced" || fail "release-env images not replaced"
+grep -q "old release.sh" "$OPT/release.sh.before-$VERSION" && pass "previous release.sh kept" || fail "previous release.sh not kept"
+cmp -s "$OPT/release.sh" "$REPO/deploy/release.sh" && pass "release.sh installed" || fail "release.sh not installed"
+[ -x "$OPT/release-run.sh" ] && pass "release-run.sh installed" || fail "release-run.sh not installed"
+grep -q -- "--dry-run" "$CALLS" && pass "dry-run called" || fail "dry-run not called"
+grep -qF "$OLD_API node node_modules/@aidevteam/db/dist/admin-cli.js release manifest create conix aidevteam" "$CALLS" \
+  && pass "manifest registered with running api image" || fail "manifest not registered with running api image"
+grep -q "docker compose\|up -d" "$CALLS" && fail "prepare touched running containers" || pass "prepare did not touch running containers"
+
+# 2. manifest checksum mismatch
+reset_vps
+out="$(M_SHA="$(printf '0%.0s' {1..64})" run_prepare)"; rc=$?
+expect "manifest checksum mismatch stops" 1 "$rc" "$out" "STOP A1 manifest.json sha256 mismatch"
+grep -q "docker pull" "$CALLS" && fail "pulled after checksum mismatch" || pass "nothing pulled after checksum mismatch"
+
+# 3. wrong flags
+reset_vps
+out="$(FLAGS=WORKER_API_ENABLED run_prepare)"; rc=$?
+expect "unexpected enabled flag stops" 1 "$rc" "$out" "STOP A5 enabled flags differ"
+
+# 4. migration already applied
+reset_vps
+out="$(FAKE_MIG='0047|fake_first' run_prepare)"; rc=$?
+expect "migration already applied stops" 1 "$rc" "$out" "STOP A6 database is at 0047|fake_first"
+
+# 5. changed deploy script
+reset_vps
+echo "# changed on VPS" >> "$OPT/deploy.sh"
+out="$(run_prepare)"; rc=$?
+expect "changed deploy script stops" 1 "$rc" "$out" "STOP A2 deploy scripts differ from the repo: deploy.sh"
+out="$(run_prepare --install-changed-scripts)"; rc=$?
+expect "changed deploy script installed with flag" 0 "$rc" "$out" "installed deploy.sh"
+grep -q "changed on VPS" "$OPT/deploy.sh.before-$VERSION" && pass "previous deploy.sh kept" || fail "previous deploy.sh not kept"
+
+# 6. run in flight
+reset_vps
+out="$(FAKE_INFLIGHT=2 run_prepare)"; rc=$?
+expect "remote_coding run in flight stops" 1 "$rc" "$out" "STOP A9 2 remote_coding run(s)"
+[ -e "$STATE/$VERSION.state" ] && fail "state written despite A9 stop" || pass "no state after A9 stop"
+
+# 7. registered digest differs
+reset_vps
+out="$(FAKE_ADMIN_OUT="digest=sha256:$(printf '1%.0s' {1..64}) target_sha=$TARGET_SHA created" run_prepare)"; rc=$?
+expect "registered digest mismatch stops" 1 "$rc" "$out" "STOP A8 registered digest differs"
+
+# 8. dry-run failure
+reset_vps
+out="$(FAKE_DRYRUN_RC=1 run_prepare)"; rc=$?
+expect "dry-run failure stops" 1 "$rc" "$out" "STOP A7 dry-run failed"
+
+# 9. wrong release-env permissions
+reset_vps
+out="$(FAKE_STAT='root:root 644' run_prepare)"; rc=$?
+expect "release-env permissions stop" 1 "$rc" "$out" "STOP A3"
+
+# 10. bad arguments
+out="$(bash "$SCRIPT" --manifest-path ../etc/passwd 2>&1)"; rc=$?
+expect "bad manifest path rejected" 2 "$rc" "$out" "invalid argument"
+out="$(FLAGS=NOT_A_REAL_FLAG run_prepare)"; rc=$?
+expect "unknown flag rejected" 2 "$rc" "$out" "unknown flag"
+out="$(FAKE_UID=0 run_prepare)"; rc=$?
+expect "refuses to run as root" 1 "$rc" "$out" "not with sudo"
+
+# 11. no migrations in manifest -> expected migration is the current one
+reset_vps
+sed -i 's/"migrations": \[.*\]/"migrations": []/' "$REPO/docs/releases/9.9/manifest.json"
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)" run_prepare)"; rc=$?
+expect "no migrations keeps current" 0 "$rc" "$out" "expected after release 0046|fake_previous"
+
+# 12. node fallback when python3 is unusable
+reset_vps
+hide_python
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" run_prepare)"; rc=$?
+expect "node fallback parses manifest" 0 "$rc" "$out" "OK   A1b manifest release_version=$VERSION"
+
+# 13. field finding: default per-release src left by root is removed with sudo (exact path only)
+reset_vps
+hide_python
+DEF_SRC="$TMP/aidevteam-src-9.9"
+mkdir -p "$DEF_SRC/.git"; touch "$DEF_SRC/.git/description"
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" FAKE_SRC_OWNER=root run_prepare)"; rc=$?
+expect "root-owned default src removed with sudo" 0 "$rc" "$out" "src=$DEF_SRC"
+grep -qxF "sudo rm -rf -- $DEF_SRC" "$CALLS" && pass "sudo rm only on the exact default path" || fail "sudo rm not called on default src"
+reset_vps
+OTHER_SRC="$TMP/custom-src"; mkdir -p "$OTHER_SRC"
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" FAKE_SRC_OWNER=root run_prepare --src "$OTHER_SRC")"; rc=$?
+expect "root-owned custom src stops" 1 "$rc" "$out" "STOP A1 $OTHER_SRC exists and is not owned by operator"
+grep -q "^sudo rm" "$CALLS" && fail "sudo rm used on a custom src" || pass "no sudo rm on a custom src"
+
+# 14. field finding: psql runs as root with PG* from the release-env and -w (never prompts)
+reset_vps
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" run_prepare)"; rc=$?
+expect "psql via release-env" 0 "$rc" "$out" "OK   A6 current 0046|fake_previous"
+grep -qxF "psql PGHOST=192.168.250.40 PGUSER=aidevteam PGDATABASE=aidevteam PGPASSFILE=/etc/aidevteam/fake.pgpass -w" "$CALLS" \
+  && pass "psql gets PG* from release-env and -w" || fail "psql not called with release-env PG* and -w"
+reset_vps
+printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$OLD_API" "$OLD_API" > "$ETC/release-nopg.env"
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
+  --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
+  --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-nopg.env" \
+  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+expect "release-env without PG keys stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
+reset_vps
+printf 'API_IMAGE=%s\nWEB_IMAGE=%s\nPGHOST=bad host;rm\nPGUSER=aidevteam\nPGDATABASE=aidevteam\n' "$OLD_API" "$OLD_API" > "$ETC/release-badpg.env"
+out="$(bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
+  --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
+  --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-badpg.env" \
+  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+expect "invalid PGHOST stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
+
+finish

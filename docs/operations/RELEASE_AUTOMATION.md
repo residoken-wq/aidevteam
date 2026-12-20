@@ -59,13 +59,81 @@ pnpm release:report \
 - `--deploy-log` và `--smoke-log` được coi là dữ liệu không tin cậy: giới hạn tối đa 1 MiB, chỉ trích dòng khớp regex (`action=deploy result=…`, `PASS`/`FAIL`), và escape `|`, `<`, `` ` `` trước khi đưa vào Markdown.
 - Người duyệt chỉ được ghi bằng GitHub user ID số, không ghi tên hiển thị hay username.
 
-## 5. Deploy một lệnh trên VPS (OPS-04)
+## 5. Deploy production 3 bước (OPS-15) và `release.sh` (OPS-04)
 
 > Tài liệu vận hành cho Owner/operator trên VPS. Claude và agent **không** chạy lệnh deploy trên production (`CLAUDE.md` §0, §2-1).
+> Từ release 0.9.1, mọi release production đi theo **3 bước** dưới đây. Runbook dài theo mẫu (`PRODUCTION_RUNBOOK.template.md`, `pnpm release:runbook`) đã bỏ. Các file `docs/releases/0.x/PRODUCTION_RUNBOOK.md` cũ là hồ sơ lịch sử, không dùng làm hướng dẫn (`docs/releases/README.md`).
 
-Script `deploy/release.sh` gộp các bước trong runbook (`pull`, kiểm tra cờ tính năng, `backup.sh`, `migrate status`/`up`, `deploy.sh`, `smoke.sh` và in khối tóm tắt) thành một lệnh duy nhất, gọi lại các script hiện có mà không thay đổi hành vi của `deploy.sh`, `backup.sh` hay `smoke.sh`.
+### 5.0 Ba bước
 
-### Cú pháp
+Đầu vào lấy từ hồ sơ release (`RELEASE_MANIFEST.md` của PR manifest đã merge): đường dẫn `manifest.json`, SHA-256 của `manifest.json` và `deploy/release.sh` trên `main`, digest manifest, danh sách cờ đang bật, file release-env của bản trước, khung train.
+
+**Lần đầu** trên VPS (chưa có `/opt/aidevteam/release-prepare.sh`): clone repo rồi cài 2 script. Từ lần sau, bước 1 tự cài bản mới nhất từ `main`.
+
+```bash
+d=$(mktemp -d) && git clone --depth 1 https://github.com/residoken-wq/aidevteam.git "$d" && sudo install -o root -g root -m 755 "$d/deploy/release-prepare.sh" "$d/deploy/release-run.sh" /opt/aidevteam/
+```
+
+**Bước 1: chuẩn bị** (user vận hành, **không** chạy bằng `sudo`, script tự gọi `sudo`; không đổi gì đang chạy):
+
+```bash
+/opt/aidevteam/release-prepare.sh --manifest-path docs/releases/<X.Y>/manifest.json --manifest-sha256 <hex> --release-sh-sha256 <hex> --manifest-digest sha256:<hex> --expected-flags <FLAG1,FLAG2|none> --prev-env /etc/aidevteam/release-<bản trước>.env --not-before "<YYYY-MM-DD HH:MM>" --github-user-id <id Owner>
+```
+
+Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục kiểm tra:
+
+| Mục | Nội dung |
+|---|---|
+| A1 | Clone `main`, so SHA-256 `manifest.json` và `release.sh`; đọc version, `target_sha`, image, migrations từ `manifest.json` (cần `python3` hoặc `node`) |
+| A2 | Cài `release.sh` (giữ bản cũ `release.sh.before-<version>`), cài `release-prepare.sh`/`release-run.sh`; script deploy khác (`deploy.sh`, `compose.yaml`, `smoke.sh`, `backup.sh`, `restore.sh`, `collect-evidence.sh`) khác repo thì dừng, trừ khi truyền `--install-changed-scripts` (giữ bản cũ `<file>.before-<version>`) |
+| A3 | Tạo `/etc/aidevteam/release-<version>.env` từ file bản trước, thay `API_IMAGE`/`WEB_IMAGE`; quyền `root:root 600` |
+| A4 | `docker pull` 2 image |
+| A5 | Tên cờ đang bật trong `app.env` (chỉ in tên) phải đúng `--expected-flags` |
+| A6 | Migration hiện tại phải nhỏ hơn migration đầu tiên của manifest; ghi migration mong đợi sau release |
+| A7 | `release.sh --dry-run --manifest`: có `Manifest OK`, `MANUAL APPROVAL MODE`, tới `[8/8]`, không có `ERROR` |
+| A8 | Đăng ký manifest bằng image api **đang chạy**; digest phải bằng `--manifest-digest` |
+| A9 | Không còn lượt chạy `remote_coding` `QUEUED`/`RUNNING` |
+
+Truy vấn DB (A6, A9, D4, D5) chạy bằng `root` với `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` lấy từ file release-env (cùng thiết lập `backup.sh` dùng) và `psql -w` nên không bao giờ hỏi mật khẩu; script chỉ truyền đường dẫn file mật khẩu, không mở file. Release-env thiếu 3 khoá đầu thì dừng ở A3. Mã nguồn clone vào `/tmp/aidevteam-src-<X.Y>` (thư mục riêng theo release, thuộc user vận hành); nếu thư mục mặc định này do `root` để lại từ lần trước thì script xoá bằng `sudo` (chỉ đúng đường dẫn đó).
+
+Xong, script ghi state `/var/lib/aidevteam/release-state/<version>.state` (root, mode 600, không chứa secret) và in đúng dòng cần comment ở bước 2.
+
+**Bước 2: Owner duyệt.** Owner comment một dòng trên PR manifest, không sửa sau khi gửi:
+
+```text
+/approve-production sha256:<digest>
+```
+
+Claude đối chiếu qua GitHub API (tác giả ID `228839459`, digest, comment chưa sửa, còn trong TTL) và báo **khớp**. Chỉ sang bước 3 sau khi đã khớp.
+
+**Bước 3: release và kiểm tra sau deploy** (terminal thật, user vận hành, không sớm hơn 15 phút trước khung):
+
+```bash
+/opt/aidevteam/release-run.sh --version <X.Y.Z> --approval-ref "https://github.com/residoken-wq/aidevteam/pull/<N>#issuecomment-<ID>"
+```
+
+- Kiểm tra lại SHA-256 `manifest.json` và `release.sh` so với bước 1; khác thì dừng.
+- Gọi `release.sh --manual-approval --skip-public-smoke --manifest …`. Ở bước 3/8, `release.sh` in tên cờ đang bật và hỏi `yes`: gõ `yes` chỉ khi đúng danh sách cờ của bước 1.
+- `release.sh` lỗi: tự chạy `collect-evidence.sh` (chỉ đọc) rồi dừng. **Không** tự rollback.
+- Thành công: in `summary.txt` của thư mục bằng chứng, rồi kiểm tra D1 (4 service `running`, image đúng, `policy_loaded`, `worker started`), D2 (health `200` + 5 header bảo mật), D3 (gateway `404` khi tắt; Worker API `401` khi bật `WORKER_API_ENABLED`, `404` khi tắt), D5 (migration đúng mong đợi), D4 (worker từ xa gửi heartbeat trong 3 phút, chỉ khi có worker từ xa).
+- Exit `0` khi mọi mục OK; `1` khi dừng hoặc có mục `FAIL` (Owner quyết định rollback bằng `deploy.sh --rollback`).
+
+Sau bước 3: UAT trên trình duyệt theo `UAT_CHECKLIST.md` của release, rồi Owner comment `/approve-uat sha256:<digest>`. Gửi Claude toàn bộ output bước 1 và bước 3 để soạn `POST_RELEASE_REPORT.md` và `APPROVAL_RECORD.md` (`pnpm release:report`).
+
+Kiểm thử tự động (không cần Docker, DB hay mạng):
+
+```bash
+bash tests/deploy/test_release_prepare.sh
+bash tests/deploy/test_release_run.sh
+```
+
+Chưa chạy trên VPS thật trước release 0.9.1 (`UNVERIFIED`); lần chạy đầu cần Claude theo dõi output.
+
+### 5.1 `release.sh` (được gọi bên trong bước 1 và 3)
+
+Script `deploy/release.sh` gộp `pull`, kiểm tra cờ tính năng, `backup.sh`, `migrate status`/`up`, `deploy.sh`, `smoke.sh` và in khối tóm tắt thành một lệnh, gọi lại các script hiện có mà không thay đổi hành vi của `deploy.sh`, `backup.sh` hay `smoke.sh`. Bình thường operator không gọi trực tiếp.
+
+#### Cú pháp
 
 ```bash
 sudo /opt/aidevteam/release.sh \
@@ -78,7 +146,7 @@ sudo /opt/aidevteam/release.sh \
 - `--dry-run`: chạy bước 1 (Preflight), bước 2b (chạy thật `release gate` vì chỉ đọc và ghi audit; nếu gate fail vẫn thoát khác 0), bước 3 (chỉ in lệnh `docker run`), và gọi `deploy.sh --dry-run`. Không `docker pull`, không backup, không migrate và không deploy thật.
 - `--skip-public-smoke`: bỏ `--public-url` khi gọi `smoke.sh` (hữu ích trên VPS khi gặp hairpin timeout tới domain công khai qua NPM; khi đó kiểm tra `--public-url` từ máy ngoài VPS).
 
-### Định dạng `--release-env`
+#### Định dạng `--release-env`
 
 File `--release-env` phải là file thường (không phải symlink), thuộc sở hữu `root` (`uid=0`), không cho `group`/`other` ghi (ví dụ `chmod 600`). Script dùng parser riêng, **không** dùng `source`/`.`/`eval`. Mọi dòng phải khớp `^[A-Z_]+=.*$`, key phải nằm trong allowlist:
 
@@ -95,7 +163,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
   - `TARGET_SHA`: 40 hex lowercase.
   - `PIPELINE_RUN_ID`: chuỗi số (`^[0-9]{1,20}$`).
 
-### Thứ tự các bước
+#### Thứ tự các bước
 
 1. **Preflight**: kiểm tra digest image theo `IMAGE_RE`, `--approval-ref`, chế độ gate (`gate` đủ 5 khoá hoặc `manual` với `--manual-approval`), danh tính stack (`DEPLOY_DIR`, `COMPOSE_PROJECT`, `.compose-project`) và giữ lock file `.release.lock`.
 2. **Pull**: `docker pull` cho cả `API_IMAGE` và `WEB_IMAGE`.
@@ -111,7 +179,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 7. **Smoke**: gọi `smoke.sh` (`--public-url` mặc định được truyền nếu có `PUBLIC_URL` và không bật `--skip-public-smoke`). Nếu smoke fail, script thoát khác 0, không tự rollback và in lệnh rollback cho operator quyết định.
 8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
 
-### Kiểm thử tự động
+#### Kiểm thử tự động
 
 ```bash
 bash tests/deploy/test_release.sh

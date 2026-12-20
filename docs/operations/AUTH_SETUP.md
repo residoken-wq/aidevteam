@@ -52,7 +52,7 @@ docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env
 ```
  Gỡ: `… allowlist-cli.js remove <github_user_id>` (thu hồi luôn session đang mở). Mọi thay đổi ghi audit.
 
-> Đường dẫn `node_modules/@aidevteam/db/dist/…` trong image api: đã kiểm chứng 02/12/2026 bằng cách dựng lại bundle cục bộ (`pnpm --filter @aidevteam/api deploy --legacy --prod`), **chưa** chạy trên image thật. Release đầu: migrate **trước** deploy bằng `docker run --network host` với image theo digest — xem `docs/releases/0.1/PRODUCTION_RUNBOOK.md` mục C (lệnh `docker compose … run` ở trên cần thêm `--env-file host.env --env-file release.env`, chỉ dùng được sau lần deploy đầu).
+> Đường dẫn `node_modules/@aidevteam/db/dist/…` trong image api: đã kiểm chứng 02/12/2026 bằng cách dựng lại bundle cục bộ (`pnpm --filter @aidevteam/api deploy --legacy --prod`), **chưa** chạy trên image thật. Release đầu: migrate **trước** deploy bằng `docker run --network host` với image theo digest — xem hồ sơ lịch sử `docs/releases/0.1/PRODUCTION_RUNBOOK.md` mục C; release hiện nay migrate trong `release.sh`, gọi qua 3 bước ở `docs/operations/RELEASE_AUTOMATION.md` §5.0 (lệnh `docker compose … run` ở trên cần thêm `--env-file host.env --env-file release.env`, chỉ dùng được sau lần deploy đầu).
 
 ## 4. Kiểm tra sau khi cấu hình (staging trước)
 1. Mở `https://<domain>/` → chuyển về `/login`.
