@@ -4,7 +4,8 @@
  * (b) First Tab on /dashboard focuses the skip link ("Bỏ qua tới nội dung chính"); Enter moves focus into #main-content;
  * (c) Keyboard navigation through sidebar to "Dự án" link, Enter navigates to /projects with aria-current="page";
  * (d) Accessible names on /projects, /agents, /provider-accounts, /workers, /members, /guide,
- *     /projects/example-project/contracts, /projects/example-project/github, and /projects/a11y-e2e/tasks/1/contract
+ *     /projects/example-project/contracts, /projects/example-project/github, /projects/a11y-e2e/tasks/1/contract,
+ *     and support pages (/support, /support/a11y-support-e2e, /kb, /tickets)
  *     for all visible input, select, textarea;
  * (e) Exactly 1 h1 per page and html[lang="vi"];
  * (f) Unauthenticated user visiting /profile redirected to /login.
@@ -260,6 +261,44 @@ async function contextFor(browser, token) {
         headers: { Origin: BASE },
       });
       assert.ok(approveRes.ok(), `approve fixture contract: ${approveRes.status()} ${await approveRes.text()}`);
+    });
+
+    await step("support pages (/support, /support/a11y-support-e2e, /kb, /tickets) controls have accessible names, 1 h1, and html[lang='vi'] (E2E-17)", async () => {
+      const supportSlug = "a11y-support-e2e";
+      const secretRef = ["env:AIDEV_SECRET", "SUPPORT_A11Y_E2E"].join("_");
+
+      const projRes = await adminCtx.request.post(`${BASE}/api/projects`, {
+        data: { slug: supportSlug, name: "A11y Support E2E Fake Project" },
+        headers: { Origin: BASE },
+      });
+      assert.ok(projRes.ok() || projRes.status() === 409, `create project ${supportSlug}: ${projRes.status()} ${await projRes.text()}`);
+
+      const prodRes = await adminCtx.request.post(`${BASE}/api/projects/${supportSlug}/support-product`, {
+        data: { product_slug: supportSlug, display_name: "A11y Support E2E Product", status: "active" },
+        headers: { Origin: BASE },
+      });
+      assert.ok(prodRes.ok() || prodRes.status() === 409, `create support product ${supportSlug}: ${prodRes.status()} ${await prodRes.text()}`);
+
+      const envRes = await adminCtx.request.post(`${BASE}/api/projects/${supportSlug}/support-product/environments`, {
+        data: {
+          environment: "staging",
+          allowed_origins: ["https://staging.example.com"],
+          identity_verification_secret_ref: secretRef,
+        },
+        headers: { Origin: BASE },
+      });
+      assert.ok(envRes.ok() || envRes.status() === 409, `create support env ${supportSlug}: ${envRes.status()} ${await envRes.text()}`);
+
+      const supportRoutes = [
+        "/support",
+        `/support/${supportSlug}`,
+        `/support/${supportSlug}/kb`,
+        `/support/${supportSlug}/tickets`,
+      ];
+      for (const route of supportRoutes) {
+        await checkAccessibleControlNames(adminPage, route);
+        await checkSingleH1AndLangVi(adminPage, route);
+      }
     });
 
     await step("unauthenticated user opening /profile is redirected to /login (AC-5)", async () => {
