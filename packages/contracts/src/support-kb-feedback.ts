@@ -514,3 +514,77 @@ export function isProposalStale(
     parsedDoc.content_sha256 !== parsedProposal.base_content_sha256
   );
 }
+
+// ---------------------------------------------------------------------------
+// P9-06B: Persisted Support KB Edit Proposal API contracts
+// ---------------------------------------------------------------------------
+
+export const KB_PROPOSAL_STATUSES = ["pending", "approved", "rejected"] as const;
+export type KbProposalStatus = (typeof KB_PROPOSAL_STATUSES)[number];
+export const KbProposalStatusSchema = z.enum(KB_PROPOSAL_STATUSES);
+
+export const SupportKbProposalCreateSchema = z
+  .object({
+    ticket_id: SafeUuidSchema,
+    document_id: SafeUuidSchema,
+    kind: KbFeedbackKindSchema,
+    excerpt: rejectNullBytes(
+      z
+        .string()
+        .max(
+          KB_FEEDBACK_EXCERPT_MAX_CHARS,
+          `excerpt: at most ${KB_FEEDBACK_EXCERPT_MAX_CHARS} characters`,
+        )
+        .transform((v) => v.trim())
+        .pipe(z.string().min(1, "excerpt is required")),
+    ).optional(),
+  })
+  .strict();
+
+export type SupportKbProposalCreate = z.input<typeof SupportKbProposalCreateSchema>;
+
+export const SupportKbProposalListQuerySchema = z
+  .object({
+    status: KbProposalStatusSchema.optional(),
+    ticket_id: SafeUuidSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+  })
+  .strict();
+
+export type SupportKbProposalListQuery = z.infer<typeof SupportKbProposalListQuerySchema>;
+
+export const SupportKbProposalRecordSchema = z
+  .object({
+    id: SafeUuidSchema,
+    product_id: SafeUuidSchema,
+    product: SafeProductSlugSchema,
+    ticket_id: SafeUuidSchema,
+    document_id: SafeUuidSchema,
+    base_revision: SafeRevisionSchema,
+    base_content_sha256: SafeSha256HexSchema,
+    change_kind: KbFeedbackKindSchema,
+    reviewer_notes: z.array(KbFeedbackReviewerNoteCodeSchema).min(1),
+    checks: KbFeedbackChecksSchema,
+    warnings: z.array(KbFeedbackWarningCodeSchema),
+    untrusted_feedback_excerpt: z.string().min(1),
+    status: KbProposalStatusSchema,
+    created_by_github_user_id: z.number().int().positive(),
+    reviewed_by_github_user_id: z.number().int().positive().nullable(),
+    reviewed_at: z.string().nullable(),
+    created_at: z.string(),
+    stale: z.boolean(),
+  })
+  .strict();
+
+export type SupportKbProposalRecord = z.infer<typeof SupportKbProposalRecordSchema>;
+
+export const SupportKbProposalListResponseSchema = z
+  .object({
+    items: z.array(SupportKbProposalRecordSchema),
+    limit: z.number().int(),
+    offset: z.number().int(),
+  })
+  .strict();
+
+export type SupportKbProposalListResponse = z.infer<typeof SupportKbProposalListResponseSchema>;
