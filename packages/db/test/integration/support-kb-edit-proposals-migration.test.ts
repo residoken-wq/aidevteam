@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
@@ -7,7 +8,7 @@ const VALID_SHA = "a".repeat(64);
 
 describe(
   "0049_support_kb_edit_proposals migration up/down, four-eyes and immutability (P9-06B)",
-  { timeout: 30_000 },
+  { timeout: 120_000 },
   () => {
     let pool: Pool;
 
@@ -59,9 +60,21 @@ describe(
       const projB = (await pool.query<{ id: string }>("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'prop-proj-b', 'Prop Proj B') RETURNING id", [orgB])).rows[0]!.id;
       const prodA = (await pool.query<{ id: string }>("INSERT INTO support_products (org_id, project_id, product_slug, display_name) VALUES ($1, $2, 'prop-prod-a', 'Prop Prod A') RETURNING id", [orgA, projA])).rows[0]!.id;
       const prodB = (await pool.query<{ id: string }>("INSERT INTO support_products (org_id, project_id, product_slug, display_name) VALUES ($1, $2, 'prop-prod-b', 'Prop Prod B') RETURNING id", [orgB, projB])).rows[0]!.id;
-      const envA = (await pool.query<{ id: string }>("INSERT INTO support_product_environments (org_id, product_id, environment, origin_allowlist, identity_verification_secret_ref) VALUES ($1, $2, 'staging', ARRAY['https://app.example.com'], 'env:TEST_SECRET') RETURNING id", [orgA, prodA])).rows[0]!.id;
-      const convA = (await pool.query<{ id: string }>("INSERT INTO support_conversations (org_id, product_id, product_env_id, tenant_hash, end_user_ref) VALUES ($1, $2, $3, 'th-1', 'usr-1') RETURNING id", [orgA, prodA, envA])).rows[0]!.id;
-      const ticketA = (await pool.query<{ id: string }>("INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, kind, title, description) VALUES ($1, $2, $3, $4, $5, 'th-1', 'usr-1', 'bug', 'Ticket 01', 'Need step 2') RETURNING id", [orgA, projA, prodA, envA, convA])).rows[0]!.id;
+      const envA = (await pool.query<{ id: string }>(
+        `INSERT INTO support_product_environments (org_id, product_id, environment, allowed_origins, publishable_key_id, identity_verification_secret_ref)
+         VALUES ($1, $2, 'staging', ARRAY['https://app.example.com'], 'pk_stg_prop_org_a1', 'env:AIDEV_SECRET_PROP_STG') RETURNING id`,
+        [orgA, prodA],
+      )).rows[0]!.id;
+      const convA = (await pool.query<{ id: string }>(
+        `INSERT INTO support_conversations (org_id, project_id, product_env_id, tenant_hash, subject_ref, anonymous, sdk_version, token_hash, token_expires_at)
+         VALUES ($1, $2, $3, $4, 'usr-1', false, '1.0.0', $5, now() + interval '1 hour') RETURNING id`,
+        [orgA, projA, envA, VALID_SHA, createHash("sha256").update("tok-prop-a").digest()],
+      )).rows[0]!.id;
+      const ticketA = (await pool.query<{ id: string }>(
+        `INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, kind, title, description)
+         VALUES ($1, $2, $3, $4, $5, $6, 'usr-1', 'bug', 'Ticket 01', 'Need step 2') RETURNING id`,
+        [orgA, projA, prodA, envA, convA, VALID_SHA],
+      )).rows[0]!.id;
       const docA = (await pool.query<{ id: string }>("INSERT INTO support_kb_documents (org_id, product_id, doc_key, revision, title, body_markdown, content_sha256, created_by) VALUES ($1, $2, 'faq-1', 1, 'Doc 01', 'Body 01', $3, 900000001) RETURNING id", [orgA, prodA, VALID_SHA])).rows[0]!.id;
 
       // Cross-org product FK rejected

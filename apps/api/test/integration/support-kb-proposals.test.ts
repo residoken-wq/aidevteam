@@ -103,14 +103,40 @@ describe("Support KB Edit Proposals (P9-06B)", { timeout: 30_000 }, () => {
     prodA2Id = (await pool.query<{ id: string }>("INSERT INTO support_products (org_id, project_id, product_slug, display_name) VALUES ($1, $2, 'kbp-prod-a2', 'KBP Prod A2') RETURNING id", [orgAId, projA2])).rows[0]!.id;
     prodBId = (await pool.query<{ id: string }>("INSERT INTO support_products (org_id, project_id, product_slug, display_name) VALUES ($1, $2, 'kbp-prod-b', 'KBP Prod B') RETURNING id", [orgBId, projB])).rows[0]!.id;
 
-    const envA = (await pool.query<{ id: string }>("INSERT INTO support_product_environments (org_id, product_id, environment, origin_allowlist, identity_verification_secret_ref) VALUES ($1, $2, 'staging', ARRAY['https://app.example.com'], 'env:TEST_SECRET') RETURNING id", [orgAId, prodAId])).rows[0]!.id;
-    const envA2 = (await pool.query<{ id: string }>("INSERT INTO support_product_environments (org_id, product_id, environment, origin_allowlist, identity_verification_secret_ref) VALUES ($1, $2, 'staging', ARRAY['https://app2.example.com'], 'env:TEST_SECRET') RETURNING id", [orgAId, prodA2Id])).rows[0]!.id;
+    const envA = (await pool.query<{ id: string }>(
+      `INSERT INTO support_product_environments (org_id, product_id, environment, allowed_origins, publishable_key_id, identity_verification_secret_ref)
+       VALUES ($1, $2, 'staging', ARRAY['https://app.example.com'], 'pk_stg_kbp_org_a1', 'env:AIDEV_SECRET_KBP_A1') RETURNING id`,
+      [orgAId, prodAId],
+    )).rows[0]!.id;
+    const envA2 = (await pool.query<{ id: string }>(
+      `INSERT INTO support_product_environments (org_id, product_id, environment, allowed_origins, publishable_key_id, identity_verification_secret_ref)
+       VALUES ($1, $2, 'staging', ARRAY['https://app2.example.com'], 'pk_stg_kbp_org_a2', 'env:AIDEV_SECRET_KBP_A2') RETURNING id`,
+      [orgAId, prodA2Id],
+    )).rows[0]!.id;
 
-    const convA = (await pool.query<{ id: string }>("INSERT INTO support_conversations (org_id, product_id, product_env_id, tenant_hash, end_user_ref) VALUES ($1, $2, $3, 'th-a', 'usr-a') RETURNING id", [orgAId, prodAId, envA])).rows[0]!.id;
-    const convA2 = (await pool.query<{ id: string }>("INSERT INTO support_conversations (org_id, product_id, product_env_id, tenant_hash, end_user_ref) VALUES ($1, $2, $3, 'th-a2', 'usr-a2') RETURNING id", [orgAId, prodA2Id, envA2])).rows[0]!.id;
+    const tenantA = "a".repeat(64);
+    const tenantA2 = "b".repeat(64);
+    const convA = (await pool.query<{ id: string }>(
+      `INSERT INTO support_conversations (org_id, project_id, product_env_id, tenant_hash, subject_ref, anonymous, sdk_version, token_hash, token_expires_at)
+       VALUES ($1, $2, $3, $4, 'usr-a', false, '1.0.0', $5, now() + interval '1 hour') RETURNING id`,
+      [orgAId, projA, envA, tenantA, createHash("sha256").update("tok-kbp-a").digest()],
+    )).rows[0]!.id;
+    const convA2 = (await pool.query<{ id: string }>(
+      `INSERT INTO support_conversations (org_id, project_id, product_env_id, tenant_hash, subject_ref, anonymous, sdk_version, token_hash, token_expires_at)
+       VALUES ($1, $2, $3, $4, 'usr-a2', false, '1.0.0', $5, now() + interval '1 hour') RETURNING id`,
+      [orgAId, projA2, envA2, tenantA2, createHash("sha256").update("tok-kbp-a2").digest()],
+    )).rows[0]!.id;
 
-    ticketAId = (await pool.query<{ id: string }>("INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, release_version, kind, title, description) VALUES ($1, $2, $3, $4, $5, 'th-a', 'usr-a', '1.0.0', 'bug', 'Missing login step', 'Please add step 2 to login guide') RETURNING id", [orgAId, projA, prodAId, envA, convA])).rows[0]!.id;
-    ticketA2Id = (await pool.query<{ id: string }>("INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, release_version, kind, title, description) VALUES ($1, $2, $3, $4, $5, 'th-a2', 'usr-a2', '1.0.0', 'bug', 'Other product ticket', 'Other product description') RETURNING id", [orgAId, projA2, prodA2Id, envA2, convA2])).rows[0]!.id;
+    ticketAId = (await pool.query<{ id: string }>(
+      `INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, release_version, kind, title, description)
+       VALUES ($1, $2, $3, $4, $5, $6, 'usr-a', '1.0.0', 'bug', 'Missing login step', 'Please add step 2 to login guide') RETURNING id`,
+      [orgAId, projA, prodAId, envA, convA, tenantA],
+    )).rows[0]!.id;
+    ticketA2Id = (await pool.query<{ id: string }>(
+      `INSERT INTO support_tickets (org_id, project_id, product_id, product_env_id, conversation_id, tenant_hash, end_user_ref, release_version, kind, title, description)
+       VALUES ($1, $2, $3, $4, $5, $6, 'usr-a2', '1.0.0', 'bug', 'Other product ticket', 'Other product description') RETURNING id`,
+      [orgAId, projA2, prodA2Id, envA2, convA2, tenantA2],
+    )).rows[0]!.id;
 
     const sha1 = computeKbContentSha256("Login Guide", "Step 1: Open app.");
     kbDocAId = (await pool.query<{ id: string }>("INSERT INTO support_kb_documents (org_id, product_id, doc_key, revision, title, body_markdown, content_sha256, status, created_by, approved_by, approved_at) VALUES ($1, $2, 'login-guide', 1, 'Login Guide', 'Step 1: Open app.', $3, 'approved', 900000041, 900000042, now()) RETURNING id", [orgAId, prodAId, sha1])).rows[0]!.id;
@@ -236,7 +262,7 @@ describe("Support KB Edit Proposals (P9-06B)", { timeout: 30_000 }, () => {
     const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
       `SELECT metadata FROM audit_events
         WHERE org_id = $1 AND action = 'support_kb_proposal.rejected_input'
-        ORDER BY created_at DESC LIMIT 2`,
+        ORDER BY id DESC LIMIT 2`,
       [orgAId],
     );
     const serialized = JSON.stringify(auditRes.rows);
