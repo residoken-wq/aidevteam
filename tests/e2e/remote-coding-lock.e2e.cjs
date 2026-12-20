@@ -3,7 +3,7 @@
  * - missing contract -> remote_coding disabled ("Cần hợp đồng trước"), mock enabled
  * - pending contract -> remote_coding disabled ("Hợp đồng chưa được duyệt"), mock enabled
  * - approved contract -> remote_coding enabled (never actually dispatches)
- * - stale contract (edited after approval) -> remote_coding disabled ("Hợp đồng đã sửa sau khi duyệt, cần duyệt lại")
+ * - contract edited after approval -> back to pending (trigger 0026) -> remote_coding disabled ("Hợp đồng chưa được duyệt")
  * Leaves neutral state: contract re-approved (not pending) and test workers archived.
  * Fake data only. See tests/e2e/README.md.
  */
@@ -159,7 +159,7 @@ function makeContract(notes) {
       assert.equal(await guardReason().count(), 0);
     });
 
-    await step("stale contract (edited after approval) locks remote_coding again, then re-approves for clean state", async () => {
+    await step("editing an approved contract resets it to pending (trigger 0026) and locks remote_coding again, then re-approves", async () => {
       const editRes = await maint.request.put(`${BASE}/api/projects/${PROJ_SLUG}/tasks/${taskNumber}/contract`, {
         data: makeContract("Edited after approval"),
         headers: { Origin: BASE },
@@ -171,7 +171,8 @@ function makeContract(notes) {
 
       await workerSelect().selectOption(REMOTE_SLUG);
       assert.equal(await submitBtn().isDisabled(), true);
-      await guardReason().filter({ hasText: "Hợp đồng đã sửa sau khi duyệt, cần duyệt lại" }).waitFor();
+      // Trigger 0026 clears approval when the contract changes, so the state is pending, not stale.
+      await guardReason().filter({ hasText: "Hợp đồng chưa được duyệt" }).waitFor();
 
       // Leave contract approved so inbox.e2e.cjs does not see an unexpected pending contract.
       const reAppRes = await maint.request.post(`${BASE}/api/projects/${PROJ_SLUG}/tasks/${taskNumber}/contract/approve`, {
