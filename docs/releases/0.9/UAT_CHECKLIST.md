@@ -1,7 +1,7 @@
 # Release 0.9.0 — Checklist UAT (Bản nháp)
 
 - **Phiên bản:** `0.9.0`
-- **Trạng thái:** `FROZEN — CHỜ UAT` (kết quả do Owner điền sau deploy)
+- **Trạng thái:** `UAT MỘT PHẦN` — 20/12/2026 Owner kiểm mục chặn 1–6 của runbook (PASS) và ký `/approve-uat`; 33 ca dưới đây **chưa chạy** (`UNVERIFIED`)
 - **target_sha:** `03e2df3b263623d6fea23adca78c64547ae9574c`
 - **manifest digest:** `sha256:e36d87b4835357e5c0c5f09dff8b90b2d4d723f31eb5db41a5a893652a3ff867`
 - **Người ký UAT:** `residoken-wq` (ký bằng comment `/approve-uat <release_manifest_digest>` trên PR manifest)
