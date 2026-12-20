@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Tests for deploy/release-run.sh (OPS-15) with fakes from lib_release_steps.sh.
+set -uo pipefail
+. "$(dirname "$0")/lib_release_steps.sh"
+SCRIPT="$ROOT/deploy/release-run.sh"
+
+NB="2026-12-20 14:00"
+NB_EPOCH="$(TZ=Asia/Ho_Chi_Minh "$REAL_DATE" -d "$NB" +%s)"
+mkdir -p "$SRC/docs/releases/9.9"
+cp "$REPO/docs/releases/9.9/manifest.json" "$SRC/docs/releases/9.9/manifest.json"
+
+reset_vps() {
+  rm -rf "$OPT/evidence"
+  cp "$REPO/deploy/release.sh" "$OPT/release.sh"
+  printf 'IMAGE_API=%s\nIMAGE_WEB=x\n' "$OLD_API" > "$OPT/release.env"
+  printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n%s\n' "$API" "$WEB" "$PG_LINES" > "$ETC/release-$VERSION.env"
+  cat > "$STATE/$VERSION.state" <<EOS
+VERSION=$VERSION
+MANIFEST_DIGEST=$DIGEST
+MANIFEST_FILE=$SRC/docs/releases/9.9/manifest.json
+MANIFEST_SHA256=$MANIFEST_SHA
+RELEASE_SH_SHA256=$RELEASE_SH_SHA
+TARGET_SHA=$TARGET_SHA
+API_IMAGE=$API
+WEB_IMAGE=$WEB
+RELEASE_ENV=$ETC/release-$VERSION.env
+EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED
+EXPECTED_MIGRATION=0048|fake_table
+NOT_BEFORE=$NB
+REMOTE_WORKERS=1
+PREPARED_AT=2026-12-20T06:00:00Z
+EOS
+  : > "$CALLS"
+}
+run_release() { bash "$SCRIPT" --version "$VERSION" --approval-ref "${LINK:-$APPROVAL}" 2>&1; }
+export FAKE_MIG='0048|fake_table'
+
+# 1. too early (more than 15 minutes before the window)
+reset_vps
+out="$(FAKE_NOW=$((NB_EPOCH - 16 * 60)) run_release)"; rc=$?
+expect "refuses before window minus 15 minutes" 1 "$rc" "$out" "STOP too early"
+grep -q "^release.sh" "$CALLS" && fail "release.sh ran too early" || pass "release.sh not run too early"
+
+# 2. bad approval link
+out="$(LINK="https://example.com/pull/1#issuecomment-1" FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "bad approval link rejected" 2 "$rc" "$out" "--approval-ref must be a GitHub PR comment URL"
+
+# 3. happy path (exactly 15 minutes early is allowed)
+reset_vps
+out="$(FAKE_NOW=$((NB_EPOCH - 15 * 60)) run_release)"; rc=$?
+expect "happy path" 0 "$rc" "$out" "OK   D1 running: api notifier web worker" "OK   D1 images are $VERSION" \
+  "OK   D1 policy_loaded version=1.0.3" "OK   D1 worker started" "OK   D2 health 200" "OK   D3 support gateway off (404)" \
+  "OK   D3 worker-api 401" "OK   D5 0048|fake_table" "OK   D4 1 remote worker(s)" "result=OK" "STEP 3 DONE: $VERSION released"
+grep -qF -- "--release-env $ETC/release-$VERSION.env --approval-ref $APPROVAL --manual-approval --skip-public-smoke --manifest $SRC/docs/releases/9.9/manifest.json" "$CALLS" \
+  && pass "release.sh called with manual approval + manifest" || fail "release.sh arguments wrong"
+grep -q "deploy.sh --rollback" "$CALLS" && fail "rolled back by itself" || pass "no automatic rollback"
+
+# 4. release.sh fails -> collect evidence, stop
+reset_vps
+out="$(FAKE_RELEASE_RC=6 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "release.sh failure stops" 1 "$rc" "$out" "STOP C1 release.sh exit 6"
+grep -q "^collect-evidence.sh" "$CALLS" && pass "evidence collected on failure" || fail "evidence not collected on failure"
+
+# 5. post-deploy failures are counted, no rollback
+reset_vps
+out="$(FAKE_RUNNING="api notifier web" FAKE_WAPI=404 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "post-check failures counted" 1 "$rc" "$out" "FAIL D1 running" "FAIL D3 worker-api 404 (expected 401)" "STEP 3 DONE WITH 2 FAILED CHECK(S)"
+grep -q "deploy.sh --rollback" "$CALLS" && fail "rolled back by itself after failed checks" || pass "no automatic rollback after failed checks"
+
+# 6. wrong migration + no heartbeat
+reset_vps
+out="$(FAKE_MIG='0047|fake_first' FAKE_HB=0 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "migration and heartbeat failures" 1 "$rc" "$out" "FAIL D5 migration '0047|fake_first'" "FAIL D4 no remote worker heartbeat"
+
+# 7. manifest changed after step 1
+reset_vps
+echo " " >> "$SRC/docs/releases/9.9/manifest.json"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "changed manifest stops" 1 "$rc" "$out" "changed since step 1"
+cp "$REPO/docs/releases/9.9/manifest.json" "$SRC/docs/releases/9.9/manifest.json"
+
+# 8. release.sh changed after step 1
+reset_vps
+echo "# tampered" >> "$OPT/release.sh"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "changed release.sh stops" 1 "$rc" "$out" "release.sh changed since step 1"
+
+# 9. missing state / injected key
+rm -f "$STATE/$VERSION.state"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "missing state stops" 1 "$rc" "$out" "run release-prepare.sh first"
+reset_vps
+echo 'PATH=/evil' >> "$STATE/$VERSION.state"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "unknown state key stops" 1 "$rc" "$out" "unknown key in state file: PATH"
+
+# 10. worker api disabled -> expects 404; no remote workers -> no heartbeat wait
+reset_vps
+sed -i 's/^EXPECTED_FLAGS=.*/EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED/; s/^REMOTE_WORKERS=.*/REMOTE_WORKERS=0/' "$STATE/$VERSION.state"
+out="$(FAKE_WAPI=404 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "worker api off expects 404" 0 "$rc" "$out" "OK   D3 worker-api 404"
+printf '%s\n' "$out" | grep -q "== D4" && fail "waited for heartbeat with no remote worker" || pass "no heartbeat wait without remote workers"
+
+# 11. refuses root
+out="$(FAKE_UID=0 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "refuses to run as root" 1 "$rc" "$out" "not with sudo"
+
+# 12. field finding: psql as root with PG* from the release-env and -w
+reset_vps
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "psql via release-env" 0 "$rc" "$out" "OK   D5 0048|fake_table"
+grep -qxF "psql PGHOST=192.168.250.40 PGUSER=aidevteam PGDATABASE=aidevteam PGPASSFILE=/etc/aidevteam/fake.pgpass -w" "$CALLS" \
+  && pass "psql gets PG* from release-env and -w" || fail "psql not called with release-env PG* and -w"
+reset_vps
+printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$API" "$WEB" > "$ETC/release-$VERSION.env"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "release-env without PG keys stops" 1 "$rc" "$out" "needs valid PGHOST"
+grep -q "^release.sh" "$CALLS" && fail "released without PG settings" || pass "release.sh not run without PG settings"
+
+finish
