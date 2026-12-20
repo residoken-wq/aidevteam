@@ -332,7 +332,7 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
   });
 });
 
-describe("parseApprovedContract (FIX-02)", () => {
+describe("parseApprovedContract (FIX-04)", () => {
   it("returns parsed contract only when schema is valid and sha256 matches", () => {
     const sha = canonicalContractSha256(contract);
     expect(parseApprovedContract(contract, sha)).toEqual(contract);

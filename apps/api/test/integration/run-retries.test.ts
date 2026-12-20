@@ -1,4 +1,5 @@
 import type { INestApplication } from "@nestjs/common";
+import { canonicalContractSha256, TaskContractSchema, type TaskContract } from "@aidevteam/contracts";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
 import request from "supertest";
@@ -144,8 +145,8 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
       return runId;
     }
 
-    async function expectSkipped(runId: string, gate: string): Promise<void> {
-      await queue.reapExpiredRuns();
+    async function expectSkipped(runId: string, gate: string, targetQueue: RunQueue = queue): Promise<void> {
+      await targetQueue.reapExpiredRuns();
       const retries = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runId]);
       expect(retries.rows).toHaveLength(0);
       const audit = await pool.query<{ metadata: { reason?: string; gate?: string } }>(
@@ -155,6 +156,31 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
       expect(audit.rows).toHaveLength(1);
       expect(audit.rows[0]!.metadata.reason).toBe("not_dispatchable");
       expect(audit.rows[0]!.metadata.gate).toBe(gate);
+    }
+
+    const validContract: TaskContract = TaskContractSchema.parse({
+      version: 1,
+      objective: "Retry gate contract test",
+      acceptanceCriteria: [{ id: "AC-1", text: "Approved contract required" }],
+      allowedPaths: ["apps/api/**"],
+      forbiddenPaths: [],
+      testCommands: [["pnpm", "test"]],
+      outOfScope: [],
+      notes: null,
+    });
+
+    async function setTaskContract(taskId: string, contract: TaskContract, approve: boolean): Promise<void> {
+      await pool.query("UPDATE tasks SET contract = $2::jsonb WHERE id = $1", [taskId, JSON.stringify(contract)]);
+      if (approve) {
+        await pool.query(
+          `UPDATE tasks
+              SET contract_approved_at = now(),
+                  contract_approved_by = (SELECT id FROM users WHERE github_user_id = 900000010),
+                  contract_approved_sha256 = $2
+            WHERE id = $1`,
+          [taskId, canonicalContractSha256(contract)],
+        );
+      }
     }
 
     it("task no longer TODO/IN_PROGRESS", async () => {
@@ -215,6 +241,7 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     it("D6-8: remote_coding run skips retry with remote_worker_disabled when Worker API/coding is off, and retries when enabled", async () => {
       const taskId = await createTaskInA(706);
+      await setTaskContract(taskId, validContract, true);
       const remoteWorkerRes = await pool.query<{ id: string }>(
         `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
          VALUES ($1, 'worker-retry-remote', 'Worker Retry Remote', 'remote_coding', '/srv/workers/retry-remote', true)
@@ -270,6 +297,7 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
 
     it("D6-8-r2: worker-main WorkerProcess reaper retries expired remote_coding run when enabled and skips when disabled", async () => {
       const taskId = await createTaskInA(707);
+      await setTaskContract(taskId, validContract, true);
       const remoteWorkerRes = await pool.query<{ id: string }>(
         `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
          VALUES ($1, 'worker-main-reaper-remote', 'Worker Main Reaper Remote', 'remote_coding', '/srv/workers/reaper-remote', true)
@@ -359,6 +387,49 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
         expect(skippedDisabled.rows).toHaveLength(1);
         expect(skippedDisabled.rows[0]!.metadata.reason).toBe("not_dispatchable");
         expect(skippedDisabled.rows[0]!.metadata.gate).toBe("remote_worker_disabled");
+      } finally {
+        await pool.query("DELETE FROM agent_runs");
+        await pool.query("DELETE FROM workers WHERE id = $1", [remoteWorkerId]);
+      }
+    });
+
+    it("FIX-04B: remote_coding run skips retry with contract_not_approved when contract is unapproved or modified after approval", async () => {
+      const taskId = await createTaskInA(708);
+      await setTaskContract(taskId, validContract, true);
+      await setTaskContract(taskId, { ...validContract, objective: "Modified after approval" }, false);
+      const remoteWorkerRes = await pool.query<{ id: string }>(
+        `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+         VALUES ($1, 'worker-retry-contract', 'Worker Retry Contract', 'remote_coding', '/srv/workers/retry-contract', true)
+         RETURNING id`,
+        [orgAId],
+      );
+      const remoteWorkerId = remoteWorkerRes.rows[0]!.id;
+
+      try {
+        const inst = await queue.registerInstance(`contract-gate-${Date.now()}`, 1);
+        const tokenSha256 = ["a".repeat(64)];
+        const enabledQueue = new RunQueue(
+          pool,
+          testConfig({
+            workerApi: {
+              enabled: true,
+              tokenSha256,
+              leaseMs: 120_000,
+              heartbeatMs: 40_000,
+              coding: { enabled: true, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
+            },
+          }),
+        );
+        const r = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+           VALUES ($1, $2, $3, 'QUEUED', 1, 0) RETURNING id`,
+          [orgAId, taskId, remoteWorkerId],
+        );
+        const runId = r.rows[0]!.id;
+        expect((await enabledQueue.claim(inst, 30_000, undefined, "remote_coding"))?.id).toBe(runId);
+        await pool.query("UPDATE agent_runs SET lease_expires_at = now() - interval '1 second' WHERE id = $1", [runId]);
+
+        await expectSkipped(runId, "contract_not_approved", enabledQueue);
       } finally {
         await pool.query("DELETE FROM agent_runs");
         await pool.query("DELETE FROM workers WHERE id = $1", [remoteWorkerId]);

@@ -769,7 +769,7 @@ describe("P2-09 AC-5 dispatch binding & license rules", () => {
     }
   });
 
-  it("FIX-02: remote_coding dispatch requires an approved contract (422 contract_not_approved)", async () => {
+  it("FIX-04: remote_coding dispatch requires an approved contract (422 contract_not_approved)", async () => {
     await pool.query(
       `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
        SELECT id, 'remote-coding-contract', 'Remote Coding Contract', 'remote_coding', '/srv/workers/remote-coding-contract', true
