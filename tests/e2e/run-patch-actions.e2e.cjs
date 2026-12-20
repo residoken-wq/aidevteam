@@ -3,12 +3,10 @@
  * 1. Seed a fake run + run_patch_proposals row via psql.
  * 2. Step 1 (clipboard allowed): org_admin opens /runs/<id>, clicks "Sao chép patch",
  *    sees "Đã sao chép patch", and clipboard content matches seeded patch.
- * 3. Step 3 (download .patch): clicks "Tải file .patch", verifies suggestedFilename() ends with ".patch"
+ * 3. Step 2 (clipboard blocked): writeText rejects and execCommand("copy") fails -> the patch <pre> is
+ *    selected and "Đã chọn — nhấn Ctrl+C để sao chép" is shown; the selection equals the seeded patch.
+ * 4. Step 3 (download .patch): clicks "Tải file .patch", verifies suggestedFilename() ends with ".patch"
  *    and downloaded file content matches seeded patch.
- *
- * Note: Step 2 (clipboard blocked -> "Đã chọn — nhấn Ctrl+C để sao chép") is currently blocked
- * because PatchActions calls copyTextWithFallback(patch, null), which returns "failed"
- * ("Không thể sao chép tự động") instead of "selected". See .agent/status/TEST-09.json.
  *
  * Fake data only. See tests/e2e/README.md.
  */
@@ -143,6 +141,31 @@ async function contextFor(browser, token) {
 
       const clipboardText = await adminPage.evaluate(() => globalThis.navigator.clipboard.readText());
       assert.equal(clipboardText, PATCH_TEXT, "Clipboard content must match seeded patch");
+    });
+
+    await step("Step 2 (clipboard blocked): patch text is selected and 'Đã chọn — nhấn Ctrl+C để sao chép' is shown", async () => {
+      const blockedCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+      await blockedCtx.addInitScript(() => {
+        const deny = () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+        if (globalThis.navigator.clipboard) {
+          Object.defineProperty(globalThis.navigator.clipboard, "writeText", { value: deny, configurable: true });
+        }
+        globalThis.document.execCommand = () => false;
+      });
+      const blockedPage = await blockedCtx.newPage();
+      try {
+        await blockedPage.goto(`${BASE}/runs/${RUN_ID}`);
+        await blockedPage.getByRole("heading", { name: "Patch agent đề xuất" }).waitFor();
+        await blockedPage.getByRole("button", { name: "Sao chép patch" }).click();
+        await blockedPage
+          .getByRole("status")
+          .filter({ hasText: "Đã chọn — nhấn Ctrl+C để sao chép" })
+          .waitFor();
+        const selected = await blockedPage.evaluate(() => String(globalThis.getSelection()));
+        assert.equal(selected.trim(), PATCH_TEXT.trim(), "Selected text must be the seeded patch");
+      } finally {
+        await blockedCtx.close();
+      }
     });
 
     await step("Step 3 (download .patch): click 'Tải file .patch' downloads .patch file with exact seeded content", async () => {
