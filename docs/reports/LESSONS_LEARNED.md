@@ -1,4 +1,4 @@
-# Bài học kinh nghiệm sau Release 0.1–0.8
+# Bài học kinh nghiệm sau Release 0.1–0.9
 
 > Tổng hợp thuần tuý từ các báo cáo sau release, manifest, runbook, báo cáo diễn tập và nhật ký quyết định đã có trong repo. Không bổ sung sự kiện ngoài nguồn; không có secret, mật khẩu, IP nội bộ mới hay thông tin cá nhân người thật (người duyệt chỉ ghi bằng GitHub user ID số).
 >
@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Bảng bài học theo Release (0.1 → 0.8)
+## 1. Bảng bài học theo Release (0.1 → 0.9)
 
 ### 1.1. Release 0.1 (`0.1.0`, `699365c`, 02/12/2026)
 
@@ -90,6 +90,16 @@
 | Deploy 0.8 trễ hơn mốc khung `09:00` trong ngày | `docs/releases/0.8/POST_RELEASE_REPORT.md` §1 & §7; `docs/releases/0.8/APPROVAL_RECORD.md` §1; `docs/governance/DECISION_LOG.md` D-2026-12-19-01 | Trước 19/12 policy chưa quy định rõ trường hợp deploy trễ trong khung đã định | Owner (`228839459`) chốt không giới hạn thời gian deploy trễ trong khung (giữ trần 1 lô/khung, 2 lô/ngày/project và TTL 120 phút), đã ghi `D-2026-12-19-01` vào `DECISION_LOG.md` (PR #256 nêu tại `0.8/POST_RELEASE_REPORT.md` §1, §7) | **ĐÃ SỬA** (`D-2026-12-19-01`) |
 | Thiếu tên file + SHA-256 backup lần 2 (`CHƯA CÓ`) và chi tiết UAT từng mục (1–7); hồ sơ còn `DRAFT` | `docs/releases/0.8/POST_RELEASE_REPORT.md` §4 (E2), §5 & §7; `docs/releases/0.8/APPROVAL_RECORD.md` §2 | Summary lần 2 và chi tiết từng mục UAT chưa được dán vào phiên; mới có backup lần 1 (ngay trước deploy 0.8, không có migration ở giữa) | Đánh dấu `CHƯA CÓ` cho backup lần 2 và chờ Owner xác nhận `POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md` | **MỞ** |
 
+### 1.9. Release 0.9 (`0.9.0`, `03e2df3`, 20/12/2026)
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| Quá nhiều bước tay khi deploy; script gom bước tạm gặp clone cũ thuộc `root` (A1) và user vận hành thiếu `~/.pgpass` (A6) | `docs/releases/0.9/POST_RELEASE_REPORT.md` §3 & §6; `docs/operations/RELEASE_AUTOMATION.md` §5.0; `docs/releases/README.md` | Runbook cũ nhiều khối dài; lần đầu gom bước gặp thư mục `/tmp/aidevteam-src` của `root` và user vận hành chưa có `.pgpass` | Xử lý tại chỗ ở 0.9.0 (`sudo rm -rf`, `psql -w` bằng `root` với `release-env`); hợp nhất thành quy trình 3 bước OPS-15 (**PR #286** đã merge: `deploy/release-prepare.sh`, `deploy/release-run.sh`), bỏ mẫu runbook dài | `UNVERIFIED` (chưa chạy thật trên VPS tới 0.9.1) |
+| Kiểm tra `policy_loaded` chỉ đọc 200 dòng log cuối nên D1 báo FAIL nhầm | `docs/releases/0.9/POST_RELEASE_REPORT.md` §4 (D1) & §6 | Container `api` in nhiều log sau khi nạp policy nên dòng `policy_loaded version=1.0.3` trôi khỏi 200 dòng cuối | Grep toàn bộ log xác nhận `policy_loaded version=1.0.3` (`06:49:28Z`); sửa sang kiểm toàn bộ log trong OPS-15 (**PR #286**) | `UNVERIFIED` (chưa chạy thật trên VPS tới 0.9.1) |
+| Thứ tự B2: bước release chạy trước khi đối chiếu comment `/approve-production` qua GitHub API | `docs/releases/0.9/POST_RELEASE_REPORT.md` §3 & §6; `docs/releases/0.9/APPROVAL_RECORD.md` §1 | Owner chạy bước 3 ngay sau khi comment (`06:48:08Z`) trước khi gửi link để Claude đối chiếu (`~06:50Z`) | Đối chiếu sau vẫn đạt trong TTL; `RELEASE_AUTOMATION.md` §5.0 quy định chỉ chạy bước 3 sau khi đã báo khớp | **MỞ** |
+| UAT chỉ chạy mục chặn 1–6; 33 ca `UAT-09-01…33` không chạy theo quyết định Owner 20/12 | `docs/releases/0.9/POST_RELEASE_REPORT.md` §4, §6 & §7; `docs/releases/0.9/APPROVAL_RECORD.md` §3; `docs/releases/0.9/UAT_CHECKLIST.md` | Owner (`228839459`) chốt kiểm 6 mục chặn và ký `/approve-uat`, chưa chạy 33 ca chi tiết; E1 `<domain>` từ Windows ngoài VPS đạt `PASS` (`HTTP/1.1 307`, `nosniff`, CSP, HSTS) nhưng bổ sung sau khi lập báo cáo | Ghi nhận rủi ro tính năng mới chưa kiểm trên production và tình trạng hồ sơ `DRAFT` vào `KNOWN_ISSUES.md` (`KI-023`, `KI-024`) | **MỞ** |
+| Mô tả trong `RELEASE_MANIFEST.md` §2 (PR #268) lệch với code 0.9.0 về điểm chặn `contract_not_approved` | `docs/releases/0.9/POST_RELEASE_REPORT.md` §6; `docs/releases/0.9/RELEASE_MANIFEST.md` §2 (#268) | Từ 0.8 đến 0.9.0, chặn nằm ở Worker API lúc agent nhận việc, chưa nằm ở API giao việc (dispatch + retry do PR #280 làm, vào 0.9.1) | Đính chính tại `0.9/POST_RELEASE_REPORT.md` §6; giữ nguyên `RELEASE_MANIFEST.md` đã duyệt để không đổi digest | **MỞ** (chờ 0.9.1) |
+
 ---
 
 ## 2. Mẫu lặp lại được ghi nhận từ các nguồn
@@ -122,4 +132,4 @@
 - [ ] 5 tài liệu vận hành nêu tại `docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 2 đã được sửa `--env-file` ở PR #182; xác nhận khi dùng thực tế.
 - [ ] Ba việc sửa từ Release 0.4 (digest JSON cho `scripts/post-release-report.mjs`, 3 cờ mới trong `deploy/release.sh`, mẫu runbook mỗi khối một lệnh) đã merge ở PR #182; mẫu runbook đã dùng ở 0.5, 0.6, 0.8 (`collect-evidence.sh` sửa ở PR #212, 3 cờ `CODING_RUNNER_*` sửa ở PR #233).
 - [ ] Xem xét kích hoạt các chốt tự động đang tắt (approval verify + email notification + `admin release gate`) để giảm lệ thuộc thao tác tay.
-- [ ] Xác nhận các bản ghi `DRAFT` của 0.5, 0.6, 0.8 (`POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md`) và các đề xuất cải tiến từ 0.5/0.8 (đối chiếu `manifest.json` trong `release.sh --manual-approval`, lệnh `cat summary.txt` ở C1, biến thể PowerShell ở E1, sửa bước D4 và bổ sung `D-2026-12-14-03` vào `DECISION_LOG.md`).
+- [ ] Xác nhận các bản ghi `DRAFT` của 0.5, 0.6, 0.8, 0.9 (`POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md`), kết quả kiểm chứng OPS-15 (`deploy/release-prepare.sh`, `deploy/release-run.sh`, PR #286) khi chạy thật ở 0.9.1, và bổ sung `D-2026-12-14-03` vào `DECISION_LOG.md`.
