@@ -2,45 +2,47 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const TENANT_HASH_A = "a".repeat(64);
 
 describe("0043_support_ticket_task_links migration up/down and constraints (P8-08B)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_ticket_task_links");
+  if (!target) throw new Error("support_ticket_task_links migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(async () => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
     await resetSchema(pool);
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0043 up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_ticket_task_links");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(all[targetIdx]!.version).toBe("0043");
+    expect(targetVersion).toBe("0043");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const tablesAfterUp = await tableNames(pool);
     expect(tablesAfterUp).toContain("support_ticket_task_links");
 
-    const stepsDown = all.length - targetIdx;
-    const reverted = await migrateDown(pool, stepsDown);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0043");
 
     const tablesAfterDown = await tableNames(pool);
     expect(tablesAfterDown).not.toContain("support_ticket_task_links");
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0043"]);
   });
 
   it("enforces UNIQUE(org_id, ticket_id) and same-org FKs to support_tickets and tasks", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const userId = (
       await pool.query<{ id: string }>(

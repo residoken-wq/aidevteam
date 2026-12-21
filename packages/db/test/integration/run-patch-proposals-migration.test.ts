@@ -1,24 +1,28 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeAll(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "run_patch_proposals");
+  if (!target) throw new Error("run_patch_proposals migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeAll(async () => {
+    migDir = migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migrations up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const targetMigration = all.find((m) => m.name === "run_patch_proposals");
-    expect(targetMigration).toBeDefined();
+    const versions = loadMigrations(migDir).map((m) => m.version);
 
-    const versions = all.map((m) => m.version);
-    const targetVersion = targetMigration!.version;
-    const targetIdx = versions.indexOf(targetVersion);
-    expect(targetIdx).toBeGreaterThanOrEqual(0);
-
-    const applied = await migrateUp(pool);
+    const applied = await migrateUp(pool, migDir);
     expect(applied).toEqual(versions);
 
     const cols = await pool.query<{ column_name: string }>(
@@ -39,8 +43,7 @@ describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, ()
       "touched_paths",
     ]);
 
-    const stepsDown = versions.length - targetIdx;
-    const rolledBack = await migrateDown(pool, stepsDown);
+    const rolledBack = await migrateDown(pool, 1, migDir);
     expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     const checkTable = await pool.query<{ exists: boolean }>(
@@ -50,8 +53,8 @@ describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, ()
     );
     expect(checkTable.rows[0]!.exists).toBe(false);
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
 
     const checkTableRe = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS (
@@ -62,7 +65,7 @@ describe("Migration 0047 run_patch_proposals (UXR-14)", { timeout: 120_000 }, ()
   });
 
   it("enforces append-only triggers blocking UPDATE, DELETE and TRUNCATE", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgId = (
       await pool.query<{ id: string }>(
