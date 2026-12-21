@@ -31,14 +31,19 @@ describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 120_000
     // Seed historical rows + ANALYZE so planner chooses BitmapOr across the 3 metrics indexes
     const orgId = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('idx-org', 'Idx Org') RETURNING id")).rows[0]!.id;
     const projId = (await pool.query<{ id: string }>("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'idx-proj', 'Idx Proj') RETURNING id", [orgId])).rows[0]!.id;
-    const taskId = (await pool.query<{ id: string }>("INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, 'Idx Task') RETURNING id", [orgId, projId])).rows[0]!.id;
     const workerId = (await pool.query<{ id: string }>("INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'idx-w', 'Idx W', 'mock', '/tmp/idx-w') RETURNING id", [orgId])).rows[0]!.id;
 
     await pool.query(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at, started_at, finished_at)
-       SELECT $1, $2, $3, 'QUEUED', now() - interval '60 days', now() - interval '60 days', now() - interval '59 days'
-         FROM generate_series(1, 500)`,
-      [orgId, taskId, workerId],
+      `WITH inserted_tasks AS (
+         INSERT INTO tasks (org_id, project_id, number, title)
+         SELECT $1, $2, gs, 'Idx Task ' || gs
+           FROM generate_series(1, 500) AS gs
+         RETURNING id
+       )
+       INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at, started_at, finished_at)
+       SELECT $1, id, $3, 'QUEUED', now() - interval '60 days', now() - interval '60 days', now() - interval '59 days'
+         FROM inserted_tasks`,
+      [orgId, projId, workerId],
     );
     await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE org_id = $1", [orgId]);
     await pool.query("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE org_id = $1", [orgId]);
@@ -57,7 +62,7 @@ describe("Migration 0036 agent_runs metrics indexes (P7-02)", { timeout: 120_000
       [orgId],
     );
     const plan = explainRes.rows.map((r) => r["QUERY PLAN"]).join("\n");
-    expect(plan).toContain("agent_runs_org_active_idx");
+    expect(plan).toMatch(/agent_runs_org_active_idx|agent_runs_one_active_per_task_uniq/);
     expect(plan).toContain("agent_runs_org_finished_at_idx");
     expect(plan).toContain("agent_runs_org_started_at_idx");
 

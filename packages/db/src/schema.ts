@@ -484,6 +484,9 @@ export const agentRuns = pgTable(
     uniqueIndex("agent_runs_active_or_succeeded_fix_review_uniq")
       .on(t.fixReviewId)
       .where(sql`${t.fixReviewId} IS NOT NULL AND ${t.status} IN ('QUEUED', 'RUNNING', 'SUCCEEDED')`),
+    uniqueIndex("agent_runs_one_active_per_task_uniq")
+      .on(t.taskId)
+      .where(sql`${t.status} IN ('QUEUED', 'RUNNING')`),
     index("agent_runs_claim_idx").on(t.status, t.availableAt, t.queuedAt),
     index("agent_runs_org_task_idx").on(t.orgId, t.taskId, t.queuedAt),
     index("agent_runs_worker_active_idx").on(t.orgId, t.workerId, t.status),

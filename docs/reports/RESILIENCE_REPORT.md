@@ -52,7 +52,7 @@ Mỗi chốt bảo vệ được tạm thời gỡ khỏi mã nguồn, build l�
 ## 4. Phát Hiện, Giới Hạn & Đề Xuất
 
 ### 4.1. Khoảng trống / hành vi ghi nhận được
-1. **Dispatch cùng task trên 2 worker khác nhau khi không truyền `Idempotency-Key`:** `RunDispatchService.dispatchInTransaction()` dùng `pg_advisory_xact_lock` theo org và kiểm tra `worker_busy` (mỗi worker chỉ có tối đa 1 run `QUEUED`/`RUNNING`), nhưng **không** chặn việc 2 yêu cầu không có `Idempotency-Key` cùng lúc dispatch **cùng một task** lên **2 worker khác nhau** (`res-worker-1` và `res-worker-2`). Thiết kế hiện tại cho phép điều này (phù hợp với test `fix-loop.test.ts` dùng worker thứ hai), nhưng nếu chính sách sản phẩm yêu cầu "tại một thời điểm mỗi task chỉ có tối đa 1 run đang chạy", cần bổ sung check/partial unique index trên `(task_id) WHERE status IN ('QUEUED', 'RUNNING')` (thuộc phạm vi migration/policy, chưa tự ý sửa trong P10-03).
+1. **Dispatch cùng task trên 2 worker khác nhau khi không truyền `Idempotency-Key` (Đã quyết định theo `D-2026-12-21-04` và triển khai ở `P10-03B`):** Trước đây `RunDispatchService.dispatchInTransaction()` dùng `pg_advisory_xact_lock` theo org và kiểm tra `worker_busy` (mỗi worker chỉ có tối đa 1 run `QUEUED`/`RUNNING`), nhưng chưa chặn việc 2 yêu cầu không có `Idempotency-Key` cùng lúc dispatch **cùng một task** lên **2 worker khác nhau**. Theo quyết định `D-2026-12-21-04`, mỗi task chỉ được có tối đa 1 run ở trạng thái `QUEUED` hoặc `RUNNING`; ràng buộc này đã được áp dụng ở tầng DB (`0050_agent_runs_one_active_per_task`, partial unique index `agent_runs_one_active_per_task_uniq`) và API (`409 task_run_active`).
 2. **Dọn tiến trình con mồ côi khi restart `worker-runtime`:** Chưa có đường chạy thật cho worker subprocess ngoài `safeGit` (`AGY_REAL_EXECUTION_ALLOWED = false`). Khi kích hoạt runner thật sau này, cần test trực tiếp cơ chế kill process group (`-pgid` trên Linux) và thu hồi PID sau `SIGKILL` trên môi trường Linux/Docker.
 
 ### 4.2. Giới hạn môi trường
@@ -78,6 +78,6 @@ Mỗi chốt bảo vệ được tạm thời gỡ khỏi mã nguồn, build l�
 
 ## 5. Owner cần kiểm tra
 
-- [ ] Xác nhận quy tắc nghiệp vụ: một `task` có được phép có nhiều hơn 1 `agent_run` ở trạng thái `QUEUED`/`RUNNING` trên **2 worker khác nhau** cùng lúc hay không (nếu không, phê duyệt mở task thêm partial unique index migration cho `agent_runs(task_id)`).
+- [x] Xác nhận quy tắc nghiệp vụ: một `task` có được phép có nhiều hơn 1 `agent_run` ở trạng thái `QUEUED`/`RUNNING` trên **2 worker khác nhau** cùng lúc hay không — **Đã quyết định (`D-2026-12-21-04`):** mỗi task tối đa 1 run `QUEUED`/`RUNNING`; đã triển khai ở `P10-03B` (migration `0050_agent_runs_one_active_per_task` + API `409 task_run_active`).
 - [ ] Ghi nhận trạng thái **`NOT RUN`** của phần **dọn tiến trình con / process group (`-pgid`) mồ côi** trong Kịch bản 8 cho tới khi bỏ gate `AGY_REAL_EXECUTION_ALLOWED` và chạy diễn tập trên Linux/VPS.
 - [ ] Phê duyệt (hoặc lên lịch) chạy kiểm thử chịu lỗi bổ sung trên môi trường Linux/staging gần production khi có worker subprocess thật.
