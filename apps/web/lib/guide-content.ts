@@ -145,12 +145,32 @@ export const GUIDE_SUPPORT_STEPS: readonly GuideStep[] = [
   {
     order: 6,
     id: "support-status-feedback",
-    title: "Kiểm tra và sao chép bản nháp phản hồi",
+    title: "Kiểm tra, sao chép hoặc gửi phản hồi vào widget",
     action:
-      "Xem khối Bản nháp phản hồi cho người dùng (có cảnh báo Bản nháp — cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.), chọn Ngôn ngữ (Tiếng Việt hoặc English), bấm Sao chép rồi rà soát lại trước khi trực tiếp gửi cho khách hàng.",
-    why: "Nội dung do hệ thống tạo chỉ là bản nháp tham khảo; con người luôn chịu trách nhiệm kiểm chứng thông tin và trực tiếp gửi phản hồi qua kênh hỗ trợ.",
+      "Xem khối Bản nháp phản hồi cho người dùng (có cảnh báo Bản nháp — cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.), chọn Ngôn ngữ (Tiếng Việt (vi) hoặc English (en)), rồi bấm Sao chép để trực tiếp gửi cho khách hàng hoặc bấm Gửi vào widget và bấm Xác nhận gửi. Lưu ý: nút Gửi vào widget chỉ có tác dụng khi gateway CSKH được bật (hiện production đang tắt mặc định SUPPORT_GATEWAY_ENABLED) và bản nháp không bị chặn.",
+    why: "Nội dung do hệ thống tạo chỉ là bản nháp tham khảo; con người luôn chịu trách nhiệm kiểm chứng thông tin và trực tiếp gửi qua kênh hỗ trợ hoặc xác nhận hiển thị trong widget khi gateway bật.",
     href: "/support",
     actionLabel: "Xem Bản nháp phản hồi",
+  },
+  {
+    order: 7,
+    id: "support-duplicates",
+    title: "Đánh dấu ticket trùng",
+    action:
+      "Trong chi tiết ticket, xem mục Ticket có thể trùng. Nếu xác định trùng lặp, bấm Đánh dấu trùng với ticket này rồi bấm Xác nhận; khi cần huỷ liên kết, bấm Gỡ đánh dấu rồi bấm Xác nhận.",
+    why: "Giúp đối chiếu các yêu cầu lặp lại mà vẫn giữ nguyên trạng thái xử lý theo quy tắc Đánh dấu trùng không đóng hay gộp ticket.",
+    href: "/support",
+    actionLabel: "Kiểm tra Ticket trùng",
+  },
+  {
+    order: 8,
+    id: "support-kb-proposals",
+    title: "Đề xuất sửa KB và duyệt bốn mắt",
+    action:
+      "Trong chi tiết ticket, mở khối Đề xuất sửa KB từ ticket bằng nút Đề xuất sửa KB, chọn tài liệu KB, loại phản hồi rồi bấm Gửi đề xuất sửa KB. Sau đó vào tab Đề xuất sửa KB (/support/<slug>/kb/proposals) để org_admin khác người tạo bấm Duyệt đề xuất hoặc Từ chối rồi bấm Xác nhận; khi được duyệt, người phụ trách vẫn cần tự soạn revision mới ở tab Tài liệu KB.",
+    why: "Tuân thủ nguyên tắc bốn mắt (người tạo không thể tự duyệt hoặc tự từ chối đề xuất của chính mình) và đảm bảo duyệt đề xuất không tự sửa tài liệu KB.",
+    href: "/support",
+    actionLabel: "Mở Đề xuất sửa KB",
   },
 ];
 
@@ -228,7 +248,22 @@ export const GUIDE_GLOSSARY: readonly GuideGlossaryItem[] = [
   {
     term: "Bản nháp phản hồi",
     definition:
-      "Nội dung gợi ý trả lời trạng thái ticket (hỗ trợ tiếng Việt và tiếng Anh) ở khối Bản nháp phản hồi cho người dùng. Đây chỉ là bản nháp: hệ thống không tự gửi ra ngoài, con người phải kiểm tra, sao chép và tự gửi cho khách hàng.",
+      "Nội dung gợi ý trả lời trạng thái ticket (hỗ trợ tiếng Việt và tiếng Anh) ở khối Bản nháp phản hồi cho người dùng. Đây chỉ là bản nháp: hệ thống không tự gửi ra ngoài, con người phải kiểm tra rồi bấm Sao chép để tự gửi hoặc bấm Gửi vào widget sau khi Xác nhận gửi (khi gateway bật).",
+  },
+  {
+    term: "Ticket trùng",
+    definition:
+      "Liên kết tham chiếu do con người xác nhận trong mục Ticket có thể trùng (nút Đánh dấu trùng với ticket này / Gỡ đánh dấu). Đánh dấu trùng không đóng hay gộp ticket.",
+  },
+  {
+    term: "Đề xuất sửa KB",
+    definition:
+      "Yêu cầu cập nhật tài liệu KB được tạo từ chi tiết ticket (nút Đề xuất sửa KB) và theo dõi tại tab Đề xuất sửa KB. Chỉ org_admin khác người tạo được bấm Duyệt đề xuất hoặc Từ chối; duyệt đề xuất không tự sửa tài liệu KB.",
+  },
+  {
+    term: "Nguyên tắc bốn mắt",
+    definition:
+      "Quy tắc tách người tạo và người phê duyệt: người tạo đề xuất sửa KB không thể tự duyệt hoặc tự từ chối đề xuất của chính mình (chỉ org_admin khác người tạo mới có quyền xử lý).",
   },
 ];
 
@@ -298,5 +333,17 @@ export const GUIDE_FAQS: readonly GuideFaqItem[] = [
     question: "Vì sao ticket bảo mật không tạo được task trực tiếp?",
     answer:
       "Ticket thuộc nhóm bảo mật yêu cầu con người xử lý thủ công theo quy trình riêng, nên giao diện chi tiết ticket không hiển thị bản nháp tạo task kỹ thuật tự động.",
+  },
+  {
+    id: "support-kb-proposal-self-review",
+    question: "Vì sao tôi không duyệt được đề xuất KB của mình?",
+    answer:
+      "Hệ thống áp dụng nguyên tắc bốn mắt nên không thể tự duyệt hoặc tự từ chối đề xuất của chính mình. Chỉ org_admin khác người tạo mới được bấm Duyệt đề xuất hoặc Từ chối tại tab Đề xuất sửa KB (và đề xuất đã stale do tài liệu KB có phiên bản mới hơn cũng không thể duyệt).",
+  },
+  {
+    id: "support-widget-send-email",
+    question: "Gửi vào widget có gửi email không?",
+    answer:
+      "Không. Nút Gửi vào widget (sau khi bấm Xác nhận gửi) chỉ hiển thị tin nhắn trạng thái trong widget hỗ trợ khi gateway CSKH bật (hiện production đang tắt mặc định SUPPORT_GATEWAY_ENABLED). Hệ thống không gửi email; nếu cần phản hồi qua email, hãy bấm Sao chép và tự gửi.",
   },
 ];

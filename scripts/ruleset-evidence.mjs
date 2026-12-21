@@ -18,7 +18,8 @@ const execFileAsync = promisify(execFile);
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const BRANCH_RE = /^[A-Za-z0-9_./-]{1,200}$/;
 
-export const REQUIRED_STATUS_CHECKS = ["ci", "e2e", "build (api)", "build (web)"];
+// D-2026-12-21-02: required checks on main are ci + e2e. build-image does not run on docs-only PRs, so it is not required.
+export const REQUIRED_STATUS_CHECKS = ["ci", "e2e"];
 export const CLAUDE_REVIEW_CHECK_NAME = "claude-review";
 export const CLAUDE_APP_ID = 6002521;
 
