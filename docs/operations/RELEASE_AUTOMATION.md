@@ -77,7 +77,7 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/residoken-wq/aidevteam.
 **Bước 1: chuẩn bị** (user vận hành, **không** chạy bằng `sudo`, script tự gọi `sudo`; không đổi gì đang chạy):
 
 ```bash
-/opt/aidevteam/release-prepare.sh --manifest-path docs/releases/<X.Y>/manifest.json --manifest-sha256 <hex> --release-sh-sha256 <hex> --manifest-digest sha256:<hex> --expected-flags <FLAG1,FLAG2|none> --prev-env /etc/aidevteam/release-<bản trước>.env --not-before "<YYYY-MM-DD HH:MM>" --github-user-id <id Owner>
+/opt/aidevteam/release-prepare.sh --manifest-path docs/releases/<X.Y hoặc X.Y.Z>/manifest.json --manifest-sha256 <hex> --release-sh-sha256 <hex> --manifest-digest sha256:<hex> --expected-flags <FLAG1,FLAG2|none> --prev-env /etc/aidevteam/release-<bản trước>.env --not-before "<YYYY-MM-DD HH:MM>" --github-user-id <id Owner>
 ```
 
 Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục kiểm tra:
