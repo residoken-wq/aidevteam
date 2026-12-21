@@ -68,7 +68,6 @@ export default async function OwnerInboxPage() {
                         <td>
                           {rel.approveLink ? (
                             <div className="cluster">
-                              <code>{rel.approveLink.command}</code>
                               <CopyCommandButton command={rel.approveLink.command} />
                               {rel.approveLink.url ? (
                                 <a href={rel.approveLink.url} rel="noopener noreferrer" target="_blank">

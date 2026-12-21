@@ -126,6 +126,20 @@
 
 ---
 
+## 3. Bài học về test chập chờn (TEST-07, TEST-08, TEST-10, TEST-11)
+
+1. **Không so thời gian DB (`now()`) với `Date.now()` của máy chạy test:**
+   - Đồng hồ giữa PostgreSQL local và tiến trình chạy test trên Windows có thể lệch vài giây (`github-sync` từng lệch ~7,4 giây), làm phép so sánh chéo đồng hồ bị sai dù logic đúng.
+   - Luôn đối chiếu các mốc thời gian trong cùng một đồng hồ (ví dụ so `next_attempt_at` với `processed_at` đều lấy từ `now()` của DB).
+2. **Seed nhiều dòng trong một transaction để tránh `fsync` từng lệnh:**
+   - Chạy hàng nghìn câu `INSERT`/`UPDATE` ở chế độ auto-commit tạo ra số lần `fsync` tương ứng, dễ vượt timeout trên PostgreSQL Windows (`run-metrics-sql-equivalence` từng mất hơn 60 giây với ~2.040 lệnh auto-commit).
+   - Gom toàn bộ bước seed vào một transaction (`BEGIN` ... `COMMIT` trên một `PoolClient`) để giảm xuống còn một `fsync` mà vẫn giữ nguyên dữ liệu test.
+3. **Test migration up/down toàn bộ cần timeout theo số migration và dùng `beforeAll` khi `it` độc lập:**
+   - Khi số lượng migration tăng lên, một lượt `resetSchema` + `migrateUp`/`migrateDown` dễ vượt ngưỡng 30 giây mặc định; cần đặt timeout phù hợp theo số migration (hiện `120_000 ms`).
+   - Khi các `it` trong cùng file dùng dữ liệu tách biệt và không làm bẩn schema của nhau, chuyển `resetSchema` sang `beforeAll` thay vì `beforeEach` để tránh chạy lại toàn bộ migration nhiều lần.
+
+---
+
 ## Owner cần kiểm tra
 
 - [ ] Xác nhận các mục đánh dấu `UNVERIFIED` ở 0.1 và 0.2 (các lần sửa runbook/cấu hình VPS/NPM không gắn số PR riêng trong báo cáo sau release) đã phản ánh đúng thực tế vận hành.

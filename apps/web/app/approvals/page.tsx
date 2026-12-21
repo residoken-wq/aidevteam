@@ -152,7 +152,6 @@ export default async function ApprovalsPage() {
                     {rel.approveLink ? (
                       <div className="cluster mt-2">
                         <span>Lệnh duyệt:</span>
-                        <code>{rel.approveLink.command}</code>
                         <CopyCommandButton command={rel.approveLink.command} />
                         {rel.approveLink.url ? (
                           <a href={rel.approveLink.url} rel="noopener noreferrer" target="_blank">
