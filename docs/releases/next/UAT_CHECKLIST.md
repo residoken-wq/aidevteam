@@ -1,10 +1,16 @@
 # Release kế tiếp (sau 0.9.2) — Checklist UAT
 
 > **Lưu ý lịch sử:** Bản checklist cũ (sau 0.3, migration tới `0040`, 160 dòng) vẫn còn trong lịch sử git (`git log -p -- docs/releases/next/UAT_CHECKLIST.md`).
-> **Mốc hiện tại trên production:** `0.9.2` (`9e70064`, migration tới `0049`). Phiên bản release kế tiếp: **`CHƯA CẤU HÌNH`**, `target_sha`: **`CHƯA CẤU HÌNH`**.
+> **Mốc hiện tại trên production:** `0.9.2` (`9e70064`, migration tới `0049`). Phiên bản release kế tiếp: **`0.10.0 (dự kiến)`** (khung 09:00 ngày 22/12/2026, migration tới `0050`), `target_sha`: **`CHƯA CẤU HÌNH`**.
 > **Người ký UAT:** `residoken-wq` (GitHub ID `228839459`) — ký bằng comment `/approve-uat <release_manifest_digest>` trên PR manifest. Agent chỉ soạn checklist, **không** thực hiện hay ký UAT.
 > **Dữ liệu:** Chỉ dùng dữ liệu giả (`Test User 01`, `@example.com`, GitHub ID `900000001`–`900000099`, tên task thử `UAT Test …`). **Không** dùng dữ liệu khách hàng thật, không dán secret thật vào màn hình nào.
 > **Cách ghi kết quả:** Điền từng dòng ở cột **Kết quả** bằng `PASS` / `FAIL` / `N/A` kèm ghi chú (nếu có). Bất kỳ dòng `FAIL` nào thuộc nhóm **(Chặn)** → UAT không đạt.
+
+**Kiểm tra trước deploy (Bắt buộc — migration `0050`):** Trước khi deploy, operator chạy câu `SELECT` sau trên database production. Kết quả **phải là `0`**; nếu **khác `0`**, **dừng release**:
+
+```sql
+SELECT count(*) FROM (SELECT task_id FROM agent_runs WHERE status IN ('QUEUED','RUNNING') GROUP BY task_id HAVING count(*) > 1) d;
+```
 
 ---
 
@@ -19,7 +25,7 @@
 | A5 | Không có lỗi `403` CSRF (`/api/*`) | Trong khi thao tác ghi ở `A4` và chuyển trang, kiểm tra Network không phát sinh lỗi `403` CSRF hay `502` từ route handler `/api/*` | `tests/e2e/tasks.e2e.cjs` | |
 | A6 | Trang CSKH (`/support`) | Mở `/support` → tải danh sách sản phẩm hỗ trợ (chỉ đọc, không có `<form>`/`<button>` trong `<main>`) và hiện banner trạng thái gateway nếu đang tắt | `tests/e2e/support-registry.e2e.cjs` | |
 | A7 | Approval Center chỉ đọc (`/approvals`) | Mở `/approvals` → thấy banner `"Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR."`, không có nút phê duyệt/từ chối hay `<form>` | `tests/e2e/approvals.e2e.cjs` | |
-| A8 | Trang hướng dẫn (`/guide`) | Mở `/guide` → tải đầy đủ 7 bước quy trình chính, mục `"Hỗ trợ khách hàng (CSKH)"` (6 bước), thuật ngữ và FAQ | `tests/e2e/guide.e2e.cjs` | |
+| A8 | Trang hướng dẫn (`/guide`) | Mở `/guide` → tải đầy đủ 7 bước quy trình chính, mục `"Hỗ trợ khách hàng (CSKH)"` (8 bước), thuật ngữ và FAQ | `tests/e2e/guide.e2e.cjs` | |
 
 ---
 
@@ -40,7 +46,18 @@
 | B5-2 | Mở khoá `remote_coding` sau khi duyệt & khoá lại khi sửa hợp đồng (#280, 0.9.1) | `maintainer` hoặc `org_admin` | Duyệt hợp đồng tại `/projects/<slug>/contracts` (hoặc `/projects/<slug>/tasks/<number>/contract`), quay lại trang task chọn `remote_coding`; sửa lại hợp đồng rồi lưu | Sau khi duyệt, nút `remote_coding` mở khoá (không cần bấm chạy thật); sửa hợp đồng làm trạng thái về `Chờ duyệt` và khoá nút `remote_coding` trở lại | `tests/e2e/remote-coding-lock.e2e.cjs` | |
 | B6-1 | Nút sao chép lệnh duyệt có fallback (#305) | `viewer` trở lên | Mở `/approvals` (hoặc `/inbox`) có release card, bấm `"Sao chép lệnh"` (thử cả lúc clipboard cho phép và lúc trình duyệt chặn clipboard) | Clipboard cho phép → hiện `"Đã sao chép"` và chép đúng `/approve-production sha256:…`; clipboard bị chặn → hiện `"Đã chọn — nhấn Ctrl+C để sao chép"` và bôi đen vùng `<code>` | `tests/e2e/approvals.e2e.cjs`, `tests/e2e/inbox.e2e.cjs` *(fallback unit: `apps/web/app/approvals/copy-command-button.test.ts`)* | |
 | B6-2 | Nút sao chép patch có fallback & tải `.patch` (#303) | `viewer` trở lên có quyền đọc run | Mở `/runs/<id>` có patch proposal, bấm `"Sao chép patch"` (bật/chặn clipboard) và bấm `"Tải file .patch"` | Clipboard bật → `"Đã sao chép patch"`; clipboard chặn → chọn vùng `<pre>` của patch và hiện `"Đã chọn — nhấn Ctrl+C để sao chép"`; `"Tải file .patch"` tải đúng file `.patch` | `tests/e2e/run-patch-actions.e2e.cjs` | |
-| B7-1 | Mục CSKH trên `/guide` (#304) | `viewer` trở lên | Mở `/guide`, cuộn tới mục `"Hỗ trợ khách hàng (CSKH)"` (`guide-support-steps`) và bấm link bước 1 (`guide-support-step-1-link`) | Hiển thị đủ 6 bước CSKH, mỗi bước có link tới `/support`; bấm link bước 1 mở `/support` với đúng 1 `<h1>` | `tests/e2e/guide.e2e.cjs` | |
+| B7-1 | Mục CSKH trên `/guide` (#304, #322) | `viewer` trở lên | Mở `/guide`, cuộn tới mục `"Hỗ trợ khách hàng (CSKH)"` (`guide-support-steps`) và bấm link bước 1 (`guide-support-step-1-link`) | Hiển thị đủ 8 bước CSKH (gồm đánh dấu ticket trùng và đề xuất sửa KB bốn mắt), mỗi bước có link tới `/support`; bấm link bước 1 mở `/support` với đúng 1 `<h1>` | `tests/e2e/guide.e2e.cjs` | |
+
+---
+
+## Phần B (0.10.0): Ca cho thay đổi của 0.10.0 (Chặn khi release chứa thay đổi)
+
+| # | Thay đổi (PR) | Vai trò | Bước làm | Kết quả mong đợi | Tự động | Kết quả |
+|---|---|---|---|---|---|---|
+| B8-1 | `/auth/*` đi qua route handler — đăng nhập/đăng xuất (#326) | `viewer` trở lên (tài khoản giả trong allowlist, vd `Test User 01`, GitHub ID `900000001`) | Mở trình duyệt ẩn danh (kèm DevTools → Network) tới `/login`, đăng nhập GitHub OAuth qua `/auth/github/login` → `/auth/github/callback`; sau khi vào `/`, bấm `"Đăng xuất"` ở header (`POST /auth/logout`) | Đăng nhập chuyển hướng về `/` có session `__Host-cc_session` (tải `/dashboard` không lỗi `502`/`504`); bấm `"Đăng xuất"` trả `303` về `/login`, xoá cookie phiên, tải lại `/` bị chuyển về `/login` | `tests/e2e/app-shell.e2e.cjs` *(unit: `apps/web/app/auth/[...path]/route.test.ts`)* | |
+| B8-2 | Header bảo mật trên `/auth/me` khi chưa đăng nhập (#326) | Chưa đăng nhập (ẩn danh, không cookie) | Gọi `GET /auth/me` không gửi cookie phiên (bằng trình duyệt ẩn danh hoặc `curl -i` tới web host) và kiểm tra HTTP status + response headers | Trả `401` (không rò rỉ URL nội bộ), kèm đầy đủ header bảo mật: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `Content-Security-Policy` (`frame-ancestors 'none'`). Nếu API lỗi/timeout, route handler trả `502`/`504` vẫn kèm các header này | `—` *(unit proxy/header: `apps/web/app/auth/[...path]/route.test.ts`)* | |
+| B9-1 | Chặn dispatch lần 2 khi task đang có run `QUEUED`/`RUNNING` (#327, #334) | `maintainer` hoặc `org_admin` | Trên dự án thử, mở task `UAT Test …` ở `TODO` (hoặc `IN_PROGRESS`), chọn worker `mock` và bấm `"Giao việc"` (`dispatch-submit-btn-<number>`) → `"Xác nhận"` để tạo run đầu; khi run đầu đang `QUEUED`/`RUNNING`, thử bấm `"Giao việc"` / `"Chạy mock"` → `"Xác nhận"` lần nữa cho cùng task | API `POST /api/projects/<slug>/tasks/<number>/dispatch` trả `409` (`task_run_active`); không tạo run thứ 2 và form dispatch hiển thị thông báo tiếng Việt: `"Task đang có một lượt chạy chờ hoặc đang chạy. Chờ lượt đó kết thúc hoặc hủy nó trước khi chạy lại."` | `—` *(integration: `apps/api/test/integration/runs.test.ts`; unit: `apps/web/lib/api-errors.test.ts`)* | |
+| B9-2 | Cho phép dispatch lại sau khi run đầu kết thúc hoặc bị hủy (#327) | `maintainer` hoặc `org_admin` | Từ ca `B9-1`, mở `/runs/<id>` của run đầu, bấm `"Hủy"` → `"Xác nhận hủy"` để đưa run về `CANCELLED` (hoặc chờ run kết thúc `DONE`/`FAILED`); quay lại task `UAT Test …` (vẫn ở `TODO`/`IN_PROGRESS`) và bấm `"Giao việc"` → `"Xác nhận"` | Dispatch mới thành công (`201`), điều hướng tới `/runs/<id_moi>` ở trạng thái `QUEUED`; hoàn tác cuối ca bằng cách hủy run mới (nếu cần) và chuyển task thử sang `"Đã hủy"` | `—` *(integration: `apps/api/test/integration/runs.test.ts`)* | |
 
 ---
 
