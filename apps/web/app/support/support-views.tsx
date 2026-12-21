@@ -65,11 +65,14 @@ export function SupportProductNav({
   slug,
   activeTab,
   canViewTickets,
+  canViewProposals,
 }: {
   slug: string;
-  activeTab: "overview" | "kb" | "tickets";
+  activeTab: "overview" | "kb" | "kb-proposals" | "tickets";
   canViewTickets: boolean;
+  canViewProposals?: boolean;
 }) {
+  const showProposals = canViewProposals ?? canViewTickets;
   const encodedSlug = encodeURIComponent(slug);
   return (
     <nav aria-label="Điều hướng sản phẩm hỗ trợ" className="tabs-nav">
@@ -89,6 +92,16 @@ export function SupportProductNav({
       >
         Tài liệu KB
       </Link>
+      {showProposals ? (
+        <Link
+          href={`/support/${encodedSlug}/kb/proposals`}
+          className={activeTab === "kb-proposals" ? "active-link" : undefined}
+          aria-current={activeTab === "kb-proposals" ? "page" : undefined}
+          data-testid="support-nav-kb-proposals"
+        >
+          Đề xuất sửa KB
+        </Link>
+      ) : null}
       {canViewTickets ? (
         <Link
           href={`/support/${encodedSlug}/tickets`}

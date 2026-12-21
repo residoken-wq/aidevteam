@@ -181,14 +181,25 @@ import {
   SupportKbSearchResponseSchema,
 } from "./support-kb";
 import {
+  SupportKbProposalCreateSchema,
+  SupportKbProposalListQuerySchema,
+  SupportKbProposalListResponseSchema,
+  SupportKbProposalRecordSchema,
+} from "./support-kb-feedback";
+import {
   SupportAdminTicketListQuerySchema,
   SupportAdminTicketListResponseSchema,
-  SupportAdminTicketSchema,
   SupportEmbedTicketListQuerySchema,
   SupportEmbedTicketListResponseSchema,
   SupportEmbedTicketSchema,
   SupportTicketCreateSchema,
 } from "./support-ticket";
+import {
+  SupportAdminTicketDetailSchema,
+  SupportTicketDuplicateLinkPutSchema,
+  SupportTicketDuplicateLinkResponseSchema,
+  SupportTicketDuplicateUnlinkResponseSchema,
+} from "./support-ticket-duplicate-link";
 import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
@@ -2150,6 +2161,75 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // SupportKbProposalsController (/support/products/:id/kb/proposals)
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals",
+    summary: "Create a Support KB edit proposal from a support ticket",
+    permission: "support_kb_proposal:create",
+    request: SupportKbProposalCreateSchema,
+    responses: {
+      201: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/proposals",
+    summary: "List Support KB edit proposals for a support product",
+    permission: "support_kb_proposal:read",
+    query: SupportKbProposalListQuerySchema,
+    responses: {
+      200: SupportKbProposalListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/kb/proposals/{proposalId}",
+    summary: "Get a Support KB edit proposal with live stale status",
+    permission: "support_kb_proposal:read",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals/{proposalId}/approve",
+    summary: "Approve a pending Support KB edit proposal (org_admin four-eyes)",
+    permission: "support_kb_proposal:review",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/kb/proposals/{proposalId}/reject",
+    summary: "Reject a pending Support KB edit proposal (org_admin four-eyes)",
+    permission: "support_kb_proposal:review",
+    responses: {
+      200: SupportKbProposalRecordSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+
   // SupportTicketsController (/support/products/:id/tickets)
   {
     method: "GET",
@@ -2171,7 +2251,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     summary: "Get a single support ticket for a product (org_admin, maintainer; audited)",
     permission: "support_ticket:read",
     responses: {
-      200: SupportAdminTicketSchema,
+      200: SupportAdminTicketDetailSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
@@ -2246,6 +2326,33 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/support/products/{id}/tickets/{ticketId}/duplicate-of",
+    summary: "Mark or update a support ticket as a duplicate of another ticket in the same product (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketDuplicateLinkPutSchema,
+    responses: {
+      200: SupportTicketDuplicateLinkResponseSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/support/products/{id}/tickets/{ticketId}/duplicate-of",
+    summary: "Remove the manual duplicate-of link on a support ticket (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketDuplicateUnlinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
 

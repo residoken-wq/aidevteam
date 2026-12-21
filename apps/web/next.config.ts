@@ -19,8 +19,6 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/auth/:path*", destination: `${apiInternalUrl()}/auth/:path*` },
-      // Browser-side data calls: /api/projects → api /projects. The api still enforces session, RBAC and Origin.
-      { source: "/api/:path*", destination: `${apiInternalUrl()}/:path*` },
     ];
   },
   async headers() {

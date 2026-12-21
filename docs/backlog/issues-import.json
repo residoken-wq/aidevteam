@@ -1709,7 +1709,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner · P8-07B MERGED residoken-wq/aidevteam#199: GET gợi ý chỉ đọc cho ticket (trùng lặp, mức độ, bài KB) + panel trên trang ticket; chưa lưu liên kết nhóm ticket",
+      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner · P8-07B MERGED residoken-wq/aidevteam#199: GET gợi ý chỉ đọc cho ticket (trùng lặp, mức độ, bài KB) + panel trên trang ticket; chưa lưu liên kết nhóm ticket · P8-07C PR residoken-wq/aidevteam#292 (chờ Owner): đánh dấu/gỡ ticket trùng thủ công (D-2026-12-20, phương án A), migration 0048, cần support_ticket:read + task:write",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05",
@@ -1743,7 +1743,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-09A MERGED residoken-wq/aidevteam#186: suggestSeverity + applyHumanSeverityOverride thuần, chỉ nâng mức, security/data loss ≥ SEV2, SLA REQUIRES_OWNER_APPROVAL; Q: từ khoá có nên nâng tới SEV1",
+      "notes": "P8-09A MERGED residoken-wq/aidevteam#186: suggestSeverity + applyHumanSeverityOverride thuần, chỉ nâng mức, security/data loss ≥ SEV2, SLA REQUIRES_OWNER_APPROVAL; Q: từ khoá có nên nâng tới SEV1 · Owner trả lời: SLA D-2026-12-09-02; người chốt SEV org_admin/maintainer D-2026-12-12-01; dùng đủ SEV1..SEV4, SEV3/SEV4 theo release train D-2026-12-20-11 (SUPPORT_SEVERITY.md §6, residoken-wq/aidevteam#301 MERGED)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-08",
@@ -1760,7 +1760,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-10A MERGED residoken-wq/aidevteam#189: draftStatusFeedback thuần, chỉ bản nháp, chỉ báo fixed khi có deploy + verified_at ≥ deployed_at; không gửi tin",
+      "notes": "P8-10A MERGED residoken-wq/aidevteam#189: draftStatusFeedback thuần, chỉ bản nháp, chỉ báo fixed khi có deploy + verified_at ≥ deployed_at; không gửi tin · P8-10C PR residoken-wq/aidevteam#295 (chờ Owner): người bấm \"Gửi vào widget\" sau khi xác nhận bản nháp, server dựng lại bản nháp và kiểm digest; không gửi email/Zalo",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-08,P6-11",
@@ -1828,7 +1828,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner",
+      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner · P9-03C MERGED residoken-wq/aidevteam#291: thuộc tính data-capture-mask trên các trang nhạy cảm (D-2026-12-20); danh sách route P9-03B chờ Owner",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09,P9-02",
@@ -1862,7 +1862,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy) · #192 MERGED 08/12",
+      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy) · #192 MERGED 08/12 · P9-05B PR residoken-wq/aidevteam#302 (chờ Owner): người duyệt hợp lệ (Owner/org_admin allowlist), ngoại lệ tự duyệt có cấu hình + overrides để ghi audit (D-2026-12-20-14); lưu GitHub Release + PostgreSQL là bước sau",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-02",
@@ -1879,7 +1879,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale · #193 MERGED 09/12",
+      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale · #193 MERGED 09/12 · P9-06B PR residoken-wq/aidevteam#296 (chờ Owner, xếp chồng #292): bảng support_kb_edit_proposals (migration 0049), maintainer+ tạo, org_admin duyệt, four-eyes; E2E-15 residoken-wq/aidevteam#299",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P9-05",
@@ -1913,7 +1913,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",

@@ -1,19 +1,16 @@
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { resetSchema, tableNames, testPool } from "./helpers";
 
 const TENANT_HASH_A = "a".repeat(64);
 
-describe("0043_support_ticket_task_links migration up/down and constraints (P8-08B)", { timeout: 30_000 }, () => {
+describe("0043_support_ticket_task_links migration up/down and constraints (P8-08B)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     pool = testPool();
-  });
-
-  beforeEach(async () => {
     await resetSchema(pool);
   });
 

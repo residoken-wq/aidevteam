@@ -1,6 +1,8 @@
 import type {
   SupportAdminTicket,
+  SupportAdminTicketDetail,
   SupportAdminTicketListResponse,
+  SupportKbDocument,
   SupportProduct,
   SupportTicketKind,
   SupportTicketStatus,
@@ -11,6 +13,8 @@ import Link from "next/link";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
+import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
@@ -23,13 +27,18 @@ export interface SupportTicketsListViewProps {
 
 export interface SupportTicketDetailViewProps {
   product: SupportProduct;
-  ticket: SupportAdminTicket;
+  ticket: SupportAdminTicket | SupportAdminTicketDetail;
   suggestions?: SupportTicketSuggestionsResponse | null;
   suggestionsUnavailable?: boolean;
   statusFeedback?: SupportTicketStatusFeedbackResponse | null;
   statusFeedbackUnavailable?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
+  canManageDuplicates?: boolean;
+  /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
+  canProposeKbEdit?: boolean;
+  kbDocuments?: readonly SupportKbDocument[];
   /** Caller may publish an approved status feedback draft to the widget (support_ticket:read + task:write, P8-10C). */
   canPublishStatusFeedback?: boolean;
 }
@@ -274,9 +283,14 @@ export function SupportTicketDetailView({
   statusFeedback = null,
   statusFeedbackUnavailable = false,
   canDecideSeverity = false,
+  canManageDuplicates = false,
+  canProposeKbEdit = false,
+  kbDocuments = [],
   canPublishStatusFeedback = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
+  const duplicateOf = "duplicateOf" in ticket ? ticket.duplicateOf : null;
+  const duplicates = "duplicates" in ticket ? ticket.duplicates : [];
 
   return (
     <div className="stack">
@@ -382,32 +396,16 @@ export function SupportTicketDetailView({
             ) : null}
           </div>
 
-          <div className="stack-xs" data-testid="suggestions-duplicates">
-            <h3>Ticket có thể trùng</h3>
-            {suggestions.bundle.duplicates.candidates.length === 0 ? (
-              <p className="text-sm muted" data-testid="suggestions-duplicates-empty">
-                Không có ticket trùng phù hợp
-                {suggestions.bundle.duplicates.reasons.length > 0
-                  ? ` (${suggestions.bundle.duplicates.reasons.join(", ")})`
-                  : ""}
-                .
-              </p>
-            ) : (
-              <ul>
-                {suggestions.bundle.duplicates.candidates.map((cand) => (
-                  <li key={cand.id}>
-                    <Link
-                      href={`/support/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(cand.id)}`}
-                    >
-                      {cand.id}
-                    </Link>{" "}
-                    — Điểm: <code>{cand.score.toFixed(2)}</code> · Lý do:{" "}
-                    {cand.reasons.join(", ")}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <DuplicateSuggestionsSection
+            productId={product.id}
+            productSlug={slug}
+            ticketId={ticket.id}
+            candidates={suggestions.bundle.duplicates.candidates}
+            globalReasons={suggestions.bundle.duplicates.reasons}
+            initialDuplicateOf={duplicateOf}
+            duplicates={duplicates}
+            canManageDuplicates={canManageDuplicates}
+          />
 
           <div className="stack-xs" data-testid="suggestions-severity">
             <h3>Mức độ (SEV) &amp; SLA gợi ý</h3>
@@ -513,6 +511,15 @@ export function SupportTicketDetailView({
         initialUnavailable={statusFeedbackUnavailable}
         canPublish={canPublishStatusFeedback}
       />
+
+      {canProposeKbEdit ? (
+        <ProposeKbEditForm
+          productId={product.id}
+          productSlug={slug}
+          ticketId={ticket.id}
+          documents={kbDocuments}
+        />
+      ) : null}
     </div>
   );
 }

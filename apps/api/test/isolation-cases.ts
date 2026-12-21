@@ -932,6 +932,39 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) => `/support/products/${b.supportProductId}/kb/search`,
     query: () => ({ q: "secret" }),
   },
+  "POST /support/products/{id}/kb/proposals": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/support/products/${b.supportProductId}/kb/proposals`,
+    body: () => ({
+      ticket_id: "00000000-0000-4000-8000-000000000001",
+      document_id: "00000000-0000-4000-8000-000000000002",
+      kind: "missing_step",
+    }),
+  },
+  "GET /support/products/{id}/kb/proposals": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/support/products/${b.supportProductId}/kb/proposals`,
+  },
+  "GET /support/products/{id}/kb/proposals/{proposalId}": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/kb/proposals/00000000-0000-4000-8000-000000000003`,
+  },
+  "POST /support/products/{id}/kb/proposals/{proposalId}/approve": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/kb/proposals/00000000-0000-4000-8000-000000000003/approve`,
+  },
+  "POST /support/products/{id}/kb/proposals/{proposalId}/reject": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/kb/proposals/00000000-0000-4000-8000-000000000003/reject`,
+  },
   "GET /support/products/{id}/tickets": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -986,6 +1019,21 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       severity: "SEV3",
       reason: "Cross-org isolation regression probe.",
     }),
+  },
+  "PUT /support/products/{id}/tickets/{ticketId}/duplicate-of": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
+    body: () => ({
+      duplicateOfTicketId: "00000000-0000-4000-8000-000000000002",
+    }),
+  },
+  "DELETE /support/products/{id}/tickets/{ticketId}/duplicate-of": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
   },
 };
 

@@ -1,6 +1,6 @@
 # Hồ sơ release
 
-Mỗi thư mục `docs/releases/<X.Y>/` là hồ sơ của một release: `RELEASE_MANIFEST.md`, `manifest.json`, `UAT_CHECKLIST.md`, `APPROVAL_RECORD.md`, `POST_RELEASE_REPORT.md`.
+Mỗi thư mục `docs/releases/<X.Y>/` (bản vá: `docs/releases/<X.Y.Z>/`, ví dụ `0.9.1/`) là hồ sơ của một release: `RELEASE_MANIFEST.md`, `manifest.json`, `UAT_CHECKLIST.md`, `APPROVAL_RECORD.md`, `POST_RELEASE_REPORT.md`.
 
 **Về `PRODUCTION_RUNBOOK.md` trong 0.1–0.9:** đây là **hồ sơ lịch sử**, ghi lại cách các release đó đã được deploy (các bước A–G chạy tay). Giữ lại để đối chiếu approval record và báo cáo sau release. **Không** dùng các file này làm hướng dẫn cho release mới.
 

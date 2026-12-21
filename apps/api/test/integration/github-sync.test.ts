@@ -541,16 +541,19 @@ describe("GitHub sync service integration (AC-2..AC-6)", { timeout: 30_000 }, ()
     const after1 = await pool.query<{
       process_state: string;
       process_attempts: number;
+      processed_at: Date | null;
       next_attempt_at: Date | null;
       last_error: string | null;
     }>(
-      "SELECT process_state, process_attempts, next_attempt_at, last_error FROM github_webhook_deliveries WHERE id = $1",
+      "SELECT process_state, process_attempts, processed_at, next_attempt_at, last_error FROM github_webhook_deliveries WHERE id = $1",
       [transientId],
     );
     expect(after1.rows[0]!.process_state).toBe("pending");
     expect(after1.rows[0]!.process_attempts).toBe(1);
+    expect(after1.rows[0]!.processed_at).not.toBeNull();
     expect(after1.rows[0]!.next_attempt_at).not.toBeNull();
-    expect(after1.rows[0]!.next_attempt_at!.getTime()).toBeGreaterThan(Date.now());
+    // Compare against DB processed_at (same PostgreSQL now() clock) to avoid host/DB clock skew.
+    expect(after1.rows[0]!.next_attempt_at!.getTime()).toBeGreaterThan(after1.rows[0]!.processed_at!.getTime());
     expect(after1.rows[0]!.last_error).not.toContain("ghp_");
     expect(after1.rows[0]!.last_error).toContain("[REDACTED]");
 

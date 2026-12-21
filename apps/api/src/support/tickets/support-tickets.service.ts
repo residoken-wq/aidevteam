@@ -7,14 +7,19 @@ import {
   isHotfixEligibleSeverity,
   redactDeep,
   resolveReleaseVersion,
+  SUPPORT_DUPLICATE_BACKLINKS_MAX,
   SUPPORT_DUPLICATE_MAX_TICKETS,
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_EVIDENCE_MAX_BYTES,
   SUPPORT_TICKET_TITLE_MAX_CHARS,
+  SupportAdminTicketDetailSchema,
   SupportAdminTicketListQuerySchema,
   SupportEmbedTicketListQuerySchema,
   SUPPORT_SECURITY_SEVERITY_FLOOR,
   SupportTicketCreateSchema,
+  SupportTicketDuplicateLinkPutSchema,
+  SupportTicketDuplicateLinkResponseSchema,
+  SupportTicketDuplicateUnlinkResponseSchema,
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSeverityDecisionSchema,
@@ -26,9 +31,11 @@ import {
   SupportTicketTaskCreateResponseSchema,
   SupportTicketTaskCreateSchema,
   triageSupportReport,
+  truncateDuplicateTitle,
   type DraftStatusFeedbackInput,
   type Permission,
   type SupportAdminTicket,
+  type SupportAdminTicketDetail,
   type SupportAdminTicketListResponse,
   type SupportEmbedTicket,
   type SupportEmbedTicketListResponse,
@@ -37,6 +44,9 @@ import {
   type SupportSeverity,
   type SupportSuggestionBundleOutput,
   type SupportTaskBridgeRole,
+  type SupportTicketDuplicateLinkResponse,
+  type SupportTicketDuplicateSummary,
+  type SupportTicketDuplicateUnlinkResponse,
   type SupportTicketKind,
   type SupportTicketSeverityDecision,
   type SupportTicketSeverityDecisionResponse,
@@ -515,7 +525,7 @@ export class SupportTicketsService {
     actor: { userId: string; githubUserId: number },
     productId: string,
     ticketId: string,
-  ): Promise<SupportAdminTicket> {
+  ): Promise<SupportAdminTicketDetail> {
     const verifiedProductId = await this.requireProductId(orgId, productId);
     if (!UuidSchema.safeParse(ticketId).success) {
       throw new NotFoundException();
@@ -539,6 +549,48 @@ export class SupportTicketsService {
       throw new NotFoundException();
     }
 
+    const [dupOfRes, dupListRes] = await Promise.all([
+      this.pool.query<{ id: string; title: string }>(
+        `SELECT target.id, target.title
+           FROM support_ticket_duplicate_links l
+           JOIN support_tickets target
+             ON target.id = l.duplicate_of_ticket_id
+            AND target.org_id = l.org_id
+            AND target.product_id = l.product_id
+          WHERE l.org_id = $1
+            AND l.product_id = $2
+            AND l.ticket_id = $3
+          LIMIT 1`,
+        [orgId, verifiedProductId, row.id],
+      ),
+      this.pool.query<{ id: string; title: string }>(
+        `SELECT src.id, src.title
+           FROM support_ticket_duplicate_links l
+           JOIN support_tickets src
+             ON src.id = l.ticket_id
+            AND src.org_id = l.org_id
+            AND src.product_id = l.product_id
+          WHERE l.org_id = $1
+            AND l.product_id = $2
+            AND l.duplicate_of_ticket_id = $3
+          ORDER BY l.created_at DESC, src.id ASC
+          LIMIT $4`,
+        [orgId, verifiedProductId, row.id, SUPPORT_DUPLICATE_BACKLINKS_MAX],
+      ),
+    ]);
+
+    const duplicateOf: SupportTicketDuplicateSummary | null = dupOfRes.rows[0]
+      ? {
+          id: dupOfRes.rows[0].id,
+          title: truncateDuplicateTitle(dupOfRes.rows[0].title),
+        }
+      : null;
+
+    const duplicates: SupportTicketDuplicateSummary[] = dupListRes.rows.map((d) => ({
+      id: d.id,
+      title: truncateDuplicateTitle(d.title),
+    }));
+
     await writeAudit(this.pool, {
       action: "support_ticket.read",
       orgId,
@@ -555,7 +607,11 @@ export class SupportTicketsService {
       },
     });
 
-    return toAdminTicketDto(row);
+    return SupportAdminTicketDetailSchema.parse({
+      ...toAdminTicketDto(row),
+      duplicateOf,
+      duplicates,
+    });
   }
 
   private async loadTicketRow(
@@ -1153,6 +1209,215 @@ export class SupportTicketsService {
           id: createdTask.id,
         },
         created: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Manually marks or updates `ticketId` as a duplicate of `duplicateOfTicketId` (P8-07C).
+   * Does not close, merge, or mutate ticket status. Requires support_ticket:read (controller)
+   * and task:write (here), matching existing ticket write actions.
+   */
+  async setDuplicateOf(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketDuplicateLinkResponse> {
+    const input = parseOr422(SupportTicketDuplicateLinkPutSchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const sourceCheck = await client.query<{ id: string }>(
+        "SELECT id FROM support_tickets WHERE org_id = $1 AND product_id = $2 AND id = $3",
+        [orgId, product.id, ticketId],
+      );
+      if (!sourceCheck.rows[0]) {
+        throw new NotFoundException();
+      }
+
+      if (input.duplicateOfTicketId === ticketId) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: "cannot_link_ticket_to_self",
+        });
+      }
+
+      const sortedIds = [ticketId, input.duplicateOfTicketId].sort();
+      const lockedRes = await client.query<{ id: string; title: string }>(
+        `SELECT id, title
+           FROM support_tickets
+          WHERE org_id = $1 AND product_id = $2 AND id = ANY($3::uuid[])
+          ORDER BY id ASC
+          FOR UPDATE`,
+        [orgId, product.id, sortedIds],
+      );
+      const sourceLocked = lockedRes.rows.find((r) => r.id === ticketId);
+      const targetLocked = lockedRes.rows.find((r) => r.id === input.duplicateOfTicketId);
+      if (!sourceLocked || !targetLocked) {
+        throw new NotFoundException();
+      }
+
+      const prevRes = await client.query<{ duplicate_of_ticket_id: string }>(
+        `SELECT duplicate_of_ticket_id
+           FROM support_ticket_duplicate_links
+          WHERE org_id = $1 AND ticket_id = $2`,
+        [orgId, sourceLocked.id],
+      );
+      const previousDuplicateOfTicketId = prevRes.rows[0]?.duplicate_of_ticket_id ?? null;
+
+      const upsertRes = await client.query<{
+        linked_by_github_user_id: string | number;
+        created_at: Date;
+      }>(
+        `INSERT INTO support_ticket_duplicate_links
+           (org_id, product_id, ticket_id, duplicate_of_ticket_id, linked_by_github_user_id)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (org_id, ticket_id) DO UPDATE
+           SET product_id = EXCLUDED.product_id,
+               duplicate_of_ticket_id = EXCLUDED.duplicate_of_ticket_id,
+               linked_by_github_user_id = EXCLUDED.linked_by_github_user_id,
+               created_at = now()
+         RETURNING linked_by_github_user_id, created_at`,
+        [orgId, product.id, sourceLocked.id, targetLocked.id, actor.githubUserId],
+      );
+      const saved = upsertRes.rows[0]!;
+
+      await writeAudit(client, {
+        action: "support_ticket.duplicate_linked",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: sourceLocked.id,
+        metadata: {
+          productId: product.id,
+          ticketId: sourceLocked.id,
+          duplicateOfTicketId: targetLocked.id,
+          previousDuplicateOfTicketId,
+        },
+      });
+
+      await client.query("COMMIT");
+      return SupportTicketDuplicateLinkResponseSchema.parse({
+        ticket_id: sourceLocked.id,
+        duplicateOf: {
+          id: targetLocked.id,
+          title: truncateDuplicateTitle(targetLocked.title),
+        },
+        linked_by_github_user_id: Number(saved.linked_by_github_user_id),
+        created_at: saved.created_at.toISOString(),
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Removes the manual duplicate-of link for `ticketId` (P8-07C).
+   * Idempotent when no link exists; writes `support_ticket.duplicate_unlinked` audit when a row is deleted.
+   */
+  async removeDuplicateOf(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportTicketDuplicateUnlinkResponse> {
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const ticketRes = await client.query<{ id: string }>(
+        `SELECT id
+           FROM support_tickets
+          WHERE org_id = $1 AND product_id = $2 AND id = $3
+          FOR UPDATE`,
+        [orgId, product.id, ticketId],
+      );
+      const ticket = ticketRes.rows[0];
+      if (!ticket) {
+        throw new NotFoundException();
+      }
+
+      const delRes = await client.query<{ duplicate_of_ticket_id: string }>(
+        `DELETE FROM support_ticket_duplicate_links
+          WHERE org_id = $1 AND product_id = $2 AND ticket_id = $3
+          RETURNING duplicate_of_ticket_id`,
+        [orgId, product.id, ticket.id],
+      );
+      const removedRow = delRes.rows[0];
+      if (removedRow) {
+        await writeAudit(client, {
+          action: "support_ticket.duplicate_unlinked",
+          orgId,
+          actorUserId: actor.userId,
+          actorGithubUserId: actor.githubUserId,
+          targetType: "support_ticket",
+          targetId: ticket.id,
+          metadata: {
+            productId: product.id,
+            ticketId: ticket.id,
+            previousDuplicateOfTicketId: removedRow.duplicate_of_ticket_id,
+          },
+        });
+      }
+
+      await client.query("COMMIT");
+      return SupportTicketDuplicateUnlinkResponseSchema.parse({
+        ticket_id: ticket.id,
+        removed: Boolean(removedRow),
+        requiresHuman: true,
       });
     } catch (err) {
       await client.query("ROLLBACK");
