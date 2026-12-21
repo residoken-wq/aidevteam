@@ -1,24 +1,32 @@
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 const INDEX_NAME = "agent_runs_org_queued_at_idx";
 
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "agent_runs_queued_at_idx");
+  if (!target) throw new Error("agent_runs_queued_at_idx migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migration 0038 up -> down -> up and avoids Seq Scan on dashboard runs7d & recentRuns", async () => {
-    const migrations = loadMigrations();
-    const all = migrations.map((m) => m.version);
-    const targetIdx = migrations.findIndex((m) => m.name === "agent_runs_queued_at_idx");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(migrations[targetIdx]!.version).toBe("0038");
+    const all = loadMigrations(migDir).map((m) => m.version);
+    expect(targetVersion).toBe("0038");
 
-    expect(await migrateUp(pool)).toEqual(all);
+    expect(await migrateUp(pool, migDir)).toEqual(all);
 
     const checkUp = await pool.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'agent_runs' AND indexname = $1`,
@@ -68,8 +76,7 @@ describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 120
     expect(recentPlan).not.toContain("Seq Scan on agent_runs");
 
     // Down 0038
-    const stepsDown = migrations.length - targetIdx;
-    const reverted = await migrateDown(pool, stepsDown);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0038");
 
     const checkDown = await pool.query<{ indexname: string }>(
@@ -79,7 +86,7 @@ describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 120
     expect(checkDown.rows).toEqual([]);
 
     // Re-up
-    expect(await migrateUp(pool)).toEqual(all.slice(targetIdx));
+    expect(await migrateUp(pool, migDir)).toEqual(["0038"]);
     const checkReUp = await pool.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE tablename = 'agent_runs' AND indexname = $1`,
       [INDEX_NAME],

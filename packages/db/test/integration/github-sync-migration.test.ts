@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 const VALID_SHA40 = "a".repeat(40);
 const VALID_SHA40_2 = "b".repeat(40);
@@ -11,22 +11,24 @@ const VALID_SHA64_2 = "d".repeat(64);
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-1 Migration github_sync (P5-03)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "github_sync");
+  if (!target) throw new Error("github_sync migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("backfills existing deliveries (received->pending, ignored->skipped), supports up->down->up, and sets defaults for new rows", async () => {
-    const all = loadMigrations();
-    const target = all.find((m) => m.name === "github_sync");
-    expect(target).toBeDefined();
-
-    const versions = all.map((m) => m.version);
-    const targetIdx = versions.indexOf(target!.version);
-    expect(targetIdx).toBeGreaterThan(0);
-
-    // Apply all migrations then roll back github_sync (and anything after) so 0024 is present
-    await migrateUp(pool);
-    const stepsDown = versions.length - targetIdx;
-    await migrateDown(pool, stepsDown);
+    // Apply migrations up to github_sync then roll back 1 step so 0024 is present
+    await migrateUp(pool, migDir);
+    await migrateDown(pool, 1, migDir);
 
     // Insert pre-existing deliveries
     await pool.query(
@@ -40,9 +42,9 @@ describe("AC-1 Migration github_sync (P5-03)", { timeout: 120_000 }, () => {
       ["22222222-2222-2222-2222-222222222222", VALID_SHA64_2],
     );
 
-    // Apply github_sync and remaining migrations
-    const applied = await migrateUp(pool);
-    expect(applied).toEqual(versions.slice(targetIdx));
+    // Apply github_sync
+    const applied = await migrateUp(pool, migDir);
+    expect(applied).toEqual([targetVersion]);
 
     const existing = await pool.query<{ delivery_id: string; process_state: string; process_attempts: number }>(
       "SELECT delivery_id, process_state, process_attempts FROM github_webhook_deliveries ORDER BY delivery_id",
@@ -81,8 +83,8 @@ describe("AC-1 Migration github_sync (P5-03)", { timeout: 120_000 }, () => {
     expect(idx.rows[0]!.indexdef).toContain("WHERE (process_state = 'pending'::text)");
 
     // Down migration
-    const rolledBack = await migrateDown(pool, stepsDown);
-    expect(rolledBack[rolledBack.length - 1]).toBe(target!.version);
+    const rolledBack = await migrateDown(pool, 1, migDir);
+    expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     for (const tbl of [
       "github_repositories",
@@ -100,12 +102,12 @@ describe("AC-1 Migration github_sync (P5-03)", { timeout: 120_000 }, () => {
     }
 
     // Re-up migration
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
   });
 
   it("enforces CHECK constraints on 40-char SHA, state, status, process_state, process_attempts, and last_error length", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     // Seed a repo for FK tests
     await pool.query(

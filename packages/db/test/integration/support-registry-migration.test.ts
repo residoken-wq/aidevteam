@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const SUPPORT_TABLES = [
   "support_conversations",
@@ -16,9 +16,14 @@ const SUPPORT_TABLES = [
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("0039_support_registry migration up/down and constraints (P8-02A)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_registry");
+  if (!target) throw new Error("support_registry migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(() => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
   });
 
   beforeEach(async () => {
@@ -26,35 +31,31 @@ describe("0039_support_registry migration up/down and constraints (P8-02A)", { t
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0039 up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_registry");
-    expect(targetIdx).toBeGreaterThan(0);
-
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const tablesAfterUp = await tableNames(pool);
     for (const t of SUPPORT_TABLES) {
       expect(tablesAfterUp).toContain(t);
     }
 
-    const stepsDown = all.length - targetIdx;
-    const reverted = await migrateDown(pool, stepsDown);
-    expect(reverted[reverted.length - 1]).toBe(all[targetIdx]!.version);
+    const reverted = await migrateDown(pool, 1, migDir);
+    expect(reverted[reverted.length - 1]).toBe(targetVersion);
 
     const tablesAfterDown = await tableNames(pool);
     for (const t of SUPPORT_TABLES) {
       expect(tablesAfterDown).not.toContain(t);
     }
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
   });
 
   it("enforces same-org composite FKs, unique keys, and check constraints", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgA = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('org-sup-a', 'Org Sup A') RETURNING id")).rows[0]!.id;
     const orgB = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('org-sup-b', 'Org Sup B') RETURNING id")).rows[0]!.id;
