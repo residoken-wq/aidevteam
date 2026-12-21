@@ -91,6 +91,69 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   },
 ];
 
+export const GUIDE_SUPPORT_STEPS: readonly GuideStep[] = [
+  {
+    order: 1,
+    id: "support-product-config",
+    title: "Cấu hình sản phẩm hỗ trợ, môi trường và release",
+    action:
+      "Mở trang Hỗ trợ khách hàng, chọn dự án trong mục Dự án chưa có sản phẩm hỗ trợ để Tạo sản phẩm hỗ trợ; sau đó dùng Thêm môi trường (nhập Allowed origins và tham chiếu secret dạng env: hoặc file:) và Đăng ký release cho từng môi trường (Phiên bản semver, Commit SHA, Thời điểm deploy).",
+    why: "Mỗi sản phẩm và môi trường cần tách riêng cấu hình xác thực, nguồn gốc được phép gọi và danh sách release đã triển khai để tra cứu đúng phiên bản.",
+    href: "/support",
+    actionLabel: "Mở Hỗ trợ khách hàng",
+  },
+  {
+    order: 2,
+    id: "support-kb",
+    title: "Soạn và duyệt tài liệu KB",
+    action:
+      "Mở sản phẩm hỗ trợ, chuyển sang tab Tài liệu KB, điền biểu mẫu Tạo bản nháp mới rồi bấm Tạo bản nháp. Sau khi kiểm tra nội dung (không chứa token, email, SĐT hoặc CCCD), bấm Duyệt để đưa tài liệu sang trạng thái Đã duyệt (approved) và dùng khối Xem trước tra cứu KB để kiểm tra kết quả.",
+    why: "Chỉ các tài liệu KB đã duyệt mới xuất hiện trong tra cứu hỗ trợ và được đối chiếu đúng theo phạm vi phiên bản phát hành.",
+    href: "/support",
+    actionLabel: "Đi tới Tài liệu KB",
+  },
+  {
+    order: 3,
+    id: "support-tickets",
+    title: "Xem danh sách và chi tiết ticket",
+    action:
+      "Vào tab Ticket của sản phẩm (cần quyền đọc ticket), lọc theo trạng thái Mở (open), Đã phân loại (triaged) hoặc Đã đóng (closed), rồi mở từng ticket để xem Thông tin ticket, Mô tả và Evidence (JSON đã che PII).",
+    why: "Giúp người quản trị CSKH nắm đầy đủ bối cảnh lỗi, môi trường, phiên bản phát hành và dữ liệu đã được che thông tin cá nhân trước khi đánh giá.",
+    href: "/support",
+    actionLabel: "Xem Ticket hỗ trợ",
+  },
+  {
+    order: 4,
+    id: "support-triage-sev",
+    title: "Đọc gợi ý phân loại và người chốt mức SEV",
+    action:
+      "Trong chi tiết ticket, xem khối Gợi ý (chỉ tham khảo, cần người xác nhận) gồm Phân loại (Triage) và Mức độ (SEV) & SLA gợi ý. Sau đó người có quyền (org_admin hoặc maintainer) tự chọn SEV chốt, nhập Lý do (tối thiểu 10 ký tự) và bấm Lưu quyết định SEV.",
+    why: "Hệ thống chỉ đưa ra gợi ý tham khảo, còn con người quyết định mức SEV cuối cùng (với ticket bảo mật chỉ được chọn SEV1 hoặc SEV2).",
+    href: "/support",
+    actionLabel: "Kiểm tra gợi ý và chốt SEV",
+  },
+  {
+    order: 5,
+    id: "support-ticket-task",
+    title: "Xác nhận tạo task kỹ thuật từ ticket (nếu cần)",
+    action:
+      "Với ticket không thuộc nhóm bảo mật, rà soát khối Bản nháp task kỹ thuật, chỉnh sửa tiêu đề hoặc nội dung nếu cần, đánh dấu ô Tôi đã đọc và xác nhận tạo task rồi bấm Tạo task để liên kết sang dự án.",
+    why: "Đảm bảo việc chuyển ticket thành task kỹ thuật luôn có bước con người kiểm tra và xác nhận rõ ràng; riêng ticket bảo mật phải xử lý thủ công.",
+    href: "/support",
+    actionLabel: "Mở Ticket để tạo Task",
+  },
+  {
+    order: 6,
+    id: "support-status-feedback",
+    title: "Kiểm tra và sao chép bản nháp phản hồi",
+    action:
+      "Xem khối Bản nháp phản hồi cho người dùng (có cảnh báo Bản nháp — cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.), chọn Ngôn ngữ (Tiếng Việt hoặc English), bấm Sao chép rồi rà soát lại trước khi trực tiếp gửi cho khách hàng.",
+    why: "Nội dung do hệ thống tạo chỉ là bản nháp tham khảo; con người luôn chịu trách nhiệm kiểm chứng thông tin và trực tiếp gửi phản hồi qua kênh hỗ trợ.",
+    href: "/support",
+    actionLabel: "Xem Bản nháp phản hồi",
+  },
+];
+
 export const GUIDE_GLOSSARY: readonly GuideGlossaryItem[] = [
   {
     term: "Dự án",
@@ -147,6 +210,26 @@ export const GUIDE_GLOSSARY: readonly GuideGlossaryItem[] = [
     definition:
       "Nút trong tab GitHub của dự án giúp cập nhật lại danh sách repository từ GitHub App khi bạn đã cấp quyền repo trên GitHub nhưng repo chưa hiện ở khối Gắn repo.",
   },
+  {
+    term: "SEV1–SEV4",
+    definition:
+      "4 mức độ nghiêm trọng của ticket hỗ trợ do con người chốt từ gợi ý của hệ thống. Mục tiêu SLA mặc định (phản hồi đầu / cập nhật định kỳ): SEV1 (15 phút / 30 phút), SEV2 (60 phút / 120 phút), SEV3 (240 phút / 1440 phút), SEV4 (1440 phút / 4320 phút). SEV1 và SEV2 có thể được xem xét trình quy trình hotfix với phê duyệt riêng của Owner; SEV3 và SEV4 đi theo release train.",
+  },
+  {
+    term: "KB",
+    definition:
+      "Kho tài liệu hỗ trợ (Knowledge Base) gắn theo từng sản phẩm và phạm vi phiên bản phát hành trong tab Tài liệu KB. Chỉ các bản Đã duyệt (approved) mới được trả về khi tra cứu; bản nháp (draft) và bản đã lưu trữ (archived) không được sử dụng.",
+  },
+  {
+    term: "Ticket",
+    definition:
+      "Yêu cầu hỗ trợ từ khách hàng (loại bug, question hoặc feature) gắn với môi trường và phiên bản phát hành cụ thể. Nội dung mô tả và evidence được che PII tự động trước khi lưu, còn mã tenant và mã người dùng cuối được rút gọn khi hiển thị.",
+  },
+  {
+    term: "Bản nháp phản hồi",
+    definition:
+      "Nội dung gợi ý trả lời trạng thái ticket (hỗ trợ tiếng Việt và tiếng Anh) ở khối Bản nháp phản hồi cho người dùng. Đây chỉ là bản nháp: hệ thống không tự gửi ra ngoài, con người phải kiểm tra, sao chép và tự gửi cho khách hàng.",
+  },
 ];
 
 export const GUIDE_FAQS: readonly GuideFaqItem[] = [
@@ -197,5 +280,23 @@ export const GUIDE_FAQS: readonly GuideFaqItem[] = [
     question: "Vì sao hợp đồng đã duyệt lại về Chờ duyệt?",
     answer:
       "Sửa nội dung hợp đồng sẽ tự huỷ duyệt để đảm bảo agent chỉ chạy đúng bản đã được người duyệt; hãy duyệt lại ở tab Hợp đồng.",
+  },
+  {
+    id: "support-ai-auto-reply",
+    question: "AI có tự trả lời khách không?",
+    answer:
+      "Không. Hệ thống chỉ tạo bản nháp gợi ý trong khối Bản nháp phản hồi cho người dùng kèm cảnh báo cần kiểm tra trước khi gửi. Con người luôn phải rà soát, sao chép và trực tiếp gửi phản hồi cho khách hàng.",
+  },
+  {
+    id: "support-who-decides-sev",
+    question: "Ai có quyền chốt mức SEV?",
+    answer:
+      "Thành viên có vai trò org_admin hoặc maintainer (có quyền xem ticket và task:write) mới chốt được mức SEV ở biểu mẫu Lưu quyết định SEV kèm lý do tối thiểu 10 ký tự. Gợi ý của hệ thống chỉ mang tính tham khảo; với ticket bảo mật, chỉ được chọn SEV1 hoặc SEV2.",
+  },
+  {
+    id: "support-security-ticket-task",
+    question: "Vì sao ticket bảo mật không tạo được task trực tiếp?",
+    answer:
+      "Ticket thuộc nhóm bảo mật yêu cầu con người xử lý thủ công theo quy trình riêng, nên giao diện chi tiết ticket không hiển thị bản nháp tạo task kỹ thuật tự động.",
   },
 ];
