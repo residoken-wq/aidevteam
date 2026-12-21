@@ -117,6 +117,54 @@ describe("evaluateRulesetEvidence", () => {
     assert.match(res.checks.find((c) => c.id === "E3").detail, /e2e/);
   });
 
+  it("returns E3 PASS when only ci and e2e are required (build checks are not required, D-2026-12-21-02)", () => {
+    const rs = makeEnforcedRuleset({
+      rules: [
+        { type: "pull_request", parameters: { required_approving_review_count: 0 } },
+        {
+          type: "required_status_checks",
+          parameters: {
+            required_status_checks: ["ci", "e2e"].map((context) => ({ context, integration_id: FAKE_ACTIONS_INTEGRATION_ID })),
+          },
+        },
+        { type: "non_fast_forward" },
+        { type: "deletion" },
+      ],
+    });
+    const res = evaluateRulesetEvidence({
+      branch: "main",
+      branchRules: rs.rules,
+      rulesets: [rs],
+      branchProtection: null,
+    });
+    assert.equal(res.checks.find((c) => c.id === "E3").status, "PASS");
+    assert.equal(res.status, "ENFORCED");
+  });
+
+  it("returns E3 FAIL when ci is missing from required status checks", () => {
+    const rs = makeEnforcedRuleset({
+      rules: [
+        { type: "pull_request" },
+        {
+          type: "required_status_checks",
+          parameters: {
+            required_status_checks: ["e2e"].map((context) => ({ context, integration_id: FAKE_ACTIONS_INTEGRATION_ID })),
+          },
+        },
+        { type: "non_fast_forward" },
+        { type: "deletion" },
+      ],
+    });
+    const res = evaluateRulesetEvidence({
+      branch: "main",
+      branchRules: rs.rules,
+      rulesets: [rs],
+      branchProtection: null,
+    });
+    assert.equal(res.checks.find((c) => c.id === "E3").status, "FAIL");
+    assert.match(res.checks.find((c) => c.id === "E3").detail, /ci/);
+  });
+
   it("returns E1 FAIL and NOT_ENFORCED when branch protection is 404 (null) and no ruleset exists", () => {
     const res = evaluateRulesetEvidence({
       branch: "main",

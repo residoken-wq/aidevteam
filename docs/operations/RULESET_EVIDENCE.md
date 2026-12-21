@@ -41,7 +41,7 @@ Mỗi mục trả về `PASS`, `FAIL` hoặc `UNKNOWN`:
 |---|---|---|
 | `E1` | Có ruleset hoặc branch protection đang `active` | Có ít nhất 1 ruleset `active` cho branch hoặc có branch protection |
 | `E2` | Bắt buộc PR trước khi merge | Có rule `pull_request` hoặc `required_pull_request_reviews` |
-| `E3` | Required status checks | Chứa đủ `ci`, `e2e`, `build (api)`, `build (web)` |
+| `E3` | Required status checks | Chứa đủ `ci`, `e2e` (D-2026-12-21-02; `build (api)`/`build (web)` không bắt buộc vì workflow build-image không chạy với PR chỉ sửa tài liệu) |
 | `E4` | Chặn force push và chặn xóa branch | Có `non_fast_forward` + `deletion` (hoặc `allow_force_pushes.enabled=false` + `allow_deletions.enabled=false`) |
 | `E5` | Không có bypass actor | `bypass_actors` rỗng (không có `Integration`, `DeployKey`, …) và `enforce_admins.enabled=true` (nếu dùng branch protection). Thiếu trường `bypass_actors` hoặc lỗi quyền 403 → **`UNKNOWN`** (không bao giờ ghi `PASS`) |
 | `E6` | `claude-review` không thay được gate của người | Không có bypass actor kiểu `Integration` (đặc biệt App ID `6002521`). Nếu `claude-review` có trong required checks, vẫn `PASS` nhưng in cảnh báo rằng check này chỉ là quality check (CLAUDE.md §2-6) |
@@ -58,19 +58,19 @@ Kết quả tổng và exit code:
 - **`NOT_ENFORCED`** (exit `1`): có ít nhất một mục `FAIL`.
 - Lỗi tham số hoặc lỗi gọi `gh` → exit `2`.
 
-## 4. Mẫu bảng bằng chứng (chờ Owner chạy trên repo thật)
+## 4. Bảng bằng chứng (chạy thật 21/12/2026)
 
-> Giá trị bên dưới là **`UNVERIFIED`** cho tới khi Owner hoặc Claude (phiên có quyền `gh`) chạy lệnh thật trên `residoken-wq/aidevteam` và điền kết quả.
+> Claude chạy `node scripts/ruleset-evidence.mjs --repo residoken-wq/aidevteam --branch main` (chỉ `GET`) sau khi Owner bật ruleset `main-protection` (id `30100724`).
 
 | Trường | Giá trị |
 |---|---|
 | Repo / Branch | `residoken-wq/aidevteam` / `main` |
-| Ngày kiểm tra | `UNVERIFIED` |
-| Trạng thái tổng | `UNVERIFIED` |
-| E1 (Active ruleset / protection) | `UNVERIFIED` |
-| E2 (Require PR) | `UNVERIFIED` |
-| E3 (Required checks: `ci`, `e2e`, `build (api)`, `build (web)`) | `UNVERIFIED` |
-| E4 (Block force push & deletion) | `UNVERIFIED` |
-| E5 (No bypass actors) | `UNVERIFIED` |
-| E6 (No Integration bypass / `claude-review` warning) | `UNVERIFIED` |
-| Ghi chú Owner | `UNVERIFIED` — điền kết quả sau khi thử G-04 phương án 1 |
+| Ngày kiểm tra | 21/12/2026 |
+| Trạng thái tổng | **`ENFORCED`** |
+| E1 (Active ruleset / protection) | PASS: 1 ruleset active, target `~DEFAULT_BRANCH` |
+| E2 (Require PR) | PASS: `required_approving_review_count: 0` (D-2026-12-21-02) |
+| E3 (Required checks: `ci`, `e2e`) | PASS: `ci`, `e2e` (GitHub Actions), `strict_required_status_checks_policy: true` |
+| E4 (Block force push & deletion) | PASS |
+| E5 (No bypass actors) | PASS: `bypass_actors: []` |
+| E6 (No Integration bypass / `claude-review` warning) | PASS |
+| Ghi chú | Ruleset còn bật `require_extra_approval_for_unattributed_changes: true` (mặc định của GitHub; ý nghĩa `UNVERIFIED`, chưa thấy ảnh hưởng). Thử merge bị chặn khi check đỏ: xem `BRANCH_PROTECTION.md` §3 |
