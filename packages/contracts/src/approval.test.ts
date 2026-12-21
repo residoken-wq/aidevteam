@@ -465,8 +465,8 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
       available: true,
       train_date: "2026-12-06",
       timezone: "Asia/Ho_Chi_Minh",
-      execution_time_local: "14:00",
-      cutoff_at: "2026-12-06T07:00:00.000Z",
+      execution_time_local: "17:00",
+      cutoff_at: "2026-12-06T10:00:00.000Z",
       is_before_cutoff: true,
       reason: null,
       windows: [
@@ -476,8 +476,8 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
           is_before_cutoff: false,
         },
         {
-          execution_time_local: "14:00",
-          cutoff_at: "2026-12-06T07:00:00.000Z",
+          execution_time_local: "17:00",
+          cutoff_at: "2026-12-06T10:00:00.000Z",
           is_before_cutoff: true,
         },
       ],

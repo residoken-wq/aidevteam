@@ -14,7 +14,7 @@ File cấu hình đi kèm: `policies/approval-policy.yaml`.
 
 ## 1. Quyết định chính thức của Owner
 
-1. **Release train mỗi ngày 2 khung giờ: 09:00 và 14:00** (`Asia/Ho_Chi_Minh`). Mỗi project tối đa **2 lô/ngày**, mỗi khung tối đa **1 lô** (D-2026-12-08-08). Mỗi lô gom các thay đổi thông thường đã đạt điều kiện vào **một** release manifest, có approval riêng, trình Owner duyệt trước khi triển khai production.
+1. **Release train mỗi ngày 2 khung giờ: 09:00 và 17:00** (`Asia/Ho_Chi_Minh`; khung 2 đổi từ 14:00 sang 17:00 theo D-2026-12-22-01). Mỗi project tối đa **2 lô/ngày**, mỗi khung tối đa **1 lô** (D-2026-12-08-08). Mỗi lô gom các thay đổi thông thường đã đạt điều kiện vào **một** release manifest, có approval riêng, trình Owner duyệt trước khi triển khai production.
 2. **SEV1/SEV2 làm hotfix riêng**, không chờ release train. **Bắt buộc Owner duyệt riêng trước production.** Không dùng lại approval của release train.
 3. AI được lập kế hoạch, code, review và chuẩn bị release. **AI không được tự duyệt, không tự deploy production.** Deploy production do người vận hành làm.
 
@@ -40,7 +40,7 @@ Khi có thêm người dùng hoặc khách hàng thật, việc dùng staging ph
 
 | Loại | Nhịp | Ai duyệt production | Bằng chứng cần có |
 |---|---|---|---|
-| SEV3/SEV4 | Tối đa 2 lô/ngày/project, mỗi khung 09:00 và 14:00 tối đa 1 lô | Owner, duyệt manifest của lô | CI trên target SHA, `claude-review`, dry-run, backup, rollback plan; sau deploy: health check, UAT |
+| SEV3/SEV4 | Tối đa 2 lô/ngày/project, mỗi khung 09:00 và 17:00 tối đa 1 lô | Owner, duyệt manifest của lô | CI trên target SHA, `claude-review`, dry-run, backup, rollback plan; sau deploy: health check, UAT |
 | SEV1/SEV2 | Hotfix ngay khi đủ điều kiện | Owner duyệt **riêng từng hotfix** | Incident ID, severity, targeted QA, backup, rollback, approval |
 | Thay đổi rủi ro cao | Theo phạm vi, approval riêng | Owner | Đánh giá ảnh hưởng, kiểm soát bổ sung |
 
@@ -113,7 +113,7 @@ Thay cho GitHub protected environment của 1.0.1. Gói GitHub hiện tại khô
 | 1 | Digest dùng để duyệt là digest manifest JSON chuẩn hoá | `approval_channel.release_manifest_digest: json_canonical_sha256` | D-2026-12-06-02 |
 | 2 | Manifest JSON đăng ký vào `release_manifests` trước khi Owner comment | `approval_channel.manifest_registered_before_approval: true` | D-2026-12-06-02 |
 | 3 | Kênh thông báo email (chỉ báo tin) | `audit.notification_channels: [email]` | D-2026-12-06-01, O-08 |
-| 4 | Train 2 khung 09:00 và 14:00, tối đa 2 lô/ngày, mỗi khung 1 lô | `release_train.execution_windows_local`, `max_batches_per_project_per_day: 2`, `batch_strategy: one_manifest_per_project_per_window` | D-2026-12-08-08 |
+| 4 | Train 2 khung 09:00 và 17:00, tối đa 2 lô/ngày, mỗi khung 1 lô | `release_train.execution_windows_local`, `max_batches_per_project_per_day: 2`, `batch_strategy: one_manifest_per_project_per_window` | D-2026-12-08-08, D-2026-12-22-01 |
 | 5 | Deploy sớm hơn mốc khung tối đa 15 phút | `release_train.early_deploy_tolerance_minutes: 15` | D-2026-12-08-09 |
 
 Các thay đổi của 1.0.2 so với 1.0.1: `docs/operations/archive/RELEASE_POLICY_v1.0.2.md` §9.

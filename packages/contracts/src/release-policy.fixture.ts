@@ -195,7 +195,7 @@ export const RELEASE_POLICY_V1_0_3_FIXTURE = {
   release_train: {
     enabled: true,
     frequency: "daily",
-    execution_windows_local: ["09:00", "14:00"],
+    execution_windows_local: ["09:00", "17:00"],
     max_batches_per_project_per_day: 2,
     early_deploy_tolerance_minutes: 15,
     applicable_severities: ["SEV3", "SEV4"],
