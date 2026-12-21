@@ -205,6 +205,8 @@ import {
   SupportTicketSeverityDecisionResponseSchema,
 } from "./support-ticket-severity-decision";
 import {
+  SupportTicketStatusFeedbackPublishBodySchema,
+  SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackQuerySchema,
   SupportTicketStatusFeedbackResponseSchema,
 } from "./support-status-feedback";
@@ -2279,6 +2281,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/status-feedback/publish",
+    summary: "Publish an approved status feedback draft to the ticket's widget conversation (org_admin or maintainer with task:write, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketStatusFeedbackPublishBodySchema,
+    responses: {
+      201: SupportTicketStatusFeedbackPublishResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
   {

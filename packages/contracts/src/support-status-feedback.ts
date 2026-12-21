@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { rejectNullBytes } from "./common";
+import { canonicalJson, sha256Hex } from "./github-issue";
 import { SupportSemverSchema } from "./support-registry";
 import {
   SupportTicketKindSchema,
@@ -240,6 +241,9 @@ export type SupportTicketStatusFeedbackQuery = z.infer<
 >;
 
 export const SupportTicketStatusFeedbackResponseSchema = DraftStatusFeedbackOutputSchema.extend({
+  draftSha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/, "draftSha256 must be 64 lowercase hex characters"),
   generatedAt: z
     .string()
     .min(1)
@@ -250,6 +254,54 @@ export const SupportTicketStatusFeedbackResponseSchema = DraftStatusFeedbackOutp
 export type SupportTicketStatusFeedbackResponse = z.infer<
   typeof SupportTicketStatusFeedbackResponseSchema
 >;
+
+export const SupportTicketStatusFeedbackPublishBodySchema = z
+  .object({
+    locale: SupportFeedbackLocaleSchema,
+    messageKind: SupportFeedbackMessageKindSchema,
+    expectedDraftSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/, "expectedDraftSha256 must be 64 lowercase hex characters"),
+  })
+  .strict();
+
+export type SupportTicketStatusFeedbackPublishBody = z.infer<
+  typeof SupportTicketStatusFeedbackPublishBodySchema
+>;
+
+export const SupportTicketStatusFeedbackPublishResponseSchema = z
+  .object({
+    messageId: z.string().uuid(),
+    conversationId: z.string().uuid(),
+    ticketId: z.string().uuid(),
+    locale: SupportFeedbackLocaleSchema,
+    messageKind: SupportFeedbackMessageKindSchema,
+    draftSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/, "draftSha256 must be 64 lowercase hex characters"),
+    publishedAt: z
+      .string()
+      .min(1)
+      .max(64)
+      .refine((v) => Number.isFinite(Date.parse(v)), "publishedAt must be a valid ISO timestamp"),
+    publishedByGithubUserId: z.number().int().positive(),
+  })
+  .strict();
+
+export type SupportTicketStatusFeedbackPublishResponse = z.infer<
+  typeof SupportTicketStatusFeedbackPublishResponseSchema
+>;
+
+/**
+ * Computes the canonical SHA-256 hex digest of a pure drafted status feedback output (P8-10C).
+ * Used to verify the human operator is publishing the exact draft they reviewed.
+ */
+export function canonicalStatusFeedbackDraftSha256(
+  draft: DraftStatusFeedbackOutput,
+): string {
+  const parsed = DraftStatusFeedbackOutputSchema.parse(draft);
+  return sha256Hex(canonicalJson(parsed));
+}
 
 type TemplateKey =
   | "acknowledged"

@@ -3,6 +3,7 @@ import {
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
   SupportTicketSeverityDecisionResponseSchema,
+  SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
@@ -1490,6 +1491,204 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(parsedEn.requiresHuman).toBe(true);
     expect(parsedEn.messageKind).not.toBe("fixed");
     expect(parsedEn.subject).toBe("Support request in progress");
+  });
+
+  it("publishes approved status feedback to widget conversation, enforces sha/blocked/RBAC/isolation, and audits metadata only (P8-10C)", async () => {
+    const envRes = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodA1Id],
+    );
+    const pkA1 = envRes.rows[0]!.publishable_key_id;
+
+    const hsUser1 = await handshake(
+      pkA1,
+      signIdentityToken(validClaims({ sub: "usr_publish_a1" }), FAKE_SECRET_STG),
+    );
+    const hsUser2 = await handshake(
+      pkA1,
+      signIdentityToken(validClaims({ sub: "usr_publish_a2" }), FAKE_SECRET_STG),
+    );
+
+    const openTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsUser1.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Cannot export PDF report",
+          description: "Export button spins forever",
+        })
+        .expect(201)
+    ).body;
+
+    const blockedTicket = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsUser2.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Closed bug without deploy evidence",
+          description: "Repro steps here",
+        })
+        .expect(201)
+    ).body;
+    await pool.query("UPDATE support_tickets SET status = 'closed' WHERE id = $1", [
+      blockedTicket.id,
+    ]);
+
+    const draftUrl = (pid: string, tid: string, qs = "") =>
+      `/support/products/${pid}/tickets/${tid}/status-feedback${qs}`;
+    const publishUrl = (pid: string, tid: string) =>
+      `/support/products/${pid}/tickets/${tid}/status-feedback/publish`;
+
+    const draftVi = SupportTicketStatusFeedbackResponseSchema.parse(
+      (
+        await api()
+          .get(draftUrl(prodA1Id, openTicket.id, "?locale=vi"))
+          .set("Cookie", as("maintainer_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(draftVi.blocked).toEqual([]);
+
+    const blockedDraft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (
+        await api()
+          .get(draftUrl(prodA1Id, blockedTicket.id, "?locale=vi"))
+          .set("Cookie", as("maintainer_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(blockedDraft.blocked.length).toBeGreaterThan(0);
+
+    const validPublishBody = {
+      locale: "vi",
+      messageKind: draftVi.messageKind,
+      expectedDraftSha256: draftVi.draftSha256,
+    };
+
+    // 401 unauthenticated
+    await api().post(publishUrl(prodA1Id, openTicket.id)).send(validPublishBody).expect(401);
+
+    // 403 viewer / project_member
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .post(publishUrl(prodA1Id, openTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send(validPublishBody)
+        .expect(403);
+    }
+
+    // 404 cross-org and wrong product
+    await api()
+      .post(publishUrl(prodA1Id, openTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send(validPublishBody)
+      .expect(404);
+    await api()
+      .post(publishUrl(prodA2Id, openTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validPublishBody)
+      .expect(404);
+
+    // 422 rejects free-form subject/body
+    await api()
+      .post(publishUrl(prodA1Id, openTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ ...validPublishBody, subject: "Custom", body: "Custom" })
+      .expect(422);
+
+    // 409 draft_changed when expectedDraftSha256 or messageKind mismatches
+    const mismatchRes = await api()
+      .post(publishUrl(prodA1Id, openTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({
+        locale: "vi",
+        messageKind: draftVi.messageKind,
+        expectedDraftSha256: "f".repeat(64),
+      })
+      .expect(409);
+    expect(mismatchRes.body.message).toBe("draft_changed");
+
+    // 422 blocked draft cannot be published and writes no message
+    const blockedRes = await api()
+      .post(publishUrl(prodA1Id, blockedTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({
+        locale: "vi",
+        messageKind: blockedDraft.messageKind,
+        expectedDraftSha256: blockedDraft.draftSha256,
+      })
+      .expect(422);
+    expect(blockedRes.body.message).toBe("status_feedback_blocked");
+
+    const blockedMsgs = await api()
+      .get("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsUser2.conversation_token}`)
+      .expect(200);
+    expect(blockedMsgs.body.items).toEqual([]);
+
+    // 201 maintainer_a publishes approved draft
+    const pubRes = await api()
+      .post(publishUrl(prodA1Id, openTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send(validPublishBody)
+      .expect(201);
+    const published = SupportTicketStatusFeedbackPublishResponseSchema.parse(pubRes.body);
+    expect(published.ticketId).toBe(openTicket.id);
+    expect(published.locale).toBe("vi");
+    expect(published.messageKind).toBe(draftVi.messageKind);
+    expect(published.draftSha256).toBe(draftVi.draftSha256);
+
+    // End-user 1 sees plain-text system message in GET /support/embed/messages
+    const expectedText = `${draftVi.subject}\n\n${draftVi.body}`;
+    const user1Msgs = await api()
+      .get("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsUser1.conversation_token}`)
+      .expect(200);
+    const foundMsg = user1Msgs.body.items.find(
+      (m: { id: string; role: string; body: string }) => m.id === published.messageId,
+    );
+    expect(foundMsg).toBeDefined();
+    expect(foundMsg.role).toBe("system");
+    expect(foundMsg.body).toBe(expectedText);
+    expect(foundMsg.body).not.toMatch(/<[^>]+>/);
+
+    // End-user 2 (different conversation) does not see the message
+    const user2Msgs = await api()
+      .get("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsUser2.conversation_token}`)
+      .expect(200);
+    expect(
+      user2Msgs.body.items.some((m: { id: string }) => m.id === published.messageId),
+    ).toBe(false);
+
+    // Audit event records metadata only, never message subject/body
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata
+         FROM audit_events
+        WHERE action = 'support_ticket.status_published'
+          AND target_id = $1
+        ORDER BY id DESC
+        LIMIT 1`,
+      [openTicket.id],
+    );
+    expect(auditRes.rows.length).toBe(1);
+    const meta = auditRes.rows[0]!.metadata;
+    expect(meta.messageId).toBe(published.messageId);
+    expect(meta.messageKind).toBe(draftVi.messageKind);
+    expect(meta.locale).toBe("vi");
+    expect(meta.draftSha256).toBe(draftVi.draftSha256);
+    const metaStr = JSON.stringify(meta);
+    expect(metaStr).not.toContain(draftVi.subject);
+    expect(metaStr).not.toContain(draftVi.body);
   });
 
   it("links, updates, exposes on GET detail (capped at 50, truncated title), and unlinks manual duplicate tickets with strict RBAC/CSRF/isolation and ID-only audit (P8-07C)", async () => {

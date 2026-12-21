@@ -39,6 +39,8 @@ export interface SupportTicketDetailViewProps {
   /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
   canProposeKbEdit?: boolean;
   kbDocuments?: readonly SupportKbDocument[];
+  /** Caller may publish an approved status feedback draft to the widget (support_ticket:read + task:write, P8-10C). */
+  canPublishStatusFeedback?: boolean;
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -284,6 +286,7 @@ export function SupportTicketDetailView({
   canManageDuplicates = false,
   canProposeKbEdit = false,
   kbDocuments = [],
+  canPublishStatusFeedback = false,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
   const duplicateOf = "duplicateOf" in ticket ? ticket.duplicateOf : null;
@@ -506,6 +509,7 @@ export function SupportTicketDetailView({
         ticketId={ticket.id}
         initialDraft={statusFeedback}
         initialUnavailable={statusFeedbackUnavailable}
+        canPublish={canPublishStatusFeedback}
       />
 
       {canProposeKbEdit ? (

@@ -88,6 +88,7 @@ export default async function SupportTicketDetailPage({
       canManageDuplicates={canWriteTicket}
       canProposeKbEdit={canProposeKbEdit}
       kbDocuments={kbDocuments}
+      canPublishStatusFeedback={canWriteTicket}
     />
   );
 }

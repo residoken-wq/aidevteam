@@ -6,6 +6,7 @@ import {
   type SupportAdminTicket,
   type SupportAdminTicketDetail,
   type SupportProduct,
+  type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
@@ -45,6 +46,7 @@ import {
   copyStatusFeedbackText,
   fetchStatusFeedbackDraft,
   formatBlockedReason,
+  publishStatusFeedback,
   StatusFeedbackPanel,
 } from "./status-feedback-panel";
 import {
@@ -559,6 +561,7 @@ describe("Severity decision UI (P8-09B)", () => {
       claims: ["investigation_in_progress"],
       blocked: ["fixed_requires_deploy_evidence", "fixed_requires_verification"],
       requiresHuman: true,
+      draftSha256: "a".repeat(64),
       generatedAt: "2026-12-19T08:00:00.000Z",
     };
 
@@ -569,6 +572,7 @@ describe("Severity decision UI (P8-09B)", () => {
       claims: ["investigation_in_progress"],
       blocked: ["fixed_requires_deploy_evidence"],
       requiresHuman: true,
+      draftSha256: "b".repeat(64),
       generatedAt: "2026-12-19T08:01:00.000Z",
     };
 
@@ -665,6 +669,116 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(html).toContain('data-testid="ticket-status-feedback-panel"');
       expect(html).toContain('data-testid="status-feedback-error"');
       expect(html).toContain("Không thể tải bản nháp phản hồi trạng thái");
+    });
+
+    it("shows publish button only when canPublish is true and draft is not blocked (P8-10C)", () => {
+      const unblockedDraft: SupportTicketStatusFeedbackResponse = {
+        ...sampleFeedbackVi,
+        messageKind: "acknowledged",
+        claims: ["ticket_received"],
+        blocked: [],
+      };
+
+      const noPermHtml = renderToStaticMarkup(
+        createElement(StatusFeedbackPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialDraft: unblockedDraft,
+          canPublish: false,
+        }),
+      );
+      expect(noPermHtml).not.toContain('data-testid="status-feedback-publish-btn"');
+      expect(noPermHtml).not.toContain("Gửi vào widget");
+
+      const blockedHtml = renderToStaticMarkup(
+        createElement(StatusFeedbackPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialDraft: sampleFeedbackVi,
+          canPublish: true,
+        }),
+      );
+      expect(blockedHtml).not.toContain('data-testid="status-feedback-publish-btn"');
+      expect(blockedHtml).not.toContain("Gửi vào widget");
+
+      const allowedHtml = renderToStaticMarkup(
+        createElement(StatusFeedbackPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialDraft: unblockedDraft,
+          canPublish: true,
+        }),
+      );
+      expect(allowedHtml).toContain('data-testid="status-feedback-publish-btn"');
+      expect(allowedHtml).toContain("Gửi vào widget");
+    });
+
+    it("publishes approved status feedback via POST .../status-feedback/publish and handles errors (P8-10C)", async () => {
+      const publishedPayload: SupportTicketStatusFeedbackPublishResponse = {
+        messageId: "44444444-4444-4444-8444-444444444444",
+        conversationId: sampleTicket.conversation_id,
+        ticketId: sampleTicket.id,
+        locale: "vi",
+        messageKind: "acknowledged",
+        draftSha256: sampleFeedbackVi.draftSha256,
+        publishedAt: "2026-12-20T10:00:00.000Z",
+        publishedByGithubUserId: 900000001,
+      };
+      const okFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => publishedPayload,
+      });
+
+      const okRes = await publishStatusFeedback(
+        sampleProduct.id,
+        sampleTicket.id,
+        {
+          locale: "vi",
+          messageKind: "acknowledged",
+          expectedDraftSha256: sampleFeedbackVi.draftSha256,
+        },
+        okFetch as unknown as typeof fetch,
+      );
+      expect(okFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/status-feedback/publish`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            locale: "vi",
+            messageKind: "acknowledged",
+            expectedDraftSha256: sampleFeedbackVi.draftSha256,
+          }),
+        },
+      );
+      expect(okRes).toEqual({ ok: true, data: publishedPayload });
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({ message: "draft_changed" }),
+      });
+      const errRes = await publishStatusFeedback(
+        sampleProduct.id,
+        sampleTicket.id,
+        {
+          locale: "vi",
+          messageKind: "acknowledged",
+          expectedDraftSha256: sampleFeedbackVi.draftSha256,
+        },
+        errFetch as unknown as typeof fetch,
+      );
+      expect(errRes.ok).toBe(false);
+
+      const panelSrc = fs.readFileSync(
+        path.resolve(__dirname, "./status-feedback-panel.tsx"),
+        "utf8",
+      );
+      expect(panelSrc).toContain("Người dùng cuối sẽ thấy nội dung này trong widget");
+      expect(panelSrc).toContain("publishedByGithubUserId");
+      expect(panelSrc).toContain("publishedAt");
     });
   });
 

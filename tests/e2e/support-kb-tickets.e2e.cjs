@@ -399,7 +399,11 @@ async function assertBasicA11y(page, path) {
       assert.ok(viSubject.length > 0, "Vietnamese subject should not be empty");
       assert.ok(viBody.length > 0, "Vietnamese body should not be empty");
 
-      assert.equal(await panel.getByRole("button", { name: /^Gửi/i }).count(), 0);
+      // P8-10C: the only "Gửi…" button allowed is the human-confirmed "Gửi vào widget" (no email/Zalo send).
+      assert.equal(
+        await panel.getByRole("button", { name: /^Gửi/i }).count(),
+        await panel.getByTestId("status-feedback-publish-btn").count(),
+      );
       assert.equal(await panel.getByRole("button", { name: /^Send/i }).count(), 0);
       assert.equal(await adminPage.getByRole("button", { name: /^Gửi$/i }).count(), 0);
 
