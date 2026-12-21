@@ -41,7 +41,7 @@ Sinh bởi `scripts/loadtest/seed-volume.mjs` trong `99.59s`, kiểm chứng b�
 | `hotfix_events` | `18` | 6 event / org |
 | `provider_usage` | `3,000` | 1,000 dòng / org trong tháng hiện tại (`Asia/Ho_Chi_Minh`) |
 
-> **Lưu ý phân bố `agent_runs`:** Đặt `50,000` dòng tại `loadtest-org-1` khiến cửa sổ `7d` có ~`11,853` dòng (`> 10,000` giới hạn của `/metrics/runs`, kích hoạt `truncated: true`), trong khi cửa sổ `24h` có dưới `10,000` dòng (`truncated: false`).
+> **Lưu ý phân bố `agent_runs`:** Đặt `50,000` dòng tại `loadtest-org-1` khiến cửa sổ `7d` có ~`11,853` dòng (`> 10,000` giới hạn của `/metrics/runs`, kích hoạt `truncated: true`), trong khi cửa sổ `24h` có dưới `10,000` dòng (`truncated: false`). Từ migration `0050` (`agent_runs_one_active_per_task_uniq`), `seed-volume.mjs` chèn `agent_runs` theo đợt (tối đa 1 run mỗi task mỗi đợt, chuyển các run lịch sử sang trạng thái kết thúc trước khi chèn đợt tiếp theo và chèn 300 run active cuối cùng trên 300 task khác nhau) để giữ nguyên phân bố cuối cùng mà không vi phạm ràng buộc 1 run active mỗi task.
 
 ---
 

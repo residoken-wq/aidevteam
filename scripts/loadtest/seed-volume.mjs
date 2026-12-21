@@ -30,6 +30,15 @@ const TRAINS_PER_ORG = 100;
 const APPROVALS_PER_ORG = 200;
 const HOTFIXES_PER_ORG = 6;
 const PROVIDER_USAGE_PER_ORG = 1_000;
+const MIN_TASKS_PER_ORG = 300;
+
+export function assertMinTasksPerOrg(taskIds, orgSlug, minTasks = MIN_TASKS_PER_ORG) {
+  if (taskIds.length < minTasks) {
+    throw new Error(
+      `Org ${orgSlug} has ${taskIds.length} tasks, but at least ${minTasks} tasks are required to seed active runs`,
+    );
+  }
+}
 
 export function parseSeedArgs(argv) {
   let databaseUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || "";
@@ -185,100 +194,133 @@ async function seedOrg(client, orgSpec, userIdsByRole, instanceIds) {
     [orgId],
   );
 
-  // Agent runs: inserted as QUEUED, then transitioned in bulk following agent_runs_enforce_transition.
-  // First 300 runs remain active (200 QUEUED, 100 RUNNING) within the last 30 minutes.
-  // Remaining runs are spread uniformly across the past 30 days.
+  // Agent runs: inserted in batches of at most taskIds.length so each task has at most 1 QUEUED/RUNNING
+  // run at any time (agent_runs_one_active_per_task_uniq, migration 0050) while following agent_runs_enforce_transition.
+  // Historical runs (gs > activeRunCeiling) are inserted and transitioned to terminal states first;
+  // the 300 active runs (200 QUEUED, 100 RUNNING) are inserted last across 300 distinct tasks.
+  assertMinTasksPerOrg(taskIds, orgSpec.slug);
   const activeRunCeiling = Math.min(300, orgSpec.runsCount);
   const activeQueuedCeiling = Math.min(200, activeRunCeiling);
-  await client.query(
-    `INSERT INTO agent_runs (
-       org_id, task_id, worker_id, status, attempt, queued_at, available_at,
-       idempotency_key, retry_count, created_by_user_id
-     )
-     SELECT $1,
-            ($2::uuid[])[1 + ((gs - 1) % $3)],
-            ($4::uuid[])[1 + ((gs - 1) % $5)],
-            'QUEUED',
-            CASE WHEN gs <= $6 AND gs % 2 = 0 THEN 2 ELSE 1 END,
-            CASE
-              WHEN gs <= $7 THEN now() - ((gs % 30) * interval '1 minute')
-              ELSE now() - ((((gs - $7)::numeric) / GREATEST(1, ($8 - $7))::numeric) * interval '30 days')
-            END,
-            CASE
-              WHEN gs <= $6 AND gs % 2 = 0 THEN now() + interval '5 minutes'
-              WHEN gs <= $7 THEN now() - ((gs % 30) * interval '1 minute')
-              ELSE now() - ((((gs - $7)::numeric) / GREATEST(1, ($8 - $7))::numeric) * interval '30 days')
-            END,
-            'lt_' || $9 || '_' || lpad(gs::text, 6, '0'),
-            CASE WHEN gs <= $6 AND gs % 2 = 0 THEN 1 ELSE 0 END,
-            $10
-       FROM generate_series(1, $8) AS gs`,
-    [
-      orgId,
-      taskIds,
-      taskIds.length,
-      workerIds,
-      workerIds.length,
-      activeQueuedCeiling,
-      activeRunCeiling,
-      orgSpec.runsCount,
-      orgSpec.index,
-      userIdsByRole.get("org_admin"),
-    ],
-  );
+  const createdByUserId = userIdsByRole.get("org_admin");
 
-  // Transition active RUNNING runs (gs between activeQueuedCeiling+1 and activeRunCeiling)
-  await client.query(
-    `UPDATE agent_runs
-        SET status = 'RUNNING',
-            started_at = queued_at + interval '3 seconds',
-            lease_owner = CASE
-              WHEN split_part(idempotency_key, '_', 3)::int % 10 = 0 THEN NULL
-              ELSE ($2::uuid[])[1 + (split_part(idempotency_key, '_', 3)::int % $3)]
-            END,
-            lease_expires_at = now() + interval '30 seconds'
-      WHERE org_id = $1
-        AND status = 'QUEUED'
-        AND split_part(idempotency_key, '_', 3)::int > $4
-        AND split_part(idempotency_key, '_', 3)::int <= $5`,
-    [orgId, instanceIds, instanceIds.length, activeQueuedCeiling, activeRunCeiling],
-  );
+  for (let startGs = activeRunCeiling + 1; startGs <= orgSpec.runsCount; startGs += taskIds.length) {
+    const endGs = Math.min(orgSpec.runsCount, startGs + taskIds.length - 1);
+    await client.query(
+      `INSERT INTO agent_runs (
+         org_id, task_id, worker_id, status, attempt, queued_at, available_at,
+         idempotency_key, retry_count, created_by_user_id
+       )
+       SELECT $1,
+              ($2::uuid[])[1 + ((gs - 1) % $3)],
+              ($4::uuid[])[1 + ((gs - 1) % $5)],
+              'QUEUED',
+              1,
+              now() - ((((gs - $6)::numeric) / GREATEST(1, ($7 - $6))::numeric) * interval '30 days'),
+              now() - ((((gs - $6)::numeric) / GREATEST(1, ($7 - $6))::numeric) * interval '30 days'),
+              'lt_' || $8 || '_' || lpad(gs::text, 6, '0'),
+              0,
+              $9
+         FROM generate_series($10::int, $11::int) AS gs`,
+      [
+        orgId,
+        taskIds,
+        taskIds.length,
+        workerIds,
+        workerIds.length,
+        activeRunCeiling,
+        orgSpec.runsCount,
+        orgSpec.index,
+        createdByUserId,
+        startGs,
+        endGs,
+      ],
+    );
 
-  // Transition historical runs (gs > activeRunCeiling): QUEUED -> RUNNING -> terminal status
-  await client.query(
-    `UPDATE agent_runs
-        SET status = 'RUNNING',
-            started_at = queued_at + ((1 + (split_part(idempotency_key, '_', 3)::int % 45)) * interval '1 second'),
-            lease_owner = ($2::uuid[])[1 + (split_part(idempotency_key, '_', 3)::int % $3)]
-      WHERE org_id = $1
-        AND status = 'QUEUED'
-        AND split_part(idempotency_key, '_', 3)::int > $4`,
-    [orgId, instanceIds, instanceIds.length, activeRunCeiling],
-  );
+    await client.query(
+      `UPDATE agent_runs
+          SET status = 'RUNNING',
+              started_at = queued_at + ((1 + (split_part(idempotency_key, '_', 3)::int % 45)) * interval '1 second'),
+              lease_owner = ($2::uuid[])[1 + (split_part(idempotency_key, '_', 3)::int % $3)]
+        WHERE org_id = $1
+          AND status = 'QUEUED'`,
+      [orgId, instanceIds, instanceIds.length],
+    );
 
-  await client.query(
-    `UPDATE agent_runs
-        SET status = CASE
-              WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 78 THEN 'SUCCEEDED'
-              WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 93 THEN 'FAILED'
-              WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 98 THEN 'CANCELLED'
-              ELSE 'INTERRUPTED'
-            END,
-            finished_at = started_at + ((5 + (split_part(idempotency_key, '_', 3)::int % 240)) * interval '1 second'),
-            error_code = CASE
-              WHEN (split_part(idempotency_key, '_', 3)::int % 100) BETWEEN 78 AND 92
-                THEN (ARRAY['worker_timeout', 'exit_nonzero', 'invalid_output', 'workspace_error', 'rate_limited'])[1 + (split_part(idempotency_key, '_', 3)::int % 5)]
-              ELSE NULL
-            END,
-            output_summary = CASE
-              WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 78 THEN 'Synthetic run completed successfully'
-              ELSE NULL
-            END
-      WHERE org_id = $1
-        AND status = 'RUNNING'
-        AND split_part(idempotency_key, '_', 3)::int > $2`,
-    [orgId, activeRunCeiling],
-  );
+    await client.query(
+      `UPDATE agent_runs
+          SET status = CASE
+                WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 78 THEN 'SUCCEEDED'
+                WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 93 THEN 'FAILED'
+                WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 98 THEN 'CANCELLED'
+                ELSE 'INTERRUPTED'
+              END,
+              finished_at = started_at + ((5 + (split_part(idempotency_key, '_', 3)::int % 240)) * interval '1 second'),
+              error_code = CASE
+                WHEN (split_part(idempotency_key, '_', 3)::int % 100) BETWEEN 78 AND 92
+                  THEN (ARRAY['worker_timeout', 'exit_nonzero', 'invalid_output', 'workspace_error', 'rate_limited'])[1 + (split_part(idempotency_key, '_', 3)::int % 5)]
+                ELSE NULL
+              END,
+              output_summary = CASE
+                WHEN (split_part(idempotency_key, '_', 3)::int % 100) < 78 THEN 'Synthetic run completed successfully'
+                ELSE NULL
+              END
+        WHERE org_id = $1
+          AND status = 'RUNNING'`,
+      [orgId],
+    );
+  }
+
+  if (activeRunCeiling > 0) {
+    await client.query(
+      `INSERT INTO agent_runs (
+         org_id, task_id, worker_id, status, attempt, queued_at, available_at,
+         idempotency_key, retry_count, created_by_user_id
+       )
+       SELECT $1,
+              ($2::uuid[])[1 + ((gs - 1) % $3)],
+              ($4::uuid[])[1 + ((gs - 1) % $5)],
+              'QUEUED',
+              CASE WHEN gs <= $6 AND gs % 2 = 0 THEN 2 ELSE 1 END,
+              now() - ((gs % 30) * interval '1 minute'),
+              CASE
+                WHEN gs <= $6 AND gs % 2 = 0 THEN now() + interval '5 minutes'
+                ELSE now() - ((gs % 30) * interval '1 minute')
+              END,
+              'lt_' || $7 || '_' || lpad(gs::text, 6, '0'),
+              CASE WHEN gs <= $6 AND gs % 2 = 0 THEN 1 ELSE 0 END,
+              $8
+         FROM generate_series(1, $9::int) AS gs`,
+      [
+        orgId,
+        taskIds,
+        taskIds.length,
+        workerIds,
+        workerIds.length,
+        activeQueuedCeiling,
+        orgSpec.index,
+        createdByUserId,
+        activeRunCeiling,
+      ],
+    );
+
+    if (activeRunCeiling > activeQueuedCeiling) {
+      await client.query(
+        `UPDATE agent_runs
+            SET status = 'RUNNING',
+                started_at = queued_at + interval '3 seconds',
+                lease_owner = CASE
+                  WHEN split_part(idempotency_key, '_', 3)::int % 10 = 0 THEN NULL
+                  ELSE ($2::uuid[])[1 + (split_part(idempotency_key, '_', 3)::int % $3)]
+                END,
+                lease_expires_at = now() + interval '30 seconds'
+          WHERE org_id = $1
+            AND status = 'QUEUED'
+            AND split_part(idempotency_key, '_', 3)::int > $4
+            AND split_part(idempotency_key, '_', 3)::int <= $5`,
+        [orgId, instanceIds, instanceIds.length, activeQueuedCeiling, activeRunCeiling],
+      );
+    }
+  }
 
   // 2,000 audit_events per org
   await client.query(
