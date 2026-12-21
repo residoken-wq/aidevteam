@@ -1,6 +1,6 @@
 # Kế hoạch nâng cấp đa tổ chức — bản điều chỉnh v1.1 (giữ hạ tầng hiện có)
 
-> **Trạng thái:** PROPOSED — chờ Owner duyệt. Chưa có quyết định nào trong tài liệu này có hiệu lực.
+> **Trạng thái:** PROPOSED. Owner đã quyết Q1–Q9 ngày 21/12/2026 (D-2026-12-21-17..26, mục 5); phần còn lại của tài liệu vẫn là đề xuất cho tới khi PR được merge.
 > **Baseline:** `origin/main` @ `af1cc56` (21/12/2026).
 > **Nguồn:** bản review "Architecture Review & Multi-Organization Upgrade Plan v1.0" do Owner cung cấp ngày 21/12/2026. Bản gốc **không** commit vào repo public. Tên tổ chức khách hàng, domain sản phẩm và ngân sách cụ thể được thay bằng "org pilot".
 > **Người soạn:** Claude (AI). Mọi nhận định `[ĐÃ KIỂM]` là đọc code tĩnh, chưa chạy test hay xem môi trường live.
@@ -65,7 +65,8 @@ Không thêm Kubernetes, Redis, workflow engine, VPS mới hay tách microservic
 - Mặc định mỗi container runner: `RUNNER_CPUS=2.0`, `RUNNER_MEM_LIMIT=2g`.
 - 4 vCPU cho phép khoảng **2 run thật chạy song song** (cài dependency, build, test đều nặng CPU). RAM 16 GB không phải nút thắt.
 - Đĩa 250 GB: ước lượng 1–3 GB mỗi run (worktree + `node_modules`) cộng cache git theo org. Phải dọn workspace sau run, có bằng chứng.
-- **Đề xuất cap:** tối đa 2 run đồng thời trên toàn VPS runner. Khi từ 2 org cùng hoạt động thì mỗi org tối đa 1; khi chỉ 1 org hoạt động thì org đó được 2.
+- **Cap đã duyệt (D-2026-12-21-20):** tối đa **3** run đồng thời trên toàn VPS runner, mỗi org tối đa **2**. Đề xuất ban đầu của Claude là 2/1.
+- **Hệ quả:** 3 container × `RUNNER_CPUS=2.0` = 6 vCPU trên máy 4 vCPU, tức chạy vượt CPU (oversubscription). Build/test sẽ chậm hơn khi đủ 3 run; RAM (3 × 2 GB) không thành vấn đề. MO-10 phải đo thời gian build/test khi 1, 2, 3 run và ghi bằng chứng. Nếu timeout tăng rõ rệt thì báo Owner để quyết lại (R-36).
 - **Hệ quả cho org pilot có 5 agent:**
   - Không thể có 5 sandbox chạy cùng lúc.
   - Vai trò Manager, lập kế hoạch và review chỉ gọi API trên Control Plane, không chiếm runner.
@@ -238,17 +239,17 @@ Mọi dấu hiệu rò rỉ dữ liệu, ngân sách hoặc credential giữa c�
 
 ## 5. Quyết định Owner cần ký
 
-| # | Quyết định | Đề xuất |
-|---|---|---|
-| Q1 | Cho nhiều org dùng chung kernel VPS runner (gVisor, instance riêng) | Chấp nhận cho org nội bộ hoặc org đồng ý bằng văn bản; org khách ngoài cần runner riêng |
-| Q2 | Nới ràng buộc CLAUDE.md §5.2 ("Control Center chưa giữ production secrets của sản phẩm khác") | Cho phép giữ `secret_ref` **provider API key** của org; **không** giữ secret deploy production của org |
-| Q3 | Thứ tự P0 | F-01 (worker) → E04 (budget) → F-03 (secret) → F-02 (GitHub) → composite FK → timezone |
-| Q4 | Cap runner | Toàn VPS 2 run; mỗi org 1 khi ≥ 2 org hoạt động |
-| Q5 | ADR mới ở trạng thái PROPOSED: ADR-009 (tenancy + runner topology), ADR-010 (provider identity/budget, đối chiếu ADR-007/008), ADR-011 (GitHub installation theo org), ADR-012 (gateway manager MCP/REST) | Soạn ở MO-01 |
-| Q6 | RLS | Hoãn; thay bằng composite FK + harness 2 org + gate G1. Đánh giá lại ở P2 |
-| Q7 | Runtime subscription (Claude Code Pro, Codex Pro, Gemini) | Chỉ chế độ assisted cho tới khi có ADR runtime và điều khoản được xác minh |
-| Q8 | Policy 1.0.4 override số lô/ngày theo project | Chỉ làm nếu org pilot thật sự cần |
-| Q9 | Cấu hình VPS production (CPU/RAM/đĩa) | Owner cung cấp để tính tải Control Plane |
+| # | Quyết định | Đề xuất | Owner quyết (21/12/2026) |
+|---|---|---|---|
+| Q1 | Cho nhiều org dùng chung kernel VPS runner (gVisor, instance riêng) | Chấp nhận cho org nội bộ hoặc org đồng ý bằng văn bản; org khách ngoài cần runner riêng | Đồng ý (D-2026-12-21-17) |
+| Q2 | Nới ràng buộc CLAUDE.md §5.2 ("Control Center chưa giữ production secrets của sản phẩm khác") | Cho phép giữ `secret_ref` **provider API key** của org; **không** giữ secret deploy production của org | Đồng ý (D-2026-12-21-18) |
+| Q3 | Thứ tự P0 | F-01 (worker) → E04 (budget) → F-03 (secret) → F-02 (GitHub) → composite FK → timezone | Đồng ý (D-2026-12-21-19) |
+| Q4 | Cap runner | Toàn VPS 2 run; mỗi org 1 khi ≥ 2 org hoạt động | **Tổng 3, mỗi org 2** (D-2026-12-21-20) |
+| Q5 | ADR mới ở trạng thái PROPOSED: ADR-009 (tenancy + runner topology), ADR-010 (provider identity/budget, đối chiếu ADR-007/008), ADR-011 (GitHub installation theo org), ADR-012 (gateway manager MCP/REST) | Soạn ở MO-01 | Soạn cả 4 (D-2026-12-21-21) |
+| Q6 | RLS | Hoãn; thay bằng composite FK + harness 2 org + gate G1. Đánh giá lại ở P2 | Hoãn tới P2 (D-2026-12-21-22) |
+| Q7 | Runtime subscription (Claude Code Pro, Codex Pro, Gemini) | Chỉ chế độ assisted cho tới khi có ADR runtime và điều khoản được xác minh | Chỉ assisted (D-2026-12-21-23) |
+| Q8 | Policy 1.0.4 override số lô/ngày theo project | Chỉ làm nếu org pilot thật sự cần | Chưa cần (D-2026-12-21-24) |
+| Q9 | Cấu hình VPS production (CPU/RAM/đĩa) | Owner cung cấp để tính tải Control Plane | 4 vCPU, 8 GB — UNVERIFIED (D-2026-12-21-25) |
 
 ---
 
@@ -258,7 +259,7 @@ Mọi dấu hiệu rò rỉ dữ liệu, ngân sách hoặc credential giữa c�
 |---|---|---|---|
 | R-34 | Nhiều org dùng chung kernel VPS runner | Cao | gVisor, instance/network/volume riêng, chỉ org nội bộ (Q1) |
 | R-35 | Worker token chung cho phép nhận run chéo org (F-01) | Nghiêm trọng khi có org thứ 2 | Không onboard org thứ 2 có run thật trước G1; MO-04 |
-| R-36 | VPS runner 4 vCPU nghẽn khi nhiều org | Trung bình | Admission cap; theo dõi tuổi hàng chờ; Owner quyết thêm runner |
+| R-36 | VPS runner 4 vCPU nghẽn khi nhiều org; cap 3 run vượt CPU (D-2026-12-21-20) | Trung bình | Admission cap 3/2; đo thời gian build/test ở MO-10; theo dõi tuổi hàng chờ; Owner quyết lại cap hoặc thêm runner |
 | R-37 | Phạm vi gateway/manager lan rộng làm chậm P0 | Cao | Gate cứng; MO-12+ chỉ sau G1/G2 |
 | R-38 | Repo public lộ tên khách hàng, domain, ngân sách | Trung bình | Chỉ ghi định danh trung tính; chi tiết org nằm trong DB/tài liệu riêng |
 
@@ -277,5 +278,6 @@ Mọi dấu hiệu rò rỉ dữ liệu, ngân sách hoặc credential giữa c�
 - Mục 1.2: xác nhận đánh giá F-01 là ưu tiên số 1.
 - Mục 2.3 và Q1: chấp nhận mô hình runner instance theo org trên VPS runner hiện có.
 - Mục 4: RACI và quy tắc tách luồng A/B.
-- Mục 5: ký Q1–Q9.
+- Mục 5: Q1–Q9 đã quyết; kiểm lại cách ghi ở `DECISION_LOG.md` (D-2026-12-21-17..26).
+- Q4: cap 3/2 chạy vượt CPU; xem kết quả đo ở MO-10.
 - Tài liệu do AI soạn từ đọc code tĩnh; cần người review.
