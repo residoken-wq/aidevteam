@@ -1210,13 +1210,31 @@ describe("Cross-project isolation: project_member (pm_a) vs unassigned project X
 });
 
 describe("Cross-org isolation: aggregate values", () => {
-  // FIXED BY MO-04
-  it.fails("reports 0 live instances for Org A when only Org B has a heartbeating worker instance", async () => {
-    const runMeta = await pool.query<{ task_id: string; worker_id: string }>(
-      "SELECT task_id, worker_id FROM agent_runs WHERE id = $1 AND org_id = $2",
+  // Pattern: each "current:" test runs the setup and asserts today's leaking value, so a broken
+  // fixture fails loudly. The it.fails test only checks the desired value on the captured response.
+  // When MO-04 / MO-07 land, the "current:" test fails and the it.fails test passes unexpectedly:
+  // flip the "current:" assertion and turn it.fails into it.
+
+  let monitorRes: request.Response | null = null;
+
+  it("current: Org A agent monitor counts Org B's live worker instance (MO-04 fixes)", async () => {
+    const runMeta = await pool.query<{ project_id: string; worker_id: string }>(
+      `SELECT t.project_id, r.worker_id
+         FROM agent_runs r JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+        WHERE r.id = $1 AND r.org_id = $2`,
       [orgB.runId, orgB.orgId],
     );
-    const { task_id: taskId, worker_id: workerId } = runMeta.rows[0]!;
+    const { project_id: projectId, worker_id: workerId } = runMeta.rows[0]!;
+
+    // Own task, so the run below never collides with migration 0050 (one active run per task).
+    const taskRes = await pool.query<{ id: string }>(
+      `INSERT INTO tasks (org_id, project_id, number, title, status)
+       VALUES ($1, $2, (SELECT COALESCE(max(number), 0) + 1 FROM tasks WHERE project_id = $2), 'Aggregate leak task', 'BACKLOG')
+       RETURNING id`,
+      [orgB.orgId, projectId],
+    );
+    const taskId = taskRes.rows[0]!.id;
+    await pool.query("UPDATE tasks SET status = 'TODO' WHERE id = $1 AND org_id = $2", [taskId, orgB.orgId]);
 
     const instRes = await pool.query<{ id: string }>(
       `INSERT INTO worker_instances (label, last_heartbeat_at)
@@ -1224,36 +1242,38 @@ describe("Cross-org isolation: aggregate values", () => {
        RETURNING id`,
     );
     const instId = instRes.rows[0]!.id;
-
     const runRes = await pool.query<{ id: string }>(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt, status)
-       VALUES ($1, $2, $3, 2, 'QUEUED')
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status)
+       VALUES ($1, $2, $3, 'QUEUED')
        RETURNING id`,
       [orgB.orgId, taskId, workerId],
     );
     const tempRunId = runRes.rows[0]!.id;
-
     await pool.query(
       `UPDATE agent_runs
-          SET status = 'RUNNING',
-              started_at = now(),
-              lease_owner = $2,
+          SET status = 'RUNNING', started_at = now(), lease_owner = $2,
               lease_expires_at = now() + interval '60 seconds'
         WHERE id = $1 AND org_id = $3`,
       [tempRunId, instId, orgB.orgId],
     );
 
     try {
-      const res = await sendReq("get", "/agents/monitor", "admin_a").expect(200);
-      expect(res.body.live_instance_count).toBe(0);
+      monitorRes = await sendReq("get", "/agents/monitor", "admin_a").expect(200);
+      expect(monitorRes.body.live_instance_count).toBeGreaterThan(0);
     } finally {
       await pool.query("DELETE FROM agent_runs WHERE id = $1 AND org_id = $2", [tempRunId, orgB.orgId]);
       await pool.query("DELETE FROM worker_instances WHERE id = $1", [instId]);
     }
   });
 
-  // FIXED BY MO-07
-  it.fails("returns lastWebhookAt = null for Org A project when only Org B repo has a webhook delivery", async () => {
+  // FIXED BY MO-04
+  it.fails("reports 0 live instances for Org A when only Org B has a heartbeating worker instance", () => {
+    expect(monitorRes?.body.live_instance_count).toBe(0);
+  });
+
+  let statusRes: request.Response | null = null;
+
+  it("current: Org A project GitHub status shows Org B's webhook time (MO-07 fixes)", async () => {
     const deliveryId = `agg-leak-${randomBytes(8).toString("hex")}`;
     const bodySha256 = createHash("sha256").update(deliveryId).digest("hex");
     const payload = {
@@ -1261,7 +1281,6 @@ describe("Cross-org isolation: aggregate values", () => {
       installation: { id: 900187716 },
       repository: { id: orgB.repoId, full_name: orgB.repoFullName },
     };
-
     await pool.query(
       `INSERT INTO github_webhook_deliveries (
          delivery_id, body_sha256, event, action, installation_id, status, payload, received_at
@@ -1269,21 +1288,27 @@ describe("Cross-org isolation: aggregate values", () => {
        VALUES ($1, $2, 'pull_request', 'opened', $3, 'received', $4::jsonb, now())`,
       [deliveryId, bodySha256, 900187716, JSON.stringify(payload)],
     );
-
     try {
-      const res = await sendReq("get", `/projects/${orgAUnassigned.projectSlug}/github/status`, "admin_a").expect(200);
-      expect(res.body.lastWebhookAt).toBeNull();
+      statusRes = await sendReq("get", `/projects/${orgAUnassigned.projectSlug}/github/status`, "admin_a").expect(200);
+      expect(statusRes.body.lastWebhookAt).not.toBeNull();
     } finally {
       await pool.query("DELETE FROM github_webhook_deliveries WHERE delivery_id = $1", [deliveryId]);
     }
   });
 
   // FIXED BY MO-07
-  it.fails("does not return 429 sync_cooldown to Org A immediately after Org B syncs repos", async () => {
+  it.fails("returns lastWebhookAt = null for Org A project when only Org B repo has a webhook delivery", () => {
+    expect(statusRes?.body.lastWebhookAt).toBeNull();
+  });
+
+  let syncStatusA: number | null = null;
+
+  it("current: Org B repo sync puts Org A into 429 sync_cooldown (MO-07 fixes)", async () => {
     const stubSyncClient: InstallationRepoSyncClient = {
       installationId: 900187716,
       tokenProvider: {
-        getToken: async () => ["gh", "s_"].join("") + "FakeStubToken0001",
+        // Fake value for an in-memory stub; never sent anywhere.
+        getToken: async () => "fake-installation-token-for-stub",
       },
       github: {
         listInstallationRepositories: async () => [],
@@ -1296,7 +1321,6 @@ describe("Cross-org isolation: aggregate values", () => {
       githubRepoSyncClient: stubSyncClient,
     });
     await syncApp.init();
-
     try {
       await request(syncApp.getHttpServer())
         .post(`/projects/${orgB.projectSlug}/github/linkable-repos/sync`)
@@ -1304,16 +1328,21 @@ describe("Cross-org isolation: aggregate values", () => {
         .set("Cookie", as("admin_b"))
         .send({})
         .expect(200);
-
       const resA = await request(syncApp.getHttpServer())
         .post(`/projects/${orgAAssignedSlug}/github/linkable-repos/sync`)
         .set("Origin", ORIGIN)
         .set("Cookie", as("admin_a"))
         .send({});
-
-      expect(resA.status).toBe(200);
+      syncStatusA = resA.status;
+      expect(resA.status).toBe(429);
+      expect(resA.body.message).toBe("sync_cooldown");
     } finally {
       await syncApp.close();
     }
+  });
+
+  // FIXED BY MO-07
+  it.fails("does not return 429 sync_cooldown to Org A immediately after Org B syncs repos", () => {
+    expect(syncStatusA).toBe(200);
   });
 });
