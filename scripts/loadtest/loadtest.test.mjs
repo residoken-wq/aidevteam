@@ -8,7 +8,7 @@ import {
   parseConcurrencyList,
 } from "./lib.mjs";
 import { DEFAULT_ENDPOINTS, formatMarkdownTable, parseRunArgs } from "./run.mjs";
-import { parseSeedArgs } from "./seed-volume.mjs";
+import { assertMinTasksPerOrg, parseSeedArgs } from "./seed-volume.mjs";
 
 test("assertLocalBaseUrl accepts http://127.0.0.1 and http://localhost origins", () => {
   assert.equal(assertLocalBaseUrl("http://127.0.0.1:3001"), "http://127.0.0.1:3001");
@@ -134,4 +134,12 @@ test("DEFAULT_ENDPOINTS covers all required P7-08 read endpoints and formatMarkd
     },
   ]);
   assert.match(md, /\| `GET \/dashboard` \| 10 \| 200 \| 0 \| 123\.45 \| 12\.30 \| 45\.60 \| 78\.90 \| 90\.10 \| 512 \|/);
+});
+
+test("assertMinTasksPerOrg requires at least 300 tasks per org", () => {
+  assert.doesNotThrow(() => assertMinTasksPerOrg(new Array(300).fill("t"), "loadtest-org-1"));
+  assert.throws(
+    () => assertMinTasksPerOrg(new Array(299).fill("t"), "loadtest-org-1"),
+    /loadtest-org-1 has 299 tasks, but at least 300 tasks are required/,
+  );
 });
