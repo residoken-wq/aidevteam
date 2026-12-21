@@ -14,6 +14,7 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "remote_worker_disabled" })).toMatch(/Worker agent code thật chưa được bật/);
     expect(apiErrorMessage(409, { message: "task_not_dispatchable" })).toMatch(/Chỉ có thể chạy task/);
     expect(apiErrorMessage(409, { message: "run_not_cancellable" })).toMatch(/Chỉ có thể hủy lượt chạy/);
+    expect(apiErrorMessage(409, { message: "task_run_active" })).toMatch(/đang có một lượt chạy/);
     expect(apiErrorMessage(429, {})).toMatch(/Hàng đợi đã đầy/);
     expect(apiErrorMessage(409, { message: "__proto__" })).toMatch(/Có lỗi/);
     expect(apiErrorMessage(409, { message: "kb_document_superseded" })).toMatch(/phiên bản.*mới hơn/);
