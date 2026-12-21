@@ -78,3 +78,40 @@ Tất cả các chốt bảo mật được tạm gỡ trên local, chạy test 
    - Khi deploy lên staging/production, chạy `deploy/smoke.sh --public-url https://...` để xác nhận reverse proxy thực tế trả đủ `Strict-Transport-Security`, `X-Content-Type-Options`, `Content-Security-Policy` trên cả `/`, `/api/*`, và trang lỗi `404`/`500`.
 4. **Kế hoạch Phần B (P10-01B):**
    - Mở rộng kiểm thử xâm nhập thủ công / đánh giá lại trước go-live cho các tính năng sau Release 0.1 hoặc nếu bật `SUPPORT_GATEWAY_ENABLED=true` / `GITHUB_WEBHOOK_ENABLED=true` ngoài môi trường nội bộ.
+
+---
+
+## P10-01C (0.9.1/0.9.2)
+
+- **File test mới:**
+  - [abuse-support-092.test.ts](../../apps/api/test/integration/abuse-support-092.test.ts) (13 ca tích hợp)
+  - [abuse-helpers.ts](../../apps/api/test/abuse-helpers.ts) (bổ sung `ensureFakeAbuseUser`, giữ nguyên helper cũ)
+- **Phạm vi route 0.9.1/0.9.2:**
+  - `support/products/:id/kb/proposals` (`POST`, `GET`, `GET :proposalId`, `POST :proposalId/approve`, `POST :proposalId/reject`) (#296)
+  - `support/products/:id/tickets/:ticketId/duplicate-of` (`PUT`, `DELETE`) (#292)
+  - `support/products/:id/tickets/:ticketId/status-feedback/publish` (`POST`) (#295)
+
+### Bảng ca test → kết quả thật (`13/13 PASS`)
+
+| # | Nhóm / Ca kiểm thử | Kỳ vọng | Kết quả thật | Ghi chú |
+|---|---|---|---|---|
+| 1 | **Bốn mắt đề xuất KB** (`POST .../approve`, `POST .../reject`) | Người tạo tự approve hoặc tự reject bị từ chối (`403`), trạng thái giữ `pending`, không ghi audit duyệt | **PASS** (`403` `self_review_forbidden`, `reviewed_by_github_user_id = null`, `0` audit duyệt) | — |
+| 2 | **RBAC & CSRF đề xuất KB** | `viewer`/`project_member` bị chặn `403` cả 5 route; `maintainer` (không phải `org_admin`) approve/reject → `403`; chưa đăng nhập → `401`; thiếu/sai `Origin` → `403` | **PASS** (`401`/`403` đúng toàn bộ, trạng thái giữ `pending`) | — |
+| 3 | **Khóa trạng thái đề xuất KB** | Approve 2 lần hoặc approve sau khi đã reject → `409`, không ghi audit trùng | **PASS** (`409` `proposal_already_reviewed`, đúng 1 bản ghi audit cho mỗi đề xuất) | — |
+| 4 | **Cách ly Cross-org (đủ cả 3 nhóm route)** | User org A thao tác product/proposal/ticket org B (UUID thật) → `404`, không rò dữ liệu (`assertNoInfoLeak`) | **PASS** (`404` trên toàn bộ 15 phép thử cross-org, không lộ marker org B) | — |
+| 5 | **`duplicate-of` RBAC & lớp kiểm thứ hai** | `viewer`/`project_member` `PUT`/`DELETE` → `403`; actor chỉ có `support_ticket:read` (thiếu `task:write`) gọi thẳng `SupportTicketsService` → `403` | **PASS** (`403` ở guard HTTP và `ForbiddenException` ở lớp thứ hai trong service, 0 dòng DB) | Chứng minh chốt `task:write` trong service |
+| 6 | **`duplicate-of` CSRF & target không hợp lệ** | Thiếu/sai `Origin` → `403`; tự trỏ chính nó → `4xx`; trỏ sang product khác hoặc org khác → `4xx` | **PASS** (CSRF `403`; self-link `400 cannot_link_ticket_to_self`; khác product/org `404`; 0 dòng DB) | — |
+| 7 | **`duplicate-of` chuỗi vòng `A→B` rồi `B→A`** | `4xx` hoặc hành vi code hiện có (không 500/treo, ghi rõ) | **PASS theo hành vi hiện có (`200`)** — `GET` chi tiết cả A và B trả `200` bình thường (đọc 1 bước, không đệ quy vô hạn/500) | Xem ghi nhận **O-01** bên dưới |
+| 8 | **`status-feedback/publish` RBAC, lớp kiểm thứ hai, CSRF & tamper** | `viewer`/`project_member` → `403`; thiếu `task:write` trong service → `403`; thiếu/sai `Origin` → `403`; sai `expectedDraftSha256` → `409`; chèn `subject`/`body` tự do → `422` | **PASS** (`403`/`409`/`422`, `0` tin nhắn mới trong `support_messages`) | Chứng minh chốt `task:write` trong service |
+| 9 | **`status-feedback/publish` khi `supportGateway.enabled = false`** | Không gửi gì ra ngoài, trả mã code hiện có | **PASS (`201`, 0 lệnh `fetch` ra ngoài)** — `/support/embed/messages` vẫn trả `404`, publish chỉ ghi DB nội bộ (`support_messages` + audit) | Xem ghi nhận **O-02** bên dưới |
+| 10 | **Payload độc — ID không phải UUID** | Path param & body ID không phải UUID trên cả 8 route → `4xx`, không `500` | **PASS** (`404`/`422`, `assertNoInfoLeak`) | — |
+| 11 | **Payload độc — Null byte (`%00`, `\u0000`)** | Null byte trong path, query (`status`), và JSON body (`excerpt`, `duplicateOfTicketId`, `locale`) → `4xx`, không `500` | **PASS** (`404`/`422`, `assertNoInfoLeak`) | — |
+| 12 | **Payload độc — Chuỗi 1 MB & query/excerpt vượt ngưỡng** | Chuỗi 1 MB trong body đề xuất KB → `4xx` trong `< 2000ms`; `excerpt` vượt `KB_FEEDBACK_EXCERPT_MAX_CHARS`; `limit`/`offset` âm/vượt biên → `422` | **PASS** (1 MB → `413`; excerpt quá dài & query sai biên → `422`) | — |
+| 13 | **Payload độc — Chuỗi giống secret trong `excerpt`** | Token giả dựng lúc chạy (`["gh", "p_"].join("") + ...`) → `422` `secret_like_content`, không lộ vào response hoặc `audit_events` | **PASS** (`422` `secret_like_content`, response & audit sạch) | — |
+
+### Phát hiện & ghi nhận hành vi hiện có (P10-01C)
+
+*(Không phát hiện lỗi Critical, High hay Medium; 0 `it.fails`.)*
+
+- **O-01 (Low / Hành vi hiện có — `duplicate-of` vòng 2 nút):** `SupportTicketsService.setDuplicateOf` (`apps/api/src/support/tickets/support-tickets.service.ts`) chặn tự liên kết `A→A` (`400 cannot_link_ticket_to_self`), nhưng hiện **chưa chặn** vòng `A→B` rồi `B→A` (trả `200 OK` và lưu cả hai dòng). Khác với `task_dependencies` và `agents` đang chặn chu trình bằng `409`. Tuy nhiên các truy vấn đọc chi tiết ticket chỉ đọc 1 bước nên không gây đệ quy vô hạn hay `500`. Đề xuất Owner cân nhắc nếu muốn chặn chu trình ở DB/service bằng `409` ở task cải tiến riêng.
+- **O-02 (Info / Hành vi hiện có — `status-feedback/publish` khi gateway tắt):** Route `POST /support/products/:id/tickets/:ticketId/status-feedback/publish` không kiểm tra `supportGateway.enabled` nên vẫn trả `201` khi gateway tắt (ghi tin nhắn `system` vào bảng nội bộ `support_messages` và ghi audit `support_ticket.status_published`, **không** thực hiện cuộc gọi mạng ngoài; widget gateway `/support/embed/*` vẫn trả `404` nên end-user không truy cập được khi gateway tắt).
