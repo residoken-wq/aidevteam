@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const VALID_SHA = "a".repeat(64);
 
@@ -11,9 +11,14 @@ describe(
   { timeout: 120_000 },
   () => {
     let pool: Pool;
+    const target = loadMigrations().find((m) => m.name === "support_kb_edit_proposals");
+    if (!target) throw new Error("support_kb_edit_proposals migration not found");
+    const targetVersion = target.version;
+    let migDir: string;
 
     beforeAll(() => {
       pool = testPool();
+      migDir = migrationsDirUpTo(targetVersion);
     });
 
     beforeEach(async () => {
@@ -21,21 +26,18 @@ describe(
     });
 
     afterAll(async () => {
+      cleanupMigrationsDir(migDir);
       await pool?.end();
     });
 
     it("applies 0049 up -> down -> up cleanly", async () => {
-      const all = loadMigrations();
-      const targetIdx = all.findIndex((m) => m.name === "support_kb_edit_proposals");
-      expect(targetIdx).toBeGreaterThan(0);
-      expect(all[targetIdx]!.version).toBe("0049");
+      expect(targetVersion).toBe("0049");
 
-      await migrateUp(pool);
+      await migrateUp(pool, migDir);
       const tablesAfterUp = await tableNames(pool);
       expect(tablesAfterUp).toContain("support_kb_edit_proposals");
 
-      const stepsDown = all.length - targetIdx;
-      const reverted = await migrateDown(pool, stepsDown);
+      const reverted = await migrateDown(pool, 1, migDir);
       expect(reverted[reverted.length - 1]).toBe("0049");
 
       const tablesAfterDown = await tableNames(pool);
@@ -47,12 +49,12 @@ describe(
       );
       expect(procRes.rows).toHaveLength(0);
 
-      const reApplied = await migrateUp(pool);
-      expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+      const reApplied = await migrateUp(pool, migDir);
+      expect(reApplied).toEqual(["0049"]);
     });
 
     it("enforces same-org FK, four-eyes constraint, and immutability after approval/rejection", async () => {
-      await migrateUp(pool);
+      await migrateUp(pool, migDir);
 
       const orgA = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('prop-org-a', 'Prop Org A') RETURNING id")).rows[0]!.id;
       const orgB = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('prop-org-b', 'Prop Org B') RETURNING id")).rows[0]!.id;

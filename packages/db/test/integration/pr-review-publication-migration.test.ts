@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -10,20 +10,22 @@ const SHA_B = "b".repeat(40);
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-2 Migration pr_review_publication (P5-07)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "pr_review_publication");
+  if (!target) throw new Error("pr_review_publication migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("supports up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const target = all.find((m) => m.name === "pr_review_publication");
-    expect(target).toBeDefined();
-
-    const versions = all.map((m) => m.version);
-    const targetIdx = versions.indexOf(target!.version);
-    expect(targetIdx).toBeGreaterThan(0);
-
-    await migrateUp(pool);
-    const stepsDown = versions.length - targetIdx;
+    await migrateUp(pool, migDir);
 
     const colsUp = await pool.query<{ column_name: string }>(
       `SELECT column_name
@@ -41,8 +43,8 @@ describe("AC-2 Migration pr_review_publication (P5-07)", { timeout: 120_000 }, (
     ]);
 
     // Down
-    const rolledBack = await migrateDown(pool, stepsDown);
-    expect(rolledBack[rolledBack.length - 1]).toBe(target!.version);
+    const rolledBack = await migrateDown(pool, 1, migDir);
+    expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     const colsDown = await pool.query<{ column_name: string }>(
       `SELECT column_name
@@ -54,12 +56,12 @@ describe("AC-2 Migration pr_review_publication (P5-07)", { timeout: 120_000 }, (
     expect(colsDown.rows).toHaveLength(0);
 
     // Re-up
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
   });
 
   it("enforces publication group, positive check_run_id, completed-status, and unique check_run_id constraints", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgId = randomUUID();
     const projectId = randomUUID();

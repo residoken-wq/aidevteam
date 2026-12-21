@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const TENANT_HASH_A = "a".repeat(64);
 const TENANT_HASH_B = "b".repeat(64);
@@ -13,9 +13,14 @@ const INSERT_LINK = `INSERT INTO support_ticket_duplicate_links
 
 describe("0048_support_ticket_duplicate_links migration up/down and constraints (P8-07C)", { timeout: 30_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_ticket_duplicate_links");
+  if (!target) throw new Error("support_ticket_duplicate_links migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(() => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
   });
 
   beforeEach(async () => {
@@ -23,24 +28,22 @@ describe("0048_support_ticket_duplicate_links migration up/down and constraints 
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0048 up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_ticket_duplicate_links");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(all[targetIdx]!.version).toBe("0048");
+    expect(targetVersion).toBe("0048");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     expect(await tableNames(pool)).toContain("support_ticket_duplicate_links");
 
-    const reverted = await migrateDown(pool, all.length - targetIdx);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0048");
     expect(await tableNames(pool)).not.toContain("support_ticket_duplicate_links");
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0048"]);
   }, 120_000);
 
   async function seedTickets() {
@@ -103,7 +106,7 @@ describe("0048_support_ticket_duplicate_links migration up/down and constraints 
   }
 
   it("enforces no self-link, single canonical target per ticket, same org and same product FKs, and cascade delete", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const { orgA, prodA1, tA1a, tA1b, tA1c, tA2, tB } = await seedTickets();
 
     // Self-link rejected

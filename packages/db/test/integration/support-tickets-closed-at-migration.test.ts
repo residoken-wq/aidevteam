@@ -2,15 +2,20 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 const TENANT = "d".repeat(64);
 
 describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_tickets_closed_at");
+  if (!target) throw new Error("support_tickets_closed_at migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(() => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
   });
 
   beforeEach(async () => {
@@ -18,6 +23,7 @@ describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { ti
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
@@ -72,13 +78,11 @@ describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { ti
     (await pool.query<{ closed_at: Date | null }>("SELECT closed_at FROM support_tickets WHERE id = $1", [id])).rows[0]!.closed_at;
 
   it("applies 0045 up -> down -> up cleanly and backfills tickets closed before it with now()", async () => {
-    const all = loadMigrations();
-    const idx = all.findIndex((m) => m.name === "support_tickets_closed_at");
-    expect(all[idx]!.version).toBe("0045");
+    expect(targetVersion).toBe("0045");
 
     // Stop just before 0045, close a ticket the old way, then apply 0045.
-    await migrateUp(pool);
-    await migrateDown(pool, all.length - idx);
+    await migrateUp(pool, migDir);
+    await migrateDown(pool, 1, migDir);
     expect(await columns()).not.toContain("closed_at");
     const deps = await seedTicketDeps();
     const legacyClosed = await deps.insert("closed");
@@ -87,7 +91,7 @@ describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { ti
     // Take the reference time from PostgreSQL, the same clock that backfills closed_at with now().
     // Date.now() on the test runner can differ from the DB server clock by seconds when PG is remote.
     const before = (await pool.query<{ t: Date }>("SELECT now() AS t")).rows[0]!.t.getTime();
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     expect(await columns()).toContain("closed_at");
     const backfilled = await closedAtOf(legacyClosed);
     expect(backfilled).not.toBeNull();
@@ -95,15 +99,15 @@ describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { ti
     expect(backfilled!.getTime()).toBeGreaterThanOrEqual(before - 1_000);
     expect(await closedAtOf(legacyOpen)).toBeNull();
 
-    const reverted = await migrateDown(pool, all.length - idx);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0045");
     expect(await columns()).not.toContain("closed_at");
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     expect(await columns()).toContain("closed_at");
   });
 
   it("sets closed_at when a ticket is closed, clears it on reopen, and keeps the constraint", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const { insert } = await seedTicketDeps();
 
     const t = await insert("open");
