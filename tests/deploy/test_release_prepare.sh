@@ -138,4 +138,18 @@ out="$(bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
   --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
 expect "invalid PGHOST stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
 
+# 12. patch release folder docs/releases/X.Y.Z/ is accepted (0.9.1 next to 0.9 of 0.9.0)
+reset_vps
+rm -rf "$REPO/docs/releases/9.9.1"; cp -r "$REPO/docs/releases/9.9" "$REPO/docs/releases/9.9.1"
+out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9.1/manifest.json \
+  --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
+  --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-9.8.env" \
+  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+expect "patch release folder accepted" 0 "$rc" "$out" "OK   A1 checksums" "/approve-production $DIGEST"
+rm -rf "$REPO/docs/releases/9.9.1"
+for p in docs/releases/9.9.1.1/manifest.json docs/releases/9/manifest.json docs/releases/9.9.x/manifest.json docs/releases/9.9.1/../manifest.json; do
+  out="$(bash "$SCRIPT" --manifest-path "$p" 2>&1)"; rc=$?
+  expect "bad manifest path $p rejected" 2 "$rc" "$out" "invalid argument"
+done
+
 finish

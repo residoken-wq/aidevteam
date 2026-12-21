@@ -38,6 +38,9 @@
 | `support_product:read` | ✅ | ✅ | ✅ | ❌ | P8-02 (REQUIRES_OWNER_APPROVAL) |
 | `support_product:write` | ✅ | ❌ | ❌ | ❌ | P8-02 (REQUIRES_OWNER_APPROVAL) |
 | `support_ticket:read` | ✅ | ✅ | ❌ | ❌ | Xem ticket CSKH quản trị (danh sách, chi tiết, gợi ý). Owner D-2026-12-11-02; viewer không xem vì ticket có thể chứa dữ liệu người dùng cuối |
+| `support_kb_proposal:read` | ✅ | ✅ | ❌ | ❌ | Xem đề xuất sửa KB từ ticket (P9-06B). Owner D-2026-12-20-16; viewer không xem vì đề xuất kèm trích đoạn phản hồi chưa biên tập |
+| `support_kb_proposal:create` | ✅ | ✅ | ❌ | ❌ | Tạo đề xuất sửa KB từ ticket (P9-06B). Owner D-2026-12-20-16 |
+| `support_kb_proposal:review` | ✅ | ❌ | ❌ | ❌ | Duyệt/từ chối đề xuất sửa KB (P9-06B). Owner D-2026-12-20-16; chặn tự duyệt (four-eyes) ở API và DB |
 
 **P2-13 — `project_member` (REQUIRES_OWNER_APPROVAL; Owner chọn phương án A 28/11/2026):** quyền theo bảng trên chỉ có hiệu lực trên project được giao (`project_assignments`, `read`/`write`); project không được giao → 404. Người giữ **nhiều role**: quyền là hợp các role, nhưng phần ghi của `project_member` (`task:write`, `dispatch:execute`) **vẫn chỉ áp dụng cho project được giao `write`** — được ghi trên mọi project chỉ khi có `org_admin`/`maintainer`; `viewer` + `project_member` đọc toàn org, ghi theo assignment (403 khi không được giao). Chỉ `org_admin` giao/gỡ (`project:assign`), có audit.
 

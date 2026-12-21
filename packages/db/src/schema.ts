@@ -1486,6 +1486,57 @@ export const supportKbDocuments = pgTable(
   ],
 );
 
+export const supportKbEditProposals = pgTable(
+  "support_kb_edit_proposals",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    product: text("product").notNull(),
+    ticketId: uuid("ticket_id").notNull(),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => supportKbDocuments.id),
+    baseRevision: integer("base_revision").notNull(),
+    baseContentSha256: text("base_content_sha256").notNull(),
+    changeKind: text("change_kind", {
+      enum: ["missing_step", "outdated_step", "unclear", "wrong_version"],
+    }).notNull(),
+    reviewerNotes: jsonb("reviewer_notes").$type<string[]>().notNull(),
+    checks: jsonb("checks").$type<Record<string, boolean>>().notNull(),
+    warnings: jsonb("warnings").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    untrustedFeedbackExcerpt: text("untrusted_feedback_excerpt").notNull(),
+    status: text("status", { enum: ["pending", "approved", "rejected"] })
+      .notNull()
+      .default("pending"),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }).notNull(),
+    reviewedByGithubUserId: bigint("reviewed_by_github_user_id", { mode: "number" }),
+    reviewedAt: ts("reviewed_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_kb_edit_proposals_product_same_org_fk",
+      columns: [t.productId, t.orgId],
+      foreignColumns: [supportProducts.id, supportProducts.orgId],
+    }),
+    foreignKey({
+      name: "support_kb_edit_proposals_ticket_same_org_fk",
+      columns: [t.ticketId, t.orgId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId],
+    }),
+    index("support_kb_edit_proposals_org_product_status_idx").on(
+      t.orgId,
+      t.productId,
+      t.status,
+      t.createdAt,
+    ),
+    index("support_kb_edit_proposals_org_ticket_idx").on(t.orgId, t.ticketId, t.createdAt),
+  ],
+);
+
 export const supportTickets = pgTable(
   "support_tickets",
   {
@@ -1546,6 +1597,42 @@ export const supportTickets = pgTable(
       t.createdAt,
     ),
     unique("support_tickets_id_org_unique").on(t.id, t.orgId),
+    unique("support_tickets_id_org_product_unique").on(t.id, t.orgId, t.productId),
+  ],
+);
+
+export const supportTicketDuplicateLinks = pgTable(
+  "support_ticket_duplicate_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    ticketId: uuid("ticket_id").notNull(),
+    duplicateOfTicketId: uuid("duplicate_of_ticket_id").notNull(),
+    linkedByGithubUserId: bigint("linked_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_ticket_duplicate_links_org_ticket_unique").on(t.orgId, t.ticketId),
+    check("support_ticket_duplicate_links_no_self_link", sql`${t.ticketId} <> ${t.duplicateOfTicketId}`),
+    foreignKey({
+      name: "support_ticket_duplicate_links_ticket_same_org_product_fk",
+      columns: [t.ticketId, t.orgId, t.productId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.productId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_ticket_duplicate_links_target_same_org_product_fk",
+      columns: [t.duplicateOfTicketId, t.orgId, t.productId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.productId],
+    }).onDelete("cascade"),
+    index("support_ticket_duplicate_links_org_target_idx").on(
+      t.orgId,
+      t.duplicateOfTicketId,
+      t.createdAt,
+      t.id,
+    ),
   ],
 );
 
@@ -1674,11 +1761,13 @@ export const allTables = {
   sprints,
   support_conversations: supportConversations,
   support_kb_documents: supportKbDocuments,
+  support_kb_edit_proposals: supportKbEditProposals,
   support_messages: supportMessages,
   support_product_environments: supportProductEnvironments,
   support_product_releases: supportProductReleases,
   support_products: supportProducts,
   support_tenants: supportTenants,
+  support_ticket_duplicate_links: supportTicketDuplicateLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,

@@ -64,6 +64,8 @@ import { SupportEmbedService } from "./support/support-embed.service";
 import { SupportProductsController } from "./support/support-products.controller";
 import { KbRetrievalService } from "./support/kb/kb-retrieval.service";
 import { SupportKbController } from "./support/kb/support-kb.controller";
+import { SupportKbProposalsController } from "./support/kb/support-kb-proposals.controller";
+import { SupportKbProposalsService } from "./support/kb/support-kb-proposals.service";
 import { SupportTicketsController } from "./support/tickets/support-tickets.controller";
 import { SupportTicketsService } from "./support/tickets/support-tickets.service";
 import { resolveSupportSecret, type SupportSecretResolverFn } from "./support/secret-resolver";
@@ -127,6 +129,7 @@ export const APP_CONTROLLERS: Type[] = [
   WebhookController,
   SupportProductsController,
   SupportKbController,
+  SupportKbProposalsController,
   SupportTicketsController,
   SupportEmbedController,
 ];
@@ -242,6 +245,7 @@ export class AppModule {
         UsageAnalyticsService,
         SupportEmbedService,
         KbRetrievalService,
+        SupportKbProposalsService,
         SupportTicketsService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
