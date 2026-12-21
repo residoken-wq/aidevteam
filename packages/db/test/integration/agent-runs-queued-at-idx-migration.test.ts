@@ -37,14 +37,19 @@ describe("Migration 0038 agent_runs_org_queued_at_idx (PERF-01)", { timeout: 120
     // Seed enough rows + ANALYZE so planner uses agent_runs_org_queued_at_idx instead of Seq Scan
     const orgId = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('qidx-org', 'QIdx Org') RETURNING id")).rows[0]!.id;
     const projId = (await pool.query<{ id: string }>("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'qidx-proj', 'QIdx Proj') RETURNING id", [orgId])).rows[0]!.id;
-    const taskId = (await pool.query<{ id: string }>("INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, 'QIdx Task') RETURNING id", [orgId, projId])).rows[0]!.id;
     const workerId = (await pool.query<{ id: string }>("INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'qidx-w', 'QIdx W', 'mock', '/tmp/qidx-w') RETURNING id", [orgId])).rows[0]!.id;
 
     await pool.query(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at)
-       SELECT $1, $2, $3, 'QUEUED', now() - (gs * interval '1 hour')
-         FROM generate_series(1, 1500) AS gs`,
-      [orgId, taskId, workerId],
+      `WITH inserted_tasks AS (
+         INSERT INTO tasks (org_id, project_id, number, title)
+         SELECT $1, $2, gs, 'QIdx Task ' || gs
+           FROM generate_series(1, 1500) AS gs
+         RETURNING id, number
+       )
+       INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at)
+       SELECT $1, id, $3, 'QUEUED', now() - (number * interval '1 hour')
+         FROM inserted_tasks`,
+      [orgId, projId, workerId],
     );
     await pool.query("ANALYZE agent_runs");
 

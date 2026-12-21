@@ -38,9 +38,32 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
 
   let orgId: string;
   let projectId: string;
-  let taskId: string;
+  let nextTaskNumber = 1;
   let workerId: string;
   const runningRunIds: string[] = [];
+
+  async function createTaskRun(targetStatus: "QUEUED" | "RUNNING" | "SUCCEEDED"): Promise<string> {
+    const taskNum = nextTaskNumber++;
+    const taskRes = await adminPool.query<{ id: string }>(
+      "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, $3, $4, 'BACKLOG') RETURNING id",
+      [orgId, projectId, taskNum, `Task WT Load ${taskNum}`],
+    );
+    const tId = taskRes.rows[0]!.id;
+    await adminPool.query("UPDATE tasks SET status = 'TODO' WHERE id = $1", [tId]);
+
+    const runRes = await adminPool.query<{ id: string }>(
+      "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
+      [orgId, tId, workerId],
+    );
+    const rId = runRes.rows[0]!.id;
+    if (targetStatus === "RUNNING" || targetStatus === "SUCCEEDED") {
+      await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [rId]);
+    }
+    if (targetStatus === "SUCCEEDED") {
+      await adminPool.query("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = $1", [rId]);
+    }
+    return rId;
+  }
 
   beforeAll(async () => {
     adminPool = createPool(TEST_DB_URL, { max: 10 });
@@ -66,29 +89,36 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
     );
     projectId = projRes.rows[0]!.id;
 
-    const taskRes = await adminPool.query<{ id: string }>(
-      "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, 1, 'Task WT Load', 'BACKLOG') RETURNING id",
-      [orgId, projectId],
-    );
-    taskId = taskRes.rows[0]!.id;
-    await adminPool.query("UPDATE tasks SET status = 'TODO' WHERE id = $1", [taskId]);
-
     const workerRes = await adminPool.query<{ id: string }>(
       "INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled) VALUES ($1, 'worker-wt-load', 'Worker WT Load', 'mock', '/tmp/wt', true) RETURNING id",
       [orgId],
     );
     workerId = workerRes.rows[0]!.id;
 
-    // Create 100 runs in RUNNING state to use for leases
-    for (let i = 1; i <= 100; i++) {
-      const runRes = await adminPool.query<{ id: string }>(
-        "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
-        [orgId, taskId, workerId],
-      );
-      const rId = runRes.rows[0]!.id;
-      await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [rId]);
-      runningRunIds.push(rId);
-    }
+    // Create 100 runs in RUNNING state across 100 distinct tasks (satisfying agent_runs_one_active_per_task_uniq)
+    const tasksRes = await adminPool.query<{ id: string }>(
+      `INSERT INTO tasks (org_id, project_id, number, title, status)
+       SELECT $1, $2, gs, 'Task WT Load ' || gs, 'BACKLOG'
+       FROM generate_series(1, 100) AS gs
+       RETURNING id`,
+      [orgId, projectId],
+    );
+    const taskIds = tasksRes.rows.map((r) => r.id);
+    nextTaskNumber = 101;
+    await adminPool.query("UPDATE tasks SET status = 'TODO' WHERE id = ANY($1::uuid[])", [taskIds]);
+
+    const runsRes = await adminPool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status)
+       SELECT $1, t_id, $2, 'QUEUED'
+       FROM unnest($3::uuid[]) AS t_id
+       RETURNING id`,
+      [orgId, workerId, taskIds],
+    );
+    const createdRunIds = runsRes.rows.map((r) => r.id);
+    await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = ANY($1::uuid[])", [
+      createdRunIds,
+    ]);
+    runningRunIds.push(...createdRunIds);
   });
 
   afterAll(async () => {
@@ -322,13 +352,7 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
       const stalePaths: string[] = [];
 
       for (let i = 0; i < staleCount; i++) {
-        const runRes = await adminPool.query<{ id: string }>(
-          "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
-          [orgId, taskId, workerId],
-        );
-        const rId = runRes.rows[0]!.id;
-        await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [rId]);
-        await adminPool.query("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = $1", [rId]);
+        const rId = await createTaskRun("SUCCEEDED");
         staleRunIds.push(rId);
 
         const p = path.join(worktreeRoot, `wt-stale-${i}`);
@@ -388,18 +412,7 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
     });
 
     it("a cleaner working from an outdated list does not remove a path that a new run has leased", async () => {
-      const mkRun = async (finished: boolean) => {
-        const r = await adminPool.query<{ id: string }>(
-          "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
-          [orgId, taskId, workerId],
-        );
-        const id = r.rows[0]!.id;
-        await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [id]);
-        if (finished) {
-          await adminPool.query("UPDATE agent_runs SET status = 'SUCCEEDED' WHERE id = $1", [id]);
-        }
-        return id;
-      };
+      const mkRun = async (finished: boolean) => createTaskRun(finished ? "SUCCEEDED" : "RUNNING");
 
       const p = path.join(worktreeRoot, "wt-reused");
       const oldRun = await mkRun(true);
@@ -446,12 +459,7 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
 
     it("a lease whose run is running again is not cleaned", async () => {
       // Defence in depth: the run-state check is repeated under the row lock.
-      const r = await adminPool.query<{ id: string }>(
-        "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
-        [orgId, taskId, workerId],
-      );
-      const runId = r.rows[0]!.id;
-      await adminPool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [runId]);
+      const runId = await createTaskRun("RUNNING");
       const lease = await acquireLease(adminPool, {
         orgId,
         workerId,

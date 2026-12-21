@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { migrateUp } from "../../src/migrate";
 import { SEED, seed } from "../../src/seed";
 import { COMMENT_URL, DIGEST, SHA40, resetSchema, testPool } from "./helpers";
@@ -357,6 +357,10 @@ describe("agent_runs (P4-01, DB backstop for STATE_MACHINES §2)", () => {
       "INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'worker-b', 'Worker B', 'mock', '/tmp/worker-b') RETURNING id",
       [orgB],
     )).rows[0]!.id;
+  });
+
+  beforeEach(async () => {
+    await pool.query("DELETE FROM agent_runs WHERE task_id = $1", [taskA]);
   });
 
   const insert = (status = "QUEUED", extra: { org?: string; task?: string; worker?: string } = {}) =>
