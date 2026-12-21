@@ -60,20 +60,39 @@
 
 ## 3. Quy tắc cảnh báo (chỉ hiển thị)
 
-Mọi ngưỡng mặc định là `null` (`CHƯA CẤU HÌNH`) trong `apps/api/src/config.ts` và `.env.example`.
+Mặc định trong mã nguồn (`apps/api/src/config.ts`) và `.env.example`, các ngưỡng đều là `null` (`CHƯA CẤU HÌNH`). Theo quyết định Owner ngày 21/12/2026 (`D-2026-12-21-12`, PR #323 chờ merge), 2 ngưỡng đã được duyệt cho production và 2 ngưỡng giữ `CHƯA CẤU HÌNH`:
 
-| Quy tắc (`rule`) | Biến môi trường | Kiểu hợp lệ | Giá trị đo (`value`) |
-|---|---|---|---|
-| `failure_rate_above` | `RUN_ALERT_FAILURE_RATE` | Số thực trong `[0, 1]` | `failure_rate` |
-| `queue_wait_p95_above_ms` | `RUN_ALERT_QUEUE_WAIT_P95_MS` | Số nguyên `>= 0` (ms) | `queue_wait_ms.p95` |
-| `queued_max_age_ms` | `RUN_ALERT_QUEUED_MAX_AGE_MS` | Số nguyên `>= 0` (ms) | `now - oldest_due_queued_at` (ms), hoặc `null` nếu `backlog.due = 0` |
-| `running_unconfirmed_above` | `RUN_ALERT_RUNNING_UNCONFIRMED` | Số nguyên `>= 0` | `stuck.running_unconfirmed` |
+| Quy tắc (`rule`) | Biến môi trường | Kiểu hợp lệ | Giá trị production (`D-2026-12-21-12`) | Giá trị đo (`value`) |
+|---|---|---|---|---|
+| `failure_rate_above` | `RUN_ALERT_FAILURE_RATE` | Số thực trong `[0, 1]` | **`0.2`** *(tỷ lệ run lỗi > 20%, code so sánh `>`)* | `failure_rate` |
+| `queue_wait_p95_above_ms` | `RUN_ALERT_QUEUE_WAIT_P95_MS` | Số nguyên `>= 0` (ms) | `CHƯA CẤU HÌNH` *(chưa duyệt)* | `queue_wait_ms.p95` |
+| `queued_max_age_ms` | `RUN_ALERT_QUEUED_MAX_AGE_MS` | Số nguyên `>= 0` (ms) | **`1800000`** *(run chờ quá 30 phút)* | `now - oldest_due_queued_at` (ms), hoặc `null` nếu `backlog.due = 0` |
+| `running_unconfirmed_above` | `RUN_ALERT_RUNNING_UNCONFIRMED` | Số nguyên `>= 0` | `CHƯA CẤU HÌNH` *(chưa duyệt)* | `stuck.running_unconfirmed` |
 
 Quy tắc đánh giá trạng thái (`state`):
 1. `threshold === null` → `not_configured` (không đánh giá cảnh báo).
 2. `value === null` → `no_data` (không có mẫu để đánh giá; **không** coi là `ok`).
 3. `value > threshold` → `firing`.
 4. `value <= threshold` → `ok`.
+
+### Cấu hình trên VPS và xác nhận (operator thực hiện)
+
+1. Thêm 2 biến đã duyệt vào `/etc/aidevteam/app.env` trên VPS (giữ nguyên chưa đặt `RUN_ALERT_QUEUE_WAIT_P95_MS` và `RUN_ALERT_RUNNING_UNCONFIRMED`):
+   ```ini
+   RUN_ALERT_FAILURE_RATE=0.2
+   RUN_ALERT_QUEUED_MAX_AGE_MS=1800000
+   ```
+2. Tái tạo container `api` để nạp lại `app.env` (không chỉ dùng `restart` vì `docker compose restart` không đọc lại `env_file`):
+   ```bash
+   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --force-recreate api
+   ```
+3. Xác nhận qua `GET /metrics/runs?window=24h` (session đã đăng nhập có quyền `dashboard:read`, hoặc mở màn hình `/metrics`):
+   - Trong object `thresholds`: `thresholds.failure_rate_above` = `0.2`, `thresholds.queued_max_age_ms` = `1800000`; còn `thresholds.queue_wait_p95_above_ms` và `thresholds.running_unconfirmed_above` vẫn là `null`.
+   - Trong mảng `alerts` (mỗi phần tử gồm `{ rule, state, value, threshold }`):
+     - Phần tử có `rule: "failure_rate_above"` có `threshold: 0.2` và `state` không còn `"not_configured"` (chuyển sang `"ok"`, `"firing"`, hoặc `"no_data"`).
+     - Phần tử có `rule: "queued_max_age_ms"` có `threshold: 1800000` và `state` không còn `"not_configured"` (chuyển sang `"ok"`, `"firing"`, hoặc `"no_data"`).
+     - Hai phần tử `rule: "queue_wait_p95_above_ms"` và `rule: "running_unconfirmed_above"` giữ `state: "not_configured"` và `threshold: null`.
+   - Trong object `stuck`: `stuck.queued_over_threshold` trả về số nguyên `>= 0` (thay vì `null`).
 
 ## 4. Index cơ sở dữ liệu (Migration 0036)
 

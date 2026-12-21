@@ -2,7 +2,7 @@
 
 > **Trạng thái:** `Đang áp dụng` · Tài liệu điều phối vận hành cho Owner (`residoken-wq`) và người vận hành trên VPS.
 > **Quy tắc cứng (`CLAUDE.md` §2):**
-> - Không đặt RPO/RTO mặc định: hiện là **`CHƯA CẤU HÌNH`** cho tới khi Owner phê duyệt. Thời gian đo được trong diễn tập ghi ở [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md).
+> - **RPO / RTO (`D-2026-12-21-07`, PR #323):** **RPO 24 giờ / RTO 4 giờ** (backup hằng đêm; lịch backup do người vận hành đặt trên VPS). Nếu thời gian khôi phục sự cố vượt quá **4 giờ**, coi là **vi phạm RTO** và bắt buộc lập postmortem (`POSTMORTEM_TEMPLATE.md` / `pnpm release:postmortem`). Thời gian đo được trong diễn tập cục bộ ghi ở [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md).
 > - Không chạy `migrate down` trên production; lỗi dữ liệu phải restore vào DB mới, rỗng.
 > - **Teams / chat / email không phải kênh duyệt** (`chat_or_notification_is_approval: false`). Duyệt chỉ hợp lệ qua comment `/approve-production <digest>` hoặc `/approve-uat <digest>` trên PR manifest từ GitHub user ID hợp lệ (`228839459`).
 > - Không tự ý sửa `app.env`, `.pgpass`, hoặc in giá trị secret/payload outbox ra log, chat, issue.
@@ -62,7 +62,7 @@
   3. Tạo một DB mới **rỗng** và restore bản backup sạch gần nhất theo đúng hướng dẫn trong `BACKUP_RESTORE.md` §4 (`deploy/restore.sh --file ... --target-db <db_mới> --yes`).
   4. Kiểm tra lại số dòng các bảng chính, `schema_migrations`, và trigger append-only trên DB vừa restore.
   5. Khi **Owner** phê duyệt: cập nhật `DATABASE_URL` trong `/etc/aidevteam/app.env` sang DB mới, khởi động lại stack, chạy `smoke.sh`.
-  6. Sinh bản nháp postmortem (`pnpm release:postmortem`) và đóng hotfix ở bước `INCIDENT_POSTMORTEM`.
+  6. Sinh bản nháp postmortem (`pnpm release:postmortem`) và đóng hotfix ở bước `INCIDENT_POSTMORTEM`. Nếu tổng thời gian khôi phục vượt **4 giờ**, ghi nhận là **vi phạm RTO** (`D-2026-12-21-07`) trong postmortem.
 - **Bằng chứng cần giữ:** Thư mục `collect-evidence.sh`, tên file backup + `.sha256` đã dùng, log `restore.sh`, kết quả kiểm đếm sau restore, biên bản postmortem.
 - **Liên kết chi tiết:** [BACKUP_RESTORE.md](./BACKUP_RESTORE.md) §3–§4, [POST_DEPLOY_RUNBOOK.md](./POST_DEPLOY_RUNBOOK.md) (tình huống 4), [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md).
 
@@ -82,7 +82,7 @@
   4. **Đăng nhập GHCR và pull image theo digest:** Owner dùng classic PAT `read:packages` (`D-2026-12-02-04`) đăng nhập `docker login ghcr.io --password-stdin`, lấy đúng `IMAGE_API` / `IMAGE_WEB` dạng `@sha256:...` từ release manifest gần nhất đã được duyệt trong `docs/releases/`. *(Nếu nghi VPS cũ bị xâm phạm, phải thu hồi PAT cũ trước.)*
   5. **Giải mã backup ngoài VPS và restore:** trên máy có `age` và quyền truy cập bảo mật, Owner dùng private key `age` offline giải mã file `.dump.age` → `.dump` (`BACKUP_OFFSITE.md` B7), tạo DB mới rỗng trên VPS mới, chạy `deploy/restore.sh --file ... --target-db <db> --yes`, rồi **xoá ngay** file key tạm và `.dump` bản rõ trên máy trung gian.
   6. **Khởi chạy và xác minh:** chạy `deploy/deploy.sh` với đúng digest đã duyệt, cập nhật IP đích trên NPM (`192.168.250.10`) nếu IP LAN VPS thay đổi (`UNVERIFIED`), chạy `smoke.sh` (kể cả `--public-url`) và kiểm tra `/health/ready` = 200.
-  7. **RPO / RTO:** vẫn là **`CHƯA CẤU HÌNH`** (chờ Owner duyệt sau khi rà soát số đo diễn tập cục bộ trong `DR_DRILL_REPORT.md`).
+  7. **RPO / RTO (`D-2026-12-21-07`, PR #323):** **RPO 24 giờ / RTO 4 giờ** (backup hằng đêm). Nếu thời gian khôi phục thực tế vượt quá **4 giờ**, ghi nhận là **vi phạm RTO** và bắt buộc lập postmortem (`pnpm release:postmortem`). Tham khảo số đo diễn tập cục bộ trong `DR_DRILL_REPORT.md`.
 - **Bằng chứng cần giữ:** Tên file `.dump.age` và SHA-256 bản `.dump` đã giải mã, log `restore.sh`, `IMAGE_API` / `IMAGE_WEB` digest đã khôi phục, output `smoke.sh`, thời gian khôi phục thực tế, postmortem SEV1.
 - **Liên kết chi tiết:** [BACKUP_OFFSITE.md](./BACKUP_OFFSITE.md), [BACKUP_RESTORE.md](./BACKUP_RESTORE.md), [CICD.md](./CICD.md) §3.2–§3.4, [ENVIRONMENT_INVENTORY.md](../reports/ENVIRONMENT_INVENTORY.md), [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md).
 
