@@ -1,11 +1,15 @@
 /**
- * P8-UI-01 — Browser E2E for Support Knowledge Base & Tickets Admin UI:
+ * P8-UI-01 / P8-07C / P9-06B — Browser E2E for Support Knowledge Base, Tickets & Proposals Admin UI:
  * - org_admin creates KB draft, inspects content (XSS rendered as plain text), approves (ConfirmDialog),
  *   sees citation in search preview (snippet `**` rendered as plain text), archives (ConfirmDialog),
  *   and verifies archived doc disappears from search preview;
- * - viewer reads KB without write forms/buttons and cannot access tickets page (nor see Ticket link);
+ * - viewer reads KB without write forms/buttons and cannot access tickets or KB proposals pages;
  * - org_admin views tickets list and detail (ticket seeded via POST /api/support/embed/tickets after
  *   signed-identity handshake);
+ * - P8-07C: org_admin marks/unmarks manual duplicate link on near-duplicate ticket; viewer/pm denied;
+ * - P9-06B: maintainer creates KB edit proposal from ticket, excerpt shown in untrusted frame,
+ *   org_admin approves maintainer proposal, four-eyes blocks self-approval on UI and API (403
+ *   self_review_forbidden), viewer/pm blocked from /kb/proposals;
  * - full tenant_hash and end_user_ref never appear in rendered HTML; no XSS execution;
  * - basic a11y checks (html[lang="vi"], single h1, accessible form labels, skip link).
  * Fake data only. See tests/e2e/README.md.
@@ -27,6 +31,57 @@ function signIdentityToken(payload, secret) {
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sigB64 = createHmac("sha256", secret).update(payloadB64, "utf8").digest("base64url");
   return `${payloadB64}.${sigB64}`;
+}
+
+async function createFakeSupportTicket({ publishableKeyId, title, description, kind, evidence }) {
+  const now = Math.floor(Date.now() / 1000);
+  const identityToken = signIdentityToken(
+    {
+      v: 1,
+      product: PRODUCT_SLUG,
+      env: "staging",
+      sub: FULL_END_USER_REF,
+      tenant: FULL_TENANT_HASH,
+      iat: now - 10,
+      exp: now + 300,
+      nonce: `e2e_tk_${randomBytes(12).toString("hex")}`,
+    },
+    FAKE_SECRET,
+  );
+
+  const hsRes = await fetch(`${BASE}/api/support/embed/handshake`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      publishable_key_id: publishableKeyId,
+      host_origin: HOST_ORIGIN,
+      sdk_version: "1.0.0",
+      release_version: "1.0.0",
+      identity_token: identityToken,
+    }),
+  });
+  assert.equal(hsRes.status, 200, `handshake: ${hsRes.status}`);
+  const hsData = await hsRes.json();
+  assert.equal(hsData.anonymous, false);
+
+  const tkRes = await fetch(`${BASE}/api/support/embed/tickets`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${hsData.conversation_token}`,
+    },
+    body: JSON.stringify({
+      kind,
+      title,
+      description,
+      evidence,
+      evidence_consent: true,
+    }),
+  });
+  assert.equal(tkRes.status, 201, `create ticket: ${tkRes.status}`);
+  const tkData = await tkRes.json();
+  assert.ok(tkData.id, "created ticket id must be returned");
+  return tkData.id;
 }
 
 async function contextFor(browser, token) {
@@ -106,6 +161,7 @@ async function assertBasicA11y(page, path) {
 
   try {
     const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+    await adminCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
     const adminPage = await adminCtx.newPage();
     let xssAlerted = false;
     adminPage.on("dialog", async (d) => {
@@ -175,56 +231,16 @@ async function assertBasicA11y(page, path) {
     });
 
     await step("seed support ticket via signed handshake + POST /api/support/embed/tickets", async () => {
-      const now = Math.floor(Date.now() / 1000);
-      const identityToken = signIdentityToken(
-        {
-          v: 1,
-          product: PRODUCT_SLUG,
-          env: "staging",
-          sub: FULL_END_USER_REF,
-          tenant: FULL_TENANT_HASH,
-          iat: now - 10,
-          exp: now + 300,
-          nonce: `e2e_tk_${randomBytes(12).toString("hex")}`,
+      createdTicketId = await createFakeSupportTicket({
+        publishableKeyId,
+        kind: "bug",
+        title: "Lỗi màn hình <script>alert(1)</script>",
+        description: "Test User 01 gặp lỗi <script>alert(2)</script> khi mở báo cáo.",
+        evidence: {
+          page: "/reports",
+          payload: "<img src=x onerror=alert(1)>",
         },
-        FAKE_SECRET,
-      );
-
-      const hsRes = await fetch(`${BASE}/api/support/embed/handshake`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          publishable_key_id: publishableKeyId,
-          host_origin: HOST_ORIGIN,
-          sdk_version: "1.0.0",
-          release_version: "1.0.0",
-          identity_token: identityToken,
-        }),
       });
-      assert.equal(hsRes.status, 200, `handshake: ${hsRes.status}`);
-      const hsData = await hsRes.json();
-      assert.equal(hsData.anonymous, false);
-
-      const tkRes = await fetch(`${BASE}/api/support/embed/tickets`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${hsData.conversation_token}`,
-        },
-        body: JSON.stringify({
-          kind: "bug",
-          title: "Lỗi màn hình <script>alert(1)</script>",
-          description: "Test User 01 gặp lỗi <script>alert(2)</script> khi mở báo cáo.",
-          evidence: {
-            page: "/reports",
-            payload: "<img src=x onerror=alert(1)>",
-          },
-          evidence_consent: true,
-        }),
-      });
-      assert.equal(tkRes.status, 201, `create ticket: ${tkRes.status}`);
-      const tkData = await tkRes.json();
-      createdTicketId = tkData.id;
     });
 
     await step("org_admin creates KB draft, verifies XSS plain text, approves, sees search preview, archives, and disappears from search", async () => {
@@ -406,6 +422,16 @@ async function assertBasicA11y(page, path) {
       assert.notEqual(enSubject, viSubject, "Subject should change when switching locale to en");
       assert.notEqual(enBody, viBody, "Body should change when switching locale to en");
 
+      // UAT-09-28: click "Sao chép" and verify copied status + clipboard content
+      await panel.getByTestId("status-feedback-copy-btn").click();
+      const copiedEl = panel.getByTestId("status-feedback-copied");
+      await copiedEl.waitFor();
+      assert.equal((await copiedEl.innerText()).trim(), "Đã sao chép vào bộ nhớ tạm.");
+      const clipboardText = await adminPage.evaluate(() => globalThis.navigator.clipboard.readText());
+      assert.ok(clipboardText.trim().length > 0, "Clipboard text should not be empty");
+      assert.ok(clipboardText.includes(enSubject), "Clipboard text should include English subject");
+      assert.ok(clipboardText.includes(enBody), "Clipboard text should include English body");
+
       const badLocaleRes = await fetch(
         `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/status-feedback?locale=xx`,
         {
@@ -434,6 +460,230 @@ async function assertBasicA11y(page, path) {
       assert.equal(missingTicket.status(), 404);
       const missingKb = await adminPage.goto(`${BASE}/support/no-such-product-e2e/kb`);
       assert.equal(missingKb.status(), 404);
+    });
+
+    await step("P8-07C: org_admin marks and unmarks duplicate ticket link; viewer and project_member cannot see duplicate actions", async () => {
+      const dupTicketId = await createFakeSupportTicket({
+        publishableKeyId,
+        kind: "bug",
+        title: "Lỗi màn hình <script>alert(1)</script> báo cáo",
+        description: "Test User 01 gặp lỗi <script>alert(2)</script> khi mở báo cáo.",
+        evidence: {
+          page: "/reports",
+          payload: "Test User 01 duplicate candidate",
+        },
+      });
+
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${dupTicketId}`);
+      await adminPage.getByTestId("suggestions-duplicates").waitFor();
+
+      const markBtn = adminPage.getByTestId(`duplicate-mark-btn-${createdTicketId}`);
+      const hadCandidate = (await markBtn.count()) > 0;
+      if (hadCandidate) {
+        await markBtn.click();
+        const confirmBox = adminPage.getByTestId("duplicate-confirm-box");
+        await confirmBox.waitFor();
+        assert.ok((await confirmBox.innerText()).includes(`#${createdTicketId}`));
+        await adminPage.getByTestId("duplicate-confirm-submit").click();
+      } else {
+        const putRes = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(dupTicketId)}/duplicate-of`,
+          {
+            method: "PUT",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE,
+              cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}`,
+            },
+            body: JSON.stringify({ duplicateOfTicketId: createdTicketId }),
+          },
+        );
+        assert.equal(putRes.status, 200, `fallback PUT duplicate-of: ${putRes.status}`);
+        await adminPage.reload();
+      }
+
+      const dupBanner = adminPage.getByTestId("duplicate-of-current");
+      await dupBanner.waitFor();
+      const dupText = await dupBanner.innerText();
+      assert.ok(dupText.includes("Trùng với ticket"), `Expected duplicate banner text, got: ${dupText}`);
+      assert.ok(dupText.includes(`#${createdTicketId}`), `Expected target ticket id in banner: ${dupText}`);
+
+      await adminPage.getByTestId("duplicate-unlink-btn").click();
+      await adminPage.getByTestId("duplicate-confirm-box").waitFor();
+      await adminPage.getByTestId("duplicate-confirm-submit").click();
+
+      await dupBanner.waitFor({ state: "detached" });
+      assert.equal(await dupBanner.count(), 0);
+      if (hadCandidate) {
+        await markBtn.waitFor();
+      }
+      assert.equal(xssAlerted, false, "No XSS alert should have fired on duplicate link flow");
+
+      for (const token of [process.env.VIEWER_TOKEN, process.env.PM_TOKEN]) {
+        const ctx = await contextFor(browser, token);
+        try {
+          const p = await ctx.newPage();
+          const res = await p.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${dupTicketId}`);
+          if (res.status() !== 403 && res.status() !== 404) {
+            await p.getByTestId("tickets-forbidden-message").waitFor();
+          }
+          assert.equal(await p.getByTestId("suggestions-duplicates").count(), 0);
+          assert.equal(await p.locator('[data-testid^="duplicate-mark-btn-"]').count(), 0);
+          assert.equal(await p.getByTestId("duplicate-unlink-btn").count(), 0);
+        } finally {
+          await ctx.close();
+        }
+      }
+    });
+
+    await step("P9-06B: KB edit proposal creation, untrusted frame, four-eyes self-review block, and viewer/project_member access denial", async () => {
+      const submitProposalViaTicketUi = async (page, kind, excerptText) => {
+        await page.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+        await page.getByTestId("propose-kb-edit-toggle").click();
+        await page.getByTestId("propose-kb-edit-form").waitFor();
+        await page.getByTestId("propose-kb-edit-kind-select").selectOption(kind);
+        await page.getByTestId("propose-kb-edit-excerpt").fill(excerptText);
+        await page.getByTestId("propose-kb-edit-submit").click();
+        const successBanner = page.getByTestId("propose-kb-edit-success");
+        await successBanner.waitFor();
+        return (await successBanner.locator("code").innerText()).trim();
+      };
+
+      // 1) Maintainer (if token provided) creates proposal from ticket, org_admin approves it
+      if (process.env.MAINT_TOKEN) {
+        const maintCtx = await contextFor(browser, process.env.MAINT_TOKEN);
+        try {
+          const maintPage = await maintCtx.newPage();
+          const maintProposalId = await submitProposalViaTicketUi(
+            maintPage,
+            "missing_step",
+            "Test User 01 phanhoi-e2e-p906b: thiếu bước kiểm tra <script>alert(3)</script>.",
+          );
+
+          await maintPage.goto(`${BASE}/support/${PROJECT_SLUG}/kb/proposals`);
+          await maintPage.getByTestId(`proposal-card-${maintProposalId}`).waitFor();
+          const maintBox = maintPage.getByTestId(`proposal-untrusted-box-${maintProposalId}`);
+          await maintBox.waitFor();
+          const maintBoxText = await maintBox.innerText();
+          assert.ok(maintBoxText.includes("Phản hồi chưa kiểm chứng"));
+          assert.ok(maintBoxText.includes("phanhoi-e2e-p906b"));
+          assert.equal(await maintBox.locator("script").count(), 0);
+          assert.equal(await maintPage.getByTestId(`proposal-actions-${maintProposalId}`).count(), 0);
+
+          // Different user (org_admin) reviews and approves maintainer's proposal
+          await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/kb/proposals`);
+          await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/kb/proposals`);
+          await adminPage.getByTestId(`proposal-approve-btn-${maintProposalId}`).click();
+          await adminPage.getByTestId(`proposal-confirm-box-${maintProposalId}`).waitFor();
+          await adminPage.getByTestId(`proposal-confirm-submit-${maintProposalId}`).click();
+          await adminPage.waitForFunction(
+            (id) => {
+              const el = globalThis.document.querySelector(`[data-testid="proposal-status-${id}"]`);
+              return Boolean(el && el.textContent && el.textContent.includes("Đã duyệt"));
+            },
+            maintProposalId,
+          );
+        } finally {
+          await maintCtx.close();
+        }
+      }
+
+      // 2) Four-eyes: org_admin creates proposal, sees locked approve/reject with reason, and API returns 403 self_review_forbidden
+      const selfProposalId = await submitProposalViaTicketUi(
+        adminPage,
+        "unclear",
+        "Test User 01 self-review-e2e-p906b: mô tả chưa rõ <script>alert(4)</script>.",
+      );
+
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/kb/proposals`);
+      await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/kb/proposals`);
+      await adminPage.getByTestId(`proposal-card-${selfProposalId}`).waitFor();
+
+      const selfBox = adminPage.getByTestId(`proposal-untrusted-box-${selfProposalId}`);
+      await selfBox.waitFor();
+      const selfBoxText = await selfBox.innerText();
+      assert.ok(selfBoxText.includes("Phản hồi chưa kiểm chứng"));
+      assert.ok(selfBoxText.includes("self-review-e2e-p906b"));
+      assert.equal(await selfBox.locator("script").count(), 0);
+
+      const reasonText = await adminPage
+        .getByTestId(`proposal-self-review-reason-${selfProposalId}`)
+        .innerText();
+      assert.ok(
+        reasonText.includes("nguyên tắc bốn mắt") || reasonText.includes("Không thể tự duyệt"),
+        `Unexpected self-review reason: ${reasonText}`,
+      );
+      assert.equal(
+        await adminPage.getByTestId(`proposal-approve-btn-${selfProposalId}`).isDisabled(),
+        true,
+        "Self-created proposal approve button must be disabled",
+      );
+      assert.equal(
+        await adminPage.getByTestId(`proposal-reject-btn-${selfProposalId}`).isDisabled(),
+        true,
+        "Self-created proposal reject button must be disabled",
+      );
+
+      const selfApproveRes = await fetch(
+        `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/kb/proposals/${encodeURIComponent(selfProposalId)}/approve`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: BASE,
+            cookie: `${COOKIE}=${process.env.ADMIN_TOKEN}`,
+          },
+          body: JSON.stringify({}),
+        },
+      );
+      assert.equal(selfApproveRes.status, 403, `Expected 403 on self-approve, got ${selfApproveRes.status}`);
+      const selfApproveBody = await selfApproveRes.json();
+      assert.equal(
+        selfApproveBody.code || selfApproveBody.message,
+        "self_review_forbidden",
+        `Expected self_review_forbidden, got ${JSON.stringify(selfApproveBody)}`,
+      );
+
+      if (process.env.ADMIN_TOKEN_2) {
+        const res2 = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/kb/proposals/${encodeURIComponent(selfProposalId)}/approve`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE,
+              cookie: `${COOKIE}=${process.env.ADMIN_TOKEN_2}`,
+            },
+            body: JSON.stringify({}),
+          },
+        );
+        assert.equal(res2.status, 200, `Second org_admin approve failed: ${res2.status}`);
+      }
+      assert.equal(xssAlerted, false, "No XSS alert should have fired on KB proposals pages");
+
+      // 3) Viewer and project_member are blocked from /support/[slug]/kb/proposals (UI & API)
+      for (const token of [process.env.VIEWER_TOKEN, process.env.PM_TOKEN]) {
+        const ctx = await contextFor(browser, token);
+        try {
+          const p = await ctx.newPage();
+          const res = await p.goto(`${BASE}/support/${PROJECT_SLUG}/kb/proposals`);
+          if (res.status() !== 403 && res.status() !== 404) {
+            await p.getByTestId("kb-proposals-forbidden").waitFor();
+          }
+          assert.equal(await p.locator('[data-testid^="proposal-card-"]').count(), 0);
+          assert.equal(await p.locator('[data-testid^="proposal-approve-btn-"]').count(), 0);
+
+          const apiRes = await fetch(
+            `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/kb/proposals`,
+            {
+              headers: { cookie: `${COOKIE}=${token}` },
+            },
+          );
+          assert.equal(apiRes.status, 403, `Expected 403 for viewer/pm on GET kb/proposals, got ${apiRes.status}`);
+        } finally {
+          await ctx.close();
+        }
+      }
     });
   } finally {
     await browser.close();

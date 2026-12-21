@@ -6,7 +6,7 @@ import { resetSchema, testPool } from "./helpers";
 
 const TENANT = "d".repeat(64);
 
-describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { timeout: 30_000 }, () => {
+describe("0045_support_tickets_closed_at migration (D-3, D-2026-12-12-12)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {

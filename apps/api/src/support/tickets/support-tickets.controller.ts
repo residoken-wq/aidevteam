@@ -1,12 +1,14 @@
 import type {
-  SupportAdminTicket,
+  SupportAdminTicketDetail,
   SupportAdminTicketListResponse,
+  SupportTicketDuplicateLinkResponse,
+  SupportTicketDuplicateUnlinkResponse,
   SupportTicketSeverityDecisionResponse,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
   SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { getAuth, getOrg } from "../../rbac/auth-context";
 import { RequirePermission } from "../../rbac/decorators";
@@ -45,7 +47,7 @@ export class SupportTicketsController {
     @Req() req: Request,
     @Param("id") productId: string,
     @Param("ticketId") ticketId: string,
-  ): Promise<SupportAdminTicket> {
+  ): Promise<SupportAdminTicketDetail> {
     const org = getOrg(req);
     const actor = getAuth(req);
     return this.ticketsService.getAdminTicket(
@@ -145,6 +147,51 @@ export class SupportTicketsController {
       productId,
       ticketId,
       body,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Put(":ticketId/duplicate-of")
+  async setDuplicateOf(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketDuplicateLinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.setDuplicateOf(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Delete(":ticketId/duplicate-of")
+  @HttpCode(200)
+  async removeDuplicateOf(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketDuplicateUnlinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.removeDuplicateOf(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
     );
   }
 }

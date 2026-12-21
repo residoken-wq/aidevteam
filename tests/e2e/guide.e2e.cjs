@@ -1,6 +1,7 @@
 /**
- * UXR-9 / UXR-20 — browser E2E for /guide:
- * maintainer opens /guide, sees 7 steps and glossary section, clicks step 1 button to /projects.
+ * UXR-9 / UXR-20 / E2E-17 — browser E2E for /guide:
+ * maintainer opens /guide, sees 7 main steps, glossary section, and 6 CSKH support steps,
+ * clicks step 1 button to /projects, and clicks CSKH step 1 button to /support.
  * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
@@ -60,6 +61,29 @@ async function contextFor(browser, token) {
       await page.getByTestId("guide-step-1-link").click();
       await page.waitForURL(`${BASE}/projects`);
       await page.getByRole("heading", { name: /Dự án/ }).waitFor();
+    });
+
+    await step("guide-support-steps shows 6 CSKH steps and step 1 link navigates to /support", async () => {
+      await page.goto(`${BASE}/guide`);
+      const supportSection = page.getByTestId("guide-support-steps");
+      await supportSection.waitFor();
+      await supportSection.getByRole("heading", { name: "Hỗ trợ khách hàng (CSKH)" }).waitFor();
+
+      const SUPPORT_STEP_COUNT = 6;
+      const stepCount = await supportSection.locator("ol > li").count();
+      assert.equal(stepCount, SUPPORT_STEP_COUNT, `Expected ${SUPPORT_STEP_COUNT} support steps, found ${stepCount}`);
+
+      for (let i = 1; i <= SUPPORT_STEP_COUNT; i += 1) {
+        await page.getByTestId(`guide-support-step-${i}`).waitFor();
+        const link = page.getByTestId(`guide-support-step-${i}-link`);
+        await link.waitFor();
+        assert.equal(await link.getAttribute("href"), "/support", `guide-support-step-${i}-link must point to /support`);
+      }
+
+      await page.getByTestId("guide-support-step-1-link").click();
+      await page.waitForURL(`${BASE}/support`);
+      await page.locator("h1").first().waitFor();
+      assert.equal(await page.locator("h1").count(), 1, "Expected exactly 1 h1 on /support");
     });
   } finally {
     await browser.close();
