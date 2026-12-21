@@ -1,4 +1,4 @@
-# Bài học kinh nghiệm sau Release 0.1–0.9
+# Bài học kinh nghiệm sau Release 0.1–0.9.2
 
 > Tổng hợp thuần tuý từ các báo cáo sau release, manifest, runbook, báo cáo diễn tập và nhật ký quyết định đã có trong repo. Không bổ sung sự kiện ngoài nguồn; không có secret, mật khẩu, IP nội bộ mới hay thông tin cá nhân người thật (người duyệt chỉ ghi bằng GitHub user ID số).
 >
@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Bảng bài học theo Release (0.1 → 0.9)
+## 1. Bảng bài học theo Release (0.1 → 0.9.2)
 
 ### 1.1. Release 0.1 (`0.1.0`, `699365c`, 02/12/2026)
 
@@ -99,6 +99,14 @@
 | Thứ tự B2: bước release chạy trước khi đối chiếu comment `/approve-production` qua GitHub API | `docs/releases/0.9/POST_RELEASE_REPORT.md` §3 & §6; `docs/releases/0.9/APPROVAL_RECORD.md` §1 | Owner chạy bước 3 ngay sau khi comment (`06:48:08Z`) trước khi gửi link để Claude đối chiếu (`~06:50Z`) | Đối chiếu sau vẫn đạt trong TTL; `RELEASE_AUTOMATION.md` §5.0 quy định chỉ chạy bước 3 sau khi đã báo khớp | **MỞ** |
 | UAT chỉ chạy mục chặn 1–6; 33 ca `UAT-09-01…33` không chạy theo quyết định Owner 20/12 | `docs/releases/0.9/POST_RELEASE_REPORT.md` §4, §6 & §7; `docs/releases/0.9/APPROVAL_RECORD.md` §3; `docs/releases/0.9/UAT_CHECKLIST.md` | Owner (`228839459`) chốt kiểm 6 mục chặn và ký `/approve-uat`, chưa chạy 33 ca chi tiết; E1 `<domain>` từ Windows ngoài VPS đạt `PASS` (`HTTP/1.1 307`, `nosniff`, CSP, HSTS) nhưng bổ sung sau khi lập báo cáo | Ghi nhận rủi ro tính năng mới chưa kiểm trên production và tình trạng hồ sơ `DRAFT` vào `KNOWN_ISSUES.md` (`KI-023`, `KI-024`) | **MỞ** |
 | Mô tả trong `RELEASE_MANIFEST.md` §2 (PR #268) lệch với code 0.9.0 về điểm chặn `contract_not_approved` | `docs/releases/0.9/POST_RELEASE_REPORT.md` §6; `docs/releases/0.9/RELEASE_MANIFEST.md` §2 (#268) | Từ 0.8 đến 0.9.0, chặn nằm ở Worker API lúc agent nhận việc, chưa nằm ở API giao việc (dispatch + retry do PR #280 làm, vào 0.9.1) | Đính chính tại `0.9/POST_RELEASE_REPORT.md` §6; giữ nguyên `RELEASE_MANIFEST.md` đã duyệt để không đổi digest | **MỞ** (chờ 0.9.1) |
+
+### 1.10. Release 0.9.1 (`0.9.1`, `dea8eb8`, 21/12/2026) & Release 0.9.2 (`0.9.2`, `9e70064`, 21/12/2026)
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| Bước 1 OPS-15 ở 0.9.1 dừng với lỗi `invalid argument: --manifest-path must look like docs/releases/X.Y/manifest.json` | `docs/releases/0.9.1/POST_RELEASE_REPORT.md` §3 & §6 mục 1; `docs/releases/0.9.2/RELEASE_MANIFEST.md` §2 (#312) | Công cụ 3 bước OPS-15 chỉ mới được viết và test cho thư mục `X.Y`, chưa có ca test cho bản vá `X.Y.Z` trước lần chạy thật đầu tiên | Sửa `deploy/release-prepare.sh` nhận thêm thư mục `X.Y.Z` kèm test ở FIX-06 (**PR #312** đã merge); công cụ mới cần ca test cho bản vá `X.Y.Z` trước lần chạy thật | **ĐÃ SỬA** (PR #312) |
+| Comment `/approve-production` ở 0.9.1 được gửi trước `STEP 1 DONE`; khi deploy TTL chỉ còn khoảng 3 phút (116 phút 57 giây / 120 phút) | `docs/releases/0.9.1/POST_RELEASE_REPORT.md` §2, §3 & §6 mục 2; `docs/releases/0.9.1/APPROVAL_RECORD.md` §4; `docs/releases/0.9.2/POST_RELEASE_REPORT.md` §6 mục 1 | Ở 0.9.1, Owner comment `/approve-production` (02:56:29Z) trước khi bước 1 lần 2 hoàn tất sau PR #312 (~04:50Z), làm ngược thứ tự `RELEASE_AUTOMATION.md` §5.0 | Digest không đổi nên approval vẫn hợp lệ; giữ quy tắc chỉ comment `/approve-production` sau dòng `STEP 1 DONE` (0.9.2 đi đúng thứ tự: deploy sau comment 3 phút 32 giây) | **MỞ** (phụ thuộc thao tác đúng thứ tự sau `STEP 1 DONE`; 0.9.2 đã thực hiện đúng) |
+| Dòng `curl: (7) Failed to connect … port 3301` xuất hiện ở `[6/8]` khi deploy 0.9.1 (0.9.2 không xuất hiện) | `docs/releases/0.9.1/POST_RELEASE_REPORT.md` §6 mục 3; `docs/releases/0.9.2/POST_RELEASE_REPORT.md` §6 mục 2 | `health_ok` trong `deploy/deploy.sh` vốn đã retry (`HEALTH_RETRIES`); dòng `curl: (7)` chỉ là stderr của lần thử đầu khi container `web` đang khởi động, không phải lỗi | Không phải lỗi; 0.9.1 vẫn đạt `result=OK` và smoke `web-root` PASS, 0.9.2 không xuất hiện | Không phải lỗi (`health_ok` có `HEALTH_RETRIES`) |
 
 ---
 
