@@ -5,7 +5,7 @@ import { SupportSemverSchema } from "./support-registry";
 
 /**
  * Pure contracts, deterministic manifest digesting, diffing, and publish-readiness
- * evaluation for release documentation artifacts (P9-05A).
+ * evaluation for release documentation artifacts (P9-05A, P9-05B).
  *
  * - Pure & side-effect free: no node:* imports, no network/GitHub/AI/DB/FS calls.
  * - Callers must filter out bot/Claude reviews before invoking `evaluateDocPublishReadiness`.
@@ -41,9 +41,15 @@ export const DOC_PUBLISH_BLOCKED_REASONS = [
   "changes_requested_latest",
   "version_not_deployed",
   "target_sha_mismatch",
+  "reviewer_not_eligible",
+  "self_review_exception_invalid",
 ] as const;
 export const DocPublishBlockedReasonSchema = z.enum(DOC_PUBLISH_BLOCKED_REASONS);
 export type DocPublishBlockedReason = z.infer<typeof DocPublishBlockedReasonSchema>;
+
+export const DOC_PUBLISH_OVERRIDES = ["self_review_exception"] as const;
+export const DocPublishOverrideSchema = z.enum(DOC_PUBLISH_OVERRIDES);
+export type DocPublishOverride = z.infer<typeof DocPublishOverrideSchema>;
 
 export const DOC_PUBLISH_REVIEW_DECISIONS = ["approve", "request_changes"] as const;
 export const DocPublishReviewDecisionSchema = z.enum(DOC_PUBLISH_REVIEW_DECISIONS);
@@ -115,19 +121,24 @@ function isValidIsoTimestamp(value: string): boolean {
   return Number.isFinite(Date.parse(value));
 }
 
-const IsoTimestampSchema = rejectNullBytes(
-  z
-    .string()
-    .min(1, "reviewed_at is required")
-    .max(
-      DOC_ARTIFACT_TIMESTAMP_MAX_CHARS,
-      `reviewed_at: at most ${DOC_ARTIFACT_TIMESTAMP_MAX_CHARS} characters`,
-    )
-    .refine(
-      isValidIsoTimestamp,
-      "reviewed_at must be a valid ISO-8601 datetime with timezone (e.g. Z or +07:00)",
-    ),
-);
+function makeIsoTimestampSchema(field: string) {
+  return rejectNullBytes(
+    z
+      .string()
+      .min(1, `${field} is required`)
+      .max(
+        DOC_ARTIFACT_TIMESTAMP_MAX_CHARS,
+        `${field}: at most ${DOC_ARTIFACT_TIMESTAMP_MAX_CHARS} characters`,
+      )
+      .refine(
+        isValidIsoTimestamp,
+        `${field} must be a valid ISO-8601 datetime with timezone (e.g. Z or +07:00)`,
+      ),
+  );
+}
+
+const IsoTimestampSchema = makeIsoTimestampSchema("reviewed_at");
+const RecordedAtTimestampSchema = makeIsoTimestampSchema("recorded_at");
 
 function isValidRelativeArtifactPath(value: string): boolean {
   if (value.startsWith("/") || value.endsWith("/")) return false;
@@ -283,6 +294,29 @@ export const DocPublishDeployedSchema = z
 
 export type DocPublishDeployed = z.infer<typeof DocPublishDeployedSchema>;
 
+export const DocPublishSelfReviewExceptionSchema = z
+  .object({
+    enabled: z.literal(true),
+    approved_by_github_user_id: GithubUserIdSchema,
+    reason: rejectNullBytes(
+      z
+        .string()
+        .transform((v) => v.trim())
+        .pipe(
+          z
+            .string()
+            .min(10, "reason: at least 10 characters")
+            .max(500, "reason: at most 500 characters"),
+        ),
+    ),
+    recorded_at: RecordedAtTimestampSchema,
+  })
+  .strict();
+
+export type DocPublishSelfReviewException = z.infer<
+  typeof DocPublishSelfReviewExceptionSchema
+>;
+
 export const EvaluateDocPublishReadinessInputSchema = z
   .object({
     manifest: DocArtifactManifestSchema,
@@ -292,6 +326,14 @@ export const EvaluateDocPublishReadinessInputSchema = z
     author_github_user_ids: z
       .array(GithubUserIdSchema)
       .max(DOC_ARTIFACT_MAX_AUTHORS, `at most ${DOC_ARTIFACT_MAX_AUTHORS} authors allowed`),
+    eligible_reviewer_github_user_ids: z
+      .array(GithubUserIdSchema)
+      .max(
+        DOC_ARTIFACT_MAX_AUTHORS,
+        `at most ${DOC_ARTIFACT_MAX_AUTHORS} eligible reviewers allowed`,
+      )
+      .optional(),
+    self_review_exception: DocPublishSelfReviewExceptionSchema.nullable().optional(),
     deployed: DocPublishDeployedSchema.nullable(),
   })
   .strict();
@@ -304,6 +346,7 @@ export const DocPublishReadinessResultSchema = z
   .object({
     ready: z.boolean(),
     blocked: z.array(DocPublishBlockedReasonSchema),
+    overrides: z.array(DocPublishOverrideSchema),
     requiresHuman: z.literal(true),
   })
   .strict();
@@ -324,6 +367,20 @@ function compareReviewsChronological(a: DocPublishReview, b: DocPublishReview): 
   return 0;
 }
 
+function isValidSelfReviewException(
+  exception: DocPublishSelfReviewException,
+  authorIds: ReadonlySet<number>,
+  eligibleIds: ReadonlySet<number> | undefined,
+): boolean {
+  if (authorIds.has(exception.approved_by_github_user_id)) {
+    return false;
+  }
+  if (eligibleIds !== undefined && !eligibleIds.has(exception.approved_by_github_user_id)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Pure fail-closed evaluator determining whether a DocArtifactManifest is ready to publish.
  * Does not persist any decision and always returns `requiresHuman: true`.
@@ -335,6 +392,10 @@ export function evaluateDocPublishReadiness(
   const parsed = EvaluateDocPublishReadinessInputSchema.parse(input);
   const currentDigest = computeDocArtifactManifestDigest(parsed.manifest);
   const authorIds = new Set(parsed.author_github_user_ids);
+  const eligibleIds =
+    parsed.eligible_reviewer_github_user_ids !== undefined
+      ? new Set(parsed.eligible_reviewer_github_user_ids)
+      : undefined;
 
   const latestByReviewer = new Map<number, DocPublishReview>();
   let hasStaleApprove = false;
@@ -365,11 +426,30 @@ export function evaluateDocPublishReadiness(
   }
 
   const blocked: DocPublishBlockedReason[] = [];
+  const overrides: DocPublishOverride[] = [];
 
   if (latestApprovals.length === 0) {
     blocked.push(hasStaleApprove ? "review_for_stale_digest" : "review_missing");
-  } else if (latestApprovals.every((r) => authorIds.has(r.reviewer_github_user_id))) {
-    blocked.push("self_review_only");
+  } else {
+    const eligibleApprovals =
+      eligibleIds !== undefined
+        ? latestApprovals.filter((r) => eligibleIds.has(r.reviewer_github_user_id))
+        : latestApprovals;
+
+    if (eligibleApprovals.length === 0) {
+      blocked.push("reviewer_not_eligible");
+    } else if (eligibleApprovals.every((r) => authorIds.has(r.reviewer_github_user_id))) {
+      const exception = parsed.self_review_exception ?? null;
+      if (exception !== null) {
+        if (isValidSelfReviewException(exception, authorIds, eligibleIds)) {
+          overrides.push("self_review_exception");
+        } else {
+          blocked.push("self_review_only", "self_review_exception_invalid");
+        }
+      } else {
+        blocked.push("self_review_only");
+      }
+    }
   }
 
   if (hasChangesRequestedLatest) {
@@ -390,6 +470,7 @@ export function evaluateDocPublishReadiness(
   return {
     ready: blocked.length === 0,
     blocked,
+    overrides,
     requiresHuman: true,
   };
 }

@@ -1,14 +1,14 @@
-# Chính sách & Đặc tả: Hồ sơ Tài liệu Phát hành Bất biến (P9-05A)
+# Chính sách & Đặc tả: Hồ sơ Tài liệu Phát hành Bất biến (P9-05A, P9-05B)
 
 | Thuộc tính | Giá trị |
 |---|---|
 | Spec ID | `ai-dev-team-doc-artifacts` |
-| Trạng thái | `PROPOSED — REQUIRES_OWNER_APPROVAL` |
-| Phạm vi hiện tại (P9-05A) | Hàm thuần trong [`packages/contracts/src/doc-artifact.ts`](../../packages/contracts/src/doc-artifact.ts) |
-| Tham chiếu | Master Plan P9-05 ("Review required; approved artifacts immutable/versioned"), [`release-manifest.ts`](../../packages/contracts/src/release-manifest.ts), [`scripts/release-notes.mjs`](../../scripts/release-notes.mjs) (P9-02A) |
-| Ràng buộc cứng | **Không tự xuất bản, không ghi quyết định, không gọi GitHub/AI/mạng/DB/FS.** Review của bot hoặc Claude không được tính là phê duyệt của con người (`REQUIRES_OWNER_APPROVAL`). |
+| Trạng thái | `POLICY_APPROVED (D-2026-12-20-14) — PURE CONTRACTS IMPLEMENTED (P9-05A, P9-05B)` |
+| Phạm vi hiện tại (P9-05A, P9-05B) | Hàm thuần trong [`packages/contracts/src/doc-artifact.ts`](../../packages/contracts/src/doc-artifact.ts) |
+| Tham chiếu | Master Plan P9-05 ("Review required; approved artifacts immutable/versioned"), [`DECISION_LOG.md`](../governance/DECISION_LOG.md) (`D-2026-12-20-14`), [`release-manifest.ts`](../../packages/contracts/src/release-manifest.ts), [`scripts/release-notes.mjs`](../../scripts/release-notes.mjs) (P9-02A) |
+| Ràng buộc cứng | **Không tự xuất bản, không ghi quyết định, không gọi GitHub/AI/mạng/DB/FS.** Review của bot hoặc `claude-review` không được tính là phê duyệt của con người (`D-2026-12-20-14`). |
 
-> Tài liệu này đặc tả phần hàm thuần trong `@aidevteam/contracts` (**P9-05A**). Việc lưu trữ, API ghi nhận review, và bước xuất bản thực tế thuộc phần tiếp theo của **P9-05** sau khi Owner phê duyệt các câu hỏi tại mục 4.
+> Tài liệu này đặc tả phần hàm thuần trong `@aidevteam/contracts` (**P9-05A** và **P9-05B** theo quyết định [`D-2026-12-20-14`](../governance/DECISION_LOG.md)). Việc lưu trữ (GitHub Release + PostgreSQL theo `Q3 = A`), API ghi nhận review/audit, và bước xuất bản thực tế thuộc phần tích hợp P9-05 tiếp theo.
 
 ---
 
@@ -22,8 +22,8 @@
    - Người duyệt xem nội dung và gửi quyết định (`approve` hoặc `request_changes`) gắn đúng `manifest_digest` đang đánh giá.
    - Bất kỳ thay đổi nào trên manifest (thêm/bớt/sửa `sha256` hoặc đổi `target_sha`/`release_version`) đều tạo ra digest mới (có thể đối chiếu qua `diffDocArtifactManifests(a, b)`), khiến mọi `approve` trước đó trở thành `review_for_stale_digest`. Nhờ đó bản đã duyệt được chứng minh là bất biến.
 4. **Kiểm tra điều kiện xuất bản (`evaluateDocPublishReadiness`):**
-   - Chỉ được xem là `ready: true` khi có ít nhất một `approve` còn hiệu lực từ người không phải tác giả trên đúng digest hiện tại, không có reviewer nào mà review mới nhất trên digest hiện tại là `request_changes`, và bản phát hành khớp `release_version` + `target_sha` đã được deploy (`deployed !== null`).
-   - Trường `requiresHuman` **luôn là `true`**.
+   - Chỉ được xem là `ready: true` khi có ít nhất một `approve` còn hiệu lực từ người duyệt hợp lệ (thuộc `eligible_reviewer_github_user_ids` nếu được cung cấp) trên đúng digest hiện tại và không phải tác giả (trừ khi có `self_review_exception` hợp lệ), không có reviewer nào mà review mới nhất trên digest hiện tại là `request_changes`, và bản phát hành khớp `release_version` + `target_sha` đã được deploy (`deployed !== null`).
+   - Kết quả luôn có trường `overrides` (`["self_review_exception"]` khi ngoại lệ tự duyệt được áp dụng, ngược lại là `[]`) để lớp gọi ghi audit, và `requiresHuman` **luôn là `true`**.
 
 ---
 
@@ -37,13 +37,32 @@
 | `changes_requested_latest` | Với bất kỳ reviewer nào trên digest hiện tại, review mới nhất (sắp theo `reviewed_at`, rồi `id`) có `decision = "request_changes"`. | Có yêu cầu chỉnh sửa chưa được reviewer đó gỡ bỏ bằng một `approve` mới hơn trên cùng digest. |
 | `version_not_deployed` | `deployed === null` hoặc `deployed.version !== manifest.release_version`. | Tài liệu chỉ được xuất bản cho phiên bản đã deploy thực tế. |
 | `target_sha_mismatch` | `deployed !== null` và `deployed.target_sha !== manifest.target_sha`. | Mã nguồn đã deploy không khớp commit mà bộ tài liệu mô tả. |
+| `reviewer_not_eligible` | `eligible_reviewer_github_user_ids` được truyền vào, có ít nhất một `approve` cho digest hiện tại nhưng không còn `approve` nào sau khi loại bỏ người không nằm trong danh sách (kể cả khi danh sách rỗng `[]`). | Không có phê duyệt nào đến từ Owner hoặc `org_admin` trong allowlist (`D-2026-12-20-14`, Q1 = B). Không thay thế bằng `review_missing`. |
+| `self_review_exception_invalid` | Kích hoạt `self_review_only` và có `self_review_exception`, nhưng `approved_by_github_user_id` là tác giả hoặc không nằm trong `eligible_reviewer_github_user_ids` (nếu có). | Ngoại lệ tự duyệt không hợp lệ; giữ nguyên mã chặn `self_review_only` (fail-closed). |
+
+---
+
+## 2.1. Người duyệt hợp lệ, ngoại lệ tự duyệt & `overrides` (P9-05B — `D-2026-12-20-14`)
+
+Theo quyết định `D-2026-12-20-14` (`Q1 = B`, `Q2 = B`), `EvaluateDocPublishReadinessInputSchema` bổ sung 2 trường **tuỳ chọn** (caller cũ không truyền vẫn chạy tương thích ngược với `overrides: []`):
+
+1. **`eligible_reviewer_github_user_ids?: number[]`** (tối đa `DOC_ARTIFACT_MAX_AUTHORS` = `200` ID nguyên dương):
+   - Danh sách GitHub user ID của Owner và `org_admin` thuộc allowlist do lớp gọi cung cấp từ dữ liệu đã xác minh.
+   - Khi được truyền vào, các `approve` từ reviewer **không** thuộc danh sách bị bỏ qua. Nếu sau khi lọc không còn `approve` hợp lệ nào cho digest hiện tại, hàm trả về mã chặn `reviewer_not_eligible` (không trả `review_missing`).
+   - Mảng rỗng `[]` nghĩa là **không có ai hợp lệ** (fail-closed), không phải bỏ qua kiểm tra.
+2. **`self_review_exception?: { enabled: true; approved_by_github_user_id: number; reason: string; recorded_at: string } | null`**:
+   - Object `.strict()`: bắt buộc `enabled: true`, `approved_by_github_user_id` nguyên dương, `reason` dài `10..500` ký tự (sau trim, chặn null byte `\u0000`), và `recorded_at` là timestamp ISO-8601 có múi giờ.
+   - **Phạm vi hiệu lực:** Ngoại lệ **chỉ** gỡ được `self_review_only`. Nó **không** bao giờ gỡ `review_missing`, `review_for_stale_digest`, `changes_requested_latest`, `reviewer_not_eligible`, `version_not_deployed` hay `target_sha_mismatch`.
+   - **Điều kiện hợp lệ:** `approved_by_github_user_id` **không** nằm trong `author_github_user_ids`, và nếu có `eligible_reviewer_github_user_ids` thì người đó **phải** nằm trong danh sách. Nếu không thoả, hàm giữ `self_review_only` và thêm `self_review_exception_invalid`.
+3. **Trường đầu ra `overrides: ("self_review_exception")[]`** (luôn có mặt trong `DocPublishReadinessResultSchema`):
+   - Khi `self_review_exception` được áp dụng để gỡ `self_review_only`, kết quả trả về `overrides: ["self_review_exception"]` để lớp gọi bắt buộc ghi nhận vào audit log. Khi không áp dụng, `overrides: []`.
 
 ---
 
 ## 3. Giới hạn & Trách nhiệm của lớp gọi (`REQUIRES_OWNER_APPROVAL`)
 
 - **Hàm thuần không phân biệt được người thật với bot/Claude:** `evaluateDocPublishReadiness` chỉ nhận `reviewer_github_user_id` dạng số. Theo quy tắc cứng trong [`CLAUDE.md`](../../CLAUDE.md) mục 2 (`#6`), review của bot hoặc `claude-review` **không** được tính là phê duyệt của con người. Vì vậy, lớp gọi (API / worker / CLI trong phần tích hợp sau này) **bắt buộc** phải lọc danh sách review theo nguồn tài khoản GitHub (`type === "User"`) và allowlist người duyệt hợp lệ trước khi truyền vào hàm.
-- **Không ghi quyết định & không xuất bản:** Hàm chỉ trả về đánh giá `{ ready, blocked, requiresHuman: true }`. Việc lưu audit log, lưu quyết định duyệt, và xuất bản tệp thuộc tầng dịch vụ về sau.
+- **Không ghi quyết định & không xuất bản:** Hàm chỉ trả về đánh giá `{ ready, blocked, overrides, requiresHuman: true }`. Việc lưu audit log (bao gồm `overrides`), lưu quyết định duyệt, và xuất bản tệp thuộc tầng dịch vụ về sau.
 - **Nguồn tin cậy cho `author_github_user_ids` và `deployed`:** Lớp gọi phải lấy danh sách tác giả và bản đang deploy từ cơ sở dữ liệu / bản ghi release đã xác minh, không lấy từ payload không tin cậy.
 - **Giới hạn schema (fail-closed):**
   - `schema_version` cố định `1`; `release_version` theo SemVer; `target_sha` đúng 40 hex thường; `release_manifest_digest` đúng `sha256:<64 hex>`.
@@ -52,25 +71,21 @@
 
 ---
 
-## 4. Câu hỏi cho Owner (`REQUIRES_OWNER_APPROVAL`)
+## 4. Quyết định của Owner (`D-2026-12-20-14` — ĐÃ CHỐT)
 
-1. **Ai được quyền duyệt tài liệu phát hành trước khi xuất bản?**
-   - *Bối cảnh:* Hiện approval production chỉ do Owner (`residoken-wq`) nắm giữ; với tài liệu hướng dẫn / release notes, dự án có thể có thêm `org_admin` hoặc `maintainer`.
-   - *Phương án:* A) Chỉ Owner (`residoken-wq`); B) Owner hoặc `org_admin` trong allowlist (với điều kiện không phải tác giả); C) Owner cho `release_notes`/`changelog`, còn `faq`/`guide` cho phép `org_admin`/`maintainer` không phải tác giả.
-   - *Đề xuất:* **B** (`Owner` hoặc `org_admin` thuộc allowlist người duyệt và không nằm trong `author_github_user_ids`).
-2. **Có cho phép tác giả = người duyệt (self-review) khi dự án chỉ có 1 người vận hành hay không?**
-   - *Bối cảnh:* Hiện `evaluateDocPublishReadiness` mặc định chặn `self_review_only` để bảo đảm tách biệt người soạn thảo và người kiểm duyệt. Khi chỉ có 1 người (solo Owner) vừa tạo bản nháp vừa duyệt xuất bản, rule này sẽ chặn nếu chính Owner là tác giả duy nhất.
-   - *Phương án:* A) Giữ nguyên chặn `self_review_only` tuyệt đối (nếu bot/automation tạo bản nháp không gán ID Owner vào `author_github_user_ids`, Owner vẫn duyệt được; nếu Owner tự sửa tay thì cần người thứ 2); B) Cho phép ngoại lệ bằng cấu hình chính sách rõ ràng khi Owner duyệt trực tiếp (`override` có audit); C) Bỏ chặn `self_review_only` riêng cho tài liệu.
-   - *Đề xuất:* **A** (giữ nguyên chặn `self_review_only` trong hàm thuần; bản nháp sinh tự động không gắn Owner làm tác giả cá nhân trừ khi Owner trực tiếp biên tập, nếu cần ngoại lệ solo-Owner sẽ mở ở tầng policy có ghi audit).
-3. **Nơi lưu trữ artifact tài liệu đã duyệt (immutable storage) là ở đâu?**
-   - *Bối cảnh:* P9-05 yêu cầu tài liệu đã duyệt phải bất biến và gắn phiên bản (`approved artifacts immutable/versioned`). Repo hiện có GitHub Releases, Git repository (`docs/releases/<version>/`), và VPS production.
-   - *Phương án:* A) Đính kèm vào GitHub Release theo tag `v<release_version>` + lưu manifest và SHA-256 trong PostgreSQL Control Center; B) Lưu trong thư mục versioned trên object storage / VPS (read-only theo digest) và phục vụ qua Control Center; C) Commit trực tiếp artifact nhị phân (`screenshot`/`video`) vào repo git.
-   - *Đề xuất:* **A** (manifest + digest lưu bất biến trong PostgreSQL, tệp tài liệu/media đính kèm GitHub Release hoặc storage riêng ngoài git để không làm phình lịch sử git).
+Owner (`residoken-wq`) đã chốt các câu hỏi dưới đây tại [`DECISION_LOG.md`](../governance/DECISION_LOG.md) (`D-2026-12-20-14`, ngày 20/12/2026):
+
+1. **Ai được quyền duyệt tài liệu phát hành trước khi xuất bản? → ĐÃ CHỐT: Q1 = B**
+   - *Quyết định:* Owner hoặc `org_admin` trong allowlist và không phải tác giả. (Áp dụng qua `eligible_reviewer_github_user_ids` trong P9-05B.)
+2. **Có cho phép tác giả = người duyệt (self-review) khi dự án chỉ có 1 người vận hành hay không? → ĐÃ CHỐT: Q2 = B**
+   - *Quyết định:* Cho phép ngoại lệ tự duyệt khi được bật bằng cấu hình; bắt buộc có người override (không phải tác giả) và ghi audit. (Áp dụng qua `self_review_exception` và `overrides` trong P9-05B; khác đề xuất ban đầu A.)
+3. **Nơi lưu trữ artifact tài liệu đã duyệt (immutable storage) là ở đâu? → ĐÃ CHỐT: Q3 = A**
+   - *Quyết định:* Đính kèm vào GitHub Release theo tag + lưu manifest và SHA-256 trong PostgreSQL Control Center (thuộc task tích hợp P9-05 sau).
 
 ---
 
-## Owner cần kiểm tra
+## Owner đã xác nhận (`D-2026-12-20-14`)
 
-- [ ] Xác nhận schema `DocArtifactManifestSchema` và 6 mã chặn `DOC_PUBLISH_BLOCKED_REASONS`.
-- [ ] Trả lời 3 câu hỏi tại mục 4 (người duyệt, ngoại lệ solo-Owner, nơi lưu artifact bất biến) trước khi mở task tích hợp P9-05 tiếp theo.
-- [ ] Xác nhận quy tắc bắt buộc lớp gọi phải lọc bỏ review của bot / `claude-review`.
+- [x] Xác nhận schema `DocArtifactManifestSchema` và 6 mã chặn ban đầu của `DOC_PUBLISH_BLOCKED_REASONS` (P9-05B bổ sung 2 mã `reviewer_not_eligible`, `self_review_exception_invalid` ở cuối mảng).
+- [x] Trả lời 3 câu hỏi tại mục 4 (`Q1 = B`, `Q2 = B`, `Q3 = A`) tại `D-2026-12-20-14`.
+- [x] Xác nhận quy tắc bắt buộc lớp gọi phải lọc bỏ review của bot / `claude-review`.
