@@ -1,7 +1,7 @@
 # Release kế tiếp (sau 0.9.2) — Checklist UAT
 
 > **Lưu ý lịch sử:** Bản checklist cũ (sau 0.3, migration tới `0040`, 160 dòng) vẫn còn trong lịch sử git (`git log -p -- docs/releases/next/UAT_CHECKLIST.md`).
-> **Mốc hiện tại trên production:** `0.9.2` (`9e70064`, migration tới `0049`). Phiên bản release kế tiếp: **`0.10.0 (dự kiến)`** (khung 09:00 ngày 22/12/2026, migration tới `0050`), `target_sha`: **`CHƯA CẤU HÌNH`**.
+> **Mốc hiện tại trên production:** `0.9.2` (`9e70064`, migration tới `0049`). Phiên bản release kế tiếp: **`0.10.0 (dự kiến)`** (khung 09:00 ngày 22/12/2026, migration tới `0050`), `target_sha`: **`cb775a792a676cbc62a4172dc84064382022445c`** (`release_manifest_digest` `sha256:0a48fd12e467be6425c5d847c611e55507ccc33bb9902af07d761872a0dda749`, hồ sơ `docs/releases/0.10/`).
 > **Người ký UAT:** `residoken-wq` (GitHub ID `228839459`) — ký bằng comment `/approve-uat <release_manifest_digest>` trên PR manifest. Agent chỉ soạn checklist, **không** thực hiện hay ký UAT.
 > **Dữ liệu:** Chỉ dùng dữ liệu giả (`Test User 01`, `@example.com`, GitHub ID `900000001`–`900000099`, tên task thử `UAT Test …`). **Không** dùng dữ liệu khách hàng thật, không dán secret thật vào màn hình nào.
 > **Cách ghi kết quả:** Điền từng dòng ở cột **Kết quả** bằng `PASS` / `FAIL` / `N/A` kèm ghi chú (nếu có). Bất kỳ dòng `FAIL` nào thuộc nhóm **(Chặn)** → UAT không đạt.

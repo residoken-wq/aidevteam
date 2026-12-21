@@ -9,8 +9,8 @@
 | Sản phẩm | AI Dev Team Control Center |
 | Phiên bản | `0.10.0` |
 | Ngày dự kiến phát hành | `22/12/2026` |
-| `target_sha` | `CHƯA CẤU HÌNH` |
-| `release_manifest_digest` | `CHƯA CẤU HÌNH` |
+| `target_sha` | `cb775a792a676cbc62a4172dc84064382022445c` |
+| `release_manifest_digest` | `sha256:0a48fd12e467be6425c5d847c611e55507ccc33bb9902af07d761872a0dda749` |
 | Trạng thái | `DRAFT — chờ Owner duyệt` |
 
 ## 2. Có gì mới
@@ -23,7 +23,7 @@
   - Bổ sung công cụ kiểm tra tương thích ngược migration và tối ưu thời gian chạy bộ test từng migration.
   - Bổ sung bộ test hồi quy lạm dụng (abuse) cho các endpoint CSKH bản 0.9.1/0.9.2.
   - Bổ sung runner chụp màn hình tài liệu bằng Playwright theo kịch bản `seed_demo_v1` (chưa chạy chụp thật).
-  - Bổ sung đề xuất kiến trúc kết nối bằng chứng Sentry/PostHog, kế hoạch nâng cấp đa tổ chức v1.1, công cụ kiểm kê truy vấn theo tenant và bộ test 2 org kiểm tra cô lập tenant.
+  - Bổ sung đề xuất kiến trúc kết nối bằng chứng Sentry/PostHog, kế hoạch nâng cấp đa tổ chức v1.1, công cụ kiểm kê truy vấn theo tenant, bộ test 2 org kiểm tra cô lập tenant và test rò rỉ dạng tổng hợp giữa các org.
   - Cập nhật tài liệu vận hành về giá trị RPO/RTO, ngưỡng cảnh báo run và danh sách vấn đề đã biết.
 
 ## 3. Lưu ý
