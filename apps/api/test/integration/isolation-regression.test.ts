@@ -124,6 +124,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "support_conversations", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_messages", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_kb_documents", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_kb_edit_proposals", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_tickets", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_ticket_task_links", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_ticket_severity_decisions", orgCol: "org_id", hasUpdatedAt: false },

@@ -87,3 +87,15 @@ Trước khi gắn vào đề xuất, trích đoạn phản hồi (`excerpt`) đ
 
 1. **Quyền đề xuất và quyền duyệt chỉnh sửa KB (P9-06B):** Ai được phép tạo đề xuất chỉnh sửa KB từ ticket (`org_admin`, `maintainer`, hoặc nhân viên CSKH được phân quyền), và ai được quyền duyệt/tạo revision KB mới từ đề xuất (`org_admin` hay cả `maintainer` / CSKH Lead)? Người tạo đề xuất có bị chặn tự duyệt đề xuất của chính mình (four-eyes principle) hay không?
 2. **Quyền hiển thị với vai trò `viewer`:** Các đề xuất chỉnh sửa KB (`proposal` + `untrusted_feedback_excerpt`) có được hiển thị ở chế độ chỉ đọc cho vai trò `viewer` trong Control Center hay chỉ hiển thị cho `maintainer` và `org_admin` (vì trích đoạn phản hồi có thể chứa thông tin ngữ cảnh sự cố trước khi được biên tập vào KB chính thức)?
+
+---
+
+## 6. Tích hợp lưu trữ, duyệt four-eyes và UI (P9-06B — theo D-2026-12-20-16)
+
+- **Lưu trữ (`0049_support_kb_edit_proposals`):** Bảng `support_kb_edit_proposals` lưu metadata đề xuất, `checks`, `warnings`, `reviewer_notes` và `untrusted_feedback_excerpt` đã trung hoà. Ràng buộc DB `reviewed_by_github_user_id <> created_by_github_user_id` bảo đảm nguyên tắc bốn mắt; bản ghi đã `approved`/`rejected` bất biến qua trigger.
+- **Quyền RBAC:** `maintainer` và `org_admin` có `support_kb_proposal:read` và `support_kb_proposal:create`; chỉ `org_admin` có `support_kb_proposal:review` (duyệt/từ chối). `viewer` và `project_member` bị từ chối (403).
+- **API (`/support/products/:id/kb/proposals`):**
+  - `POST` chạy `proposeKbEdit`; nếu `ok: false` trả 422 với `reason`, không lưu DB và audit chỉ ghi `reason`.
+  - `GET` danh sách và chi tiết trả thêm cờ `stale` từ `isProposalStale` so với revision KB hiện hành.
+  - `POST …/approve` và `…/reject`: chặn tự duyệt (`403 self_review_forbidden`), chặn duyệt khi `stale` (`409 proposal_stale`), và **không** tự sửa KB (người duyệt vẫn soạn revision mới qua luồng P8-03A).
+- **UI:** Trang chi tiết ticket có nút "Đề xuất sửa KB" (chỉ hiện với `maintainer` và `org_admin`); trang `/support/[slug]/kb/proposals` hiển thị trích đoạn dạng text thuần trong khung "Phản hồi chưa kiểm chứng" và nút Duyệt/Từ chối có xác nhận trong trang cho `org_admin`.

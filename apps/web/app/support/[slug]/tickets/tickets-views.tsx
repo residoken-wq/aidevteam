@@ -2,6 +2,7 @@ import type {
   SupportAdminTicket,
   SupportAdminTicketDetail,
   SupportAdminTicketListResponse,
+  SupportKbDocument,
   SupportProduct,
   SupportTicketKind,
   SupportTicketStatus,
@@ -13,6 +14,7 @@ import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
+import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
@@ -34,6 +36,9 @@ export interface SupportTicketDetailViewProps {
   canDecideSeverity?: boolean;
   /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
   canManageDuplicates?: boolean;
+  /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
+  canProposeKbEdit?: boolean;
+  kbDocuments?: readonly SupportKbDocument[];
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -277,6 +282,8 @@ export function SupportTicketDetailView({
   statusFeedbackUnavailable = false,
   canDecideSeverity = false,
   canManageDuplicates = false,
+  canProposeKbEdit = false,
+  kbDocuments = [],
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
   const duplicateOf = "duplicateOf" in ticket ? ticket.duplicateOf : null;
@@ -500,6 +507,15 @@ export function SupportTicketDetailView({
         initialDraft={statusFeedback}
         initialUnavailable={statusFeedbackUnavailable}
       />
+
+      {canProposeKbEdit ? (
+        <ProposeKbEditForm
+          productId={product.id}
+          productSlug={slug}
+          ticketId={ticket.id}
+          documents={kbDocuments}
+        />
+      ) : null}
     </div>
   );
 }
