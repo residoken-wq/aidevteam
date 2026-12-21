@@ -66,9 +66,9 @@ Chữ ký: `evaluateCapturePlanSafety(plan, options)` → `{ ok: boolean, violat
 
 ---
 
-## 4. Danh sách route đề xuất (đọc từ `apps/web/app` — CHỈ LÀ ĐỀ XUẤT)
+## 4. Danh sách route đã duyệt (`D-2026-12-21-14`, PR #323)
 
-> **Lưu ý:** Bảng dưới đây được tổng hợp từ cấu trúc route hiện có trong `apps/web/app/` ở thời điểm viết tài liệu và **chỉ là đề xuất (`PROPOSED`)**. Chưa dùng để chụp thật cho tới khi Owner phê duyệt ở bước chuẩn bị `P9-03B`.
+> **Trạng thái:** Đã được Owner phê duyệt theo quyết định `D-2026-12-21-14` (PR #323): chụp toàn bộ các nhóm route ở §4.2 và §4.3 với dataset giả `seed_demo_v1`; nhóm §4.3 bắt buộc che bằng `[data-capture-mask]`; `/login`, `/api/*`, `/auth/*` tiếp tục bị cấm cứng. Kế hoạch chuẩn lưu tại [`docs/operations/capture-plans/seed_demo_v1.json`](./capture-plans/seed_demo_v1.json).
 
 ### 4.1 Route bị cấm mặc định (`FORBIDDEN_CAPTURE_ROUTE_KEYWORDS`)
 
@@ -112,3 +112,33 @@ Mọi route chứa `auth`, `login`, `callback`, `settings/secrets`, `api` (kể 
 1. **Chốt danh sách `allowedRoutes` và `sensitiveRoutes` cho `P9-03B`:** Owner có đồng ý với danh sách route đề xuất ở mục 4 (cho phép nhóm hướng dẫn chính, bắt buộc mask nhóm `/audit`, `/approvals`, `/inbox`, `/members`, `/platform/orgs`, `/provider-accounts`, `/profile`, `/support/:slug/tickets*`, và loại `/embed`) hay cần thêm/bớt route nào?
 2. **Thẩm quyền duyệt ảnh chụp / video trước khi xuất bản (liên hệ `P9-05A`):** Trong `P9-05A` (*Documentation review/approval & publishing*), ai có quyền duyệt artifact chụp màn hình trước khi xuất bản — chỉ Owner (`residoken-wq`) hay cho phép `org_admin` được chỉ định? Quy trình có yêu cầu gắn `capturePlanDigest` cùng SHA-256 của từng ảnh vào bản ghi duyệt bất biến không?
 3. **Chuẩn selector mask trên UI (`P9-03B`) — Đã trả lời (`D-2026-12-20-15`, `P9-03C`):** Thống nhất gắn thuộc tính `data-capture-mask=""` trên các phần tử/component hiển thị dữ liệu nhạy cảm trong `apps/web` và dùng selector chung `CAPTURE_MASK_SELECTOR` (`[data-capture-mask]`) trong capture plan thay cho selector CSS riêng theo từng route.
+
+---
+
+## 6. Chạy runner (`P9-03B`)
+
+Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-capture.mjs) thực thi kế hoạch chụp bằng Playwright trên stack local với dữ liệu giả `seed_demo_v1`:
+
+1. **Chạy trọn gói (dựng DB test + seed giả + API + Web + runner):**
+   ```bash
+   DOC_CAPTURE_OUT=artifacts/doc-capture/seed-demo-v1 bash tests/e2e/run-local.sh
+   ```
+   (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; có thể ghi đè bằng `DOC_CAPTURE_PLAN=...`.)
+
+2. **Chạy trực tiếp runner khi stack local đã bật:**
+   ```bash
+   pnpm doc:capture \
+     --plan docs/operations/capture-plans/seed_demo_v1.json \
+     --base-url http://localhost:3910 \
+     --out artifacts/doc-capture/seed-demo-v1 \
+     --session-cookie-from-env ADMIN_TOKEN
+   ```
+
+3. **Kiểm tra unit test thuần của runner:**
+   ```bash
+   pnpm test:scripts
+   ```
+
+**Lưu ý an toàn:**
+- Runner từ chối `--base-url` khác `http://localhost` / `http://127.0.0.1` (exit `2`), dừng trước khi mở trình duyệt nếu `evaluateCapturePlanSafety` không đạt (exit `3`), và fail closed nếu route nhạy cảm có `mask_count === 0` (xoá PNG chưa che, exit `4`).
+- Đầu ra gồm các file PNG và `manifest.json` (`plan_digest`, `release_version`, danh sách file + `sha256` + `route` + `mask_count`, `requiresHuman: true`). Thư mục `artifacts/doc-capture/` được loại trừ trong `.gitignore`, **không** commit ảnh chụp vào repo.

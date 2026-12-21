@@ -56,6 +56,15 @@ export AIDEV_SECRET_SUPPORT_E2E="fake-support-e2e-hmac-secret-01"
 for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$API_PORT/health/ready" >/dev/null && curl -fs "http://127.0.0.1:$WEB_PORT/health" >/dev/null && break; sleep 1; done
 
 status=0
+if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
+  echo "== doc-capture (${DOC_CAPTURE_PLAN:-docs/operations/capture-plans/seed_demo_v1.json})"
+  node "$ROOT/scripts/doc-capture/run-capture.mjs" \
+    --plan "${DOC_CAPTURE_PLAN:-$ROOT/docs/operations/capture-plans/seed_demo_v1.json}" \
+    --base-url "$BASE_URL" \
+    --out "$DOC_CAPTURE_OUT" \
+    --session-cookie-from-env ADMIN_TOKEN || status=$?
+  exit $status
+fi
 # E2E_ONLY="a b" runs only tests/e2e/<a>.e2e.cjs, <b>.e2e.cjs (in that order) — for debugging.
 if [ -n "${E2E_ONLY:-}" ]; then files=(); for n in $E2E_ONLY; do files+=("$ROOT/tests/e2e/$n.e2e.cjs"); done; else files=("$ROOT"/tests/e2e/*.e2e.cjs); fi
 for t in "${files[@]}"; do echo "== $(basename "$t")"; node "$t" || status=1; done
