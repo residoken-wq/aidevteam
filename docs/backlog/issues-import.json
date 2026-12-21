@@ -1709,7 +1709,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner · P8-07B MERGED residoken-wq/aidevteam#199: GET gợi ý chỉ đọc cho ticket (trùng lặp, mức độ, bài KB) + panel trên trang ticket; chưa lưu liên kết nhóm ticket · P8-07C PR residoken-wq/aidevteam#292 (chờ Owner): đánh dấu/gỡ ticket trùng thủ công (D-2026-12-20, phương án A), migration 0048, cần support_ticket:read + task:write",
+      "notes": "P8-07A MERGED residoken-wq/aidevteam#185: findDuplicateCandidates/groupDuplicateClusters thuần, cùng product, security không gộp, ngưỡng 0.6 REQUIRES_OWNER_APPROVAL; test hiệu năng nới ở FIX-0912 #188. P8-07B (hiển thị trên trang ticket) chờ Owner · P8-07B MERGED residoken-wq/aidevteam#199: GET gợi ý chỉ đọc cho ticket (trùng lặp, mức độ, bài KB) + panel trên trang ticket; chưa lưu liên kết nhóm ticket · P8-07C PR residoken-wq/aidevteam#292 (chờ Owner): đánh dấu/gỡ ticket trùng thủ công (D-2026-12-20, phương án A), migration 0048, cần support_ticket:read + task:write · P8-07C residoken-wq/aidevteam#292 MERGED, lên production trong 0.9.2 (21/12/2026)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05",
@@ -1760,7 +1760,7 @@
         "phase:8"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P8-10A MERGED residoken-wq/aidevteam#189: draftStatusFeedback thuần, chỉ bản nháp, chỉ báo fixed khi có deploy + verified_at ≥ deployed_at; không gửi tin · P8-10C PR residoken-wq/aidevteam#295 (chờ Owner): người bấm \"Gửi vào widget\" sau khi xác nhận bản nháp, server dựng lại bản nháp và kiểm digest; không gửi email/Zalo",
+      "notes": "P8-10A MERGED residoken-wq/aidevteam#189: draftStatusFeedback thuần, chỉ bản nháp, chỉ báo fixed khi có deploy + verified_at ≥ deployed_at; không gửi tin · P8-10C PR residoken-wq/aidevteam#295 (chờ Owner): người bấm \"Gửi vào widget\" sau khi xác nhận bản nháp, server dựng lại bản nháp và kiểm digest; không gửi email/Zalo · P8-10C residoken-wq/aidevteam#295 MERGED, lên production trong 0.9.2 (21/12/2026); gateway CSKH vẫn tắt trên production",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-08,P6-11",
@@ -1862,7 +1862,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy) · #192 MERGED 08/12 · P9-05B PR residoken-wq/aidevteam#302 (chờ Owner): người duyệt hợp lệ (Owner/org_admin allowlist), ngoại lệ tự duyệt có cấu hình + overrides để ghi audit (D-2026-12-20-14); lưu GitHub Release + PostgreSQL là bước sau",
+      "notes": "P9-05A PR residoken-wq/aidevteam#192 (chờ Owner): manifest tài liệu bất biến + evaluateDocPublishReadiness (review khớp digest, chặn self-review, chỉ xuất bản bản đã deploy) · #192 MERGED 08/12 · P9-05B PR residoken-wq/aidevteam#302 (chờ Owner): người duyệt hợp lệ (Owner/org_admin allowlist), ngoại lệ tự duyệt có cấu hình + overrides để ghi audit (D-2026-12-20-14); lưu GitHub Release + PostgreSQL là bước sau · P9-05B residoken-wq/aidevteam#302 MERGED, lên production trong 0.9.2 (21/12/2026)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-02",
@@ -1879,7 +1879,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale · #193 MERGED 09/12 · P9-06B PR residoken-wq/aidevteam#296 (chờ Owner, xếp chồng #292): bảng support_kb_edit_proposals (migration 0049), maintainer+ tạo, org_admin duyệt, four-eyes; E2E-15 residoken-wq/aidevteam#299",
+      "notes": "P9-06A PR residoken-wq/aidevteam#193 (chờ Owner): proposeKbEdit thuần, không sinh nội dung KB từ ticket, chặn secret-like, cảnh báo lệnh/URL, isProposalStale · #193 MERGED 09/12 · P9-06B PR residoken-wq/aidevteam#296 (chờ Owner, xếp chồng #292): bảng support_kb_edit_proposals (migration 0049), maintainer+ tạo, org_admin duyệt, four-eyes; E2E-15 residoken-wq/aidevteam#299 · P9-06B residoken-wq/aidevteam#296 + E2E-15 residoken-wq/aidevteam#299 MERGED, lên production trong 0.9.2 (21/12/2026)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-05,P9-05",
@@ -1913,7 +1913,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở · FIX-05B residoken-wq/aidevteam#297 MERGED, lên production trong 0.9.2 (21/12/2026); /auth/* của KI-008 còn mở",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",
@@ -1981,7 +1981,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472",
+      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472 · Release 0.9.1 (docs/releases/0.9.1, residoken-wq/aidevteam#311, #313) và 0.9.2 (docs/releases/0.9.2, residoken-wq/aidevteam#314, #315) theo quy trình 3 bước OPS-15; FIX-06 residoken-wq/aidevteam#312",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-04",
