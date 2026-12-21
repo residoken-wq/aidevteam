@@ -1,0 +1,262 @@
+{
+  "plan_id": "seed-demo-v1",
+  "release_version": "0.1.0",
+  "dataset": "seed_demo_v1",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "steps": [
+    {
+      "id": "home",
+      "route": "/",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "dashboard",
+      "route": "/dashboard",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "metrics",
+      "route": "/metrics",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "portfolio",
+      "route": "/portfolio",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "usage",
+      "route": "/usage",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "projects-list",
+      "route": "/projects",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-tasks",
+      "route": "/projects/example-project/tasks",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-task-detail",
+      "route": "/projects/example-project/tasks/{{taskNumber}}",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-task-contract",
+      "route": "/projects/example-project/tasks/{{taskNumber}}/contract",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-task-runs",
+      "route": "/projects/example-project/tasks/{{taskNumber}}/runs",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-planning",
+      "route": "/projects/example-project/planning",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "project-github",
+      "route": "/projects/example-project/github",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "tasks-list",
+      "route": "/tasks",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "agents-list",
+      "route": "/agents",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "agents-chart",
+      "route": "/agents/chart",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "agents-monitor",
+      "route": "/agents/monitor",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "workers-list",
+      "route": "/workers",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "runs-list",
+      "route": "/runs",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "run-detail",
+      "route": "/runs/{{runId}}",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "releases-calendar",
+      "route": "/releases/calendar",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "support-list",
+      "route": "/support",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "support-product",
+      "route": "/support/{{productSlug}}",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "support-product-kb",
+      "route": "/support/{{productSlug}}/kb",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": []
+    },
+    {
+      "id": "audit",
+      "route": "/audit",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "approvals",
+      "route": "/approvals",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "inbox",
+      "route": "/inbox",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "members",
+      "route": "/members",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "project-members",
+      "route": "/projects/example-project/members",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "platform-orgs",
+      "route": "/platform/orgs",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "provider-accounts",
+      "route": "/provider-accounts",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "profile",
+      "route": "/profile",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "support-tickets",
+      "route": "/support/{{productSlug}}/tickets",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    },
+    {
+      "id": "support-ticket-detail",
+      "route": "/support/{{productSlug}}/tickets/{{ticketId}}",
+      "action": "visit",
+      "capture": "screenshot",
+      "masks": [
+        "[data-capture-mask]"
+      ]
+    }
+  ]
+}

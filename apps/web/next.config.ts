@@ -1,6 +1,5 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-import { apiInternalUrl } from "./lib/api";
 import {
   EMBED_HEADERS_SOURCE,
   NON_EMBED_HEADERS_SOURCE,
@@ -14,13 +13,6 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, "../.."),
   poweredByHeader: false,
   reactStrictMode: true,
-  // Browser-facing auth routes are proxied to the api service. Destination is fixed at build time
-  // (Dockerfile ARG API_INTERNAL_URL, default http://api:3001).
-  async rewrites() {
-    return [
-      { source: "/auth/:path*", destination: `${apiInternalUrl()}/auth/:path*` },
-    ];
-  },
   async headers() {
     return [
       { source: NON_EMBED_HEADERS_SOURCE, headers: [...securityHeaders] },
