@@ -119,11 +119,11 @@ Mọi route chứa `auth`, `login`, `callback`, `settings/secrets`, `api` (kể 
 
 Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-capture.mjs) thực thi kế hoạch chụp bằng Playwright trên stack local với dữ liệu giả `seed_demo_v1`:
 
-1. **Chạy trọn gói (dựng DB test + seed giả + API + Web + runner):**
+1. **Chạy trọn gói (dựng DB test + seed giả + API + Web + tạo dữ liệu động + runner):**
    ```bash
    DOC_CAPTURE_OUT=artifacts/doc-capture/seed-demo-v1 bash tests/e2e/run-local.sh
    ```
-   (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; có thể ghi đè bằng `DOC_CAPTURE_PLAN=...`.)
+   (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; trước khi chạy runner, [`scripts/doc-capture/seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) tạo task, mock run, support product và ticket giả qua API local rồi truyền vào runner bằng `--var`; có thể ghi đè kế hoạch bằng `DOC_CAPTURE_PLAN=...`.)
 
 2. **Chạy trực tiếp runner khi stack local đã bật:**
    ```bash
@@ -131,8 +131,13 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
      --plan docs/operations/capture-plans/seed_demo_v1.json \
      --base-url http://localhost:3910 \
      --out artifacts/doc-capture/seed-demo-v1 \
-     --session-cookie-from-env ADMIN_TOKEN
+     --session-cookie-from-env ADMIN_TOKEN \
+     --var taskNumber=1 \
+     --var runId=<run-uuid> \
+     --var productSlug=example-product \
+     --var ticketId=<ticket-uuid>
    ```
+   Giá trị `--var name=value` chỉ chấp nhận ký tự `[A-Za-z0-9-]`; mọi route sau khi thay `{{name}}` đều được kiểm tra lại qua `DocCapturePlanSchema` và `evaluateCapturePlanSafety`.
 
 3. **Kiểm tra unit test thuần của runner:**
    ```bash
@@ -140,5 +145,7 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
    ```
 
 **Lưu ý an toàn:**
-- Runner từ chối `--base-url` khác `http://localhost` / `http://127.0.0.1` (exit `2`), dừng trước khi mở trình duyệt nếu `evaluateCapturePlanSafety` không đạt (exit `3`), và fail closed nếu route nhạy cảm có `mask_count === 0` (xoá PNG chưa che, exit `4`).
-- Đầu ra gồm các file PNG và `manifest.json` (`plan_digest`, `release_version`, danh sách file + `sha256` + `route` + `mask_count`, `requiresHuman: true`). Thư mục `artifacts/doc-capture/` được loại trừ trong `.gitignore`, **không** commit ảnh chụp vào repo.
+- Runner từ chối `--base-url` khác `http://localhost` / `http://127.0.0.1` (exit `2`), từ chối `--var` chứa ký tự ngoài `[A-Za-z0-9-]` (exit `2`), dừng trước khi mở trình duyệt nếu `evaluateCapturePlanSafety` không đạt hoặc còn biến `{{...}}` chưa thay (exit `3`).
+- Fail closed sau `page.goto(...)`: nếu response là `null` hoặc `status >= 400`, hoặc bị redirect về `/login*` (`session không hợp lệ`), bước sẽ fail (exit `4`, xoá ảnh nếu có); redirect cùng origin sang route khác không phải `/login` sẽ ghi cảnh báo trong `manifest.json` (`warnings`).
+- Fail closed nếu route nhạy cảm có `mask_count === 0` (xoá PNG chưa che, exit `4`).
+- Đầu ra gồm các file PNG và `manifest.json` (`plan_digest`, `release_version`, danh sách file + `sha256` + `route` + `mask_count`, `warnings` nếu có, `requiresHuman: true`). Thư mục `artifacts/doc-capture/` được loại trừ trong `.gitignore`, **không** commit ảnh chụp vào repo.

@@ -31,6 +31,9 @@ export const MAX_PLAN_BYTES = 512 * 1024;
 export const SESSION_COOKIE_NAME = "__Host-cc_session";
 export const MASK_COLOR = "#0f172a";
 const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
+const VAR_NAME_RE = /^[A-Za-z0-9_]+$/;
+const VAR_VALUE_RE = /^[A-Za-z0-9-]+$/;
+const ROUTE_VAR_RE = /\{\{([A-Za-z0-9_]+)\}\}/g;
 
 /**
  * Approved sensitive routes (D-2026-12-21-14, DOC_CAPTURE_PLAN.md §4.3).
@@ -112,11 +115,18 @@ export function parseArgs(argv) {
     baseUrl: null,
     out: null,
     sessionCookieFromEnv: null,
+    vars: {},
   };
 
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
-    if (flag === "--plan" || flag === "--base-url" || flag === "--out" || flag === "--session-cookie-from-env") {
+    if (
+      flag === "--plan" ||
+      flag === "--base-url" ||
+      flag === "--out" ||
+      flag === "--session-cookie-from-env" ||
+      flag === "--var"
+    ) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) {
         throw new ArgumentError(`Missing value for ${flag}`);
@@ -139,6 +149,25 @@ export function parseArgs(argv) {
           throw new ArgumentError(`Invalid env var name for --session-cookie-from-env: ${value}`);
         }
         args.sessionCookieFromEnv = value;
+      } else if (flag === "--var") {
+        const eqIdx = value.indexOf("=");
+        if (eqIdx <= 0) {
+          throw new ArgumentError(`Invalid --var format (expected name=value): ${value}`);
+        }
+        const varName = value.slice(0, eqIdx);
+        const varValue = value.slice(eqIdx + 1);
+        if (!VAR_NAME_RE.test(varName)) {
+          throw new ArgumentError(`Invalid --var name: ${varName}`);
+        }
+        if (!VAR_VALUE_RE.test(varValue)) {
+          throw new ArgumentError(
+            `Invalid --var value for '${varName}': only [A-Za-z0-9-] characters are allowed`,
+          );
+        }
+        if (Object.prototype.hasOwnProperty.call(args.vars, varName)) {
+          throw new ArgumentError(`Duplicate --var for '${varName}'`);
+        }
+        args.vars[varName] = varValue;
       }
     } else {
       throw new ArgumentError(`Unknown or unexpected argument: ${flag}`);
@@ -253,6 +282,66 @@ export function isRouteSensitive(route, sensitiveRoutes = APPROVED_SENSITIVE_ROU
   });
 }
 
+export function substituteRouteVars(rawPlan, vars = {}) {
+  if (!rawPlan || typeof rawPlan !== "object" || !Array.isArray(rawPlan.steps)) {
+    return rawPlan;
+  }
+
+  const substitutedSteps = rawPlan.steps.map((step) => {
+    if (!step || typeof step !== "object" || typeof step.route !== "string") {
+      return step;
+    }
+    const route = step.route.replace(ROUTE_VAR_RE, (_match, varName) => {
+      if (!Object.prototype.hasOwnProperty.call(vars, varName)) {
+        throw new SafetyError(
+          `Unresolved route variable '{{${varName}}}' in step '${step.id ?? "unknown"}'`,
+        );
+      }
+      const val = vars[varName];
+      if (typeof val !== "string" || !VAR_VALUE_RE.test(val)) {
+        throw new SafetyError(
+          `Invalid value for route variable '{{${varName}}}' in step '${step.id ?? "unknown"}'`,
+        );
+      }
+      return val;
+    });
+    if (route.includes("{{") || route.includes("}}")) {
+      throw new SafetyError(
+        `Invalid route variable syntax in step '${step.id ?? "unknown"}': ${route}`,
+      );
+    }
+    return { ...step, route };
+  });
+
+  return { ...rawPlan, steps: substitutedSteps };
+}
+
+export function verifyNavigation({ route, status, finalPathname }) {
+  if (status === null || status === undefined || typeof status !== "number" || status >= 400) {
+    return {
+      ok: false,
+      reason: `Route '${route}' returned HTTP ${status ?? "null"}`,
+    };
+  }
+  if (
+    typeof finalPathname === "string" &&
+    finalPathname !== route &&
+    finalPathname.startsWith("/login")
+  ) {
+    return {
+      ok: false,
+      reason: `Route '${route}' redirected to '${finalPathname}': session không hợp lệ`,
+    };
+  }
+  if (typeof finalPathname === "string" && finalPathname.length > 0 && finalPathname !== route) {
+    return {
+      ok: true,
+      warning: `Route '${route}' redirected to '${finalPathname}'`,
+    };
+  }
+  return { ok: true };
+}
+
 export function verifyStepMaskCount({ isSensitive, capture, maskCount }) {
   if (capture === "screenshot" && isSensitive && (!Number.isInteger(maskCount) || maskCount <= 0)) {
     return {
@@ -269,7 +358,13 @@ export function sha256File(filePath) {
   return `sha256:${hex}`;
 }
 
-export function buildCaptureManifest({ plan, planDigest, files, generatedAt = new Date().toISOString() }) {
+export function buildCaptureManifest({
+  plan,
+  planDigest,
+  files,
+  warnings = [],
+  generatedAt = new Date().toISOString(),
+}) {
   return {
     plan_id: plan.plan_id,
     plan_digest: planDigest,
@@ -277,6 +372,7 @@ export function buildCaptureManifest({ plan, planDigest, files, generatedAt = ne
     dataset: plan.dataset,
     generated_at: generatedAt,
     requiresHuman: true,
+    ...(warnings.length > 0 ? { warnings } : {}),
     files,
   };
 }
@@ -300,9 +396,28 @@ async function executeStep(page, baseOrigin, step, outDir, sensitiveRoutes) {
     }
   })();
 
+  let navigationWarning = null;
   if (step.action === "visit" || currentPathname !== step.route) {
-    await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const response = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+    const finalPathname = (() => {
+      try {
+        return new URL(page.url()).pathname;
+      } catch {
+        return "";
+      }
+    })();
+    const navCheck = verifyNavigation({
+      route: step.route,
+      status: response ? response.status() : null,
+      finalPathname,
+    });
+    if (!navCheck.ok) {
+      throw new Error(`Step '${step.id}' (${step.route}): ${navCheck.reason}`);
+    }
+    if (navCheck.warning) {
+      navigationWarning = navCheck.warning;
+    }
   }
 
   if (step.action === "wait_for" && step.selector) {
@@ -315,7 +430,7 @@ async function executeStep(page, baseOrigin, step, outDir, sensitiveRoutes) {
   }
 
   if (step.capture !== "screenshot") {
-    return null;
+    return { entry: null, warning: navigationWarning };
   }
 
   const maskLocators = [];
@@ -331,33 +446,42 @@ async function executeStep(page, baseOrigin, step, outDir, sensitiveRoutes) {
 
   const fileName = `${step.id}.png`;
   const filePath = path.join(outDir, fileName);
-  await page.screenshot({
-    path: filePath,
-    fullPage: true,
-    mask: maskLocators,
-    maskColor: MASK_COLOR,
-  });
+  try {
+    await page.screenshot({
+      path: filePath,
+      fullPage: true,
+      mask: maskLocators,
+      maskColor: MASK_COLOR,
+    });
 
-  const sensitive = isRouteSensitive(step.route, sensitiveRoutes);
-  const maskCheck = verifyStepMaskCount({
-    isSensitive: sensitive,
-    capture: step.capture,
-    maskCount,
-  });
+    const sensitive = isRouteSensitive(step.route, sensitiveRoutes);
+    const maskCheck = verifyStepMaskCount({
+      isSensitive: sensitive,
+      capture: step.capture,
+      maskCount,
+    });
 
-  if (!maskCheck.ok) {
+    if (!maskCheck.ok) {
+      fs.rmSync(filePath, { force: true });
+      throw new Error(`Step '${step.id}' (${step.route}): ${maskCheck.reason}`);
+    }
+
+    return {
+      entry: {
+        step_id: step.id,
+        route: step.route,
+        file: fileName,
+        sha256: sha256File(filePath),
+        mask_count: maskCount,
+        sensitive,
+        ...(navigationWarning ? { warning: navigationWarning } : {}),
+      },
+      warning: navigationWarning,
+    };
+  } catch (err) {
     fs.rmSync(filePath, { force: true });
-    throw new Error(`Step '${step.id}' (${step.route}): ${maskCheck.reason}`);
+    throw err;
   }
-
-  return {
-    step_id: step.id,
-    route: step.route,
-    file: fileName,
-    sha256: sha256File(filePath),
-    mask_count: maskCount,
-    sensitive,
-  };
 }
 
 export async function runCapture(argv, deps = {}) {
@@ -401,7 +525,8 @@ export async function runCapture(argv, deps = {}) {
   try {
     const contracts = await loadContracts();
     const rawPlan = validatePlanFile(args.plan, cwd);
-    planData = validateAndEvaluatePlan(rawPlan, contracts);
+    const substitutedPlan = substituteRouteVars(rawPlan, args.vars);
+    planData = validateAndEvaluatePlan(substitutedPlan, contracts);
   } catch (err) {
     stderr.write(`Plan validation error: ${err instanceof Error ? err.message : String(err)}\n`);
     return 3;
@@ -419,6 +544,7 @@ export async function runCapture(argv, deps = {}) {
 
   const browser = await playwright.chromium.launch();
   const capturedFiles = [];
+  const warnings = [];
   const stepErrors = [];
 
   try {
@@ -442,15 +568,18 @@ export async function runCapture(argv, deps = {}) {
 
     for (const step of planData.plan.steps) {
       try {
-        const entry = await executeStep(
+        const result = await executeStep(
           page,
           baseOrigin,
           step,
           outDir,
           APPROVED_SENSITIVE_ROUTES,
         );
-        if (entry) {
-          capturedFiles.push(entry);
+        if (result?.warning) {
+          warnings.push({ step_id: step.id, route: step.route, warning: result.warning });
+        }
+        if (result?.entry) {
+          capturedFiles.push(result.entry);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -471,6 +600,7 @@ export async function runCapture(argv, deps = {}) {
     plan: planData.plan,
     planDigest: planData.digest,
     files: capturedFiles,
+    warnings,
   });
   const manifestPath = path.join(outDir, "manifest.json");
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, {

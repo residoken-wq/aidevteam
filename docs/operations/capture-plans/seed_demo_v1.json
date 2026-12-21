@@ -58,21 +58,21 @@
     },
     {
       "id": "project-task-detail",
-      "route": "/projects/example-project/tasks/1",
+      "route": "/projects/example-project/tasks/{{taskNumber}}",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
     },
     {
       "id": "project-task-contract",
-      "route": "/projects/example-project/tasks/1/contract",
+      "route": "/projects/example-project/tasks/{{taskNumber}}/contract",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
     },
     {
       "id": "project-task-runs",
-      "route": "/projects/example-project/tasks/1/runs",
+      "route": "/projects/example-project/tasks/{{taskNumber}}/runs",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
@@ -135,7 +135,7 @@
     },
     {
       "id": "run-detail",
-      "route": "/runs/00000000-0000-0000-0000-000000000001",
+      "route": "/runs/{{runId}}",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
@@ -156,14 +156,14 @@
     },
     {
       "id": "support-product",
-      "route": "/support/example-product",
+      "route": "/support/{{productSlug}}",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
     },
     {
       "id": "support-product-kb",
-      "route": "/support/example-product/kb",
+      "route": "/support/{{productSlug}}/kb",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
@@ -242,7 +242,7 @@
     },
     {
       "id": "support-tickets",
-      "route": "/support/example-product/tickets",
+      "route": "/support/{{productSlug}}/tickets",
       "action": "visit",
       "capture": "screenshot",
       "masks": [
@@ -251,7 +251,7 @@
     },
     {
       "id": "support-ticket-detail",
-      "route": "/support/example-product/tickets/00000000-0000-0000-0000-000000000001",
+      "route": "/support/{{productSlug}}/tickets/{{ticketId}}",
       "action": "visit",
       "capture": "screenshot",
       "masks": [

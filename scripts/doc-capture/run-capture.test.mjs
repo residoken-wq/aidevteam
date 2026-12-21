@@ -12,8 +12,10 @@ import {
   loadDocCaptureContracts,
   parseArgs,
   runCapture,
+  substituteRouteVars,
   validateAndEvaluatePlan,
   validateLocalBaseUrl,
+  verifyNavigation,
   verifyStepMaskCount,
 } from "./run-capture.mjs";
 
@@ -107,8 +109,14 @@ describe("doc-capture runner (P9-03B)", () => {
     const contracts = await loadDocCaptureContracts(ROOT);
     const planPath = path.join(ROOT, "docs/operations/capture-plans/seed_demo_v1.json");
     const rawPlan = JSON.parse(fs.readFileSync(planPath, "utf8"));
+    const substituted = substituteRouteVars(rawPlan, {
+      taskNumber: "1",
+      runId: "00000000-0000-0000-0000-000000000001",
+      productSlug: "example-product",
+      ticketId: "00000000-0000-0000-0000-000000000001",
+    });
 
-    const result = validateAndEvaluatePlan(rawPlan, contracts, {
+    const result = validateAndEvaluatePlan(substituted, contracts, {
       allowedRoutes: APPROVED_ALLOWED_ROUTES,
       sensitiveRoutes: APPROVED_SENSITIVE_ROUTES,
     });
@@ -236,6 +244,7 @@ describe("doc-capture runner (P9-03B)", () => {
                 url: () => currentUrl,
                 goto: async (u) => {
                   currentUrl = u;
+                  return { status: () => 200 };
                 },
                 waitForLoadState: async () => {},
                 locator: () => ({
@@ -300,5 +309,205 @@ describe("doc-capture runner (P9-03B)", () => {
     assert.match(manifest.files[1].sha256, /^sha256:[0-9a-f]{64}$/);
     assert.equal(okStdout.read().includes(fakeSecretToken), false);
     assert.equal(okStderr.read().includes(fakeSecretToken), false);
+  });
+
+  it("8. verifyNavigation checks HTTP status and redirect targets cleanly", () => {
+    assert.deepEqual(
+      verifyNavigation({ route: "/dashboard", status: 200, finalPathname: "/dashboard" }),
+      { ok: true },
+    );
+
+    const err404 = verifyNavigation({ route: "/runs/123", status: 404, finalPathname: "/runs/123" });
+    assert.equal(err404.ok, false);
+    assert.match(err404.reason, /\/runs\/123/);
+    assert.match(err404.reason, /404/);
+
+    const err500 = verifyNavigation({ route: "/dashboard", status: 500, finalPathname: "/dashboard" });
+    assert.equal(err500.ok, false);
+    assert.match(err500.reason, /\/dashboard/);
+    assert.match(err500.reason, /500/);
+
+    const errNull = verifyNavigation({ route: "/dashboard", status: null, finalPathname: "/dashboard" });
+    assert.equal(errNull.ok, false);
+    assert.match(errNull.reason, /\/dashboard/);
+    assert.match(errNull.reason, /null/);
+
+    const errLogin = verifyNavigation({ route: "/dashboard", status: 200, finalPathname: "/login" });
+    assert.equal(errLogin.ok, false);
+    assert.match(errLogin.reason, /session không hợp lệ/);
+
+    const errLoginSub = verifyNavigation({ route: "/audit", status: 200, finalPathname: "/login/oauth" });
+    assert.equal(errLoginSub.ok, false);
+    assert.match(errLoginSub.reason, /session không hợp lệ/);
+
+    const warnRedirect = verifyNavigation({ route: "/projects/example-project/tasks", status: 200, finalPathname: "/tasks" });
+    assert.equal(warnRedirect.ok, true);
+    assert.match(warnRedirect.warning, /\/projects\/example-project\/tasks/);
+    assert.match(warnRedirect.warning, /\/tasks/);
+  });
+
+  it("9. runCapture fails closed (exit 4) on 404/null/login redirect and records same-origin redirect warning in manifest", async () => {
+    const scratch = makeScratchDir();
+    const planPath = path.join(scratch, "plan.json");
+    fs.writeFileSync(
+      planPath,
+      JSON.stringify({
+        plan_id: "nav-plan",
+        release_version: "0.1.0",
+        dataset: "seed_demo_v1",
+        viewport: { width: 1280, height: 800 },
+        steps: [{ id: "dash", route: "/dashboard", action: "visit", capture: "screenshot", masks: [] }],
+      }),
+      "utf8",
+    );
+
+    const makeMockPlaywright = (gotoHandler) => async () => ({
+      chromium: {
+        launch: async () => ({
+          newContext: async () => ({
+            addCookies: async () => {},
+            newPage: async () => {
+              let currentUrl = "about:blank";
+              return {
+                url: () => currentUrl,
+                goto: async (u) => {
+                  const res = await gotoHandler(u);
+                  currentUrl = res.finalUrl ?? u;
+                  return res.response;
+                },
+                waitForLoadState: async () => {},
+                locator: () => ({ count: async () => 0 }),
+                screenshot: async ({ path: outPath }) => {
+                  fs.writeFileSync(outPath, Buffer.from("fake-png-bytes"));
+                },
+              };
+            },
+          }),
+          close: async () => {},
+        }),
+      },
+    });
+
+    // 404 -> exit 4, no PNG, no manifest
+    const out404 = path.join(scratch, "out-404");
+    const stderr404 = makeBufferStream();
+    const code404 = await runCapture(
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", out404],
+      {
+        repoRoot: ROOT,
+        stderr: stderr404.stream,
+        loadPlaywright: makeMockPlaywright(async () => ({ response: { status: () => 404 } })),
+      },
+    );
+    assert.equal(code404, 4);
+    assert.match(stderr404.read(), /404/);
+    assert.equal(fs.existsSync(path.join(out404, "dash.png")), false);
+    assert.equal(fs.existsSync(path.join(out404, "manifest.json")), false);
+
+    // null response -> exit 4
+    const outNull = path.join(scratch, "out-null");
+    const codeNull = await runCapture(
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outNull],
+      {
+        repoRoot: ROOT,
+        stderr: makeBufferStream().stream,
+        loadPlaywright: makeMockPlaywright(async () => ({ response: null })),
+      },
+    );
+    assert.equal(codeNull, 4);
+
+    // /login redirect -> exit 4
+    const outLogin = path.join(scratch, "out-login");
+    const stderrLogin = makeBufferStream();
+    const codeLogin = await runCapture(
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outLogin],
+      {
+        repoRoot: ROOT,
+        stderr: stderrLogin.stream,
+        loadPlaywright: makeMockPlaywright(async () => ({
+          response: { status: () => 200 },
+          finalUrl: "http://localhost:3910/login?next=%2Fdashboard",
+        })),
+      },
+    );
+    assert.equal(codeLogin, 4);
+    assert.match(stderrLogin.read(), /session không hợp lệ/);
+
+    // same-origin non-login redirect -> exit 0 + warning in manifest
+    const outWarn = path.join(scratch, "out-warn");
+    const codeWarn = await runCapture(
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outWarn],
+      {
+        repoRoot: ROOT,
+        stdout: makeBufferStream().stream,
+        stderr: makeBufferStream().stream,
+        loadPlaywright: makeMockPlaywright(async () => ({
+          response: { status: () => 200 },
+          finalUrl: "http://localhost:3910/projects",
+        })),
+      },
+    );
+    assert.equal(codeWarn, 0);
+    const manifest = JSON.parse(fs.readFileSync(path.join(outWarn, "manifest.json"), "utf8"));
+    assert.equal(manifest.warnings.length, 1);
+    assert.match(manifest.warnings[0].warning, /\/projects/);
+    assert.match(manifest.files[0].warning, /\/projects/);
+  });
+
+  it("10. parses --var name=value strictly and re-evaluates substituted routes via evaluateCapturePlanSafety", async () => {
+    const parsed = parseArgs([
+      "--plan",
+      "p.json",
+      "--base-url",
+      "http://localhost:3910",
+      "--out",
+      "o",
+      "--var",
+      "taskNumber=42",
+      "--var",
+      "runId=00000000-0000-0000-0000-000000000001",
+    ]);
+    assert.deepEqual(parsed.vars, {
+      taskNumber: "42",
+      runId: "00000000-0000-0000-0000-000000000001",
+    });
+
+    assert.throws(
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber=../1"]),
+      ArgumentError,
+    );
+    assert.throws(
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber=a/b"]),
+      ArgumentError,
+    );
+    assert.throws(
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber="]),
+      ArgumentError,
+    );
+    assert.throws(
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "noequals"]),
+      ArgumentError,
+    );
+
+    const contracts = await loadDocCaptureContracts(ROOT);
+    const templatePlan = {
+      plan_id: "var-plan",
+      release_version: "0.1.0",
+      dataset: "seed_demo_v1",
+      viewport: { width: 1280, height: 800 },
+      steps: [{ id: "prod", route: "/support/{{productSlug}}", action: "visit", capture: "screenshot", masks: [] }],
+    };
+
+    // Forbidden keyword injected via --var must fail evaluateCapturePlanSafety
+    const unsafeSubstituted = substituteRouteVars(templatePlan, { productSlug: "login" });
+    assert.throws(() => validateAndEvaluatePlan(unsafeSubstituted, contracts), SafetyError);
+
+    // Unresolved {{var}} must fail
+    assert.throws(() => substituteRouteVars(templatePlan, {}), SafetyError);
+
+    // Valid substitution passes
+    const safeSubstituted = substituteRouteVars(templatePlan, { productSlug: "example-product" });
+    const evaluated = validateAndEvaluatePlan(safeSubstituted, contracts);
+    assert.equal(evaluated.plan.steps[0].route, "/support/example-product");
   });
 });
