@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const TENANT_HASH_A = "a".repeat(64);
 const INSERT_DECISION = `INSERT INTO support_ticket_severity_decisions
@@ -11,9 +11,14 @@ const INSERT_DECISION = `INSERT INTO support_ticket_severity_decisions
 
 describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_ticket_severity_decisions");
+  if (!target) throw new Error("support_ticket_severity_decisions migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(() => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
   });
 
   beforeEach(async () => {
@@ -21,24 +26,22 @@ describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout:
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0044 up -> down -> up cleanly", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_ticket_severity_decisions");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(all[targetIdx]!.version).toBe("0044");
+    expect(targetVersion).toBe("0044");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     expect(await tableNames(pool)).toContain("support_ticket_severity_decisions");
 
-    const reverted = await migrateDown(pool, all.length - targetIdx);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0044");
     expect(await tableNames(pool)).not.toContain("support_ticket_severity_decisions");
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0044"]);
   });
 
   async function seed(): Promise<{ orgA: string; orgB: string; ticketA: string; userId: string }> {
@@ -70,7 +73,7 @@ describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout:
   }
 
   it("enforces same-org FK, severity values, overridden consistency and reason length", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const { orgA, orgB, ticketA, userId } = await seed();
     const reason = "Khach hang bao loi thanh toan";
 
@@ -95,7 +98,7 @@ describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout:
   });
 
   it("rows are immutable (UPDATE rejected) and are removed together with their ticket (cascade)", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const { orgA, ticketA, userId } = await seed();
     const id = (
       await pool.query<{ id: string }>(INSERT_DECISION, [orgA, ticketA, "SEV4", "SEV4", false, "Cau hoi huong dan su dung", userId, 900000201])

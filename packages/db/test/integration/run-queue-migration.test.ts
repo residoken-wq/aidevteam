@@ -1,17 +1,26 @@
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const targetVersion = "0018";
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migrations up → down → up cleanly", async () => {
-    const all = loadMigrations().map((m) => m.version);
-    expect(await migrateUp(pool)).toEqual(all);
+    const all = loadMigrations(migDir).map((m) => m.version);
+    expect(await migrateUp(pool, migDir)).toEqual(all);
 
     // Verify 0018 columns exist
     const cols = await pool.query<{ column_name: string; is_nullable: string }>(
@@ -37,9 +46,7 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
     expect(indexNames).not.toContain("agent_runs_status_queued_at_idx");
 
     // Roll back migration 0018
-    const idx0018 = all.indexOf("0018");
-    expect(idx0018).toBeGreaterThanOrEqual(0);
-    const rolledBack = await migrateDown(pool, all.length - idx0018);
+    const rolledBack = await migrateDown(pool, 1, migDir);
     expect(rolledBack[rolledBack.length - 1]).toBe("0018");
 
     // Verify columns are dropped
@@ -58,12 +65,12 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
     expect(indexNamesAfter).not.toContain("agent_runs_org_idempotency_key_idx");
 
     // Re-apply 0018
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(idx0018));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0018"]);
   }, 120_000);
 
   it("DB CHECK enforces idempotency_key format ^[A-Za-z0-9_-]{8,100}$", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('org-chk-queue', 'Org Check Queue') RETURNING id",
@@ -142,7 +149,7 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
   });
 
   it("partial unique index (org_id, idempotency_key) WHERE idempotency_key IS NOT NULL", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     // Org 1
     const org1 = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('org-uniq-1', 'Org 1') RETURNING id")).rows[0]!.id;

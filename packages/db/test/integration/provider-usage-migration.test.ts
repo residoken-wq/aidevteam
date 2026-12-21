@@ -1,26 +1,30 @@
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-1 Migration provider_usage (P4-09)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "provider_usage");
+  if (!target) throw new Error("provider_usage migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migrations up → down → up cleanly (finding migration by name)", async () => {
-    const all = loadMigrations();
-    const targetMigration = all.find((m) => m.name === "provider_usage");
-    expect(targetMigration).toBeDefined();
-
-    const versions = all.map((m) => m.version);
-    const targetVersion = targetMigration!.version;
-    const targetIdx = versions.indexOf(targetVersion);
-    expect(targetIdx).toBeGreaterThanOrEqual(0);
+    const versions = loadMigrations(migDir).map((m) => m.version);
 
     // Initial migrate up
-    const applied = await migrateUp(pool);
+    const applied = await migrateUp(pool, migDir);
     expect(applied).toEqual(versions);
 
     // Verify columns exist
@@ -48,8 +52,7 @@ describe("AC-1 Migration provider_usage (P4-09)", { timeout: 120_000 }, () => {
     expect(colNames).toContain("finished_at");
 
     // Roll back migration provider_usage
-    const stepsDown = versions.length - targetIdx;
-    const rolledBack = await migrateDown(pool, stepsDown);
+    const rolledBack = await migrateDown(pool, 1, migDir);
     expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     // Verify table dropped
@@ -61,8 +64,8 @@ describe("AC-1 Migration provider_usage (P4-09)", { timeout: 120_000 }, () => {
     expect(checkTable.rows[0]!.exists).toBe(false);
 
     // Re-apply migrations
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
 
     // Verify table exists again
     const checkTableRe = await pool.query<{ exists: boolean }>(
@@ -74,7 +77,7 @@ describe("AC-1 Migration provider_usage (P4-09)", { timeout: 120_000 }, () => {
   });
 
   it("enforces append-only trigger: prevents DELETE and illegal UPDATEs", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     // Seed test org
     const orgRes = await pool.query<{ id: string }>(
@@ -165,7 +168,7 @@ describe("AC-1 Migration provider_usage (P4-09)", { timeout: 120_000 }, () => {
   });
 
   it("enforces column check constraints", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('test-org-2', 'Test Org 2') RETURNING id",
