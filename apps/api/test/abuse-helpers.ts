@@ -77,3 +77,23 @@ export function assertNoInfoLeak(res: request.Response, extraSecrets: readonly s
     expect(raw, "response leaked test secret").not.toContain(secret);
   }
 }
+
+export async function ensureFakeAbuseUser(
+  pool: Pool,
+  githubUserId: number,
+  githubLogin: string,
+): Promise<{ userId: string }> {
+  await pool.query(
+    "INSERT INTO user_allowlist (github_user_id, note) VALUES ($1, 'fake abuse test user') ON CONFLICT DO NOTHING",
+    [githubUserId],
+  );
+  await pool.query(
+    "INSERT INTO users (github_user_id, github_login) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    [githubUserId, githubLogin],
+  );
+  const res = await pool.query<{ id: string }>(
+    "SELECT id FROM users WHERE github_user_id = $1 LIMIT 1",
+    [githubUserId],
+  );
+  return { userId: res.rows[0]!.id };
+}
