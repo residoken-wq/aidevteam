@@ -2,29 +2,32 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const TENANT_HASH_A = "a".repeat(64);
 
 describe("0041_support_tickets migration up/down and constraints (P8-04A)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_tickets");
+  if (!target) throw new Error("support_tickets migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(async () => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
     await resetSchema(pool);
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0041 up -> down -> up cleanly and creates required indexes", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_tickets");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(all[targetIdx]!.version).toBe("0041");
+    expect(targetVersion).toBe("0041");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const tablesAfterUp = await tableNames(pool);
     expect(tablesAfterUp).toContain("support_tickets");
 
@@ -35,19 +38,18 @@ describe("0041_support_tickets migration up/down and constraints (P8-04A)", { ti
     expect(idxNames).toContain("support_tickets_org_product_status_created_idx");
     expect(idxNames).toContain("support_tickets_embed_owner_created_idx");
 
-    const stepsDown = all.length - targetIdx;
-    const reverted = await migrateDown(pool, stepsDown);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0041");
 
     const tablesAfterDown = await tableNames(pool);
     expect(tablesAfterDown).not.toContain("support_tickets");
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0041"]);
   });
 
   it("enforces same-org FKs, evidence consent CHECK, size CHECK <= 65536, and text/enum constraints", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgA = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('tk-org-a', 'TK Org A') RETURNING id")).rows[0]!.id;
     const orgB = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('tk-org-b', 'TK Org B') RETURNING id")).rows[0]!.id;

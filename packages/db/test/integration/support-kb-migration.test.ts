@@ -1,30 +1,33 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, tableNames, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
 
 const VALID_SHA = "a".repeat(64);
 const OTHER_SHA = "b".repeat(64);
 
 describe("0040_support_kb_documents migration up/down and immutability triggers (P8-03A)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "support_kb_documents");
+  if (!target) throw new Error("support_kb_documents migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(async () => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
     await resetSchema(pool);
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
   it("applies 0040 up -> down -> up cleanly and creates GIN + status indexes", async () => {
-    const all = loadMigrations();
-    const targetIdx = all.findIndex((m) => m.name === "support_kb_documents");
-    expect(targetIdx).toBeGreaterThan(0);
-    expect(all[targetIdx]!.version).toBe("0040");
+    expect(targetVersion).toBe("0040");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     const tablesAfterUp = await tableNames(pool);
     expect(tablesAfterUp).toContain("support_kb_documents");
 
@@ -38,8 +41,7 @@ describe("0040_support_kb_documents migration up/down and immutability triggers 
       /USING gin/i,
     );
 
-    const stepsDown = all.length - targetIdx;
-    const reverted = await migrateDown(pool, stepsDown);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0040");
 
     const tablesAfterDown = await tableNames(pool);
@@ -51,12 +53,12 @@ describe("0040_support_kb_documents migration up/down and immutability triggers 
     );
     expect(procRes.rows).toHaveLength(0);
 
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(all.slice(targetIdx).map((m) => m.version));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual(["0040"]);
   });
 
   it("enforces same-org FK, unique (product_id, doc_key, revision), check constraints, and generated search_tsv", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgA = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('kb-org-a', 'KB Org A') RETURNING id")).rows[0]!.id;
     const orgB = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('kb-org-b', 'KB Org B') RETURNING id")).rows[0]!.id;
@@ -122,7 +124,7 @@ describe("0040_support_kb_documents migration up/down and immutability triggers 
   });
 
   it("rejects content/version UPDATE and DELETE on approved or archived documents, allows only approved -> archived and draft DELETE", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgA = (await pool.query<{ id: string }>("INSERT INTO orgs (slug, name) VALUES ('kb-imm-org', 'KB Imm Org') RETURNING id")).rows[0]!.id;
     const projA = (await pool.query<{ id: string }>("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'kb-imm-proj', 'KB Imm Proj') RETURNING id", [orgA])).rows[0]!.id;

@@ -1,26 +1,30 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeAll(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "run_retries");
+  if (!target) throw new Error("run_retries migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeAll(async () => {
+    migDir = migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migrations up → down → up cleanly (finding migration by name)", async () => {
-    const all = loadMigrations();
-    const retriesMigration = all.find((m) => m.name === "run_retries");
-    expect(retriesMigration).toBeDefined();
-
-    const versions = all.map((m) => m.version);
-    const targetVersion = retriesMigration!.version;
-    const targetIdx = versions.indexOf(targetVersion);
-    expect(targetIdx).toBeGreaterThanOrEqual(0);
+    const versions = loadMigrations(migDir).map((m) => m.version);
 
     // Initial migrate up
-    const applied = await migrateUp(pool);
+    const applied = await migrateUp(pool, migDir);
     expect(applied).toEqual(versions);
 
     // Verify columns exist
@@ -39,8 +43,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
     ]);
 
     // Roll back migration run_retries
-    const stepsDown = versions.length - targetIdx;
-    const rolledBack = await migrateDown(pool, stepsDown);
+    const rolledBack = await migrateDown(pool, 1, migDir);
     expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     // Verify columns dropped
@@ -53,8 +56,8 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
     expect(colsAfter.rows.length).toBe(0);
 
     // Re-apply migrations
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
 
     // Verify columns exist again
     const colsRe = await pool.query<{ column_name: string }>(
@@ -67,7 +70,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   }, 120_000);
 
   it("enforces CHECK retry_count BETWEEN 0 AND 3", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('org-retries', 'Org Retries') RETURNING id",
@@ -124,7 +127,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   });
 
   it("enforces dead_letter pair CHECK (dead_lettered_at IS NULL) = (dead_letter_reason IS NULL)", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('org-dlq', 'Org DLQ') RETURNING id",
@@ -196,7 +199,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   });
 
   it("enforces UNIQUE (retry_of)", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     const orgRes = await pool.query<{ id: string }>(
       "INSERT INTO orgs (slug, name) VALUES ('org-unique-retry', 'Org Unique Retry') RETURNING id",
@@ -247,7 +250,7 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
   });
 
   it("enforces same-org foreign key on retry_of (cross-org retry_of rejected)", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     // Org A
     const orgARes = await pool.query<{ id: string }>(
