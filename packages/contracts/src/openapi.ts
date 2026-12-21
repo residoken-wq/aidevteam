@@ -183,12 +183,17 @@ import {
 import {
   SupportAdminTicketListQuerySchema,
   SupportAdminTicketListResponseSchema,
-  SupportAdminTicketSchema,
   SupportEmbedTicketListQuerySchema,
   SupportEmbedTicketListResponseSchema,
   SupportEmbedTicketSchema,
   SupportTicketCreateSchema,
 } from "./support-ticket";
+import {
+  SupportAdminTicketDetailSchema,
+  SupportTicketDuplicateLinkPutSchema,
+  SupportTicketDuplicateLinkResponseSchema,
+  SupportTicketDuplicateUnlinkResponseSchema,
+} from "./support-ticket-duplicate-link";
 import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
@@ -2169,7 +2174,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     summary: "Get a single support ticket for a product (org_admin, maintainer; audited)",
     permission: "support_ticket:read",
     responses: {
-      200: SupportAdminTicketSchema,
+      200: SupportAdminTicketDetailSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
@@ -2229,6 +2234,33 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/support/products/{id}/tickets/{ticketId}/duplicate-of",
+    summary: "Mark or update a support ticket as a duplicate of another ticket in the same product (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketDuplicateLinkPutSchema,
+    responses: {
+      200: SupportTicketDuplicateLinkResponseSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/support/products/{id}/tickets/{ticketId}/duplicate-of",
+    summary: "Remove the manual duplicate-of link on a support ticket (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketDuplicateUnlinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
 

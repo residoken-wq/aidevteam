@@ -1,4 +1,7 @@
 import {
+  SupportAdminTicketDetailSchema,
+  SupportTicketDuplicateLinkResponseSchema,
+  SupportTicketDuplicateUnlinkResponseSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
@@ -250,6 +253,7 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
 
   beforeEach(async () => {
     await pool.query("DELETE FROM rate_limit_hits");
+    await pool.query("DELETE FROM support_ticket_duplicate_links");
     await pool.query("DELETE FROM support_ticket_task_links");
     await pool.query("DELETE FROM support_tickets");
     await pool.query("DELETE FROM support_messages");
@@ -1486,5 +1490,264 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(parsedEn.requiresHuman).toBe(true);
     expect(parsedEn.messageKind).not.toBe("fixed");
     expect(parsedEn.subject).toBe("Support request in progress");
+  });
+
+  it("links, updates, exposes on GET detail (capped at 50, truncated title), and unlinks manual duplicate tickets with strict RBAC/CSRF/isolation and ID-only audit (P8-07C)", async () => {
+    const existingEnvB = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodBId],
+    );
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
+
+    const hsA1 = await handshake(stgPkA1, signIdentityToken(validClaims({ sub: "usr_dup_a1" }), FAKE_SECRET_STG));
+    const hsA2 = await handshake(
+      stgPkA2,
+      signIdentityToken(validClaims({ product: "demo-crm", sub: "usr_dup_a2" }), FAKE_SECRET_STG),
+    );
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_dup_b1" }), FAKE_SECRET_STG),
+    );
+
+    const createTicket = async (token: string, title: string, description: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description })
+          .expect(201)
+      ).body as { id: string; status: string };
+
+    const canonicalTitle = "Canonical long title " + "X".repeat(95);
+    const canonicalTicket = await createTicket(hsA1.conversation_token, canonicalTitle, "Canonical description secret-marker-1");
+    const altCanonicalTitle = "Second canonical ticket";
+    const altCanonicalTicket = await createTicket(hsA1.conversation_token, altCanonicalTitle, "Alt canonical description");
+    const dupTitle = "Duplicate checkout crash";
+    const dupTicket = await createTicket(hsA1.conversation_token, dupTitle, "Duplicate description secret-marker-2");
+    const otherProdTicket = await createTicket(hsA2.conversation_token, "CRM product ticket", "Different product in same org");
+    const otherOrgTicket = await createTicket(hsB.conversation_token, "Org B ticket", "Different org");
+
+    const dupUrl = (pid: string, tid: string) => `/support/products/${pid}/tickets/${tid}/duplicate-of`;
+
+    // 401 unauthenticated & 403 CSRF Origin mismatch on both PUT and DELETE
+    await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .send({ duplicateOfTicketId: canonicalTicket.id })
+      .expect(401);
+    await api()
+      .delete(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .expect(401);
+    await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: canonicalTicket.id })
+      .expect(403);
+    await api()
+      .delete(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .expect(403);
+
+    // 403 viewer_a and pm_a (insufficient permissions)
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .put(dupUrl(prodA1Id, dupTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send({ duplicateOfTicketId: canonicalTicket.id })
+        .expect(403);
+      await api()
+        .delete(dupUrl(prodA1Id, dupTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .expect(403);
+    }
+
+    // 400 self-link
+    const selfErr = await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: dupTicket.id })
+      .expect(400);
+    expect(selfErr.body.message).toBe("cannot_link_ticket_to_self");
+
+    // 422 validation errors (non-uuid, extra fields)
+    for (const bad of [
+      { duplicateOfTicketId: "not-a-uuid" },
+      { duplicateOfTicketId: canonicalTicket.id, orgId: orgBId },
+      { duplicateOfTicketId: canonicalTicket.id, linked_by_github_user_id: 900000035 },
+    ]) {
+      await api()
+        .put(dupUrl(prodA1Id, dupTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send(bad)
+        .expect(422);
+    }
+
+    // 404 cross-product (same org) and cross-org
+    await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: otherProdTicket.id })
+      .expect(404);
+    await api()
+      .put(dupUrl(prodA2Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: otherProdTicket.id })
+      .expect(404);
+    await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: otherOrgTicket.id })
+      .expect(404);
+    await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send({ duplicateOfTicketId: canonicalTicket.id })
+      .expect(404);
+    await api()
+      .delete(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .expect(404);
+    await api()
+      .delete(dupUrl(prodBId, otherOrgTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    // Zero rows persisted after all rejected requests
+    expect(
+      Number((await pool.query<{ n: string }>("SELECT count(*)::text AS n FROM support_ticket_duplicate_links")).rows[0]!.n),
+    ).toBe(0);
+
+    // 200 PUT create link (maintainer_a)
+    const linkRes = await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ duplicateOfTicketId: canonicalTicket.id })
+      .expect(200);
+    const linkDto = SupportTicketDuplicateLinkResponseSchema.parse(linkRes.body);
+    expect(linkDto.ticket_id).toBe(dupTicket.id);
+    expect(linkDto.duplicateOf.id).toBe(canonicalTicket.id);
+    expect(linkDto.duplicateOf.title.length).toBeLessThanOrEqual(80);
+    expect(linkDto.duplicateOf.title.endsWith("…")).toBe(true);
+    expect(linkDto.linked_by_github_user_id).toBe(900000032);
+    expect(linkDto.requiresHuman).toBe(true);
+
+    // GET detail on duplicate ticket shows duplicateOf and empty duplicates; status remains open
+    const dupDetailRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${dupTicket.id}`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const dupDetail = SupportAdminTicketDetailSchema.parse(dupDetailRes.body);
+    expect(dupDetail.status).toBe("open");
+    expect(dupDetail.duplicateOf?.id).toBe(canonicalTicket.id);
+    expect(dupDetail.duplicateOf?.title).toBe(linkDto.duplicateOf.title);
+    expect(dupDetail.duplicates).toEqual([]);
+    expect(JSON.stringify(dupDetail.duplicateOf)).not.toContain("secret-marker-1");
+
+    // GET detail on canonical ticket shows duplicateOf: null and duplicates containing dupTicket (id + truncated title only)
+    const canonDetailRes = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${canonicalTicket.id}`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const canonDetail = SupportAdminTicketDetailSchema.parse(canonDetailRes.body);
+    expect(canonDetail.status).toBe("open");
+    expect(canonDetail.duplicateOf).toBeNull();
+    expect(canonDetail.duplicates).toEqual([{ id: dupTicket.id, title: dupTitle }]);
+    expect(JSON.stringify(canonDetail.duplicates)).not.toContain("secret-marker-2");
+
+    // 200 PUT update/change existing link to altCanonicalTicket (still 1 row for dupTicket)
+    const relinkRes = await api()
+      .put(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ duplicateOfTicketId: altCanonicalTicket.id })
+      .expect(200);
+    expect(relinkRes.body.duplicateOf.id).toBe(altCanonicalTicket.id);
+    expect(relinkRes.body.linked_by_github_user_id).toBe(900000031);
+
+    const linkCount = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM support_ticket_duplicate_links WHERE org_id = $1 AND ticket_id = $2",
+          [orgAId, dupTicket.id],
+        )
+      ).rows[0]!.n,
+    );
+    expect(linkCount).toBe(1);
+
+    // 200 DELETE removes link and is idempotent on repeat
+    const unlinkRes = await api()
+      .delete(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const unlinkDto = SupportTicketDuplicateUnlinkResponseSchema.parse(unlinkRes.body);
+    expect(unlinkDto.removed).toBe(true);
+    expect(unlinkDto.requiresHuman).toBe(true);
+
+    const unlinkRepeat = await api()
+      .delete(dupUrl(prodA1Id, dupTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(SupportTicketDuplicateUnlinkResponseSchema.parse(unlinkRepeat.body).removed).toBe(false);
+
+    const afterDeleteDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${dupTicket.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterDeleteDetail.duplicateOf).toBeNull();
+    expect(afterDeleteDetail.status).toBe("open");
+
+    // Audit records exist and contain ONLY IDs (never ticket title/description)
+    const linkedAudit = await pool.query<{ action: string; metadata: Record<string, unknown> }>(
+      `SELECT action, metadata FROM audit_events
+        WHERE org_id = $1 AND action IN ('support_ticket.duplicate_linked', 'support_ticket.duplicate_unlinked')
+          AND target_id = $2
+        ORDER BY occurred_at, id`,
+      [orgAId, dupTicket.id],
+    );
+    expect(linkedAudit.rows.map((r) => r.action)).toEqual([
+      "support_ticket.duplicate_linked",
+      "support_ticket.duplicate_linked",
+      "support_ticket.duplicate_unlinked",
+    ]);
+    const serializedAudit = JSON.stringify(linkedAudit.rows);
+    expect(serializedAudit).not.toContain(dupTitle);
+    expect(serializedAudit).not.toContain("Canonical long title");
+    expect(serializedAudit).not.toContain("secret-marker-1");
+    expect(serializedAudit).not.toContain("secret-marker-2");
   });
 });
