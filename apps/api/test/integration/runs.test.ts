@@ -337,19 +337,26 @@ describe("AC-4: queue limit > 20 -> 429; worker busy -> 409", () => {
     // Get org A id
     const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
     const orgId = orgRes.rows[0]!.id;
-    const taskRes = await pool.query<{ id: string }>("SELECT id FROM tasks WHERE org_id = $1 LIMIT 1", [orgId]);
-    const taskId = taskRes.rows[0]!.id;
+    const projRes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 LIMIT 1", [orgId]);
+    const projectId = projRes.rows[0]!.id;
     const workerRes = await pool.query<{ id: string }>("SELECT id FROM workers WHERE org_id = $1 LIMIT 1", [orgId]);
     const workerId = workerRes.rows[0]!.id;
 
     // Clear any existing runs in org A
     await pool.query("DELETE FROM agent_runs WHERE org_id = $1", [orgId]);
 
-    // Insert 20 QUEUED runs
+    // Insert 20 QUEUED runs across 20 distinct tasks (one active run per task)
+    const createdTaskIds: string[] = [];
     for (let i = 0; i < 20; i++) {
+      const tRes = await pool.query<{ id: string }>(
+        "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, $3, $4) RETURNING id",
+        [orgId, projectId, 9001 + i, `Queue Full Task ${i + 1}`],
+      );
+      const tId = tRes.rows[0]!.id;
+      createdTaskIds.push(tId);
       await pool.query(
         "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED')",
-        [orgId, taskId, workerId],
+        [orgId, tId, workerId],
       );
     }
 
@@ -361,6 +368,7 @@ describe("AC-4: queue limit > 20 -> 429; worker busy -> 409", () => {
 
     // Cleanup
     await pool.query("DELETE FROM agent_runs WHERE org_id = $1", [orgId]);
+    await pool.query("DELETE FROM tasks WHERE id = ANY($1::uuid[])", [createdTaskIds]);
   });
 });
 
@@ -1109,15 +1117,31 @@ describe("P4-02 AC-2: RunQueue available_at scheduling and ordering", () => {
     await pool.query("DELETE FROM agent_runs");
 
     // 2. Ordering by available_at, queued_at, id
+    // Use 3 distinct tasks (one active run per task).
+    const projRes = await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 LIMIT 1", [orgId]);
+    const projectId = projRes.rows[0]!.id;
+    const extraTask2 = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 9101, 'Order Task 2') RETURNING id",
+        [orgId, projectId],
+      )
+    ).rows[0]!.id;
+    const extraTask3 = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 9102, 'Order Task 3') RETURNING id",
+        [orgId, projectId],
+      )
+    ).rows[0]!.id;
+
     // In a single multi-row INSERT, now() evaluates to the exact same transaction timestamp
     const insertMulti = await pool.query<{ id: string }>(
       `INSERT INTO agent_runs (org_id, task_id, worker_id, status, available_at, queued_at)
        VALUES
-         ($1, $2, $3, 'QUEUED', now() - interval '5 minutes', now() - interval '10 minutes'),
-         ($1, $2, $3, 'QUEUED', now() - interval '10 minutes', now() - interval '5 minutes'),
-         ($1, $2, $3, 'QUEUED', now() - interval '5 minutes', now() - interval '20 minutes')
+         ($1, $2, $5, 'QUEUED', now() - interval '5 minutes', now() - interval '10 minutes'),
+         ($1, $3, $5, 'QUEUED', now() - interval '10 minutes', now() - interval '5 minutes'),
+         ($1, $4, $5, 'QUEUED', now() - interval '5 minutes', now() - interval '20 minutes')
        RETURNING id`,
-      [orgId, taskId, workerId],
+      [orgId, taskId, extraTask2, extraTask3, workerId],
     );
     const runA = insertMulti.rows[0]!.id;
     const runB = insertMulti.rows[1]!.id;
@@ -1137,6 +1161,9 @@ describe("P4-02 AC-2: RunQueue available_at scheduling and ordering", () => {
 
     const claim4 = await queue.claim();
     expect(claim4).toBeNull();
+
+    await pool.query("DELETE FROM agent_runs WHERE task_id = ANY($1::uuid[])", [[extraTask2, extraTask3]]);
+    await pool.query("DELETE FROM tasks WHERE id = ANY($1::uuid[])", [[extraTask2, extraTask3]]);
   });
 });
 
@@ -1354,6 +1381,83 @@ describe("P4-02 AC-5: Dispatch Idempotency", () => {
     expect(cRuns.rows[0]!.count).toBe(1);
     const cAudits = await pool.query("SELECT count(*)::int AS count FROM audit_events WHERE action = 'run.dispatched' AND target_id = $1", [req1.body.id]);
     expect(cAudits.rows[0]!.count).toBe(1);
+  });
+});
+
+describe("AC-9: one active (QUEUED/RUNNING) run per task (P10-03B)", () => {
+  async function ensureSecondWorker(): Promise<string> {
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
+    const orgId = orgRes.rows[0]!.id;
+    await pool.query(
+      `INSERT INTO workers (org_id, slug, name, type, workspace_path)
+       VALUES ($1, 'mock-worker-a-2', 'Mock Worker A 2', 'mock', '/srv/workers/mock-a-2')
+       ON CONFLICT (org_id, slug) DO NOTHING`,
+      [orgId],
+    );
+    return orgId;
+  }
+
+  it("rejects second dispatch with 409 task_run_active when task has QUEUED or RUNNING run, allows after FAILED", async () => {
+    const orgId = await ensureSecondWorker();
+    await pool.query("DELETE FROM agent_runs WHERE org_id = $1", [orgId]);
+
+    // 1. First dispatch succeeds
+    const first = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .send({ workerSlug: "mock-worker-a" })
+      .expect(201);
+    const runId = first.body.id as string;
+
+    // 2. Second dispatch on a different worker while QUEUED -> 409 task_run_active
+    const secondQueued = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .send({ workerSlug: "mock-worker-a-2" })
+      .expect(409);
+    expect(secondQueued.body.message).toBe("task_run_active");
+    expect(JSON.stringify(secondQueued.body)).not.toMatch(/agent_runs|agent_runs_one_active_per_task_uniq/);
+
+    // 3. Transition to RUNNING; dispatch on different worker -> 409 task_run_active
+    await pool.query("UPDATE agent_runs SET status = 'RUNNING', started_at = now() WHERE id = $1", [runId]);
+    const secondRunning = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .send({ workerSlug: "mock-worker-a-2" })
+      .expect(409);
+    expect(secondRunning.body.message).toBe("task_run_active");
+
+    const countBeforeFail = await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM agent_runs WHERE org_id = $1",
+      [orgId],
+    );
+    expect(countBeforeFail.rows[0]!.count).toBe(1);
+
+    // 4. Transition to FAILED; dispatch now succeeds
+    await pool.query(
+      "UPDATE agent_runs SET status = 'FAILED', finished_at = now(), error_code = 'failed' WHERE id = $1",
+      [runId],
+    );
+    const afterFail = await write("post", "/projects/alpha/tasks/1/dispatch", "maintA")
+      .send({ workerSlug: "mock-worker-a-2" })
+      .expect(201);
+    expect(afterFail.body.id).not.toBe(runId);
+  });
+
+  it("allows exactly one 201 and returns 409 task_run_active for concurrent dispatches on same task", async () => {
+    const orgId = await ensureSecondWorker();
+    await pool.query("DELETE FROM agent_runs WHERE org_id = $1", [orgId]);
+
+    const [r1, r2] = await Promise.all([
+      write("post", "/projects/alpha/tasks/1/dispatch", "maintA").send({ workerSlug: "mock-worker-a" }),
+      write("post", "/projects/alpha/tasks/1/dispatch", "maintA").send({ workerSlug: "mock-worker-a-2" }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
+
+    const failed = r1.status === 409 ? r1 : r2;
+    expect(failed.body.message).toBe("task_run_active");
+
+    const countRes = await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM agent_runs WHERE org_id = $1 AND status IN ('QUEUED', 'RUNNING')",
+      [orgId],
+    );
+    expect(countRes.rows[0]!.count).toBe(1);
   });
 });
 

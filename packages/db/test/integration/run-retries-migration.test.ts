@@ -100,12 +100,14 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
       "INSERT INTO agent_runs (org_id, task_id, worker_id, retry_count) VALUES ($1, $2, $3, 0)",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // retry_count = 3 works
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, retry_count) VALUES ($1, $2, $3, 3)",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // retry_count = -1 fails
     await expect(
@@ -155,18 +157,21 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
       "INSERT INTO agent_runs (org_id, task_id, worker_id, dead_lettered_at, dead_letter_reason) VALUES ($1, $2, $3, NULL, NULL)",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Both populated with valid reason 'max_retries' works
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, dead_lettered_at, dead_letter_reason) VALUES ($1, $2, $3, now(), 'max_retries')",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Both populated with valid reason 'circuit_open' works
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, dead_lettered_at, dead_letter_reason) VALUES ($1, $2, $3, now(), 'circuit_open')",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Only dead_lettered_at fails
     await expect(
@@ -225,12 +230,15 @@ describe("AC-1 Migration run_retries (P4-08)", { timeout: 120_000 }, () => {
       [orgId, taskId, workerId],
     );
     const run1Id = run1.rows[0]!.id;
+    await pool.query("UPDATE agent_runs SET status = 'RUNNING', started_at = now() WHERE id = $1", [run1Id]);
+    await pool.query("UPDATE agent_runs SET status = 'FAILED', finished_at = now(), error_code = 'timeout' WHERE id = $1", [run1Id]);
 
     // First retry for run1 succeeds
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, retry_of, retry_count) VALUES ($1, $2, $3, $4, 1)",
       [orgId, taskId, workerId, run1Id],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Second retry for run1 fails unique constraint
     await expect(
