@@ -11,3 +11,6 @@ coverage/
 *.pem
 *.key
 next-env.d.ts
+# doc-capture screenshots (P9-03B) — never commit captured PNGs
+artifacts/doc-capture/
+.tmp-doc-capture/
