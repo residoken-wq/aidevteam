@@ -1,13 +1,18 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 describe("0046_workers_remote_coding_type migration (D-6, D6-6a)", { timeout: 120_000 }, () => {
   let pool: Pool;
+  const target = loadMigrations().find((m) => m.name === "workers_remote_coding_type");
+  if (!target) throw new Error("workers_remote_coding_type migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
 
   beforeAll(() => {
     pool = testPool();
+    migDir = migrationsDirUpTo(targetVersion);
   });
 
   beforeEach(async () => {
@@ -15,6 +20,7 @@ describe("0046_workers_remote_coding_type migration (D-6, D6-6a)", { timeout: 12
   });
 
   afterAll(async () => {
+    cleanupMigrationsDir(migDir);
     await pool?.end();
   });
 
@@ -33,36 +39,28 @@ describe("0046_workers_remote_coding_type migration (D-6, D6-6a)", { timeout: 12
     ]);
   }
 
-  function position(): { idx: number; steps: number } {
-    const all = loadMigrations();
-    const idx = all.findIndex((m) => m.name === "workers_remote_coding_type");
-    expect(all[idx]!.version).toBe("0046");
-    return { idx, steps: all.length - idx };
-  }
-
   it("applies up -> down -> up cleanly and widens the type check", async () => {
-    const { steps } = position();
-    await migrateUp(pool);
-    await migrateDown(pool, steps);
+    expect(targetVersion).toBe("0046");
+    await migrateUp(pool, migDir);
+    await migrateDown(pool, 1, migDir);
     await expect(insertWorker("before-remote", "remote_coding")).rejects.toThrow(/workers_type_check/);
     await insertWorker("before-mock", "mock");
 
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     await insertWorker("after-remote", "remote_coding");
     await expect(insertWorker("after-agy", "agy")).rejects.toThrow(/workers_type_check/);
 
     await pool.query("DELETE FROM workers WHERE type = 'remote_coding'");
-    const reverted = await migrateDown(pool, steps);
+    const reverted = await migrateDown(pool, 1, migDir);
     expect(reverted[reverted.length - 1]).toBe("0046");
     await expect(insertWorker("reverted-remote", "remote_coding")).rejects.toThrow(/workers_type_check/);
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
   });
 
   it("refuses to revert while remote_coding workers exist (fail closed)", async () => {
-    const { steps } = position();
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
     await insertWorker("keep-remote", "remote_coding");
-    await expect(migrateDown(pool, steps)).rejects.toThrow(/remote_coding exist/);
+    await expect(migrateDown(pool, 1, migDir)).rejects.toThrow(/remote_coding exist/);
     const still = await pool.query<{ type: string }>("SELECT type FROM workers WHERE slug = 'keep-remote'");
     expect(still.rows[0]!.type).toBe("remote_coding");
   });

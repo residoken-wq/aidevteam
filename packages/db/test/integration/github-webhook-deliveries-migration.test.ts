@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { resetSchema, testPool } from "./helpers";
+import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
 const VALID_SHA = "a".repeat(64);
 const VALID_SHA_2 = "b".repeat(64);
@@ -9,21 +9,25 @@ const VALID_SHA_2 = "b".repeat(64);
 // Full up -> down -> up over 39+ migrations exceeds 30s on local Windows/WSL2 PostgreSQL.
 describe("AC-1 Migration github_webhook_deliveries (P5-02)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
-  beforeEach(() => resetSchema(pool));
-  afterAll(() => pool.end());
+  const target = loadMigrations().find((m) => m.name === "github_webhook_deliveries");
+  if (!target) throw new Error("github_webhook_deliveries migration not found");
+  const targetVersion = target.version;
+  let migDir: string;
+
+  beforeEach(async () => {
+    migDir = migDir ?? migrationsDirUpTo(targetVersion);
+    await resetSchema(pool);
+  });
+  afterAll(async () => {
+    cleanupMigrationsDir(migDir);
+    await pool.end();
+  });
 
   it("applies migrations up -> down -> up cleanly (finding migration by name)", async () => {
-    const all = loadMigrations();
-    const targetMigration = all.find((m) => m.name === "github_webhook_deliveries");
-    expect(targetMigration).toBeDefined();
-
-    const versions = all.map((m) => m.version);
-    const targetVersion = targetMigration!.version;
-    const targetIdx = versions.indexOf(targetVersion);
-    expect(targetIdx).toBeGreaterThanOrEqual(0);
+    const versions = loadMigrations(migDir).map((m) => m.version);
 
     // Initial migrate up
-    const applied = await migrateUp(pool);
+    const applied = await migrateUp(pool, migDir);
     expect(applied).toEqual(versions);
 
     // Verify columns and received_at index exist
@@ -56,8 +60,7 @@ describe("AC-1 Migration github_webhook_deliveries (P5-02)", { timeout: 120_000 
     expect(idx.rows.some((r) => r.indexname === "github_webhook_deliveries_received_at_idx")).toBe(true);
 
     // Roll back migration github_webhook_deliveries
-    const stepsDown = versions.length - targetIdx;
-    const rolledBack = await migrateDown(pool, stepsDown);
+    const rolledBack = await migrateDown(pool, 1, migDir);
     expect(rolledBack[rolledBack.length - 1]).toBe(targetVersion);
 
     const checkDropped = await pool.query<{ exists: boolean }>(
@@ -68,8 +71,8 @@ describe("AC-1 Migration github_webhook_deliveries (P5-02)", { timeout: 120_000 
     expect(checkDropped.rows[0]!.exists).toBe(false);
 
     // Re-apply migrations
-    const reApplied = await migrateUp(pool);
-    expect(reApplied).toEqual(versions.slice(targetIdx));
+    const reApplied = await migrateUp(pool, migDir);
+    expect(reApplied).toEqual([targetVersion]);
 
     const checkRestored = await pool.query<{ exists: boolean }>(
       `SELECT EXISTS (
@@ -80,7 +83,7 @@ describe("AC-1 Migration github_webhook_deliveries (P5-02)", { timeout: 120_000 
   });
 
   it("enforces status CHECK, 64-char hex CHECK on body_sha256, and unique keys", async () => {
-    await migrateUp(pool);
+    await migrateUp(pool, migDir);
 
     // Valid received + ignored rows
     await pool.query(

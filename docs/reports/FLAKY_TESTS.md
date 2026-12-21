@@ -105,3 +105,28 @@ Chạy tuần tự từng file (`--no-file-parallelism`) với `TEST_DATABASE_UR
 
 - **Chạy toàn bộ `apps/api` integration sau sửa:** `pnpm --filter @aidevteam/api test:integration` — **62 / 62 files passed, 950 / 950 tests passed** (`2045.11s`, `exit_code: 0`).
 
+---
+
+## 6. TEST-12 — Cô lập thư mục migration đích cho test migration riêng lẻ (`ai/TEST-12-migration-prefix-dir`)
+
+- **Ngữ cảnh:** `packages/db/test/integration/*-migration.test.ts` trước đây chạy toàn bộ chuỗi migration (`migrateUp(pool)`) rồi `migrateDown` nhiều bước về migration đích và `migrateUp` lại toàn bộ phần sau, làm mỗi test chậm theo tổng số migration (`run-retries-migration.test.ts` từng chạm 70s–97s, sát trần 120s).
+- **Cách làm:**
+  - Thêm `migrationsDirUpTo(version)` và `cleanupMigrationsDir(dir)` trong `packages/db/test/integration/helpers.ts` (copy các file `NNNN_*.up.sql` / `.down.sql` có version `<= version` sang thư mục tạm trong `os.tmpdir()` và dọn trong `afterAll`).
+  - Áp dụng cho tất cả 24 file `packages/db/test/integration/*-migration.test.ts` (giữ nguyên `migrate.test.ts` chạy toàn chuỗi): mỗi test chỉ `migrateUp(pool, migDir)` tới migration đích và `migrateDown(pool, 1, migDir)` 1 bước.
+- **Số đo thật (`TEST_DATABASE_URL=postgres://postgres@127.0.0.1:55432/aidevteam_m2_test pnpm --filter @aidevteam/db test:integration`, 42 files, 268 passed, 2 skipped):**
+  - **Tổng thời gian:** giảm từ **`2159.64s`** xuống **`1053.63s`** (giảm ~51.2%).
+  - **`run-retries-migration.test.ts`:** giảm từ **`26.28s`** (và 70s–97s ở các lượt trước) xuống **`8.45s`**.
+  - **5 file chậm nhất trước khi sửa:**
+    1. `task-contract-approval-issue-migration.test.ts`: `145.71s` (`145,707 ms`)
+    2. `migrate.test.ts`: `113.91s` (`113,914 ms`)
+    3. `constraints.test.ts`: `109.07s` (`109,067 ms`)
+    4. `worker-leases.test.ts`: `90.31s` (`90,313 ms`)
+    5. `task-pull-requests-migration.test.ts`: `88.87s` (`88,871 ms`)
+  - **5 file chậm nhất sau khi sửa:**
+    1. `release-trains.test.ts`: `77.19s` (`77,188 ms`)
+    2. `worktree-leases.test.ts`: `66.87s` (`66,873 ms`)
+    3. `worker-leases.test.ts`: `64.20s` (`64,202 ms`)
+    4. `migrate.test.ts`: `57.66s` (`57,659 ms`)
+    5. `support-retention.test.ts`: `45.47s` (`45,473 ms`)
+  - File `*-migration.test.ts` chậm nhất sau khi sửa là `support-ticket-severity-decisions-migration.test.ts` (`37.32s`, giảm từ `75.15s`); `task-contract-approval-issue-migration.test.ts` giảm từ `145.71s` xuống `13.43s`.
+
