@@ -1,6 +1,6 @@
 /**
  * UXR-9 / UXR-20 / E2E-17 — browser E2E for /guide:
- * maintainer opens /guide, sees 7 main steps, glossary section, and 6 CSKH support steps,
+ * maintainer opens /guide, sees 7 main steps, glossary section, and 8 CSKH support steps,
  * clicks step 1 button to /projects, and clicks CSKH step 1 button to /support.
  * Fake data only. See tests/e2e/README.md.
  */
@@ -63,13 +63,13 @@ async function contextFor(browser, token) {
       await page.getByRole("heading", { name: /Dự án/ }).waitFor();
     });
 
-    await step("guide-support-steps shows 6 CSKH steps and step 1 link navigates to /support", async () => {
+    await step("guide-support-steps shows 8 CSKH steps and step 1 link navigates to /support", async () => {
       await page.goto(`${BASE}/guide`);
       const supportSection = page.getByTestId("guide-support-steps");
       await supportSection.waitFor();
       await supportSection.getByRole("heading", { name: "Hỗ trợ khách hàng (CSKH)" }).waitFor();
 
-      const SUPPORT_STEP_COUNT = 6;
+      const SUPPORT_STEP_COUNT = 8;
       const stepCount = await supportSection.locator("ol > li").count();
       assert.equal(stepCount, SUPPORT_STEP_COUNT, `Expected ${SUPPORT_STEP_COUNT} support steps, found ${stepCount}`);
 
