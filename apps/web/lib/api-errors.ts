@@ -14,6 +14,7 @@ const CONFLICTS: Record<string, string> = {
   task_status_changed: "Task vừa được chuyển trạng thái ở nơi khác. Bảng đã được tải lại, vui lòng thử lại.",
   task_closed: "Task đã hoàn thành hoặc đã hủy, không sửa được.",
   task_blocked: "Task đang bị chặn bởi các task phụ thuộc chưa hoàn thành.",
+  task_run_active: "Task đang có một lượt chạy chờ hoặc đang chạy. Chờ lượt đó kết thúc hoặc hủy nó trước khi chạy lại.",
   dependency_cycle: "Không thể thêm phụ thuộc: phát hiện vòng lặp giữa các task.",
   agent_slug_taken: "Mã agent đã tồn tại trong tổ chức.",
   agent_archived: "Agent đã lưu trữ, không sửa được.",

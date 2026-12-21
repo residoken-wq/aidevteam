@@ -111,9 +111,20 @@ describe("P4-13 Multi-worker contention, load, and failure testing (apps/api)", 
     for (let i = 0; i < count; i++) {
       const useOrgA = i % 2 === 0;
       const orgId = useOrgA ? orgAId : orgBId;
+      const projId = useOrgA ? projAId : projBId;
       const taskList = useOrgA ? taskAIds : taskBIds;
       const workerList = useOrgA ? workerAIds : workerBIds;
-      const taskId = taskList[i % taskList.length]!;
+      const taskIdx = Math.floor(i / 2);
+      while (taskList.length <= taskIdx) {
+        const num = taskList.length + 1;
+        const created = await adminPool.query<{ id: string }>(
+          "INSERT INTO tasks (org_id, project_id, number, title, status) VALUES ($1, $2, $3, $4, 'BACKLOG') RETURNING id",
+          [orgId, projId, num, `Task ${useOrgA ? "A" : "B"}-${num}`],
+        );
+        await adminPool.query("UPDATE tasks SET status = 'TODO' WHERE id = $1", [created.rows[0]!.id]);
+        taskList.push(created.rows[0]!.id);
+      }
+      const taskId = taskList[taskIdx]!;
       const workerId = workerList[i % workerList.length]!;
 
       values.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, 'QUEUED', 1, 0, now())`);

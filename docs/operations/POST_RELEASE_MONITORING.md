@@ -92,7 +92,7 @@
   ```bash
   docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
   ```
-- [ ] **Kiểm tra cron backup DB hằng ngày trên VPS** (kỳ vọng có file `.dump` + `.sha256` mới nhất trong 24h và dòng `backup ok`, `docs/operations/OPS_RUNBOOK.md` §2.2, `docs/operations/BACKUP_OFFSITE.md` §3):
+- [ ] **Kiểm tra cron backup DB hằng ngày trên VPS (RPO 24 giờ, `D-2026-12-21-07`)** (kỳ vọng có file `.dump` + `.sha256` mới nhất trong 24h và dòng `backup ok`, `docs/operations/BACKUP_RESTORE.md` §3, `docs/operations/OPS_RUNBOOK.md` §2.2, `docs/operations/BACKUP_OFFSITE.md` §3):
   ```bash
   ls -lh /var/backups/aidevteam/
   tail -5 /var/log/aidevteam-backup.log
@@ -102,7 +102,7 @@
   Get-Content $env:USERPROFILE\aidevteam-offsite.log -Tail 3
   ```
   Nếu Owner chưa hoàn tất cài đặt offsite backup thì phần kiểm tra tự động ngoài VPS vẫn ở trạng thái **`CHƯA CÓ CÔNG CỤ`** hoạt động trên production (`docs/reports/DR_DRILL_REPORT.md` §4).
-- [ ] **Kiểm tra số liệu run cửa sổ 24h & cảnh báo**: mở `/metrics` (`GET /metrics/runs?window=24h`) và `/agents/monitor` (`GET /agents/monitor`) để rà `failure_rate`, `backlog.due`, `stuck.running_unconfirmed` (`docs/operations/RUN_METRICS.md` §1, `docs/operations/OPS_RUNBOOK.md` §2.4).
+- [ ] **Kiểm tra số liệu run cửa sổ 24h & cảnh báo**: mở `/metrics` (`GET /metrics/runs?window=24h`) và `/agents/monitor` (`GET /agents/monitor`) để rà `failure_rate`, `backlog.due`, `stuck.running_unconfirmed`, `stuck.queued_over_threshold` và `alerts` (`failure_rate_above` = `0.2`, `queued_max_age_ms` = `1800000` sau khi cấu hình trên VPS theo `D-2026-12-21-12`; `docs/operations/RUN_METRICS.md` §1, §3, `docs/operations/OPS_RUNBOOK.md` §2.4).
 - [ ] **Kiểm tra danh sách release train & hotfix trong 24h (chỉ đọc)** (`docs/operations/OPS_RUNBOOK.md` §2.8):
   ```bash
   node packages/db/dist/admin-cli.js release train list <org_slug> <project_slug>
@@ -124,7 +124,7 @@
   ls -lh /var/backups/aidevteam/
   tail -5 /var/log/aidevteam-backup.log
   ```
-- [ ] **Diễn tập restore định kỳ vào DB thử rỗng** (tạo DB rỗng, không đụng DB production, xong thì xoá DB thử, `docs/operations/BACKUP_RESTORE.md` §4):
+- [ ] **Diễn tập restore định kỳ vào DB thử rỗng (RTO 4 giờ, `D-2026-12-21-07`)** (tạo DB rỗng, không đụng DB production, xong thì xoá DB thử; nếu thời gian khôi phục vượt **4 giờ** thì coi là vi phạm RTO và cần ghi postmortem, `docs/operations/BACKUP_RESTORE.md` §4, `docs/operations/OPS_RUNBOOK.md` §2.2):
   ```bash
   createdb -h <db-host> -U <admin-user> aidevteam_restore
   env PGHOST=<db-host> PGUSER=<admin-user> /opt/aidevteam/restore.sh --file /var/backups/aidevteam/aidevteam-<UTC>.dump --target-db aidevteam_restore --yes
@@ -165,6 +165,7 @@
 ## Owner cần kiểm tra
 
 - [ ] Xác nhận lịch kiểm tra `T+0`, `T+1h`, `T+24h`, `T+7 ngày` phù hợp với nhịp vận hành thực tế của production.
-- [ ] Phê duyệt giá trị chính thức cho `RPO` / `RTO` và các ngưỡng cảnh báo `RUN_ALERT_*` (hiện đều `CHƯA CẤU HÌNH`) để đưa vào cấu hình vận hành.
+- [x] Phê duyệt giá trị chính thức cho `RPO` / `RTO` (`RPO 24 giờ / RTO 4 giờ`, `D-2026-12-21-07`) và 2 ngưỡng cảnh báo run (`RUN_ALERT_FAILURE_RATE=0.2`, `RUN_ALERT_QUEUED_MAX_AGE_MS=1800000`, `D-2026-12-21-12`, PR #323 chờ merge).
+- [ ] Cấu hình 2 ngưỡng `RUN_ALERT_*` đã duyệt vào `/etc/aidevteam/app.env` trên VPS (`docs/operations/RUN_METRICS.md` §3) và phê duyệt khi sẵn sàng cho 2 ngưỡng còn `CHƯA CẤU HÌNH` (`RUN_ALERT_QUEUE_WAIT_P95_MS`, `RUN_ALERT_RUNNING_UNCONFIRMED`).
 - [ ] Hoàn tất cài đặt và diễn tập giải mã backup ngoài VPS (`docs/operations/BACKUP_OFFSITE.md` §B1–B7) để checklist `T+24h` và `T+7 ngày` có thể kiểm chứng khôi phục thực tế.
 - [ ] Quyết định có cần mở task bổ sung công cụ giám sát/cảnh báo tự động cho các hạng mục đang ghi `CHƯA CÓ CÔNG CỤ` (uptime/proxy alert, theo dõi hạn PAT, báo cáo tuần).
