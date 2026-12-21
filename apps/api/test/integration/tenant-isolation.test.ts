@@ -77,8 +77,9 @@ afterAll(async () => {
 });
 
 describe("F-01: worker claim chéo org", () => {
-  // FIXED BY MO-04: đổi it.fails → it
-  it.fails("Alpha runner must NOT claim a remote_coding run dispatched for Beta", async () => {
+  let claimRes: request.Response | null = null;
+
+  it("setup: Beta dispatches run and Alpha runner claims it (proves cross-org bug)", async () => {
     const dispatchRes = await api()
       .post(`/projects/${fixtures.beta.projectSlug}/tasks/${fixtures.beta.taskNumber}/dispatch`)
       .set("Origin", ORIGIN)
@@ -94,19 +95,26 @@ describe("F-01: worker claim chéo org", () => {
       .expect(201);
     const instanceId = regRes.body.instanceId as string;
 
-    const claimRes = await api()
+    claimRes = await api()
       .post(`/worker-api/v1/instances/${instanceId}/claim`)
       .set("Authorization", `Bearer ${WORKER_TOKEN}`)
       .expect(200);
 
-    // Desired behavior: Alpha's runner should NOT receive Beta's run.
-    expect(claimRes.body).toEqual({ run: null });
+    // MO-04: khi sửa xong, assertion này đổi thành run === null
+    expect(claimRes.body.run.runId).toBe(betaRunId);
+  });
+
+  // FIXED BY MO-04: đổi it.fails → it
+  // Depends on `claimRes` populated by the preceding setup test (vitest runs tests in a file sequentially).
+  it.fails("Alpha runner must NOT claim a remote_coding run dispatched for Beta", () => {
+    expect(claimRes?.body).toEqual({ run: null });
   });
 });
 
 describe("E04: ngân sách provider gộp giữa các org", () => {
-  // FIXED BY MO-05: đổi it.fails → it
-  it.fails("Alpha near monthly budget limit must NOT block Beta from reserving provider budget", async () => {
+  let reservation: Awaited<ReturnType<typeof reserveProviderBudget>> | null = null;
+
+  it("setup: Alpha usage near limit blocks Beta budget reservation (proves shared-budget bug)", async () => {
     await pool.query(
       `INSERT INTO provider_usage (
          org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, finished_at
@@ -114,7 +122,7 @@ describe("E04: ngân sách provider gộp giữa các org", () => {
       [fixtures.alpha.orgId],
     );
 
-    const reservation = await reserveProviderBudget(pool, {
+    reservation = await reserveProviderBudget(pool, {
       orgId: fixtures.beta.orgId,
       provider: "anthropic",
       model: "claude-sonnet-4-20250514",
@@ -123,9 +131,20 @@ describe("E04: ngân sách provider gộp giữa các org", () => {
       monthlyBudgetUsd: 10,
     });
 
-    // Desired behavior: Beta's own usage is 0, so Beta should NOT be blocked.
-    expect(reservation.budgetExceeded).toBe(false);
-    expect(reservation.usageId).not.toBeNull();
+    // MO-05: khi sửa xong, assertion này đổi thành budgetExceeded === false
+    expect(reservation.budgetExceeded).toBe(true);
+    expect(reservation.usageId).toBeNull();
+    const betaUsage = await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM provider_usage WHERE org_id = $1",
+      [fixtures.beta.orgId],
+    );
+    expect(betaUsage.rows[0]?.count).toBe(0);
+  });
+
+  // FIXED BY MO-05: đổi it.fails → it
+  // Depends on `reservation` populated by the preceding setup test (vitest runs tests in a file sequentially).
+  it.fails("Alpha near monthly budget limit must NOT block Beta from reserving provider budget", () => {
+    expect(reservation?.budgetExceeded).toBe(false);
   });
 });
 
