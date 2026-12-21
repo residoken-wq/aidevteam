@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # release-prepare.sh — step 1 of the 3-step production release (OPS-15), run BY A HUMAN OPERATOR on the VPS.
 #
-# Prepares a release described by docs/releases/<X.Y>/manifest.json and runs release.sh --dry-run.
+# Prepares a release described by docs/releases/<X.Y> or <X.Y.Z>/manifest.json and runs release.sh --dry-run.
 # It never restarts containers and never changes the running release. Step 2 is the Owner's
 # `/approve-production <digest>` comment; step 3 is deploy/release-run.sh.
 #
 # Usage (as the operator user, NOT with sudo; the script calls sudo itself):
-#   release-prepare.sh --manifest-path docs/releases/X.Y/manifest.json \
+#   release-prepare.sh --manifest-path docs/releases/X.Y[.Z]/manifest.json \
 #     --manifest-sha256 <64hex> --release-sh-sha256 <64hex> --manifest-digest sha256:<64hex> \
 #     --expected-flags FLAG1,FLAG2|none --prev-env /etc/aidevteam/release-<prev>.env \
 #     --not-before "YYYY-MM-DD HH:MM" --github-user-id <id> \
@@ -31,7 +31,7 @@ HEX64_RE='^[0-9a-f]{64}$'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 SHA40_RE='^[0-9a-f]{40}$'
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
-MPATH_RE='^docs/releases/[0-9]+\.[0-9]+/manifest\.json$'
+MPATH_RE='^docs/releases/[0-9]+\.[0-9]+(\.[0-9]+)?/manifest\.json$'
 API_IMAGE_RE='^ghcr\.io/[a-z0-9][a-z0-9-]*/aidevteam-api@sha256:[0-9a-f]{64}$'
 WEB_IMAGE_RE='^ghcr\.io/[a-z0-9][a-z0-9-]*/aidevteam-web@sha256:[0-9a-f]{64}$'
 MIGRATION_RE='^[0-9]{4}_[a-z0-9_]+$'
@@ -86,7 +86,7 @@ done
 
 # ---------- argument validation (exit 2) ----------
 bad_arg() { echo "invalid argument: $*" >&2; exit 2; }
-[[ "$MANIFEST_PATH" =~ $MPATH_RE ]] || bad_arg "--manifest-path must look like docs/releases/X.Y/manifest.json"
+[[ "$MANIFEST_PATH" =~ $MPATH_RE ]] || bad_arg "--manifest-path must look like docs/releases/X.Y/manifest.json or docs/releases/X.Y.Z/manifest.json"
 [[ "$MANIFEST_SHA" =~ $HEX64_RE ]] || bad_arg "--manifest-sha256 must be 64 lowercase hex"
 [[ "$RELEASE_SH_SHA" =~ $HEX64_RE ]] || bad_arg "--release-sh-sha256 must be 64 lowercase hex"
 [[ "$MANIFEST_DIGEST" =~ $DIGEST_RE ]] || bad_arg "--manifest-digest must be sha256:<64hex>"
