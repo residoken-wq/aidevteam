@@ -66,20 +66,22 @@ describe("worktree lease management (AC-4, AC-5)", () => {
     );
     const projectId = projRes.rows[0]!.id;
 
-    const taskRes = await pool.query<{ id: string }>(
-      "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, 'Task Lease') RETURNING id",
-      [orgId, projectId],
-    );
-    const taskId = taskRes.rows[0]!.id;
-
     const workerRes = await pool.query<{ id: string }>(
       "INSERT INTO workers (org_id, slug, name, type, workspace_path) VALUES ($1, 'worker-lease', 'Worker Lease', 'mock', '/tmp/wl') RETURNING id",
       [orgId],
     );
     workerId = workerRes.rows[0]!.id;
 
-    // Create runs in various states
+    // Create runs in various states (each on its own task so concurrent QUEUED/RUNNING runs satisfy agent_runs_one_active_per_task_uniq)
+    let nextTaskNumber = 1;
     const createRun = async (targetStatus: string) => {
+      const taskNumber = nextTaskNumber++;
+      const taskRes = await pool.query<{ id: string }>(
+        "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, $3, $4) RETURNING id",
+        [orgId, projectId, taskNumber, `Task Lease ${taskNumber}`],
+      );
+      const taskId = taskRes.rows[0]!.id;
+
       const res = await pool.query<{ id: string }>(
         "INSERT INTO agent_runs (org_id, task_id, worker_id, status) VALUES ($1, $2, $3, 'QUEUED') RETURNING id",
         [orgId, taskId, workerId],
