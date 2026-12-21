@@ -240,6 +240,14 @@ export class RunDispatchService {
       throw new HttpException({ statusCode: 429, message: "queue_full" }, HttpStatus.TOO_MANY_REQUESTS);
     }
 
+    const activeTaskRunRes = await client.query<{ id: string }>(
+      "SELECT id FROM agent_runs WHERE org_id = $1 AND task_id = $2 AND status IN ('QUEUED', 'RUNNING') LIMIT 1",
+      [params.orgId, task.id],
+    );
+    if (activeTaskRunRes.rows.length > 0) {
+      throw new ConflictException({ statusCode: 409, message: "task_run_active" });
+    }
+
     const busyRes = await client.query<{ id: string }>(
       "SELECT id FROM agent_runs WHERE org_id = $1 AND worker_id = $2 AND status IN ('QUEUED', 'RUNNING') LIMIT 1",
       [params.orgId, worker.id],
@@ -274,8 +282,15 @@ export class RunDispatchService {
       );
       runId = insertRes.rows[0]!.id;
     } catch (err: unknown) {
-      if (typeof err === "object" && err !== null && (err as { code?: string }).code === "23505" && params.idempotencyKey) {
-        throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
+      const pgErr =
+        typeof err === "object" && err !== null ? (err as { code?: string; constraint?: string }) : null;
+      if (pgErr?.code === "23505") {
+        if (pgErr.constraint === "agent_runs_one_active_per_task_uniq") {
+          throw new ConflictException({ statusCode: 409, message: "task_run_active" });
+        }
+        if (params.idempotencyKey) {
+          throw new ConflictException({ statusCode: 409, message: "idempotency_key_reused" });
+        }
       }
       throw err;
     }

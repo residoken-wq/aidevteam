@@ -54,7 +54,7 @@ let projBId = "";
 let workerAId = "";
 let workerBId = "";
 let taskAIds: string[] = [];
-let taskBId = "";
+let taskBIds: string[] = [];
 
 let instFreshId = "";
 let instStaleId = "";
@@ -76,6 +76,7 @@ beforeAll(async () => {
 
   projAIds = [];
   taskAIds = [];
+  const perProjectTasks: string[][] = [];
   for (let i = 1; i <= 3; i++) {
     const pRes = await pool.query<{ id: string }>(
       "INSERT INTO projects (org_id, slug, name) VALUES ($1, $2, $3) RETURNING id",
@@ -84,10 +85,16 @@ beforeAll(async () => {
     const pid = pRes.rows[0]!.id;
     projAIds.push(pid);
     const tRes = await pool.query<{ id: string }>(
-      "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, $3) RETURNING id",
+      `INSERT INTO tasks (org_id, project_id, number, title)
+       SELECT $1, $2, gs, $3 || ' ' || gs
+       FROM generate_series(1, 100) AS gs
+       RETURNING id`,
       [orgAId, pid, `Eq Task A ${i}`],
     );
-    taskAIds.push(tRes.rows[0]!.id);
+    perProjectTasks.push(tRes.rows.map((r) => r.id));
+  }
+  for (let idx = 0; idx < 300; idx++) {
+    taskAIds.push(perProjectTasks[idx % 3]![Math.floor(idx / 3)]!);
   }
 
   projBId = (
@@ -96,12 +103,15 @@ beforeAll(async () => {
       [orgBId],
     )
   ).rows[0]!.id;
-  taskBId = (
+  taskBIds = (
     await pool.query<{ id: string }>(
-      "INSERT INTO tasks (org_id, project_id, number, title) VALUES ($1, $2, 1, 'Eq Task B') RETURNING id",
+      `INSERT INTO tasks (org_id, project_id, number, title)
+       SELECT $1, $2, gs, 'Eq Task B ' || gs
+       FROM generate_series(1, 30) AS gs
+       RETURNING id`,
       [orgBId, projBId],
     )
-  ).rows[0]!.id;
+  ).rows.map((r) => r.id);
 
   workerAId = (
     await pool.query<{ id: string }>(
@@ -148,6 +158,9 @@ async function createInstances(db: Pick<Pool | PoolClient, "query">, now: Date):
 }
 
 async function seedRandomRuns(seedValue: number, now: Date, count: number): Promise<void> {
+  if (count > taskAIds.length) {
+    throw new Error(`seedRandomRuns count ${count} exceeds pre-created taskAIds (${taskAIds.length})`);
+  }
   const rng = makeRng(seedValue);
   // Batch all seed inserts/updates in a single transaction to avoid per-statement fsync overhead.
   const client = await pool.connect();
@@ -159,7 +172,7 @@ async function seedRandomRuns(seedValue: number, now: Date, count: number): Prom
     const forcedTieErrors = ["tie_b", "tie_a", "tie_b", "tie_a"];
 
     for (let i = 0; i < count; i++) {
-      const taskId = taskAIds[i % taskAIds.length]!;
+      const taskId = taskAIds[i]!;
       // Mix inside 24h, inside 7d, inside 30d, and outside 30d
       const ageMs =
         i < 4
@@ -423,7 +436,7 @@ describe("SQL run aggregation equivalence with pure compute functions (PERF-01)"
       const ins = await pool.query<{ id: string }>(
         `INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at, available_at)
          VALUES ($1, $2, $3, 'QUEUED', $4, $4) RETURNING id`,
-        [orgBId, taskBId, workerBId, queuedAt],
+        [orgBId, taskBIds[i]!, workerBId, queuedAt],
       );
       if (i % 3 === 0) continue; // leave QUEUED
       await pool.query(

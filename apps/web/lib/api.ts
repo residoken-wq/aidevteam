@@ -1,6 +1,7 @@
 /**
- * Internal URL of the api service. Browsers never call it directly: /auth/* is proxied by
- * next.config rewrites (fixed at build time) and server components call it at runtime.
+ * Internal URL of the api service. Browsers never call it directly: /api/* and /auth/* are proxied
+ * by the route handlers in app/api/[...path] and app/auth/[...path] (lib/api-proxy.ts), and server
+ * components call it at runtime.
  * Default matches the compose service name.
  */
 export function apiInternalUrl(env: Record<string, string | undefined> = process.env): string {

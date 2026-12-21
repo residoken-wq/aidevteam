@@ -100,12 +100,14 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
       "INSERT INTO agent_runs (org_id, task_id, worker_id, idempotency_key) VALUES ($1, $2, $3, NULL)",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Valid 8-char key
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, idempotency_key) VALUES ($1, $2, $3, 'abcdefgh')",
       [orgId, taskId, workerId],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Valid 100-char key with _ and -
     const valid100 = "a_b-c" + "x".repeat(95);
@@ -113,6 +115,7 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
       "INSERT INTO agent_runs (org_id, task_id, worker_id, idempotency_key) VALUES ($1, $2, $3, $4)",
       [orgId, taskId, workerId, valid100],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [taskId]);
 
     // Invalid: 7 characters (too short)
     await expect(
@@ -185,11 +188,13 @@ describe("AC-1 Migration 0018 & agent_runs queue enhancements", { timeout: 120_0
       [org2, task2, worker2, key],
     );
 
-    // Multiple NULL idempotency_key in org 1 must succeed
+    // Multiple NULL idempotency_key in org 1 must succeed (when previous run is terminal)
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [task1]);
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, idempotency_key) VALUES ($1, $2, $3, NULL)",
       [org1, task1, worker1],
     );
+    await pool.query("UPDATE agent_runs SET status = 'CANCELLED' WHERE task_id = $1 AND status = 'QUEUED'", [task1]);
     await pool.query(
       "INSERT INTO agent_runs (org_id, task_id, worker_id, idempotency_key) VALUES ($1, $2, $3, NULL)",
       [org1, task1, worker1],

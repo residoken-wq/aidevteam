@@ -291,12 +291,19 @@ describe("AC-1 Seed dữ liệu giả and independent COUNT verification", () =>
       { status: "INTERRUPTED", hoursAgo: 72, finished: true },
     ];
 
+    // Map active runs (QUEUED, RUNNING) to distinct tasks to satisfy agent_runs_one_active_per_task_uniq;
+    // terminal runs finish in-loop before the next insert.
+    const activeTaskByStatus: Partial<Record<RunStatus, string>> = {
+      QUEUED: extraTask.rows[0]!.id,
+      RUNNING: taskIds.IN_PROGRESS!,
+    };
     for (const spec of runSpecs) {
+      const targetTaskId = activeTaskByStatus[spec.status] ?? taskIds[spec.status] ?? taskIds.DONE!;
       const r = await pool.query<{ id: string }>(
         `INSERT INTO agent_runs (org_id, task_id, worker_id, status, queued_at, created_by_user_id)
          VALUES ($1, $2, $3, 'QUEUED', now() - interval '1 hour' * $4, $5)
          RETURNING id`,
-        [orgAId, taskIds[spec.status] ?? extraTask.rows[0]!.id, w1.rows[0]!.id, spec.hoursAgo, userAId],
+        [orgAId, targetTaskId, w1.rows[0]!.id, spec.hoursAgo, userAId],
       );
       await advanceRun(r.rows[0]!.id, spec.status, spec.finished ? spec.hoursAgo - 1 : undefined);
       runWithin7d.push({
