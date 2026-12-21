@@ -1692,7 +1692,7 @@
         "phase:8"
       ],
       "status": "TODO",
-      "notes": "",
+      "notes": "P8-06A residoken-wq/aidevteam#317 MERGED (21/12/2026), chưa release: đề xuất evidence connectors Sentry và PostHog",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-04",
@@ -1828,7 +1828,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner · P9-03C MERGED residoken-wq/aidevteam#291: thuộc tính data-capture-mask trên các trang nhạy cảm (D-2026-12-20); danh sách route P9-03B chờ Owner",
+      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner · P9-03C MERGED residoken-wq/aidevteam#291: thuộc tính data-capture-mask trên các trang nhạy cảm (D-2026-12-20); danh sách route P9-03B chờ Owner · P9-03B residoken-wq/aidevteam#329 MERGED (21/12/2026), chưa release: runner chụp màn hình Playwright theo plan seed_demo_v1 (chưa chạy chụp thật)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09,P9-02",
@@ -1913,7 +1913,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở · FIX-05B residoken-wq/aidevteam#297 MERGED, lên production trong 0.9.2 (21/12/2026); /auth/* của KI-008 còn mở",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở · FIX-05B residoken-wq/aidevteam#297 MERGED, lên production trong 0.9.2 (21/12/2026); /auth/* của KI-008 còn mở · P10-01C residoken-wq/aidevteam#325 MERGED (21/12/2026), chưa release: test abuse cho endpoint CSKH 0.9.1/0.9.2 · FIX-05C residoken-wq/aidevteam#326 MERGED (21/12/2026), chưa release: /auth/* qua route handler gắn security headers, đóng phần còn lại của KI-008 trong code",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",
@@ -1930,7 +1930,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -1947,7 +1947,7 @@
         "phase:10"
       ],
       "status": "MERGED",
-      "notes": "P10-03 MERGED residoken-wq/aidevteam#168: tests/resilience/run-resilience.mjs, 8 kịch bản trên tiến trình thật cục bộ; S1–S7 PASS, S8 PARTIAL (dọn tiến trình con/PGID NOT RUN: chưa có subprocess worker thật, máy Windows). Q2 Owner: có giới hạn 1 run đang chạy mỗi task (cần migration)?",
+      "notes": "P10-03 MERGED residoken-wq/aidevteam#168: tests/resilience/run-resilience.mjs, 8 kịch bản trên tiến trình thật cục bộ; S1–S7 PASS, S8 PARTIAL (dọn tiến trình con/PGID NOT RUN: chưa có subprocess worker thật, máy Windows). Q2 Owner: có giới hạn 1 run đang chạy mỗi task (cần migration)? · P10-03B residoken-wq/aidevteam#327 MERGED (21/12/2026), chưa release: migration 0050 tối đa 1 run QUEUED/RUNNING mỗi task (D-2026-12-21-04)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P7-07",
@@ -2040,6 +2040,149 @@
         "acceptance": "Health/incident/known issues tracked",
         "responsible": "SRE/PM"
       }
+    },
+    {
+      "id": "MO-04",
+      "title": "[MO-04] Worker identity gắn org (sửa F-01)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); ADT-009; test T04, T08; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-05",
+      "title": "[MO-05] Ngân sách theo org và account (sửa E04)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); ADT-005, 006; test T06, T07, T09; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-06",
+      "title": "[MO-06] Resolver secret_ref cho provider account (sửa F-03)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); ADT-007; test T05; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-07",
+      "title": "[MO-07] GitHub installation theo org (sửa F-02)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); ADT-004; test T03, T13; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-08",
+      "title": "[MO-08] Bổ sung composite FK/unique theo org cho các bảng MO-02 chỉ ra",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); ADT-004; test T02, T03; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-09",
+      "title": "[MO-09] Timezone theo org cho budget, release calendar, usage, notification (F-04)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-1 (P0); test T09, T16; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-10",
+      "title": "[MO-10] Runner template theo org trên VPS runner và script add-org-runner.sh",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-2; ADT-009; Owner review: Có (deploy)",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-11",
+      "title": "[MO-11] E2E thật: bounded patch → draft PR cho org pilot trên repo thử",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-2; ADT-011, 015; Owner review: Có",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-12",
+      "title": "[MO-12] Gateway mỏng cho manager ngoài (MCP và REST fallback), service identity gắn org",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-3 (P1); ADT-014; chỉ tool đọc + task.create/assign/dispatch + review.request",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-13",
+      "title": "[MO-13] Chế độ sandbox_agent (tạo file mới theo contract)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-3 (P1); ADT-012; sau G2; cần ADR",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-14",
+      "title": "[MO-14] Policy 1.0.4: override số lô/ngày theo project",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-15",
+      "title": "[MO-15] UI chuyển org (server kiểm membership) và dashboard ngân sách theo org/account",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-3 (P1); ADT-018; sau G1",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-16",
+      "title": "[MO-16] Runtime Gemini/Codex/Claude Code (chỉ chế độ assisted tới khi có ADR runtime)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10)",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     }
   ]
 }
