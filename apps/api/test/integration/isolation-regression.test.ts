@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
+import type { InstallationRepoSyncClient } from "../../src/github/installation-repo-sync.service";
 import { testConfig } from "../helpers";
 import {
   CROSS_ORG_CASES,
@@ -1204,6 +1205,115 @@ describe("Cross-project isolation: project_member (pm_a) vs unassigned project X
     ]) {
       const res = await sendReq("get", path, "pm_a");
       expect(res.status, `Expected 403 for pm_a on GET ${path}, got ${res.status}`).toBe(403);
+    }
+  });
+});
+
+describe("Cross-org isolation: aggregate values", () => {
+  // FIXED BY MO-04
+  it.fails("reports 0 live instances for Org A when only Org B has a heartbeating worker instance", async () => {
+    const runMeta = await pool.query<{ task_id: string; worker_id: string }>(
+      "SELECT task_id, worker_id FROM agent_runs WHERE id = $1 AND org_id = $2",
+      [orgB.runId, orgB.orgId],
+    );
+    const { task_id: taskId, worker_id: workerId } = runMeta.rows[0]!;
+
+    const instRes = await pool.query<{ id: string }>(
+      `INSERT INTO worker_instances (label, last_heartbeat_at)
+       VALUES ('orgb-aggregate-leak-worker', now())
+       RETURNING id`,
+    );
+    const instId = instRes.rows[0]!.id;
+
+    const runRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt, status)
+       VALUES ($1, $2, $3, 2, 'QUEUED')
+       RETURNING id`,
+      [orgB.orgId, taskId, workerId],
+    );
+    const tempRunId = runRes.rows[0]!.id;
+
+    await pool.query(
+      `UPDATE agent_runs
+          SET status = 'RUNNING',
+              started_at = now(),
+              lease_owner = $2,
+              lease_expires_at = now() + interval '60 seconds'
+        WHERE id = $1 AND org_id = $3`,
+      [tempRunId, instId, orgB.orgId],
+    );
+
+    try {
+      const res = await sendReq("get", "/agents/monitor", "admin_a").expect(200);
+      expect(res.body.live_instance_count).toBe(0);
+    } finally {
+      await pool.query("DELETE FROM agent_runs WHERE id = $1 AND org_id = $2", [tempRunId, orgB.orgId]);
+      await pool.query("DELETE FROM worker_instances WHERE id = $1", [instId]);
+    }
+  });
+
+  // FIXED BY MO-07
+  it.fails("returns lastWebhookAt = null for Org A project when only Org B repo has a webhook delivery", async () => {
+    const deliveryId = `agg-leak-${randomBytes(8).toString("hex")}`;
+    const bodySha256 = createHash("sha256").update(deliveryId).digest("hex");
+    const payload = {
+      action: "opened",
+      installation: { id: 900187716 },
+      repository: { id: orgB.repoId, full_name: orgB.repoFullName },
+    };
+
+    await pool.query(
+      `INSERT INTO github_webhook_deliveries (
+         delivery_id, body_sha256, event, action, installation_id, status, payload, received_at
+       )
+       VALUES ($1, $2, 'pull_request', 'opened', $3, 'received', $4::jsonb, now())`,
+      [deliveryId, bodySha256, 900187716, JSON.stringify(payload)],
+    );
+
+    try {
+      const res = await sendReq("get", `/projects/${orgAUnassigned.projectSlug}/github/status`, "admin_a").expect(200);
+      expect(res.body.lastWebhookAt).toBeNull();
+    } finally {
+      await pool.query("DELETE FROM github_webhook_deliveries WHERE delivery_id = $1", [deliveryId]);
+    }
+  });
+
+  // FIXED BY MO-07
+  it.fails("does not return 429 sync_cooldown to Org A immediately after Org B syncs repos", async () => {
+    const stubSyncClient: InstallationRepoSyncClient = {
+      installationId: 900187716,
+      tokenProvider: {
+        getToken: async () => ["gh", "s_"].join("") + "FakeStubToken0001",
+      },
+      github: {
+        listInstallationRepositories: async () => [],
+      },
+    };
+    const syncApp = await createApp({
+      config: testConfig({ databaseUrl: process.env.TEST_DATABASE_URL! }),
+      pool,
+      githubClient: noGithub,
+      githubRepoSyncClient: stubSyncClient,
+    });
+    await syncApp.init();
+
+    try {
+      await request(syncApp.getHttpServer())
+        .post(`/projects/${orgB.projectSlug}/github/linkable-repos/sync`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_b"))
+        .send({})
+        .expect(200);
+
+      const resA = await request(syncApp.getHttpServer())
+        .post(`/projects/${orgAAssignedSlug}/github/linkable-repos/sync`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({});
+
+      expect(resA.status).toBe(200);
+    } finally {
+      await syncApp.close();
     }
   });
 });
