@@ -161,6 +161,7 @@ async function assertBasicA11y(page, path) {
 
   try {
     const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
+    await adminCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
     const adminPage = await adminCtx.newPage();
     let xssAlerted = false;
     adminPage.on("dialog", async (d) => {
@@ -420,6 +421,16 @@ async function assertBasicA11y(page, path) {
       assert.ok(enBody.length > 0, "English body should not be empty");
       assert.notEqual(enSubject, viSubject, "Subject should change when switching locale to en");
       assert.notEqual(enBody, viBody, "Body should change when switching locale to en");
+
+      // UAT-09-28: click "Sao chép" and verify copied status + clipboard content
+      await panel.getByTestId("status-feedback-copy-btn").click();
+      const copiedEl = panel.getByTestId("status-feedback-copied");
+      await copiedEl.waitFor();
+      assert.equal((await copiedEl.innerText()).trim(), "Đã sao chép vào bộ nhớ tạm.");
+      const clipboardText = await adminPage.evaluate(() => globalThis.navigator.clipboard.readText());
+      assert.ok(clipboardText.trim().length > 0, "Clipboard text should not be empty");
+      assert.ok(clipboardText.includes(enSubject), "Clipboard text should include English subject");
+      assert.ok(clipboardText.includes(enBody), "Clipboard text should include English body");
 
       const badLocaleRes = await fetch(
         `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/status-feedback?locale=xx`,

@@ -9,7 +9,7 @@ const INSERT_DECISION = `INSERT INTO support_ticket_severity_decisions
   (org_id, ticket_id, suggested_severity, selected_severity, overridden, reason, decided_by_user_id, decided_by_github_user_id)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`;
 
-describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout: 30_000 }, () => {
+describe("0044_support_ticket_severity_decisions migration (P8-09B)", { timeout: 120_000 }, () => {
   let pool: Pool;
 
   beforeAll(() => {

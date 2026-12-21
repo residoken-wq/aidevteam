@@ -71,4 +71,46 @@ describe("OwnerInboxPage capture mask (P9-03C)", () => {
     const html = renderToStaticMarkup(await OwnerInboxPage());
     expect(html).toMatch(/<tbody[^>]*data-capture-mask=""/);
   });
+
+  it("renders approve command only once when approveLink is present (UX-06)", async () => {
+    const digest = `sha256:${"f".repeat(64)}`;
+    const command = `/approve-production ${digest}`;
+    const inbox: OwnerInboxResponse = {
+      totalCount: 1,
+      releases: {
+        count: 1,
+        items: [
+          {
+            id: "22222222-2222-4222-8222-222222222222",
+            projectSlug: "example-project",
+            releaseVersion: "0.2.0",
+            kind: "release_train",
+            targetSha: "c".repeat(40),
+            digest,
+            status: "waiting_production",
+            invalid: false,
+            images: [],
+            pipelineRuns: [],
+            migrations: [],
+            pullRequests: [],
+            rollbackPlan: null,
+            approvals: [],
+            approveLink: { command, url: null },
+            createdAt: "2026-12-20T00:00:00.000Z",
+          },
+        ],
+      },
+      pullRequests: { count: 0, items: [] },
+      taskContracts: { count: 0, items: [] },
+      escalations: { count: 0, items: [] },
+    };
+
+    mockApiGet.mockResolvedValueOnce(me);
+    mockApiGet.mockResolvedValueOnce(inbox);
+
+    const html = renderToStaticMarkup(await OwnerInboxPage());
+    expect(html.split(command).length - 1).toBe(1);
+    expect(html).toContain(`<code>${command}</code>`);
+    expect(html).toContain("Sao chép lệnh");
+  });
 });

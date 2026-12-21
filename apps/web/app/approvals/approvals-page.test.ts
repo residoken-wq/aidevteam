@@ -115,4 +115,57 @@ describe("ApprovalsPage capture mask (P9-03C)", () => {
     expect(html).toMatch(/<span[^>]*data-capture-mask=""[^>]*>900000001<\/span>/);
     expect(html).toMatch(/<td[^>]*data-capture-mask=""[^>]*>900000001<\/td>/);
   });
+
+  it("renders approve command only once when approveLink is present (UX-06)", async () => {
+    const digest = `sha256:${"e".repeat(64)}`;
+    const command = `/approve-production ${digest}`;
+    const pending: PendingReleasesResponse = {
+      items: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          projectSlug: "example-project",
+          releaseVersion: "0.2.0",
+          kind: "release_train",
+          targetSha: "b".repeat(40),
+          digest,
+          status: "waiting_production",
+          invalid: false,
+          images: [],
+          pipelineRuns: [],
+          migrations: [],
+          pullRequests: [],
+          rollbackPlan: null,
+          approvals: [],
+          approveLink: { command, url: null },
+          createdAt: "2026-12-20T09:00:00.000Z",
+        },
+      ],
+    };
+    const queues: ApprovalQueuesResponse = {
+      display_only: true,
+      note: "Chỉ để xem",
+      train_window: {
+        available: false,
+        train_date: "2026-12-20",
+        timezone: "Asia/Ho_Chi_Minh",
+        execution_time_local: null,
+        cutoff_at: null,
+        is_before_cutoff: false,
+        reason: "unavailable",
+      },
+      trains: [],
+      hotfixes: [],
+      approval_windows: [],
+    };
+
+    mockApiGet.mockResolvedValueOnce(me);
+    mockApiGet.mockResolvedValueOnce({ items: [] });
+    mockApiGet.mockResolvedValueOnce(pending);
+    mockApiGet.mockResolvedValueOnce(queues);
+
+    const html = renderToStaticMarkup(await ApprovalsPage());
+    expect(html.split(command).length - 1).toBe(1);
+    expect(html).toContain(`<code>${command}</code>`);
+    expect(html).toContain("Sao chép lệnh");
+  });
 });
