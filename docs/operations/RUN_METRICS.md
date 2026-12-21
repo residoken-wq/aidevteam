@@ -64,7 +64,7 @@ Mặc định trong mã nguồn (`apps/api/src/config.ts`) và `.env.example`, c
 
 | Quy tắc (`rule`) | Biến môi trường | Kiểu hợp lệ | Giá trị production (`D-2026-12-21-12`) | Giá trị đo (`value`) |
 |---|---|---|---|---|
-| `failure_rate_above` | `RUN_ALERT_FAILURE_RATE` | Số thực trong `[0, 1]` | **`0.2`** *(tỷ lệ run lỗi ≥ 20%)* | `failure_rate` |
+| `failure_rate_above` | `RUN_ALERT_FAILURE_RATE` | Số thực trong `[0, 1]` | **`0.2`** *(tỷ lệ run lỗi > 20%, code so sánh `>`)* | `failure_rate` |
 | `queue_wait_p95_above_ms` | `RUN_ALERT_QUEUE_WAIT_P95_MS` | Số nguyên `>= 0` (ms) | `CHƯA CẤU HÌNH` *(chưa duyệt)* | `queue_wait_ms.p95` |
 | `queued_max_age_ms` | `RUN_ALERT_QUEUED_MAX_AGE_MS` | Số nguyên `>= 0` (ms) | **`1800000`** *(run chờ quá 30 phút)* | `now - oldest_due_queued_at` (ms), hoặc `null` nếu `backlog.due = 0` |
 | `running_unconfirmed_above` | `RUN_ALERT_RUNNING_UNCONFIRMED` | Số nguyên `>= 0` | `CHƯA CẤU HÌNH` *(chưa duyệt)* | `stuck.running_unconfirmed` |
