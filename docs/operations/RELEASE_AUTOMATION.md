@@ -49,7 +49,18 @@ pnpm release:report \
   --approver-ids 228839459 \
   --out docs/releases/0.2 \
   [--json]
+
+# Kiểm tra migration có tương thích lùi (additive) cho hồ sơ release
+pnpm migration:compat --from 0047 [--to 0049] [--json]
+pnpm migration:compat --migrations 0048,0049 [--json]
 ```
+
+Ý nghĩa exit code của `pnpm migration:compat`:
+- `0`: mọi migration trong phạm vi là `additive`.
+- `1`: có ít nhất một migration `needs_review` hoặc `destructive` (cần kiểm tra thủ công câu lệnh và số dòng được liệt kê).
+- `2`: tham số không hợp lệ hoặc không tìm thấy file migration.
+
+> Lưu ý: đây là công cụ hỗ trợ rà soát tĩnh trên file SQL, không nối DB và **không** thay thế quyết định rollback của Owner.
 
 ## 4. Chốt an toàn bắt buộc
 
