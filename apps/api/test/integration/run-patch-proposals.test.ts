@@ -161,6 +161,9 @@ beforeAll(async () => {
       workerApi: {
         enabled: true,
         tokenSha256: [sha(TOKEN)],
+        legacyTokenOrg: "org-test-a",
+        // Each test leaves a RUNNING run behind; the global runner cap (default 3) is covered in runner-credentials.test.ts.
+        globalMaxConcurrency: 10,
         leaseMs: 120_000,
         heartbeatMs: 40_000,
         coding: { enabled: true, publishEnabled: false, appId: 1, installationId: INSTALLATION_ID, privateKeyFile: null },

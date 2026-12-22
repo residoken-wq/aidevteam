@@ -64,9 +64,14 @@ export class WorkerApiController {
   @Post("instances")
   @HttpCode(201)
   async register(@Req() req: Request, @Body() body: unknown): Promise<WorkerApiRegisterResponse> {
-    const api = this.authorize(req);
+    const api = await this.authorize(req);
     const input = parseOr422(WorkerApiRegisterRequestSchema, body);
-    const instanceId = await this.runQueue.registerInstance(`remote:${input.label}`, input.maxConcurrency);
+    const instanceId = await this.runQueue.registerInstance(
+      `remote:${input.label}`,
+      input.maxConcurrency,
+      api.orgId,
+      api.credentialId,
+    );
     return { instanceId, leaseMs: api.leaseMs, heartbeatMs: api.heartbeatMs };
   }
 
@@ -78,9 +83,10 @@ export class WorkerApiController {
     @Param("instanceId") instanceId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiHeartbeatResponse> {
-    const api = this.authorize(req);
+    const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
     const input = parseOr422(WorkerApiHeartbeatRequestSchema, body);
+    await this.requireInstanceInOrg(id, api);
     if (!(await this.runQueue.heartbeatInstance(id))) {
       throw new GoneException({ statusCode: 410, message: "instance_stopped" });
     }
@@ -91,18 +97,25 @@ export class WorkerApiController {
   @Post("instances/:instanceId/stop")
   @HttpCode(204)
   async stop(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<void> {
-    this.authorize(req);
-    await this.runQueue.stopInstance(parseOr422(UuidParam, instanceId));
+    const api = await this.authorize(req);
+    const id = parseOr422(UuidParam, instanceId);
+    await this.requireInstanceInOrg(id, api);
+    await this.runQueue.stopInstance(id);
   }
 
   @Public()
   @Post("instances/:instanceId/claim")
   @HttpCode(200)
   async claim(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<WorkerApiClaimResponse> {
-    const api = this.authorize(req);
+    const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
+    await this.requireInstanceInOrg(id, api);
     // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" workers.
-    const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding");
+    const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding", {
+      orgId: api.orgId,
+      orgMaxConcurrency: api.orgMaxConcurrency,
+      globalMaxConcurrency: api.globalMaxConcurrency,
+    });
     if (!job) return { run: null };
     const ctx = await loadCodingRunContext(this.pool, job.id);
     if (!ctx) return { run: null };
@@ -135,13 +148,15 @@ export class WorkerApiController {
     @Param("runId") runId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiCompleteResponse> {
-    this.authorize(req);
+    const api = await this.authorize(req);
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiCompleteRequestSchema, body);
+    await this.requireRunInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     // Only the instance holding the lease may finish the run (the claim token is checked again on update).
     const owned = await this.pool.query(
-      `SELECT 1 FROM agent_runs WHERE id = $1 AND lease_owner = $2 AND claim_token = $3 AND status = 'RUNNING'`,
-      [id, input.instanceId, input.claimToken],
+      `SELECT 1 FROM agent_runs WHERE id = $1 AND org_id = $4 AND lease_owner = $2 AND claim_token = $3 AND status = 'RUNNING'`,
+      [id, input.instanceId, input.claimToken, api.orgId],
     );
     if ((owned.rowCount ?? 0) === 0) return { applied: false };
     const res = await this.runQueue.complete(id, input.claimToken, {
@@ -164,10 +179,12 @@ export class WorkerApiController {
     @Param("runId") runId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiRepoTokenResponse> {
-    this.authorize(req);
+    const api = await this.authorize(req);
     res.setHeader("Cache-Control", "no-store");
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiRepoTokenRequestSchema, body);
+    await this.requireRunInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     return this.runs.repoToken({ runId: id, instanceId: input.instanceId, claimToken: input.claimToken }, input.purpose);
   }
 
@@ -180,10 +197,12 @@ export class WorkerApiController {
     @Param("runId") runId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiProposePatchResponse> {
-    this.authorize(req);
+    const api = await this.authorize(req);
     res.setHeader("Cache-Control", "no-store");
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiProposePatchRequestSchema, body);
+    await this.requireRunInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     const proposal = await this.runs.proposePatch(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       input.files,
@@ -199,18 +218,60 @@ export class WorkerApiController {
     @Param("runId") runId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiPullRequestResponse> {
-    this.authorize(req);
+    const api = await this.authorize(req);
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiPullRequestRequestSchema, body);
+    await this.requireRunInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     return this.runs.pullRequest(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       { branch: input.branch, headSha: input.headSha, summary: input.summary },
     );
   }
 
-  private authorize(req: Request): { leaseMs: number; heartbeatMs: number } {
+  private async requireInstanceInOrg(
+    instanceId: string,
+    api: { orgId: string; credentialId: string | null },
+  ): Promise<void> {
+    if (api.credentialId === null) {
+      // Instances registered before 0051 have no org. The legacy shared token is bound to one org
+      // (WORKER_API_LEGACY_TOKEN_ORG), so it adopts them on first use instead of stranding the
+      // running runner with 404s. Credential-registered instances always carry an org already.
+      await this.pool.query(
+        `UPDATE worker_instances SET org_id = $2
+          WHERE id = $1 AND org_id IS NULL AND runner_credential_id IS NULL`,
+        [instanceId, api.orgId],
+      );
+    }
+    const res = await this.pool.query(
+      `SELECT 1 FROM worker_instances WHERE id = $1 AND org_id = $2`,
+      [instanceId, api.orgId],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new NotFoundException();
+    }
+  }
+
+  private async requireRunInOrg(runId: string, orgId: string): Promise<void> {
+    const res = await this.pool.query(
+      `SELECT 1 FROM agent_runs WHERE id = $1 AND org_id = $2`,
+      [runId, orgId],
+    );
+    if ((res.rowCount ?? 0) === 0) {
+      throw new NotFoundException();
+    }
+  }
+
+  private async authorize(req: Request): Promise<{
+    orgId: string;
+    credentialId: string | null;
+    orgMaxConcurrency: number | null;
+    globalMaxConcurrency: number;
+    leaseMs: number;
+    heartbeatMs: number;
+  }> {
     const api = this.config.workerApi;
-    if (!api?.enabled || api.tokenSha256.length === 0) {
+    if (!api?.enabled) {
       throw new NotFoundException();
     }
     const header = req.headers.authorization;
@@ -219,15 +280,63 @@ export class WorkerApiController {
       throw new UnauthorizedException({ statusCode: 401, message: "worker_token_required" });
     }
     const presented = createHash("sha256").update(match[1]!).digest();
+    const presentedHex = presented.toString("hex");
+    const globalMaxConcurrency = api.globalMaxConcurrency ?? 3;
+
+    const credRes = await this.pool.query<{
+      id: string;
+      org_id: string;
+      token_sha256: string;
+      max_concurrency: number;
+      expires_at: Date;
+      revoked_at: Date | null;
+    }>(
+      `SELECT id, org_id, token_sha256, max_concurrency, expires_at, revoked_at
+         FROM runner_credentials
+        WHERE token_sha256 = $1`,
+      [presentedHex],
+    );
+    if (credRes.rows[0]) {
+      const cred = credRes.rows[0];
+      const expected = Buffer.from(cred.token_sha256, "hex");
+      const hashOk = expected.length === presented.length && timingSafeEqual(expected, presented);
+      const expired = new Date(cred.expires_at).getTime() <= Date.now();
+      if (!hashOk || cred.revoked_at !== null || expired) {
+        throw new UnauthorizedException({ statusCode: 401, message: "worker_token_invalid" });
+      }
+      return {
+        orgId: cred.org_id,
+        credentialId: cred.id,
+        orgMaxConcurrency: cred.max_concurrency,
+        globalMaxConcurrency,
+        leaseMs: api.leaseMs,
+        heartbeatMs: api.heartbeatMs,
+      };
+    }
+
     let ok = false;
     for (const hex of api.tokenSha256) {
       const expected = Buffer.from(hex, "hex");
       // Compare every configured hash so timing does not reveal which one matched.
       if (expected.length === presented.length && timingSafeEqual(expected, presented)) ok = true;
     }
-    if (!ok) {
+    if (!ok || !api.legacyTokenOrg) {
       throw new UnauthorizedException({ statusCode: 401, message: "worker_token_invalid" });
     }
-    return { leaseMs: api.leaseMs, heartbeatMs: api.heartbeatMs };
+    const orgRes = await this.pool.query<{ id: string }>(
+      `SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL`,
+      [api.legacyTokenOrg],
+    );
+    if (!orgRes.rows[0]) {
+      throw new UnauthorizedException({ statusCode: 401, message: "worker_token_invalid" });
+    }
+    return {
+      orgId: orgRes.rows[0].id,
+      credentialId: null,
+      orgMaxConcurrency: null,
+      globalMaxConcurrency,
+      leaseMs: api.leaseMs,
+      heartbeatMs: api.heartbeatMs,
+    };
   }
 }

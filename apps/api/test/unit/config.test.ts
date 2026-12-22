@@ -694,21 +694,48 @@ describe("loadConfig", () => {
 
 describe("worker API config (D6-4a)", () => {
   const hash = "a".repeat(64);
-  it("is off by default and needs valid token hashes when enabled", () => {
+  it("is off by default and validates legacy token hashes and org slug when enabled", () => {
     expect(loadConfig(validEnv).workerApi).toEqual({
       enabled: false,
       tokenSha256: [],
+      legacyTokenOrg: null,
+      globalMaxConcurrency: 3,
       leaseMs: 120_000,
       heartbeatMs: 40_000,
       coding: { enabled: false, publishEnabled: false, appId: null, installationId: null, privateKeyFile: null },
     });
     expect(
-      loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: ` ${hash.toUpperCase()} , ${"b".repeat(64)} ` }).workerApi,
-    ).toMatchObject({ enabled: true, tokenSha256: [hash, "b".repeat(64)], leaseMs: 120_000, heartbeatMs: 40_000 });
+      loadConfig({
+        ...validEnv,
+        WORKER_API_ENABLED: "true",
+        WORKER_API_TOKEN_SHA256: ` ${hash.toUpperCase()} , ${"b".repeat(64)} `,
+        WORKER_API_LEGACY_TOKEN_ORG: "alpha-test",
+        RUNNER_GLOBAL_MAX_CONCURRENCY: "5",
+      }).workerApi,
+    ).toMatchObject({
+      enabled: true,
+      tokenSha256: [hash, "b".repeat(64)],
+      legacyTokenOrg: "alpha-test",
+      globalMaxConcurrency: 5,
+      leaseMs: 120_000,
+      heartbeatMs: 40_000,
+    });
     expect(loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: hash, WORKER_API_LEASE_MS: "300000" }).workerApi?.heartbeatMs).toBe(
       100_000,
     );
-    expect(() => loadConfig({ ...validEnv, WORKER_API_ENABLED: "true" })).toThrow(/WORKER_API_TOKEN_SHA256 is required/);
+    // MO-04: WORKER_API_TOKEN_SHA256 is optional when using DB-backed runner credentials.
+    expect(loadConfig({ ...validEnv, WORKER_API_ENABLED: "true" }).workerApi).toMatchObject({
+      enabled: true,
+      tokenSha256: [],
+      legacyTokenOrg: null,
+      globalMaxConcurrency: 3,
+    });
+    expect(() =>
+      loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_LEGACY_TOKEN_ORG: "Invalid_Slug!" }),
+    ).toThrow(/WORKER_API_LEGACY_TOKEN_ORG/);
+    expect(() =>
+      loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", RUNNER_GLOBAL_MAX_CONCURRENCY: "11" }),
+    ).toThrow(/RUNNER_GLOBAL_MAX_CONCURRENCY/);
     expect(() => loadConfig({ ...validEnv, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: "plain-token-value" })).toThrow(
       /64-character hex/,
     );

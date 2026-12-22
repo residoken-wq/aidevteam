@@ -441,8 +441,12 @@ export function buildNotificationEmailConfig(data: NotificationEmailEnvInput): N
 
 export interface WorkerApiConfig {
   enabled: boolean;
-  /** SHA-256 (hex) of accepted worker tokens. */
+  /** SHA-256 (hex) of accepted legacy worker tokens. */
   tokenSha256: string[];
+  /** MO-04: org slug required for legacy WORKER_API_TOKEN_SHA256; missing -> 401 (fail closed). */
+  legacyTokenOrg?: string | null;
+  /** MO-04: global VPS cap on concurrently RUNNING leased runs across all orgs (1..10, default 3). */
+  globalMaxConcurrency?: number;
   leaseMs: number;
   heartbeatMs: number;
   /** D6-4b: repo tokens and Claude proposals for remote runs (GitHub App + Claude manager in Control Center). */
@@ -466,6 +470,14 @@ export const workerApiEnvShape = {
     .string()
     .optional()
     .transform((v) => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
+  WORKER_API_LEGACY_TOKEN_ORG: z
+    .string()
+    .optional()
+    .transform((v) => {
+      const t = v?.trim();
+      return t ? t : null;
+    }),
+  RUNNER_GLOBAL_MAX_CONCURRENCY: boundedIntEnvSchema("RUNNER_GLOBAL_MAX_CONCURRENCY", 3, 1, 10),
   WORKER_API_LEASE_MS: boundedIntEnvSchema("WORKER_API_LEASE_MS", DEFAULT_WORKER_API_LEASE_MS, 30_000, MAX_TIMING_MS),
   // D6-4b: run-scoped repo tokens and Claude patch proposals for remote workers (keys stay in Control Center).
   WORKER_API_CODING_ENABLED: z
@@ -482,6 +494,8 @@ export const workerApiEnvShape = {
 export interface WorkerApiEnvInput {
   WORKER_API_ENABLED: boolean;
   WORKER_API_TOKEN_SHA256: string[];
+  WORKER_API_LEGACY_TOKEN_ORG: string | null;
+  RUNNER_GLOBAL_MAX_CONCURRENCY: number;
   WORKER_API_LEASE_MS: number;
   WORKER_API_CODING_ENABLED: boolean;
   WORKER_API_PUBLISH_ENABLED: boolean;
@@ -536,20 +550,19 @@ export function validateWorkerApiEnv(data: WorkerApiEnvInput, ctx: z.RefinementC
       message: "WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED is true",
     });
   }
-  if (data.WORKER_API_ENABLED) {
-    if (data.WORKER_API_TOKEN_SHA256.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["WORKER_API_TOKEN_SHA256"],
-        message: "WORKER_API_TOKEN_SHA256 is required when WORKER_API_ENABLED is true",
-      });
-    } else if (data.WORKER_API_TOKEN_SHA256.some((h) => !/^[0-9a-f]{64}$/.test(h))) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["WORKER_API_TOKEN_SHA256"],
-        message: "WORKER_API_TOKEN_SHA256 must be comma-separated 64-character hex SHA-256 values",
-      });
-    }
+  if (data.WORKER_API_LEGACY_TOKEN_ORG !== null && !/^[a-z0-9][a-z0-9-]{1,62}$/.test(data.WORKER_API_LEGACY_TOKEN_ORG)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_LEGACY_TOKEN_ORG"],
+      message: "WORKER_API_LEGACY_TOKEN_ORG must be a valid org slug (^[a-z0-9][a-z0-9-]{1,62}$)",
+    });
+  }
+  if (data.WORKER_API_ENABLED && data.WORKER_API_TOKEN_SHA256.some((h) => !/^[0-9a-f]{64}$/.test(h))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WORKER_API_TOKEN_SHA256"],
+      message: "WORKER_API_TOKEN_SHA256 must be comma-separated 64-character hex SHA-256 values",
+    });
   }
 }
 
@@ -560,6 +573,8 @@ export function buildWorkerApiConfig(data: WorkerApiEnvInput): WorkerApiConfig {
   return {
     enabled: data.WORKER_API_ENABLED,
     tokenSha256: data.WORKER_API_ENABLED ? data.WORKER_API_TOKEN_SHA256 : [],
+    legacyTokenOrg: data.WORKER_API_ENABLED ? data.WORKER_API_LEGACY_TOKEN_ORG : null,
+    globalMaxConcurrency: data.RUNNER_GLOBAL_MAX_CONCURRENCY,
     leaseMs: data.WORKER_API_LEASE_MS,
     heartbeatMs: Math.floor(data.WORKER_API_LEASE_MS / 3),
     coding: {

@@ -52,6 +52,14 @@ sudo sha256sum /etc/aidevteam-runner/worker-token | cut -d" " -f1    # chỉ in 
   2. đặt cả hai hash vào `WORKER_API_TOKEN_SHA256`, cách nhau bởi dấu phẩy;
   3. thay file trên runner, rồi restart worker;
   4. gỡ hash cũ.
+- **Credential gắn org (MO-04, thay cho token chung):**
+  - Tạo credential cho một org (in token ra stdout **một lần**, DB chỉ lưu SHA-256):
+    `node packages/db/dist/admin-cli.js runner credential create <org_slug> <label> <expires_days 1..90> <github_user_id> [--max-concurrency 1|2]`
+  - Liệt kê credential của org (chỉ hiện 8 ký tự đầu của hash):
+    `node packages/db/dist/admin-cli.js runner credential list <org_slug>`
+  - Thu hồi ngay lập tức (401 ở request kế tiếp):
+    `node packages/db/dist/admin-cli.js runner credential revoke <credential_id> <github_user_id>`
+  - Token chung `WORKER_API_TOKEN_SHA256` chỉ còn được chấp nhận khi đặt kèm `WORKER_API_LEGACY_TOKEN_ORG=<org_slug>` (thiếu biến sẽ trả 401 fail-closed). Giới hạn toàn VPS mặc định `RUNNER_GLOBAL_MAX_CONCURRENCY=3`.
 
 ## 4. Các nấc
 

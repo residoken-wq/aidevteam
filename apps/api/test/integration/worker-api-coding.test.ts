@@ -83,6 +83,9 @@ const auth = { Authorization: `Bearer ${TOKEN}` };
 const workerApi = (coding: { enabled: boolean; publishEnabled: boolean }) => ({
   enabled: true,
   tokenSha256: [sha(TOKEN)],
+  legacyTokenOrg: "org-test-a",
+  // Each test leaves a RUNNING run behind; the global runner cap (default 3) is covered in runner-credentials.test.ts.
+  globalMaxConcurrency: 10,
   leaseMs: 120_000,
   heartbeatMs: 40_000,
   coding: { ...coding, appId: 1, installationId: INSTALLATION_ID, privateKeyFile: null },

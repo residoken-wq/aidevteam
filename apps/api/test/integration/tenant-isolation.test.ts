@@ -53,6 +53,7 @@ beforeAll(async () => {
       workerApi: {
         enabled: true,
         tokenSha256: [sha256(WORKER_TOKEN)],
+        legacyTokenOrg: fixtures.alpha.orgSlug,
         leaseMs: 120_000,
         heartbeatMs: 40_000,
         coding: {
@@ -100,13 +101,11 @@ describe("F-01: worker claim chéo org", () => {
       .set("Authorization", `Bearer ${WORKER_TOKEN}`)
       .expect(200);
 
-    // MO-04: khi sửa xong, assertion này đổi thành run === null
-    expect(claimRes.body.run.runId).toBe(betaRunId);
+    expect(claimRes.body).toEqual({ run: null });
   });
 
-  // FIXED BY MO-04: đổi it.fails → it
   // Depends on `claimRes` populated by the preceding setup test (vitest runs tests in a file sequentially).
-  it.fails("Alpha runner must NOT claim a remote_coding run dispatched for Beta", () => {
+  it("Alpha runner must NOT claim a remote_coding run dispatched for Beta", () => {
     expect(claimRes?.body).toEqual({ run: null });
   });
 });

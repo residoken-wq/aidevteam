@@ -179,6 +179,7 @@ beforeAll(async () => {
       workerApi: {
         enabled: true,
         tokenSha256: [createHash("sha256").update(TOKEN).digest("hex")],
+        legacyTokenOrg: "org-test-a",
         leaseMs: 120_000,
         heartbeatMs: 40_000,
         coding: { enabled: true, publishEnabled: true, appId: 1, installationId: INSTALLATION_ID, privateKeyFile: null },
