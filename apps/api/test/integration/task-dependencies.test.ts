@@ -423,4 +423,25 @@ describe("Project-wide dependency edges (Kanban, one request)", () => {
     expect(empty.body.items).toEqual([]);
     expect((await sendReq("get", "/projects/proj-dep/task-dependencies", "maintB")).status).toBe(404);
   });
+
+  it("blocks cross-org dependency reads and writes", async () => {
+    await sendReq("post", "/projects/proj-b/tasks", "maintB").send({ title: "Org B task 1" }).expect(201);
+    await sendReq("post", "/projects/proj-b/tasks", "maintB").send({ title: "Org B task 2" }).expect(201);
+
+    await sendReq("post", DEPS("proj-b", 2), "maintB").send({ dependsOn: 1 }).expect(200);
+
+    // Org A maintainer cannot read or mutate Org B dependencies
+    await sendReq("get", DEPS("proj-b", 2), "maintA").expect(404);
+    await sendReq("post", DEPS("proj-b", 2), "maintA").send({ dependsOn: 1 }).expect(404);
+    await sendReq("delete", DEPS("proj-b", 2), "maintA").send({ dependsOn: 1 }).expect(404);
+
+    // Org B maintainer cannot read or mutate Org A dependencies
+    await sendReq("get", DEPS("proj-dep", 1), "maintB").expect(404);
+    await sendReq("post", DEPS("proj-dep", 2), "maintB").send({ dependsOn: 1 }).expect(404);
+    await sendReq("delete", DEPS("proj-dep", 2), "maintB").send({ dependsOn: 1 }).expect(404);
+
+    // Org B dependency remains intact
+    const bDeps = await sendReq("get", DEPS("proj-b", 2), "maintB").expect(200);
+    expect(bDeps.body.dependsOn).toHaveLength(1);
+  });
 });

@@ -105,12 +105,12 @@ export async function acquireLease(
 /**
  * Releases a lease by setting released_at to now(). Idempotent.
  */
-export async function releaseLease(pool: Pool, id: string): Promise<boolean> {
+export async function releaseLease(pool: Pool, id: string, orgId: string): Promise<boolean> {
   const res = await pool.query(
     `UPDATE worktree_leases
      SET released_at = now()
-     WHERE id = $1 AND released_at IS NULL`,
-    [id],
+     WHERE id = $1 AND org_id = $2 AND released_at IS NULL`,
+    [id, orgId],
   );
   return (res.rowCount ?? 0) > 0;
 }

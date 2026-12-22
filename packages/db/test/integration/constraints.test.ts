@@ -587,7 +587,7 @@ describe("planning constraints (P3-01, AC-1)", () => {
     // Epic in projA cannot point to milestone in projB
     await expect(
       pool.query("INSERT INTO epics (org_id, project_id, slug, title, milestone_id) VALUES ($1, $2, 'epic-a', 'Epic A', $3)", [orgA, projA, msB]),
-    ).rejects.toThrow(/epics_milestone_same_project_fk/);
+    ).rejects.toThrow(/epics_milestone_same_org_fk/);
 
     const epicB = (await pool.query<{ id: string }>(
       "INSERT INTO epics (org_id, project_id, slug, title) VALUES ($1, $2, 'epic-b', 'Epic B') RETURNING id",
@@ -605,7 +605,7 @@ describe("planning constraints (P3-01, AC-1)", () => {
         "INSERT INTO tasks (org_id, project_id, number, title, epic_id) VALUES ($1, $2, 100, 'Task 100', $3)",
         [orgA, projA, epicB],
       ),
-    ).rejects.toThrow(/tasks_epic_same_project_fk/);
+    ).rejects.toThrow(/tasks_epic_same_org_fk/);
 
     // Task in projA cannot point to sprint in projB
     await expect(
@@ -613,7 +613,7 @@ describe("planning constraints (P3-01, AC-1)", () => {
         "INSERT INTO tasks (org_id, project_id, number, title, sprint_id) VALUES ($1, $2, 101, 'Task 101', $3)",
         [orgA, projA, sprintB],
       ),
-    ).rejects.toThrow(/tasks_sprint_same_project_fk/);
+    ).rejects.toThrow(/tasks_sprint_same_org_fk/);
   });
 });
 
