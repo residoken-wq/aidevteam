@@ -1,6 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
   buildUsageResponseFromAggregates,
+  USAGE_TIMEZONE,
   type UsageAnalyticsResponse,
   type UsageByModelItem,
   type UsageByPurposeItem,
@@ -43,8 +44,8 @@ interface DailyRow {
 
 const MONTH_FILTER_SQL = `
   WHERE org_id = $1
-    AND created_at >= ($2::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-    AND created_at < (($2::timestamp + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+    AND created_at >= ($2::timestamp AT TIME ZONE $3)
+    AND created_at < (($2::timestamp + interval '1 month') AT TIME ZONE $3)
 `;
 
 const BUCKET_SELECT_SQL = `
@@ -84,7 +85,7 @@ function mapBucketMetrics(row: BucketRowBase) {
 /**
  * Read-only usage & estimated cost analytics service (P7-03).
  * Never queries provider APIs, never imports invoices, never selects request_id,
- * and scopes all queries by session org_id and Asia/Ho_Chi_Minh month boundaries.
+ * and scopes all queries by session org_id and the org's configured timezone.
  */
 @Injectable()
 export class UsageAnalyticsService {
@@ -93,13 +94,22 @@ export class UsageAnalyticsService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
+  async getOrgTimezone(orgId: string): Promise<string> {
+    const res = await this.pool.query<{ timezone: string }>(
+      "SELECT timezone FROM orgs WHERE id = $1 AND archived_at IS NULL",
+      [orgId],
+    );
+    return res.rows[0]?.timezone ?? USAGE_TIMEZONE;
+  }
+
   async getMonthlyUsage(params: {
     orgId: string;
     month: string;
+    timezone: string;
     rangeUtc: { from: string; to: string };
     startTimestampLocal: string;
   }): Promise<UsageAnalyticsResponse> {
-    const queryParams = [params.orgId, params.startTimestampLocal];
+    const queryParams = [params.orgId, params.startTimestampLocal, params.timezone];
 
     const [purposeRes, modelRes, dailyRes] = await Promise.all([
       this.pool.query<PurposeRow>(
@@ -118,7 +128,7 @@ export class UsageAnalyticsService {
       ),
       this.pool.query<DailyRow>(
         `SELECT
-           to_char((created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD') AS date,
+           to_char((created_at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS date,
            COUNT(*)::int AS total_requests,
            COUNT(*) FILTER (WHERE status = 'reserved')::int AS reserved_requests,
            COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_requests,
@@ -126,7 +136,7 @@ export class UsageAnalyticsService {
            COALESCE(SUM(cost_usd_micros) FILTER (WHERE status IN ('completed', 'failed') AND cost_usd_micros IS NOT NULL), 0)::numeric(38,0)::text AS estimated_cost_usd_micros
            FROM provider_usage
            ${MONTH_FILTER_SQL}
-          GROUP BY to_char((created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD')
+          GROUP BY to_char((created_at AT TIME ZONE $3)::date, 'YYYY-MM-DD')
           ORDER BY date ASC`,
         queryParams,
       ),
@@ -155,6 +165,7 @@ export class UsageAnalyticsService {
 
     return buildUsageResponseFromAggregates({
       month: params.month,
+      timezone: params.timezone,
       rangeUtc: params.rangeUtc,
       monthlyBudgetUsd: this.config.claudeManager.monthlyBudgetUsd,
       byPurpose,

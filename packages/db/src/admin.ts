@@ -15,6 +15,7 @@ import {
   type HotfixState,
   isAnthropicSecretRefAllowed,
   isRoleKey,
+  isValidOrgTimezone,
   manifestMatchesEffectivePolicy,
   parseIncidentId,
   parseReleaseManifest,
@@ -95,6 +96,62 @@ export async function createOrg(pool: Pool, slug: string, name: string): Promise
     await audit(c, "admin.org_created", id, "org", id, { slug });
     return id;
   });
+}
+
+export async function setOrgTimezone(
+  pool: Pool,
+  orgSlug: string,
+  timezone: string,
+): Promise<{ orgId: string; orgSlug: string; previousTimezone: string; timezone: string }> {
+  if (!SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!isValidOrgTimezone(timezone)) {
+    throw new CliUsageError(`invalid timezone '${timezone}'`);
+  }
+  return tx(pool, async (c) => {
+    const tzRes = await c.query("SELECT 1 FROM pg_timezone_names WHERE name = $1", [timezone]);
+    if (tzRes.rowCount === 0) {
+      throw new CliUsageError(`unknown timezone '${timezone}'`);
+    }
+    const org = await c.query<{ id: string; timezone: string }>(
+      "SELECT id, timezone FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+      [orgSlug],
+    );
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+    const previousTimezone = org.rows[0].timezone;
+    await c.query("UPDATE orgs SET timezone = $1, updated_at = now() WHERE id = $2", [timezone, orgId]);
+    await audit(c, "org.timezone_changed", orgId, "org", orgId, {
+      orgSlug,
+      previousTimezone,
+      newTimezone: timezone,
+    });
+    return { orgId, orgSlug, previousTimezone, timezone };
+  });
+}
+
+export async function showOrgTimezone(
+  pool: Pool,
+  orgSlug: string,
+): Promise<{ orgId: string; orgSlug: string; timezone: string }> {
+  if (!SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  const r = await pool.query<{ id: string; slug: string; timezone: string }>(
+    "SELECT id, slug, timezone FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+    [orgSlug],
+  );
+  if (!r.rows[0]) {
+    throw new Error("org not found");
+  }
+  return {
+    orgId: r.rows[0].id,
+    orgSlug: r.rows[0].slug,
+    timezone: r.rows[0].timezone,
+  };
 }
 
 /**
@@ -2833,14 +2890,15 @@ export async function setOrgBudget(pool: Pool, input: SetOrgBudgetInput): Promis
   }
 
   return tx(pool, async (c) => {
-    const org = await c.query<{ id: string }>(
-      "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+    const org = await c.query<{ id: string; timezone: string }>(
+      "SELECT id, timezone FROM orgs WHERE slug = $1 AND archived_at IS NULL",
       [input.orgSlug],
     );
     if (!org.rows[0]) {
       throw new Error("org not found");
     }
     const orgId = org.rows[0].id;
+    const orgDefaultTimezone = org.rows[0].timezone;
 
     const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
     if (allowed.rowCount === 0) {
@@ -2865,7 +2923,7 @@ export async function setOrgBudget(pool: Pool, input: SetOrgBudgetInput): Promis
       `INSERT INTO org_budgets (
          org_id, provider, monthly_budget_usd_micros, timezone, updated_at, updated_by_github_user_id
        ) VALUES (
-         $1, $2, $3, COALESCE($4, 'Asia/Ho_Chi_Minh'), now(), $5
+         $1, $2, $3, COALESCE($4, $6), now(), $5
        )
        ON CONFLICT (org_id, provider) DO UPDATE SET
          monthly_budget_usd_micros = EXCLUDED.monthly_budget_usd_micros,
@@ -2873,7 +2931,7 @@ export async function setOrgBudget(pool: Pool, input: SetOrgBudgetInput): Promis
          updated_at = now(),
          updated_by_github_user_id = EXCLUDED.updated_by_github_user_id
        RETURNING org_id, provider, monthly_budget_usd_micros::text, timezone, updated_at, updated_by_github_user_id::text`,
-      [orgId, input.provider, input.monthlyBudgetUsdMicros.toString(), input.timezone ?? null, input.githubUserId],
+      [orgId, input.provider, input.monthlyBudgetUsdMicros.toString(), input.timezone ?? null, input.githubUserId, orgDefaultTimezone],
     );
     const row = r.rows[0]!;
     await audit(

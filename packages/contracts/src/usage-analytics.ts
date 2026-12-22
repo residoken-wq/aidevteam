@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidOrgTimezone, OrgTimezoneSchema } from "./org";
 
 export const USAGE_TIMEZONE = "Asia/Ho_Chi_Minh" as const;
 export const USAGE_COST_BASIS = "estimate_from_code_pricing_table" as const;
@@ -133,7 +134,7 @@ export const UsageAnalyticsResponseSchema = z
     basis: z.literal(USAGE_COST_BASIS),
     invoice: UsageInvoiceSchema,
     month: UsageMonthSchema,
-    timezone: z.literal(USAGE_TIMEZONE),
+    timezone: OrgTimezoneSchema,
     range_utc: UsageRangeUtcSchema,
     totals: UsageTotalsSchema,
     by_purpose: z.array(UsageByPurposeItemSchema),
@@ -166,20 +167,92 @@ function toTimestampMs(input: Date | string): number {
   return ms;
 }
 
+function getZonedParts(
+  input: Date | string,
+  timeZone: string,
+): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  if (!isValidOrgTimezone(timeZone)) {
+    throw new Error(`Invalid timezone: ${timeZone}`);
+  }
+  const date = new Date(toTimestampMs(input));
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const byType = new Map<string, string>();
+  for (const part of parts) {
+    byType.set(part.type, part.value);
+  }
+  const year = Number(byType.get("year"));
+  const month = Number(byType.get("month"));
+  const day = Number(byType.get("day"));
+  const hour = Number(byType.get("hour"));
+  const minute = Number(byType.get("minute"));
+  const second = Number(byType.get("second"));
+  if ([year, month, day, hour, minute, second].some(Number.isNaN)) {
+    throw new Error(`Failed to format date parts in timezone: ${timeZone}`);
+  }
+  return { year, month, day, hour, minute, second };
+}
+
+function zonedMonthStartUtcMs(year: number, monthNumber: number, timeZone: string): number {
+  const utcGuess = Date.UTC(year, monthNumber - 1, 1, 0, 0, 0, 0);
+  const p1 = getZonedParts(new Date(utcGuess), timeZone);
+  const offset1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute, p1.second, 0) - utcGuess;
+  const candidate1 = utcGuess - offset1;
+  const p2 = getZonedParts(new Date(candidate1), timeZone);
+  const offset2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute, p2.second, 0) - candidate1;
+  return utcGuess - offset2;
+}
+
+/** Format a UTC Date/ISO timestamp as YYYY-MM-DD in the given IANA timezone. */
+export function toDateStringInTimezone(
+  input: Date | string,
+  timeZone: string = USAGE_TIMEZONE,
+): string {
+  if (timeZone === USAGE_TIMEZONE) {
+    const vnDate = new Date(toTimestampMs(input) + HO_CHI_MINH_OFFSET_MS);
+    return vnDate.toISOString().slice(0, 10);
+  }
+  const p = getZonedParts(input, timeZone);
+  return `${String(p.year).padStart(4, "0")}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+/** Format a UTC Date/ISO timestamp as YYYY-MM in the given IANA timezone. */
+export function toMonthStringInTimezone(
+  input: Date | string,
+  timeZone: string = USAGE_TIMEZONE,
+): string {
+  return toDateStringInTimezone(input, timeZone).slice(0, 7);
+}
+
+/** Current YYYY-MM in the given IANA timezone. */
+export function getCurrentMonthInTimezone(
+  timeZone: string = USAGE_TIMEZONE,
+  now: Date = new Date(),
+): string {
+  return toMonthStringInTimezone(now, timeZone);
+}
+
 /** Format a UTC Date/ISO timestamp as YYYY-MM-DD in Asia/Ho_Chi_Minh (UTC+7). */
 export function toHoChiMinhDateString(input: Date | string): string {
-  const vnDate = new Date(toTimestampMs(input) + HO_CHI_MINH_OFFSET_MS);
-  return vnDate.toISOString().slice(0, 10);
+  return toDateStringInTimezone(input, USAGE_TIMEZONE);
 }
 
 /** Format a UTC Date/ISO timestamp as YYYY-MM in Asia/Ho_Chi_Minh (UTC+7). */
 export function toHoChiMinhMonthString(input: Date | string): string {
-  return toHoChiMinhDateString(input).slice(0, 7);
+  return toMonthStringInTimezone(input, USAGE_TIMEZONE);
 }
 
 /** Current YYYY-MM in Asia/Ho_Chi_Minh. */
 export function getCurrentHoChiMinhMonth(now: Date = new Date()): string {
-  return toHoChiMinhMonthString(now);
+  return getCurrentMonthInTimezone(USAGE_TIMEZONE, now);
 }
 
 function parseMonthParts(month: string): { year: number; monthNumber: number; index: number } | null {
@@ -202,8 +275,11 @@ export function shiftUsageMonth(month: string, deltaMonths: number): string {
   return `${String(year).padStart(4, "0")}-${String(monthNumber).padStart(2, "0")}`;
 }
 
-/** Compute the UTC [from, to) half-open bounds for a YYYY-MM month in Asia/Ho_Chi_Minh. */
-export function getMonthRangeUtc(month: string): {
+/** Compute the UTC [from, to) half-open bounds for a YYYY-MM month in the given IANA timezone. */
+export function getMonthRangeUtc(
+  month: string,
+  timeZone: string = USAGE_TIMEZONE,
+): {
   from: string;
   to: string;
   startTimestampLocal: string;
@@ -212,8 +288,16 @@ export function getMonthRangeUtc(month: string): {
   if (!parsed) {
     throw new Error(`Invalid month: ${month}`);
   }
-  const fromUtcMs = Date.UTC(parsed.year, parsed.monthNumber - 1, 1, 0, 0, 0, 0) - HO_CHI_MINH_OFFSET_MS;
-  const toUtcMs = Date.UTC(parsed.year, parsed.monthNumber, 1, 0, 0, 0, 0) - HO_CHI_MINH_OFFSET_MS;
+  const fromUtcMs =
+    timeZone === USAGE_TIMEZONE
+      ? Date.UTC(parsed.year, parsed.monthNumber - 1, 1, 0, 0, 0, 0) - HO_CHI_MINH_OFFSET_MS
+      : zonedMonthStartUtcMs(parsed.year, parsed.monthNumber, timeZone);
+  const nextYear = parsed.monthNumber === 12 ? parsed.year + 1 : parsed.year;
+  const nextMonth = parsed.monthNumber === 12 ? 1 : parsed.monthNumber + 1;
+  const toUtcMs =
+    timeZone === USAGE_TIMEZONE
+      ? Date.UTC(parsed.year, parsed.monthNumber, 1, 0, 0, 0, 0) - HO_CHI_MINH_OFFSET_MS
+      : zonedMonthStartUtcMs(nextYear, nextMonth, timeZone);
   return {
     from: new Date(fromUtcMs).toISOString(),
     to: new Date(toUtcMs).toISOString(),
@@ -243,8 +327,9 @@ export type ResolveUsageMonthResult =
 export function resolveUsageMonth(
   month: string | undefined,
   now: Date = new Date(),
+  timeZone: string = USAGE_TIMEZONE,
 ): ResolveUsageMonthResult {
-  const currentMonth = getCurrentHoChiMinhMonth(now);
+  const currentMonth = getCurrentMonthInTimezone(timeZone, now);
   const currentParts = parseMonthParts(currentMonth)!;
   const target = month ?? currentMonth;
   const targetParts = parseMonthParts(target);
@@ -260,10 +345,10 @@ export function resolveUsageMonth(
     return {
       ok: false,
       code: "month_out_of_range",
-      message: `month must be within the last ${USAGE_MONTH_WINDOW} months in ${USAGE_TIMEZONE}`,
+      message: `month must be within the last ${USAGE_MONTH_WINDOW} months in ${timeZone}`,
     };
   }
-  const range = getMonthRangeUtc(target);
+  const range = getMonthRangeUtc(target, timeZone);
   return {
     ok: true,
     month: target,
@@ -391,9 +476,10 @@ function compareBucketsDesc<T extends { estimated_cost_usd_micros: string; reque
  */
 export function aggregateUsageRows(
   rows: readonly UsageRowInput[],
-  options: { month: string; monthlyBudgetUsd: number | null },
+  options: { month: string; monthlyBudgetUsd: number | null; timezone?: string },
 ): UsageAnalyticsResponse {
-  const range = getMonthRangeUtc(options.month);
+  const timezone = options.timezone ?? USAGE_TIMEZONE;
+  const range = getMonthRangeUtc(options.month, timezone);
   const fromMs = Date.parse(range.from);
   const toMs = Date.parse(range.to);
 
@@ -422,7 +508,7 @@ export function aggregateUsageRows(
     }
     addRowToBucket(mBucket, row);
 
-    const dateStr = toHoChiMinhDateString(row.created_at);
+    const dateStr = toDateStringInTimezone(row.created_at, timezone);
     let dBucket = dailyMap.get(dateStr);
     if (!dBucket) {
       dBucket = {
@@ -462,7 +548,7 @@ export function aggregateUsageRows(
       note: USAGE_INVOICE_NOTE,
     },
     month: options.month,
-    timezone: USAGE_TIMEZONE,
+    timezone,
     range_utc: { from: range.from, to: range.to },
     totals,
     by_purpose: byPurpose,
@@ -482,6 +568,7 @@ export function aggregateUsageRows(
  */
 export function buildUsageResponseFromAggregates(params: {
   month: string;
+  timezone?: string;
   rangeUtc: { from: string; to: string };
   monthlyBudgetUsd: number | null;
   byPurpose: UsageByPurposeItem[];
@@ -537,7 +624,7 @@ export function buildUsageResponseFromAggregates(params: {
       note: USAGE_INVOICE_NOTE,
     },
     month: params.month,
-    timezone: USAGE_TIMEZONE,
+    timezone: params.timezone ?? USAGE_TIMEZONE,
     range_utc: params.rangeUtc,
     totals,
     by_purpose: byPurpose,
