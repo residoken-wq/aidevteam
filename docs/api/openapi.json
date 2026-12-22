@@ -18760,8 +18760,7 @@
                       "pattern": "^(\\d{4})-(0[1-9]|1[0-2])$"
                     },
                     "timezone": {
-                      "type": "string",
-                      "const": "Asia/Ho_Chi_Minh"
+                      "type": "string"
                     },
                     "project": {
                       "type": [
@@ -25885,8 +25884,7 @@
                       "pattern": "^(\\d{4})-(0[1-9]|1[0-2])$"
                     },
                     "timezone": {
-                      "type": "string",
-                      "const": "Asia/Ho_Chi_Minh"
+                      "type": "string"
                     },
                     "range_utc": {
                       "type": "object",
