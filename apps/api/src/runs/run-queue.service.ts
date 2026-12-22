@@ -164,10 +164,12 @@ export class RunQueue {
         const globalCap = orgScope.globalMaxConcurrency ?? 3;
         const globalRes = await client.query<{ count: string }>(
           `SELECT count(*) AS count
-             FROM agent_runs
-            WHERE status = 'RUNNING'
-              AND lease_owner IS NOT NULL
-              AND (lease_expires_at IS NULL OR lease_expires_at > now())`,
+             FROM agent_runs r
+             JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+            WHERE r.status = 'RUNNING'
+              AND w.type = 'remote_coding'
+              AND r.lease_owner IS NOT NULL
+              AND (r.lease_expires_at IS NULL OR r.lease_expires_at > now())`,
         );
         if (parseInt(globalRes.rows[0]!.count, 10) >= globalCap) {
           await client.query("ROLLBACK");
@@ -177,11 +179,13 @@ export class RunQueue {
         if (orgScope.orgMaxConcurrency !== undefined && orgScope.orgMaxConcurrency !== null) {
           const orgRes = await client.query<{ count: string }>(
             `SELECT count(*) AS count
-               FROM agent_runs
-              WHERE org_id = $1
-                AND status = 'RUNNING'
-                AND lease_owner IS NOT NULL
-                AND (lease_expires_at IS NULL OR lease_expires_at > now())`,
+               FROM agent_runs r
+               JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+              WHERE r.org_id = $1
+                AND r.status = 'RUNNING'
+                AND w.type = 'remote_coding'
+                AND r.lease_owner IS NOT NULL
+                AND (r.lease_expires_at IS NULL OR r.lease_expires_at > now())`,
             [orgScope.orgId],
           );
           if (parseInt(orgRes.rows[0]!.count, 10) >= orgScope.orgMaxConcurrency) {

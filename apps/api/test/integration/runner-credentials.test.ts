@@ -76,6 +76,7 @@ const contract: TaskContract = {
 let pool: Pool;
 let app: INestApplication;
 let legacyUnscopedApp: INestApplication;
+let legacyAlphaApp: INestApplication;
 let fixtures: TwoOrgFixtures;
 let alphaToken = "";
 let alphaCredId = "";
@@ -141,6 +142,30 @@ beforeAll(async () => {
   await app.init();
 
   legacyUnscopedApp = app;
+
+  legacyAlphaApp = await createApp({
+    config: testConfig({
+      workerApi: {
+        enabled: true,
+        tokenSha256: [sha256(LEGACY_TOKEN)],
+        legacyTokenOrg: fixtures.alpha.orgSlug,
+        globalMaxConcurrency: 3,
+        leaseMs: 120_000,
+        heartbeatMs: 40_000,
+        coding: {
+          enabled: true,
+          publishEnabled: true,
+          appId: 1,
+          installationId: 12345,
+          privateKeyFile: null,
+        },
+      },
+    }),
+    pool,
+    githubClient: noGithub,
+    workerRunDeps: fakeDeps,
+  });
+  await legacyAlphaApp.init();
 });
 
 beforeEach(async () => {
@@ -171,6 +196,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  await legacyAlphaApp?.close();
   await app?.close();
   await pool?.end();
 });
@@ -325,6 +351,77 @@ describe("Per-org runner credentials (MO-04 / ADR-009 §5)", () => {
       .set("Authorization", `Bearer ${LEGACY_TOKEN}`)
       .send({ label: "legacy-runner", maxConcurrency: 1 })
       .expect(401);
+  });
+
+  it("binds the legacy shared token to WORKER_API_LEGACY_TOKEN_ORG: registers in that org and only claims its runs", async () => {
+    const legacy = () => request(legacyAlphaApp.getHttpServer());
+    const reg = await legacy()
+      .post("/worker-api/v1/instances")
+      .set("Authorization", `Bearer ${LEGACY_TOKEN}`)
+      .send({ label: "legacy-alpha", maxConcurrency: 2 })
+      .expect(201);
+    const inst = reg.body.instanceId as string;
+    const row = await pool.query<{ org_id: string; runner_credential_id: string | null }>(
+      "SELECT org_id, runner_credential_id FROM worker_instances WHERE id = $1",
+      [inst],
+    );
+    expect(row.rows[0]).toEqual({ org_id: fixtures.alpha.orgId, runner_credential_id: null });
+
+    const betaRun = await queueRemoteRun(fixtures.beta.orgId, fixtures.beta.projectId, fixtures.beta.workerId, fixtures.beta.userId);
+    const alphaRun = await queueRemoteRun(fixtures.alpha.orgId, fixtures.alpha.projectId, fixtures.alpha.workerId, fixtures.alpha.userId);
+    const claimed = await legacy()
+      .post(`/worker-api/v1/instances/${inst}/claim`)
+      .set("Authorization", `Bearer ${LEGACY_TOKEN}`)
+      .expect(200);
+    expect(claimed.body.run.runId).toBe(alphaRun);
+    const again = await legacy()
+      .post(`/worker-api/v1/instances/${inst}/claim`)
+      .set("Authorization", `Bearer ${LEGACY_TOKEN}`)
+      .expect(200);
+    expect(again.body).toEqual({ run: null });
+    const betaStatus = await pool.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [betaRun]);
+    expect(betaStatus.rows[0]!.status).toBe("QUEUED");
+  });
+
+  it("lets the legacy token adopt an instance registered before 0051 (org_id NULL); a per-org credential cannot", async () => {
+    const legacy = () => request(legacyAlphaApp.getHttpServer());
+    const pre = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO worker_instances (label, max_concurrency, started_at, last_heartbeat_at)
+         VALUES ('remote:pre-0051', 1, now(), now()) RETURNING id`,
+      )
+    ).rows[0]!.id;
+    const pre2 = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO worker_instances (label, max_concurrency, started_at, last_heartbeat_at)
+         VALUES ('remote:pre-0051-b', 1, now(), now()) RETURNING id`,
+      )
+    ).rows[0]!.id;
+
+    // A per-org credential never adopts an org-less instance.
+    await api()
+      .post(`/worker-api/v1/instances/${pre2}/heartbeat`)
+      .set("Authorization", `Bearer ${betaToken}`)
+      .send({ runs: [] })
+      .expect(404);
+    const stillNull = await pool.query<{ org_id: string | null }>("SELECT org_id FROM worker_instances WHERE id = $1", [pre2]);
+    expect(stillNull.rows[0]!.org_id).toBeNull();
+
+    // The legacy token (bound to Alpha) keeps the running runner alive after deploy.
+    await legacy()
+      .post(`/worker-api/v1/instances/${pre}/heartbeat`)
+      .set("Authorization", `Bearer ${LEGACY_TOKEN}`)
+      .send({ runs: [] })
+      .expect(200);
+    const adopted = await pool.query<{ org_id: string | null }>("SELECT org_id FROM worker_instances WHERE id = $1", [pre]);
+    expect(adopted.rows[0]!.org_id).toBe(fixtures.alpha.orgId);
+
+    // Once adopted by Alpha, Beta credential still gets 404.
+    await api()
+      .post(`/worker-api/v1/instances/${pre}/heartbeat`)
+      .set("Authorization", `Bearer ${betaToken}`)
+      .send({ runs: [] })
+      .expect(404);
   });
 
   it("keeps two orgs with identical worker slugs completely isolated", async () => {

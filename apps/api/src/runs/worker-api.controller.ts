@@ -86,7 +86,7 @@ export class WorkerApiController {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
     const input = parseOr422(WorkerApiHeartbeatRequestSchema, body);
-    await this.requireInstanceInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(id, api);
     if (!(await this.runQueue.heartbeatInstance(id))) {
       throw new GoneException({ statusCode: 410, message: "instance_stopped" });
     }
@@ -99,7 +99,7 @@ export class WorkerApiController {
   async stop(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<void> {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
-    await this.requireInstanceInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(id, api);
     await this.runQueue.stopInstance(id);
   }
 
@@ -109,7 +109,7 @@ export class WorkerApiController {
   async claim(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<WorkerApiClaimResponse> {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
-    await this.requireInstanceInOrg(id, api.orgId);
+    await this.requireInstanceInOrg(id, api);
     // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" workers.
     const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding", {
       orgId: api.orgId,
@@ -152,7 +152,7 @@ export class WorkerApiController {
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiCompleteRequestSchema, body);
     await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     // Only the instance holding the lease may finish the run (the claim token is checked again on update).
     const owned = await this.pool.query(
       `SELECT 1 FROM agent_runs WHERE id = $1 AND org_id = $4 AND lease_owner = $2 AND claim_token = $3 AND status = 'RUNNING'`,
@@ -184,7 +184,7 @@ export class WorkerApiController {
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiRepoTokenRequestSchema, body);
     await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     return this.runs.repoToken({ runId: id, instanceId: input.instanceId, claimToken: input.claimToken }, input.purpose);
   }
 
@@ -202,7 +202,7 @@ export class WorkerApiController {
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiProposePatchRequestSchema, body);
     await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     const proposal = await this.runs.proposePatch(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       input.files,
@@ -222,17 +222,30 @@ export class WorkerApiController {
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiPullRequestRequestSchema, body);
     await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api.orgId);
+    await this.requireInstanceInOrg(input.instanceId, api);
     return this.runs.pullRequest(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       { branch: input.branch, headSha: input.headSha, summary: input.summary },
     );
   }
 
-  private async requireInstanceInOrg(instanceId: string, orgId: string): Promise<void> {
+  private async requireInstanceInOrg(
+    instanceId: string,
+    api: { orgId: string; credentialId: string | null },
+  ): Promise<void> {
+    if (api.credentialId === null) {
+      // Instances registered before 0051 have no org. The legacy shared token is bound to one org
+      // (WORKER_API_LEGACY_TOKEN_ORG), so it adopts them on first use instead of stranding the
+      // running runner with 404s. Credential-registered instances always carry an org already.
+      await this.pool.query(
+        `UPDATE worker_instances SET org_id = $2
+          WHERE id = $1 AND org_id IS NULL AND runner_credential_id IS NULL`,
+        [instanceId, api.orgId],
+      );
+    }
     const res = await this.pool.query(
       `SELECT 1 FROM worker_instances WHERE id = $1 AND org_id = $2`,
-      [instanceId, orgId],
+      [instanceId, api.orgId],
     );
     if ((res.rowCount ?? 0) === 0) {
       throw new NotFoundException();
