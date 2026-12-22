@@ -100,11 +100,12 @@ async function contextFor(browser, token) {
         await actions.locator("summary", { hasText: "Thao tác" }).click();
       }
       await card.getByLabel("Chuyển sang").selectOption({ label: "Cần làm" });
-      const done = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/1/transitions"),
-      );
-      await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-      await done;
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/1/transitions"),
+        ),
+        card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+      ]);
 
       // Check agent table shows "Đang làm 1 / 1"
       await page.goto(`${BASE}/agents`);
