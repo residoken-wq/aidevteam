@@ -20,6 +20,7 @@ import {
   planHotfixTransition,
   planReleaseTrain,
   planReleaseTrainWindows,
+  PROVIDERS,
   RELEASE_MANIFEST_MAX_BYTES,
   type ReleaseManifestV1,
   type ReleasePolicyFailureReason,
@@ -32,6 +33,7 @@ import {
 } from "@aidevteam/contracts";
 import { readFileSync, statSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
+import { parseGithubUserId } from "./allowlist";
 import { loadReleasePolicy } from "./policy-loader";
 
 /**
@@ -2706,4 +2708,225 @@ export async function listHotfixes(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }));
+}
+
+const USD_DEC_RE = /^\d+(?:\.\d{1,6})?$/;
+const MAX_ORG_BUDGET_USD_MICROS = 1_000_000_000_000n; // $1,000,000
+
+export type BudgetProvider = (typeof PROVIDERS)[number];
+
+export interface SetOrgBudgetInput {
+  orgSlug: string;
+  provider: BudgetProvider;
+  monthlyBudgetUsdMicros: bigint;
+  githubUserId: number;
+  timezone?: string;
+}
+
+export interface OrgBudgetRecord {
+  orgId: string;
+  orgSlug: string;
+  provider: BudgetProvider;
+  monthlyBudgetUsdMicros: string;
+  timezone: string;
+  updatedAt: Date;
+  updatedByGithubUserId: number | null;
+}
+
+export function parseUsdToMicros(rawUsd: string): bigint {
+  const trimmed = rawUsd.trim();
+  if (!USD_DEC_RE.test(trimmed)) {
+    throw new CliUsageError("usd must be a non-negative number with at most 6 decimal places");
+  }
+  const [intPart, fracPart = ""] = trimmed.split(".");
+  const micros = BigInt(intPart!) * 1_000_000n + BigInt(fracPart.padEnd(6, "0"));
+  if (micros > MAX_ORG_BUDGET_USD_MICROS) {
+    throw new CliUsageError("usd must be at most 1000000");
+  }
+  return micros;
+}
+
+export function validateSetOrgBudgetArgs(input: {
+  orgSlug: string;
+  provider: string;
+  usd: string;
+  githubUserId: string;
+  timezone?: string;
+}): SetOrgBudgetInput {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!(PROVIDERS as readonly string[]).includes(input.provider)) {
+    throw new CliUsageError(`unknown provider '${input.provider}'; allowed: ${PROVIDERS.join(", ")}`);
+  }
+  const monthlyBudgetUsdMicros = parseUsdToMicros(input.usd);
+  const githubUserId = parseGithubUserId(input.githubUserId);
+  if (input.timezone !== undefined) {
+    const tz = input.timezone.trim();
+    if (!tz || tz.length > 64 || /[\r\n\0]/.test(tz)) {
+      throw new CliUsageError("timezone must be a valid IANA timezone name (1-64 chars)");
+    }
+    return {
+      orgSlug: input.orgSlug,
+      provider: input.provider as BudgetProvider,
+      monthlyBudgetUsdMicros,
+      githubUserId,
+      timezone: tz,
+    };
+  }
+  return {
+    orgSlug: input.orgSlug,
+    provider: input.provider as BudgetProvider,
+    monthlyBudgetUsdMicros,
+    githubUserId,
+  };
+}
+
+/**
+ * Set or update an org's monthly budget for a provider (MO-05).
+ * Requires an allowlisted GitHub user id and writes an audit event in the same transaction.
+ */
+export async function setOrgBudget(pool: Pool, input: SetOrgBudgetInput): Promise<OrgBudgetRecord> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!(PROVIDERS as readonly string[]).includes(input.provider)) {
+    throw new CliUsageError(`unknown provider '${input.provider}'; allowed: ${PROVIDERS.join(", ")}`);
+  }
+  if (input.monthlyBudgetUsdMicros < 0n || input.monthlyBudgetUsdMicros > MAX_ORG_BUDGET_USD_MICROS) {
+    throw new CliUsageError("monthlyBudgetUsdMicros must be between 0 and 1000000000000");
+  }
+  if (!Number.isSafeInteger(input.githubUserId) || input.githubUserId <= 0) {
+    throw new CliUsageError("github user id must be a positive integer");
+  }
+
+  return tx(pool, async (c) => {
+    const org = await c.query<{ id: string }>(
+      "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+      [input.orgSlug],
+    );
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    if (input.timezone !== undefined) {
+      const tzRes = await c.query("SELECT 1 FROM pg_timezone_names WHERE name = $1", [input.timezone]);
+      if (tzRes.rowCount === 0) {
+        throw new CliUsageError(`unknown timezone '${input.timezone}'`);
+      }
+    }
+
+    const r = await c.query<{
+      org_id: string;
+      provider: BudgetProvider;
+      monthly_budget_usd_micros: string;
+      timezone: string;
+      updated_at: Date;
+      updated_by_github_user_id: string | null;
+    }>(
+      `INSERT INTO org_budgets (
+         org_id, provider, monthly_budget_usd_micros, timezone, updated_at, updated_by_github_user_id
+       ) VALUES (
+         $1, $2, $3, COALESCE($4, 'Asia/Ho_Chi_Minh'), now(), $5
+       )
+       ON CONFLICT (org_id, provider) DO UPDATE SET
+         monthly_budget_usd_micros = EXCLUDED.monthly_budget_usd_micros,
+         timezone = COALESCE($4, org_budgets.timezone),
+         updated_at = now(),
+         updated_by_github_user_id = EXCLUDED.updated_by_github_user_id
+       RETURNING org_id, provider, monthly_budget_usd_micros::text, timezone, updated_at, updated_by_github_user_id::text`,
+      [orgId, input.provider, input.monthlyBudgetUsdMicros.toString(), input.timezone ?? null, input.githubUserId],
+    );
+    const row = r.rows[0]!;
+    await audit(
+      c,
+      "admin.org_budget_set",
+      orgId,
+      "org_budget",
+      `${orgId}:${input.provider}`,
+      {
+        orgSlug: input.orgSlug,
+        provider: input.provider,
+        monthlyBudgetUsdMicros: row.monthly_budget_usd_micros,
+        timezone: row.timezone,
+      },
+      input.githubUserId,
+    );
+    return {
+      orgId: row.org_id,
+      orgSlug: input.orgSlug,
+      provider: row.provider,
+      monthlyBudgetUsdMicros: row.monthly_budget_usd_micros,
+      timezone: row.timezone,
+      updatedAt: row.updated_at,
+      updatedByGithubUserId: row.updated_by_github_user_id ? Number(row.updated_by_github_user_id) : null,
+    };
+  });
+}
+
+/**
+ * List configured org provider budgets (optionally filtered by org_slug), recording an audit event (MO-05).
+ */
+export async function listOrgBudgets(pool: Pool, orgSlug?: string): Promise<OrgBudgetRecord[]> {
+  if (orgSlug !== undefined && !SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  return tx(pool, async (c) => {
+    let orgId: string | null = null;
+    if (orgSlug !== undefined) {
+      const org = await c.query<{ id: string }>(
+        "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+        [orgSlug],
+      );
+      if (!org.rows[0]) {
+        throw new Error("org not found");
+      }
+      orgId = org.rows[0].id;
+    }
+
+    const r = await c.query<{
+      org_id: string;
+      org_slug: string;
+      provider: BudgetProvider;
+      monthly_budget_usd_micros: string;
+      timezone: string;
+      updated_at: Date;
+      updated_by_github_user_id: string | null;
+    }>(
+      `SELECT ob.org_id,
+              o.slug AS org_slug,
+              ob.provider,
+              ob.monthly_budget_usd_micros::text,
+              ob.timezone,
+              ob.updated_at,
+              ob.updated_by_github_user_id::text
+         FROM org_budgets ob
+         JOIN orgs o ON o.id = ob.org_id
+        WHERE o.archived_at IS NULL
+          AND ($1::uuid IS NULL OR ob.org_id = $1)
+        ORDER BY o.slug ASC, ob.provider ASC`,
+      [orgId],
+    );
+
+    await audit(c, "admin.org_budget_listed", orgId, orgId ? "org" : "instance", orgId ?? "all", {
+      ...(orgSlug ? { orgSlug } : {}),
+      count: String(r.rows.length),
+    });
+
+    return r.rows.map((row) => ({
+      orgId: row.org_id,
+      orgSlug: row.org_slug,
+      provider: row.provider,
+      monthlyBudgetUsdMicros: row.monthly_budget_usd_micros,
+      timezone: row.timezone,
+      updatedAt: row.updated_at,
+      updatedByGithubUserId: row.updated_by_github_user_id ? Number(row.updated_by_github_user_id) : null,
+    }));
+  });
 }
