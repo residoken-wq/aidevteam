@@ -278,6 +278,7 @@ export class ClaudeManager {
       purpose: params.purpose,
       reserveUsdMicros,
       monthlyBudgetUsd,
+      defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
       auditActionOnExceeded: "manager.budget_exceeded",
     });
 
@@ -307,7 +308,7 @@ export class ClaudeManager {
     try {
       response = await this.client.createMessage(requestParams);
     } catch (err) {
-      await this.markUsageFailed(usageId, null, 0);
+      await this.markUsageFailed(params.orgId, usageId, null, 0);
       throw err;
     }
 
@@ -337,7 +338,7 @@ export class ClaudeManager {
 
     // Refusal handling
     if (response.stop_reason === "refusal") {
-      await this.markUsageFailed(usageId, response, costUsdMicros);
+      await this.markUsageFailed(params.orgId, usageId, response, costUsdMicros);
       const category = response.stop_details?.category ?? null;
       throw new ManagerError("refused", "Claude Manager request was refused by model", {
         category,
@@ -348,7 +349,7 @@ export class ClaudeManager {
 
     // Max tokens stop reason handling
     if (response.stop_reason === "max_tokens") {
-      await this.markUsageFailed(usageId, response, costUsdMicros);
+      await this.markUsageFailed(params.orgId, usageId, response, costUsdMicros);
       throw new ManagerError("invalid_output", "Claude Manager response reached max_tokens", {
         usageId,
         model: actualModel,
@@ -362,7 +363,7 @@ export class ClaudeManager {
     try {
       parsedJson = JSON.parse(rawText);
     } catch (err) {
-      await this.markUsageFailed(usageId, response, costUsdMicros);
+      await this.markUsageFailed(params.orgId, usageId, response, costUsdMicros);
       throw new ManagerError("invalid_output", "Failed to parse model response as JSON", {
         cause: err,
         usageId,
@@ -373,7 +374,7 @@ export class ClaudeManager {
     // Validate with Zod schema
     const validation = params.schema.safeParse(parsedJson);
     if (!validation.success) {
-      await this.markUsageFailed(usageId, response, costUsdMicros);
+      await this.markUsageFailed(params.orgId, usageId, response, costUsdMicros);
       throw new ManagerError("invalid_output", "Model output does not match required schema", {
         cause: validation.error,
         usageId,
@@ -383,6 +384,7 @@ export class ClaudeManager {
 
     // Phase 4: Mark usage completed and log audit
     await completeProviderUsage(this.pool, {
+      orgId: params.orgId,
       usageId,
       model: actualModel,
       costUsdMicros,
@@ -414,6 +416,7 @@ export class ClaudeManager {
   }
 
   private async markUsageFailed(
+    orgId: string,
     usageId: string,
     response: {
       id?: string;
@@ -428,6 +431,7 @@ export class ClaudeManager {
     costUsdMicros: number,
   ): Promise<void> {
     await failProviderUsage(this.pool, {
+      orgId,
       usageId,
       model: response?.model,
       costUsdMicros,

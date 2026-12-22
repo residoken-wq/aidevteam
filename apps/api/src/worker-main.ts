@@ -87,7 +87,10 @@ async function main(): Promise<void> {
   const coding = config.codingRunner;
   if (coding?.enabled && config.claudeManager && coding.repoRoot !== null && coding.worktreeRoot !== null) {
     // D-6 (D6-1): every run this worker claims becomes a real coding run; the mock runner is not used.
-    const adapter = new ClaudeCodingAdapter(pool, { claudeManager: config.claudeManager });
+    const adapter = new ClaudeCodingAdapter(pool, {
+      claudeManager: config.claudeManager,
+      defaultBudgetOrg: config.defaultBudgetOrg ?? null,
+    });
     const sync = coding.repoSync;
     let syncer: GithubRepoSyncer | null = null;
     let publisher: GithubRunPublisher | null = null;
@@ -173,6 +176,7 @@ async function main(): Promise<void> {
     const prReviewGithub = createPrReviewGithubClient(httpClient, tokenProvider);
     const managerConfig = {
       claudeManager: config.claudeManager,
+      defaultBudgetOrg: config.defaultBudgetOrg ?? null,
     } as AppConfig;
     const claudeManager = new ClaudeManager(pool, managerConfig);
     const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager, {
