@@ -1,8 +1,12 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { type TaskContract } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
 import { loadRemoteWorkerConfig, readWorkerToken } from "../../src/remote-worker-config";
-import { RemoteRunQueue } from "../../src/runs/remote/remote-worker";
+import { createRemoteCodingRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
 import { parseControlCenterUrl, WorkerApiClient, WorkerApiError } from "../../src/runs/remote/worker-api-client";
 
 /** D-6 slice D6-4c: Worker API client, remote queue and remote worker config. Fake values only. */
@@ -143,6 +147,93 @@ describe("RemoteRunQueue (D6-4c)", () => {
     expect(completed).toEqual([{ instanceId: INSTANCE, claimToken: CLAIM, status: "SUCCEEDED", summary: "ok", log: "", errorCode: null }]);
     expect(queue.context(RUN)).toBeNull();
     expect(() => queue.held(RUN)).toThrow("run_not_held");
+  });
+
+  it("MO-10: records redacted worktree cleanup path and before/after bytes in the completed run log", async () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "remote-cleanup-")));
+    try {
+      const origin = path.join(tmp, "origin");
+      const repoRoot = path.join(tmp, "repos");
+      const worktreeRoot = path.join(tmp, "worktrees");
+      fs.mkdirSync(path.join(origin, "src"), { recursive: true });
+      fs.writeFileSync(path.join(origin, "src", "a.ts"), "export const a = 1;\n");
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).trim();
+      git(origin, "init", "-q", "-b", "main");
+      git(origin, "config", "core.autocrlf", "false");
+      git(origin, "add", ".");
+      git(origin, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init");
+
+      const contract: TaskContract = {
+        version: 1,
+        objective: "Set a to 2",
+        acceptanceCriteria: [{ id: "AC-1", text: "a equals 2" }],
+        allowedPaths: ["src/**"],
+        forbiddenPaths: [],
+        testCommands: [],
+        outOfScope: [],
+        notes: null,
+      };
+      const patch = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-export const a = 1;", "+export const a = 2;", ""].join("\n");
+      const completed: Array<{ log: string; status: string }> = [];
+      const client = {
+        register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+        stop: async () => undefined,
+        claim: async () => ({
+          ...claimed,
+          contract,
+        }),
+        heartbeat: async () => ({ renewed: [RUN], lost: [] }),
+        complete: async (_runId: string, body: { log: string; status: string }) => {
+          completed.push(body);
+          return true;
+        },
+        repoToken: async () => ({
+          token: ["gh", "s_"].join("") + "x".repeat(24),
+          fullName: "example-org/example-repo",
+          defaultBranch: "main",
+        }),
+        proposePatch: async () => ({
+          summary: "set a to 2",
+          patch,
+          touchedPaths: ["src/a.ts"],
+          notes: [],
+        }),
+        pullRequest: async () => {
+          throw new Error("not used");
+        },
+      };
+
+      const queue = new RemoteRunQueue(client);
+      await queue.registerInstance("runner", 1);
+      await queue.claim(INSTANCE);
+      const runner = createRemoteCodingRunner(queue, client, {
+        repoRoot,
+        worktreeRoot,
+        publish: false,
+        testRemoteUrl: pathToFileURL(origin).href,
+      });
+
+      const out = await runner.run({ runId: RUN, attempt: 1 });
+      expect(out.status).toBe("SUCCESS");
+      const expectedWorktree = path.join(worktreeRoot, RUN);
+      expect(fs.existsSync(expectedWorktree)).toBe(false);
+
+      const fakeSecret = ["gh", "p_"].join("") + "y".repeat(24);
+      await queue.complete(RUN, CLAIM, {
+        status: "SUCCEEDED",
+        summary: out.summary,
+        log: `result token=${fakeSecret}`,
+        errorCode: null,
+      });
+      expect(completed).toHaveLength(1);
+      expect(completed[0]!.log).not.toContain(fakeSecret);
+      expect(completed[0]!.log).toContain("[REDACTED]");
+      expect(completed[0]!.log).toContain(`worktree_cleanup path=${expectedWorktree}`);
+      expect(completed[0]!.log).toMatch(/bytes_before=[1-9][0-9]* bytes_after=0 removed=true/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 
