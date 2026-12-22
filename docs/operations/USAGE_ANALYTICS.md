@@ -55,3 +55,16 @@
   - Trên VPS (qua container `api`):
     - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
     - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org list [org_slug]`
+
+## 5. Resolver `secret_ref` theo tài khoản provider và hành vi fallback (MO-06, ADR-007, ADR-010 §2.2)
+
+- **Allowlist `secret_ref` cho Anthropic (`apps/api/src/providers/provider-secret-resolver.ts`):**
+  1. `env:AIDEV_SECRET_ANTHROPIC_<TÊN>` — `<TÊN>` chỉ gồm `[A-Z0-9_]` (đọc từ biến môi trường trên Control Center).
+  2. `file:/run/secrets/anthropic-<tên>` — `<tên>` chỉ gồm `[a-z0-9-]`, không chứa `..`, không thêm `/` (khuyến nghị dùng mount chỉ đọc vì đổi file không cần restart container).
+  - Mọi tham chiếu ngoài allowlist, biến/file rỗng, tài khoản khác org (`WHERE id = $1 AND org_id = $2`), `provider != 'anthropic'`, `license_status != 'approved'`, hoặc đã lưu trữ đều bị từ chối (fail closed). Giá trị secret không bao giờ được cache, log, hay ghi vào audit/response/`provider_usage`.
+- **Chọn key và hành vi fallback (`ClaudeCodingAdapter`):**
+  - **Agent có tài khoản hợp lệ cùng org:** dùng key của tài khoản (`keySource=account`), ghi `provider_account_id` vào `provider_usage`.
+  - **Agent có tài khoản nhưng không đọc được key:** **chỉ org mặc định** (`DEFAULT_BUDGET_ORG`) được fallback sang `ANTHROPIC_API_KEY` (`keySource=default_fallback`), ghi audit `provider.key_fallback_used` (`key_source=default_fallback`, không ghi giá trị key hay đường dẫn), và tính chi phí vào ngân sách org/key mặc định (`provider_account_id = NULL`). Mọi org khác fail closed (`provider_key_unavailable`).
+  - **Agent không có tài khoản:** org mặc định dùng `ANTHROPIC_API_KEY` (`keySource=default`); mọi org khác fail closed (`provider_key_unavailable`).
+  - **Claude Manager và PR review (`ClaudeManager`):** giữ key mặc định và chỉ phục vụ org trùng `DEFAULT_BUDGET_ORG`; org khác bị từ chối (`provider_key_unavailable`).
+- **Đang chờ quyết định/migration (MO-06):** Lệnh `admin provider secret-ref clear` và việc ẩn `secret_ref` thành trạng thái `configured`/`missing` trên API/UI `org_admin` cần migration bỏ ràng buộc `NOT NULL` trên `provider_accounts.secret_ref` (`0005_provider_accounts.up.sql`).

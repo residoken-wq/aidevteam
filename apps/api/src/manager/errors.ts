@@ -2,7 +2,8 @@ export type ManagerErrorCode =
   | "manager_disabled"
   | "budget_exceeded"
   | "invalid_output"
-  | "refused";
+  | "refused"
+  | "provider_key_unavailable";
 
 export class ManagerError extends Error {
   constructor(

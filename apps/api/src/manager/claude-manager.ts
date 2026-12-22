@@ -21,6 +21,7 @@ import {
   failProviderUsage,
   reserveProviderBudget,
 } from "../providers/budget";
+import { isDefaultBudgetOrg } from "../providers/provider-secret-resolver";
 import {
   type ClaudeClientInterface,
   RealClaudeClient,
@@ -249,6 +250,14 @@ export class ClaudeManager {
   }): Promise<{ data: T; usageId: string; model: string; contentTruncated: boolean }> {
     if (!this.config.claudeManager.enabled || !this.client) {
       throw new ManagerError("manager_disabled", "Claude Manager is disabled");
+    }
+
+    // ADR-010 §2.2: Manager & PR review use the default key and serve only the default org.
+    if (!(await isDefaultBudgetOrg(this.pool, params.orgId, this.config.defaultBudgetOrg ?? null))) {
+      throw new ManagerError(
+        "provider_key_unavailable",
+        "Claude Manager is only available for the default org",
+      );
     }
 
     const systemPrompt = params.systemPrompt ?? MANAGER_SYSTEM_PROMPT;
