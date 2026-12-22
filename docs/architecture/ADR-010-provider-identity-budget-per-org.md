@@ -1,6 +1,6 @@
 # ADR-010: Định danh provider account và ngân sách theo org
 
-- **Trạng thái:** `PROPOSED` (soạn theo D-2026-12-21-21; chờ Owner duyệt)
+- **Trạng thái:** `ACCEPTED` (soạn theo D-2026-12-21-21; Owner duyệt bằng việc merge PR #332 ngày 22/12/2026, D-2026-12-22-02)
 - **Ngày:** 21/12/2026
 - **Người soạn:** Claude (AI)
 - **Liên quan:**
