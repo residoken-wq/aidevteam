@@ -1,0 +1,15 @@
+{
+  "name": "sdk-0-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SDK-0 spike: verify @anthropic-ai/claude-agent-sdk via fake local proxy (ADR-013 section 5)",
+  "license": "UNLICENSED",
+  "scripts": {
+    "test": "node --test fake-proxy.test.mjs",
+    "spike": "node run-spike.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.355"
+  }
+}

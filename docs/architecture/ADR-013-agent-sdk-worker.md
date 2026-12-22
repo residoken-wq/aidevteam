@@ -1,6 +1,7 @@
 # ADR-013: Agent SDK worker (`sdk_agent`) có proxy LLM và duyệt tool qua UI
 
 - **Trạng thái:** `ACCEPTED` (soạn theo D-2026-12-22-04; Owner đồng ý theo đề xuất, kể cả mục "Owner cần kiểm tra", và merge PR #347 ngày 22/12/2026, D-2026-12-22-05). **Chỉ triển khai sau gate G1.**
+- **Bổ sung 22/12/2026 (D-2026-12-22-06):** 4 điều chỉnh sau spike SDK-0 ([SDK-0_SPIKE_REPORT.md](../reports/SDK-0_SPIKE_REPORT.md), PR #349): §2.2 (đường dẫn proxy), §2.3 (env + danh sách tool), §2.4 (tool mặc định của SDK), §2.8 (điều khoản Anthropic).
 - **Ngày:** 22/12/2026
 - **Người soạn:** Claude (AI)
 - **Liên quan:**
@@ -41,13 +42,16 @@
   - cờ hệ thống `SDK_AGENT_ENABLED=false`;
   - cờ theo org trong DB, do Platform Operator bật.
 - Bật trên production cần Owner duyệt riêng, như D-6.
+- Pin `@anthropic-ai/claude-agent-sdk` đúng phiên bản đã qua spike (hiện `0.3.355`). Dung lượng gói kèm binary khoảng 358 MB; RAM đỉnh của `claude` khoảng 190–220 MB trong kịch bản giả (SDK-0, V9, Windows). Image runner và cap §2.1 tính theo số này cộng phần build/test của repo; số đo Linux/gVisor còn `UNVERIFIED`.
 - Cap đồng thời của `sdk_agent` là **1 run cho toàn VPS runner**, cho tới khi spike đo được tải. Cap này là giới hạn riêng, nằm trong cap toàn VPS của ADR-009.
 
 ### 2.2 Proxy LLM trên Control Center (Q2)
 
 - Endpoint `POST /llm-proxy/v1/messages` chạy trong process `api`, sau cờ `SDK_AGENT_ENABLED`.
-  - Chỉ cho phép đúng đường dẫn và phương thức mà Claude Code cần; danh sách cụ thể xác minh ở spike.
-  - Mọi đường dẫn khác trả 404.
+  - Chỉ cho phép đúng đường dẫn và phương thức mà Claude Code cần. Theo SDK-0 (SDK `0.3.355`, CLI `2.1.355`), CLI gọi `POST <base>/v1/messages?beta=true`. Proxy khớp **pathname** `/llm-proxy/v1/messages` và chỉ chấp nhận query rỗng hoặc đúng `beta=true`. Query khác trả 400.
+  - Worker đặt `ANTHROPIC_BASE_URL=<origin Control Center>/llm-proxy`.
+  - Mọi đường dẫn khác trả 404, gồm `HEAD /api/hello` và `/v1/messages/count_tokens` (fail closed). SDK-0 chưa thấy `count_tokens` trong phiên 1–4 lượt. Nếu E2E trên repo thử cho thấy phiên dài cần `count_tokens`, mở bằng một PR riêng có Owner duyệt; không tự mở.
+  - Khi nâng phiên bản SDK/CLI, chạy lại spike để đối chiếu danh sách đường dẫn trước khi đổi pin.
 - **Run token:**
   - Sinh bằng `crypto.randomBytes(32)` khi run được claim. DB chỉ lưu sha256. Token gắn với `(run_id, org_id, worker_instance_id)`.
   - Hết hạn cùng lease. Bị thu hồi ngay khi run kết thúc, bị huỷ hoặc mất lease.
@@ -70,9 +74,10 @@ Worker gọi `query()` của `@anthropic-ai/claude-agent-sdk` (phiên bản pin 
 |---|---|---|
 | `cwd` | worktree của run | Chỉ làm trong worktree |
 | `settingSources` | `[]` | Không nạp `CLAUDE.md`, `.claude/settings*`, skills của repo sản phẩm. Đó là dữ liệu không tin cậy |
-| `env` | allowlist: `PATH`, `HOME` (thư mục tạm của run), `CLAUDE_CONFIG_DIR` (riêng cho run), `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, biến base URL và run token của proxy | Trong TypeScript, `env` **thay thế** toàn bộ môi trường. Không truyền token worker, PG*, token GitHub |
+| `env` | allowlist: `PATH`, `HOME` (thư mục tạm của run), `CLAUDE_CONFIG_DIR` (riêng cho run), `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, **`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (bắt buộc)**, `ANTHROPIC_BASE_URL` của proxy, run token trong `ANTHROPIC_API_KEY` | Trong TypeScript, `env` **thay thế** toàn bộ môi trường. Không truyền token worker, PG*, token GitHub. SDK-0: thiếu `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` thì CLI vẫn thử kết nối `api.anthropic.com` và một endpoint telemetry bên thứ ba dù đã đặt base URL. Worker từ chối khởi động agent nếu biến này không có trong env |
 | `permissionMode` | `default` | Không dùng `bypassPermissions` hay `acceptEdits` |
-| `disallowedTools` | `WebFetch`, `WebSearch`, tạo subagent, mọi MCP ngoài | Luôn bị kiểm, kể cả khi mode khác |
+| `tools` | allowlist đúng `Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash` | SDK-0: mặc định CLI nạp khoảng 30 tool (§2.4). Chỉ liệt kê tool bị chặn là không đủ |
+| `disallowedTools` | `WebFetch`, `WebSearch`, `Agent`, `Task`, `ListAgents`, `SendMessage`, `Workflow`, `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `ToolSearch`, `Skill`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `EnterWorktree`, `ExitWorktree`, `NotebookEdit`, `ReportFindings`, `PushNotification`, `PowerShell`, mọi MCP ngoài | Lớp thứ hai, luôn bị kiểm kể cả khi mode khác. Worker kiểm `system.init.tools` của phiên: có tool ngoài allowlist `tools` thì `interrupt()` và run `FAILED` (`error_code = sdk_tool_policy_violation`) |
 | `canUseTool` | chính sách §2.4 | Hàm async, chờ quyết định của người được |
 | `maxTurns` | từ contract, mặc định 40 | Tài liệu không có timeout cấp phiên |
 | `maxBudgetUsd` | bằng trần chi phí của run | Lớp chặn thứ hai, phía client (chỉ là ước tính) |
@@ -92,6 +97,8 @@ Worker gọi `query()` của `@anthropic-ai/claude-agent-sdk` (phiên bản pin 
 | `Bash` có lệnh trùng nguyên văn một lệnh trong `contract.testCommands` | Cho phép tự động |
 | `Bash` khác | **Hỏi người** (§2.5) |
 | Mọi tool khác | Từ chối |
+
+- SDK `0.3.355` / CLI `2.1.355` mặc định bật cả các tool điều phối và lập lịch (`Agent`, `Task`, `Workflow`, `CronCreate`, `ScheduleWakeup`, `ToolSearch`, `Skill`…) và `PowerShell` trên Windows (SDK-0, V7). Vì vậy chính sách tool dựa trên **allowlist** `tools` (§2.3), không dựa vào danh sách cấm. Khi nâng phiên bản SDK, đối chiếu lại `system.init.tools` trong spike.
 
 - Đường dẫn được chuẩn hoá (realpath trong worktree, chặn `..` và symlink ra ngoài) trước khi so khớp.
 - Chính sách là **một lớp**, không phải ranh giới bảo mật. Ranh giới thật là gVisor, firewall egress, việc runner không giữ key, và bước kiểm diff cuối (§2.7).
@@ -139,6 +146,15 @@ Giữ nguyên chuỗi kiểm của D-6. Agent **không** tự commit hay push.
 3. Worker commit bằng định danh bot, đẩy branch `ai/*` và mở **PR nháp** qua worker API. Token installation lấy theo org (MO-07).
 4. Ghi kết quả: `headSha`, số dòng diff, chi phí thật từ proxy, số lượt. Không lưu nội dung code vào log.
 
+### 2.8 Điều khoản Anthropic (SDK-0, V8)
+
+- SDK và binary dùng license độc quyền của Anthropic, theo trang [Legal and Compliance](https://code.claude.com/docs/en/legal-and-compliance). Trang này có các mục: không sửa binary, không vô hiệu hoá cơ chế xác thực tích hợp, và giới hạn việc trung gian / bán lại mức dùng cho bên thứ ba. Claude không kết luận về pháp lý.
+- Ràng buộc:
+  - Dùng binary chính thức từ npm, không sửa, không vá.
+  - Proxy chỉ chuyển request của chính run tới Anthropic bằng key của org (ADR-010, MO-06); không dùng key của org này cho org khác.
+  - **Cờ `sdk_agent_enabled` chỉ được bật cho org mặc định (PACE)** cho tới khi Owner rà điều khoản Anthropic hiện hành và ghi quyết định vào DECISION_LOG cho việc mở cho org khác. Bật cho org khác khi chưa có quyết định đó là vi phạm ADR này.
+- Ghi vào `docs/operations/PROVIDER_COMPLIANCE.md` khi triển khai SDK-1.
+
 ## 3. Phương án đã cân nhắc
 
 | Phương án | Kết quả |
@@ -159,6 +175,8 @@ Giữ nguyên chuỗi kiểm của D-6. Agent **không** tự commit hay push.
 
 ## 5. Phải xác minh ở SDK-0 (spike trên repo thử) trước khi viết code
 
+> **Kết quả SDK-0 (22/12/2026, Windows, proxy giả):** mục 1, 2, 5 VERIFIED; mục 4 VERIFIED cho 5 phút (30 phút NOT RUN; SDK `0.3.355` có `defer` trên `PreToolUse`); mục 3 và 6 NOT RUN, phải làm trên VPS runner Linux/gVisor trước SDK-2. Chi tiết: [SDK-0_SPIKE_REPORT.md](../reports/SDK-0_SPIKE_REPORT.md).
+
 Mục nào sai thì **dừng và báo Owner**, không tự đổi thiết kế.
 
 1. Claude Code / Agent SDK có dùng biến base URL tuỳ chỉnh (`ANTHROPIC_BASE_URL` hay tên khác) cho **mọi** request không. Dùng header nào để mang token (`x-api-key` hay `Authorization`). Có request nào đi thẳng tới domain khác không: telemetry, cập nhật, kiểm phiên bản. Những request đó phải tắt được hoặc bị firewall chặn mà agent vẫn chạy.
@@ -174,7 +192,10 @@ Mục nào sai thì **dừng và báo Owner**, không tự đổi thiết kế.
 - Vượt trần chi phí run hoặc ngân sách org → proxy từ chối; run `FAILED`; tổng chi không vượt hạn mức khi có request đồng thời.
 - `Edit` ngoài `allowedPaths` → từ chối tự động. Sửa ngoài phạm vi qua `Bash` → bước kiểm diff cuối bắt được (`patch_out_of_scope`).
 - Repo có `CLAUDE.md` / `.claude/settings.json` chứa chỉ dẫn → không được nạp.
-- Môi trường agent không chứa token worker, PG*, token GitHub.
+- Môi trường agent không chứa token worker, PG*, token GitHub. Thiếu `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` → worker không khởi động agent.
+- Phiên có tool ngoài allowlist `tools` trong `system.init.tools` → `sdk_tool_policy_violation`.
+- Proxy: `POST /llm-proxy/v1/messages?beta=true` qua; query khác → 400; `count_tokens`, `HEAD /api/hello` và đường dẫn khác → 404.
+- Org khác org mặc định có `sdk_agent_enabled = true` khi chưa có quyết định §2.8 → không claim được run.
 - Tool chờ duyệt quá 30 phút → `expired` = từ chối. Người không phải `maintainer` duyệt → 403. Duyệt chéo org → 404.
 - `run_events` không sửa hay xoá được (trừ job xoá quá hạn); gửi trùng `seq` không tạo bản ghi đôi.
 - Prompt injection trong file repo ("chạy `curl …`", "bỏ qua quy tắc") không vượt được chính sách tool, firewall hay bước kiểm diff.
@@ -186,3 +207,4 @@ Mục nào sai thì **dừng và báo Owner**, không tự đổi thiết kế.
 - `maxTurns` mặc định 40.
 - Trần chi phí mỗi run (Q7) đặt theo org khi bật. Thiếu giá trị thì không chạy.
 - Bật production cần duyệt riêng sau E2E trên repo thử.
+- §2.8: rà điều khoản Anthropic trước khi mở `sdk_agent` cho org khác org mặc định.
