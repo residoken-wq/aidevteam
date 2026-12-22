@@ -114,6 +114,7 @@ export default async function TaskDetailPage({
         initialContractError={initialContractError}
         latestRun={runsData?.items?.[0] ?? null}
         canWrite={canWrite}
+        timezone={me?.activeOrg?.timezone}
       />
       <hr className="mt-4 mb-4" />
       <TaskActivityView
@@ -121,6 +122,7 @@ export default async function TaskDetailPage({
         taskNumber={task.number}
         initialActivity={activity ?? { items: [], limit: 50, offset: 0 }}
         canWrite={canWrite}
+        timezone={me?.activeOrg?.timezone}
       />
     </div>
   );

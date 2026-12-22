@@ -297,6 +297,7 @@ describe("Release Calendar GET /releases/calendar (P7-05)", () => {
           return {
             orgId: active.orgId,
             orgSlug: active.orgSlug,
+            timezone: active.timezone,
             roles: ["project_member"],
             permissions: new Set(["approval:read", "project:read"]),
           };

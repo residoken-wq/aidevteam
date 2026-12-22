@@ -3,6 +3,7 @@
 import type { AgentMonitorResponse, LiveStatus } from "@aidevteam/contracts";
 import { LIVE_STATUSES } from "@aidevteam/contracts";
 import { useEffect, useState } from "react";
+import { formatUtcAndTimezone } from "../../../lib/datetime";
 import { TableWrap } from "../../components/ui";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -43,13 +44,8 @@ export const LIVE_STATUS_META: Record<
   },
 };
 
-export function formatUtcAndVn(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const utc = d.toISOString();
-  const vn = d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  return `${utc} (giờ Việt Nam: ${vn} UTC+7)`;
+export function formatUtcAndVn(iso: string | null, timezone?: string | null): string {
+  return formatUtcAndTimezone(iso, timezone);
 }
 
 function StatusBadge({ status, disabled }: { status: LiveStatus; disabled: boolean }) {
@@ -66,7 +62,13 @@ function StatusBadge({ status, disabled }: { status: LiveStatus; disabled: boole
   );
 }
 
-export function AgentMonitorView({ initialData }: { initialData: AgentMonitorResponse }) {
+export function AgentMonitorView({
+  initialData,
+  timezone,
+}: {
+  initialData: AgentMonitorResponse;
+  timezone?: string | null;
+}) {
   const [data, setData] = useState<AgentMonitorResponse>(initialData);
 
   useEffect(() => {
@@ -130,7 +132,7 @@ export function AgentMonitorView({ initialData }: { initialData: AgentMonitorRes
       ) : null}
 
       <p data-testid="monitor-updated-at">
-        Cập nhật lúc {formatUtcAndVn(data.generated_at)} · Tự tải lại mỗi 15 giây khi tab hiển thị.
+        Cập nhật lúc {formatUtcAndVn(data.generated_at, timezone)} · Tự tải lại mỗi 15 giây khi tab hiển thị.
       </p>
       <p data-testid="monitor-instance-summary">
         Worker process đang hoạt động: <strong className="tabular-nums">{data.live_instance_count}</strong> · Ngưỡng heartbeat cũ:{" "}
@@ -169,8 +171,8 @@ export function AgentMonitorView({ initialData }: { initialData: AgentMonitorRes
                     <td>{w.running_confirmed}</td>
                     <td>{w.running_unconfirmed}</td>
                     <td>{w.queued}</td>
-                    <td>{formatUtcAndVn(w.oldest_queued_at)}</td>
-                    <td>{formatUtcAndVn(w.last_run_finished_at)}</td>
+                    <td>{formatUtcAndVn(w.oldest_queued_at, timezone)}</td>
+                    <td>{formatUtcAndVn(w.last_run_finished_at, timezone)}</td>
                   </tr>
                 ))}
               </tbody>

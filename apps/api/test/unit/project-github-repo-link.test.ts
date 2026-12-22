@@ -13,11 +13,12 @@ function makeReq(orgId: string, userId = "user-1", githubUserId = 900000001): Re
     userId,
     githubUserId,
     githubLogin: "test-user-01",
-    memberships: [{ orgId, orgSlug: "org-test-a", roles: ["org_admin"] }],
+    memberships: [{ orgId, orgSlug: "org-test-a", timezone: "Asia/Ho_Chi_Minh", roles: ["org_admin"] }],
     platformAdmin: false,
     org: {
       orgId,
       orgSlug: "org-test-a",
+      timezone: "Asia/Ho_Chi_Minh",
       roles: ["org_admin"],
       permissions: new Set(["project:repo_link", "project:read"]),
     },

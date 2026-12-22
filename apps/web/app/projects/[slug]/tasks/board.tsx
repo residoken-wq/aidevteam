@@ -73,6 +73,7 @@ export function Board({
   currentAgent,
   currentQ,
   initialTaskNumber,
+  timezone,
 }: {
   projectSlug: string;
   initial: Task[];
@@ -89,6 +90,7 @@ export function Board({
   currentAgent?: string;
   currentQ?: string;
   initialTaskNumber?: number;
+  timezone?: string | null;
 }) {
   const router = useRouter();
   const [tasks, setTasks] = useState(initial);
@@ -706,6 +708,7 @@ export function Board({
         deps={selectedTaskNumber ? deps[selectedTaskNumber] : undefined}
         epics={epics}
         sprints={sprints}
+        timezone={timezone}
         onClose={closeDrawer}
       />
     </div>

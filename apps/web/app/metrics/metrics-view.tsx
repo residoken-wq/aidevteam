@@ -1,5 +1,6 @@
 import type { RunAlertRule, RunAlertState, RunMetricsResponse } from "@aidevteam/contracts";
 import Link from "next/link";
+import { formatUtcAndTimezone } from "../../lib/datetime";
 import { TableWrap } from "../components/ui";
 
 export const ALERT_STATE_META: Record<
@@ -31,13 +32,8 @@ const ALERT_RULE_LABELS: Record<RunAlertRule, string> = {
   running_unconfirmed_above: "Số run RUNNING mất xác nhận heartbeat/lease vượt ngưỡng",
 };
 
-export function formatUtcAndVn(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const utc = d.toISOString();
-  const vn = d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  return `${utc} (giờ Việt Nam: ${vn} UTC+7)`;
+export function formatUtcAndVn(iso: string | null, timezone?: string | null): string {
+  return formatUtcAndTimezone(iso, timezone);
 }
 
 function formatMs(value: number | null): string {
@@ -55,7 +51,13 @@ function formatAlertValue(rule: RunAlertRule, value: number | null): string {
   return `${value} ms`;
 }
 
-export function RunMetricsView({ data }: { data: RunMetricsResponse }) {
+export function RunMetricsView({
+  data,
+  timezone,
+}: {
+  data: RunMetricsResponse;
+  timezone?: string | null;
+}) {
   return (
     <div className="stack">
       <p data-testid="metrics-window-selector" className="cluster">
@@ -79,7 +81,7 @@ export function RunMetricsView({ data }: { data: RunMetricsResponse }) {
         </Link>
       </p>
 
-      <p data-testid="metrics-generated-at">Số liệu tính lúc {formatUtcAndVn(data.generated_at)}</p>
+      <p data-testid="metrics-generated-at">Số liệu tính lúc {formatUtcAndVn(data.generated_at, timezone)}</p>
 
       {data.truncated ? (
         <div
@@ -124,7 +126,7 @@ export function RunMetricsView({ data }: { data: RunMetricsResponse }) {
             <h3>Backlog hàng đợi</h3>
             <p>Đến hạn (due): <strong className="tabular-nums">{data.backlog.due}</strong></p>
             <p>Chờ retry: <strong className="tabular-nums">{data.backlog.waiting_retry}</strong></p>
-            <p>QUEUED đến hạn lâu nhất: {formatUtcAndVn(data.backlog.oldest_due_queued_at)}</p>
+            <p>QUEUED đến hạn lâu nhất: {formatUtcAndVn(data.backlog.oldest_due_queued_at, timezone)}</p>
           </div>
 
           <div className="card-compact" data-testid="card-stuck">

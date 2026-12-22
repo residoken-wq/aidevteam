@@ -18,6 +18,7 @@ export interface SupportKbProposalsViewProps {
   product: SupportProduct | null;
   proposals: readonly SupportKbProposalRecord[];
   statusFilter: KbProposalStatus | "";
+  timezone?: string | null;
 }
 
 const STATUS_LABELS: Record<KbProposalStatus, string> = {
@@ -70,6 +71,7 @@ export function SupportKbProposalsView({
   product,
   proposals,
   statusFilter,
+  timezone,
 }: SupportKbProposalsViewProps) {
   if (!canRead || product === null) {
     return <SupportKbProposalsForbiddenView slug={slug} orgSlug={orgSlug} />;
@@ -150,7 +152,7 @@ export function SupportKbProposalsView({
                       Tài liệu: <code>{p.document_id}</code> (rev {p.base_revision})
                     </span>
                   </div>
-                  <span className="text-sm muted">{formatUtcAndVn(p.created_at)}</span>
+                  <span className="text-sm muted">{formatUtcAndVn(p.created_at, timezone)}</span>
                 </div>
 
                 <p className="text-sm">
@@ -165,7 +167,7 @@ export function SupportKbProposalsView({
                     <>
                       {" "}
                       · Người duyệt: GitHub user ID <code>{p.reviewed_by_github_user_id}</code>
-                      {p.reviewed_at ? ` (${formatUtcAndVn(p.reviewed_at)})` : ""}
+                      {p.reviewed_at ? ` (${formatUtcAndVn(p.reviewed_at, timezone)})` : ""}
                     </>
                   ) : null}
                 </p>

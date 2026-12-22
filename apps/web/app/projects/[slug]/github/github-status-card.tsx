@@ -1,6 +1,7 @@
 "use client";
 
 import type { ProjectGithubConnectionStatus } from "@aidevteam/contracts";
+import { formatDateTime, formatTimezoneLabel } from "../../../../lib/datetime";
 import { IconCheckSquare, IconX } from "../../../components/icons";
 
 export interface FormattedVietnamTime {
@@ -10,17 +11,18 @@ export interface FormattedVietnamTime {
 
 /**
  * Formats an ISO timestamp into Vietnamese relative text ("5 phút trước")
- * paired with an absolute Asia/Ho_Chi_Minh timestamp for `title`.
+ * paired with an absolute timestamp in the active org's timezone for `title`.
  */
 export function formatVietnamRelativeTime(
   iso: string | null,
   now: Date = new Date(),
+  timezone?: string | null,
 ): FormattedVietnamTime | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
 
-  const absolute = `${date.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })} (UTC+7)`;
+  const absolute = `${formatDateTime(iso, timezone)} (${formatTimezoneLabel(timezone, date)})`;
   const diffSec = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 1000));
 
   let relative: string;
@@ -48,16 +50,18 @@ function StatusIcon({ ok }: { ok: boolean }) {
 export function GithubConnectionStatusCard({
   status,
   now,
+  timezone,
 }: {
   status: ProjectGithubConnectionStatus | null;
   now?: Date;
+  timezone?: string | null;
 }) {
   if (!status) {
     return null;
   }
 
-  const webhookTime = formatVietnamRelativeTime(status.lastWebhookAt, now);
-  const syncTime = formatVietnamRelativeTime(status.lastRepoSyncAt, now);
+  const webhookTime = formatVietnamRelativeTime(status.lastWebhookAt, now, timezone);
+  const syncTime = formatVietnamRelativeTime(status.lastRepoSyncAt, now, timezone);
   const needsInitialSync = status.lastRepoSyncAt === null && status.linkableRepoCount === 0;
 
   return (

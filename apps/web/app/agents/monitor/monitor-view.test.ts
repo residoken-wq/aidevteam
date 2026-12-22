@@ -102,4 +102,20 @@ describe("AgentMonitorView (P7-01)", () => {
     expect(html).toContain('data-testid="monitor-workers-empty"');
     expect(html).toContain('data-testid="monitor-agents-empty"');
   });
+
+  it("formats timestamps using the provided org timezone", () => {
+    const data: AgentMonitorResponse = {
+      generated_at: "2026-11-30T17:30:00.000Z",
+      stale_ms: 30_000,
+      live_instance_count: 1,
+      workers: [],
+      agents: [],
+    };
+    const htmlUtc = renderToStaticMarkup(
+      createElement(AgentMonitorView, { initialData: data, timezone: "UTC" }),
+    );
+    expect(htmlUtc).toContain("30/11/2026");
+    expect(htmlUtc).toContain("UTC)");
+    expect(htmlUtc).not.toContain("UTC+7");
+  });
 });

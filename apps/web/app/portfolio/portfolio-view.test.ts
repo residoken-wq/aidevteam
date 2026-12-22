@@ -131,4 +131,21 @@ describe("PortfolioView (P7-04)", () => {
     expect(html).toContain("không phải chỉ số SLA");
     expect(html).not.toMatch(/method=["']post["']/i);
   });
+
+  it("formats generated_at using the provided org timezone", () => {
+    const htmlUtc = renderToStaticMarkup(
+      createElement(PortfolioView, {
+        data: { ...sampleData, generated_at: "2026-11-30T17:30:00.000Z" },
+        availableProjects: [],
+        selectedWindow: "7d",
+        selectedProjects: [],
+        orgSlug: "org-test-b",
+        timezone: "UTC",
+      }),
+    );
+
+    expect(htmlUtc).toContain("30/11/2026");
+    expect(htmlUtc).toContain("UTC)");
+    expect(htmlUtc).not.toContain("UTC+7");
+  });
 });

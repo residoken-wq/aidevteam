@@ -46,6 +46,8 @@ export function ApprovalQueuesSections({
       <section className="section-top section-block" data-testid="release-trains-section">
         <h2>Release train</h2>
         {queues.train_window.available ? (
+          // Policy schedule (09:00 / 17:00) and train_window.timezone belong to policies/approval-policy.yaml,
+          // not the org's display timezone (MO-09B exception).
           <p>
             Cửa sổ hôm nay ({queues.train_window.train_date}):{" "}
             {queues.train_window.windows && queues.train_window.windows.length > 0

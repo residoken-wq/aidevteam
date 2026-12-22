@@ -6,7 +6,7 @@ export interface Me {
   githubUserId: number;
   githubLogin: string | null;
   orgs: Array<{ slug: string; roles: string[] }>;
-  activeOrg: { slug: string; roles: string[]; permissions: string[] } | null;
+  activeOrg: { slug: string; timezone?: string; roles: string[]; permissions: string[] } | null;
   /** P2-03: non-empty only for operator-granted platform admins. */
   platformPermissions: string[];
 }

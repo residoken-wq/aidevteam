@@ -64,6 +64,7 @@ export default async function SupportTicketsPage({
       product={product}
       tickets={tickets}
       statusFilter={statusFilter}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }

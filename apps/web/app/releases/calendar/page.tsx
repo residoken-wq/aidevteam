@@ -1,10 +1,11 @@
 import {
-  getCurrentHoChiMinhMonth,
+  getCurrentMonthInTimezone,
   ProjectSlugSchema,
   resolveReleaseCalendarMonth,
   type Project,
   type ReleaseCalendarResponse,
 } from "@aidevteam/contracts";
+import { resolveOrgTimezone } from "../../../lib/datetime";
 import { apiGet, can, type Me } from "../../../lib/server-api";
 import { ReleaseCalendarView } from "./calendar-view";
 
@@ -19,10 +20,10 @@ export default async function ReleaseCalendarPage({
   const rawMonth = typeof sp.month === "string" && sp.month.trim() ? sp.month.trim() : undefined;
   const rawProject = typeof sp.project === "string" ? sp.project.trim() : "";
 
-  const currentMonth = getCurrentHoChiMinhMonth();
-  const resolvedMonth = resolveReleaseCalendarMonth(rawMonth);
-
   const me = await apiGet<Me>("/auth/me");
+  const orgTimezone = resolveOrgTimezone(me?.activeOrg?.timezone);
+  const currentMonth = getCurrentMonthInTimezone(orgTimezone);
+  const resolvedMonth = resolveReleaseCalendarMonth(rawMonth, new Date(), orgTimezone);
   const projectsRes = can(me, "project:read")
     ? await apiGet<{ items: Project[] }>("/projects")
     : null;
