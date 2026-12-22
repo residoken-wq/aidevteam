@@ -1,6 +1,6 @@
 # ADR-012: Gateway cho Manager bên ngoài (MCP và REST)
 
-- **Trạng thái:** `PROPOSED` (soạn theo D-2026-12-21-21; chờ Owner duyệt). **Chỉ triển khai sau gate G1** (plan v1.1, MO-12).
+- **Trạng thái:** `ACCEPTED` (soạn theo D-2026-12-21-21; Owner duyệt bằng việc merge PR #332 ngày 22/12/2026, D-2026-12-22-02). **Chỉ triển khai sau gate G1** (plan v1.1, MO-12).
 - **Ngày:** 21/12/2026
 - **Người soạn:** Claude (AI)
 - **Liên quan:**
