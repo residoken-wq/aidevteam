@@ -111,10 +111,17 @@ describe("F-01: worker claim chéo org", () => {
   });
 });
 
-describe("E04: ngân sách provider gộp giữa các org", () => {
+describe("E04: ngân sách provider cô lập theo org", () => {
   let reservation: Awaited<ReturnType<typeof reserveProviderBudget>> | null = null;
 
-  it("setup: Alpha usage near limit blocks Beta budget reservation (proves shared-budget bug)", async () => {
+  it("setup: Alpha usage near its org limit does NOT block Beta budget reservation", async () => {
+    await pool.query(
+      `INSERT INTO org_budgets (org_id, provider, monthly_budget_usd_micros)
+       VALUES ($1, 'anthropic', 10000000), ($2, 'anthropic', 10000000)
+       ON CONFLICT (org_id, provider) DO UPDATE SET monthly_budget_usd_micros = EXCLUDED.monthly_budget_usd_micros`,
+      [fixtures.alpha.orgId, fixtures.beta.orgId],
+    );
+
     await pool.query(
       `INSERT INTO provider_usage (
          org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, finished_at
@@ -128,22 +135,20 @@ describe("E04: ngân sách provider gộp giữa các org", () => {
       model: "claude-sonnet-4-20250514",
       purpose: "manager_plan",
       reserveUsdMicros: 500_000,
-      monthlyBudgetUsd: 10,
+      monthlyBudgetUsd: 100,
     });
 
-    // MO-05: khi sửa xong, assertion này đổi thành budgetExceeded === false
-    expect(reservation.budgetExceeded).toBe(true);
-    expect(reservation.usageId).toBeNull();
+    expect(reservation.budgetExceeded).toBe(false);
+    expect(reservation.usageId).not.toBeNull();
     const betaUsage = await pool.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM provider_usage WHERE org_id = $1",
       [fixtures.beta.orgId],
     );
-    expect(betaUsage.rows[0]?.count).toBe(0);
+    expect(betaUsage.rows[0]?.count).toBe(1);
   });
 
-  // FIXED BY MO-05: đổi it.fails → it
   // Depends on `reservation` populated by the preceding setup test (vitest runs tests in a file sequentially).
-  it.fails("Alpha near monthly budget limit must NOT block Beta from reserving provider budget", () => {
+  it("Alpha near monthly budget limit must NOT block Beta from reserving provider budget", () => {
     expect(reservation?.budgetExceeded).toBe(false);
   });
 });

@@ -102,6 +102,7 @@ function buildReviewWorker(opts: {
         apiKey: fakeApiKey,
         monthlyBudgetUsd: opts.monthlyBudgetUsd ?? 100,
       },
+      defaultBudgetOrg: "org-test-a",
     }),
     { client: opts.claudeClient },
   );
@@ -164,6 +165,7 @@ beforeAll(async () => {
     config: testConfig({
       databaseUrl: url,
       claudeManager: { enabled: true, apiKey: fakeApiKey, monthlyBudgetUsd: 100 },
+      defaultBudgetOrg: "org-test-a",
       claudePrReview: {
         enabled: true,
         appId: APP_ID,

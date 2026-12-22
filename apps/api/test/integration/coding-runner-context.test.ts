@@ -69,6 +69,7 @@ describe("loadCodingRunContext", () => {
       description: "Mô tả giả",
       contract,
       contractApprovedSha256: null,
+      providerAccountId: null,
     });
 
     const userId = (await pool.query<{ id: string }>("SELECT id FROM users ORDER BY created_at LIMIT 1")).rows[0]!.id;

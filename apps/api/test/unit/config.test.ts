@@ -740,3 +740,27 @@ describe("worker API config (D6-4a)", () => {
     );
   });
 });
+
+describe("loadConfig DEFAULT_BUDGET_ORG (MO-05)", () => {
+  const validEnv = {
+    DATABASE_URL: "postgres://app:pass@localhost:5432/aidevteam_dev",
+    PUBLIC_BASE_URL: "https://cc.example.com",
+    GITHUB_OAUTH_CLIENT_ID: "Iv1.exampleclientid",
+    GITHUB_OAUTH_CLIENT_SECRET: "fake-oauth-client-secret-value-1234",
+  };
+
+  it("defaults to null when unset or blank", () => {
+    expect(loadConfig(validEnv).defaultBudgetOrg).toBeNull();
+    expect(loadConfig({ ...validEnv, DEFAULT_BUDGET_ORG: "   " }).defaultBudgetOrg).toBeNull();
+  });
+
+  it("accepts a valid org slug and trims whitespace", () => {
+    expect(loadConfig({ ...validEnv, DEFAULT_BUDGET_ORG: " org-default-01 " }).defaultBudgetOrg).toBe("org-default-01");
+  });
+
+  it("rejects invalid org slugs", () => {
+    for (const bad of ["BadSlug", "a", "org_underscore", "org with space", "../etc/passwd"]) {
+      expect(() => loadConfig({ ...validEnv, DEFAULT_BUDGET_ORG: bad })).toThrow(/DEFAULT_BUDGET_ORG/);
+    }
+  });
+});

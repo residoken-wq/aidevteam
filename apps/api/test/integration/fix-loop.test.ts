@@ -151,6 +151,7 @@ function buildReviewWorker(opts: {
     pool,
     testConfig({
       claudeManager: { enabled: true, apiKey: fakeApiKey, monthlyBudgetUsd: 100 },
+      defaultBudgetOrg: "org-test-a",
     }),
     { client: claudeClient },
   );

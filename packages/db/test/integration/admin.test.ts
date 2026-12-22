@@ -6,10 +6,12 @@ import {
   grantRole,
   linkProjectRepo,
   listBindings,
+  listOrgBudgets,
   listPlatformAdmins,
   listProjectRepos,
   revokePlatformAdmin,
   revokeRole,
+  setOrgBudget,
   unlinkProjectRepo,
 } from "../../src/admin";
 import { addToAllowlist } from "../../src/allowlist";
@@ -130,6 +132,85 @@ describe("AC-7 project repository admin commands (P5-03)", () => {
       "admin.repo_listed",
       "admin.repo_unlinked",
       "admin.repo_linked",
+    ]);
+  });
+});
+
+describe("org budget admin commands (MO-05)", () => {
+  it("sets, updates, and lists org_budgets with allowlist enforcement and audit events", async () => {
+    // User not on allowlist -> rejected
+    await expect(
+      setOrgBudget(pool, {
+        orgSlug: "org-admin-test",
+        provider: "anthropic",
+        monthlyBudgetUsdMicros: 50_000_000n,
+        githubUserId: 900000099,
+      }),
+    ).rejects.toThrow(/allowlist/);
+
+    // Unknown org -> rejected
+    await expect(
+      setOrgBudget(pool, {
+        orgSlug: "no-such-org",
+        provider: "anthropic",
+        monthlyBudgetUsdMicros: 50_000_000n,
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/org not found/);
+
+    // Unknown timezone -> rejected
+    await expect(
+      setOrgBudget(pool, {
+        orgSlug: "org-admin-test",
+        provider: "anthropic",
+        monthlyBudgetUsdMicros: 50_000_000n,
+        githubUserId: 900000020,
+        timezone: "Mars/Olympus_Mons",
+      }),
+    ).rejects.toThrow(/timezone/);
+
+    const created = await setOrgBudget(pool, {
+      orgSlug: "org-admin-test",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 50_000_000n,
+      githubUserId: 900000020,
+      timezone: "UTC",
+    });
+    expect(created.monthlyBudgetUsdMicros).toBe("50000000");
+    expect(created.timezone).toBe("UTC");
+    expect(created.updatedByGithubUserId).toBe(900000020);
+
+    // Updating without timezone preserves existing custom timezone
+    const updated = await setOrgBudget(pool, {
+      orgSlug: "org-admin-test",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 75_500_000n,
+      githubUserId: 900000020,
+    });
+    expect(updated.monthlyBudgetUsdMicros).toBe("75500000");
+    expect(updated.timezone).toBe("UTC");
+
+    const listed = await listOrgBudgets(pool, "org-admin-test");
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      orgSlug: "org-admin-test",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: "75500000",
+      timezone: "UTC",
+      updatedByGithubUserId: 900000020,
+    });
+
+    const allListed = await listOrgBudgets(pool);
+    expect(allListed.length).toBeGreaterThanOrEqual(1);
+
+    const audits = await pool.query<{ action: string }>(
+      "SELECT action FROM audit_events WHERE action LIKE 'admin.org_budget_%' ORDER BY id",
+    );
+    expect(audits.rows.map((r) => r.action)).toEqual([
+      "admin.org_budget_set",
+      "admin.org_budget_set",
+      "admin.org_budget_listed",
+      "admin.org_budget_listed",
     ]);
   });
 });
