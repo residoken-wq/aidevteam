@@ -1,0 +1,45 @@
+# MO-10 (ADR-009 §2.3 on D6-4d systemd model): per-org remote coding worker template on the runner VPS host.
+# Instantiated as aidevteam-remote-worker@<org_slug> by deploy/runner/add-org-runner.sh.
+#
+# - Talks to Control Center only through the Worker API (D-2026-12-12-14); no DATABASE_URL, no GitHub App key,
+#   no ANTHROPIC_API_KEY on this host.
+# - The per-org worker token is read from WORKER_API_TOKEN_FILE (/etc/aidevteam-runner/orgs/%i.token, 0400),
+#   never from the environment.
+# - Repository code runs only in gVisor containers started by the worker (D6-5).
+
+[Unit]
+Description=AI Dev Team remote coding worker for org %i (D-6 / MO-10)
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=aidevrunner
+Group=aidevrunner
+SupplementaryGroups=docker
+EnvironmentFile=/etc/aidevteam-runner/orgs/%i.env
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/aidevteam-runner/current/app
+ExecStart=/opt/aidevteam-runner/current/node /opt/aidevteam-runner/current/app/dist/remote-worker-main.js
+Restart=on-failure
+RestartSec=10
+# SIGTERM drains running runs (WorkerProcess.stop); keep longer than RUNNER_TIMEOUT_MS (default 900 s).
+KillSignal=SIGTERM
+TimeoutStopSec=1000
+
+# Hardening (systemd.exec). Writes only under this org's runner data directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/aidevteam-runner/orgs/%i
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

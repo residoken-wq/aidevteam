@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# add-org-runner.sh — run BY A HUMAN OPERATOR, as root, on the runner VPS (MO-10 / ADR-009 §2.3).
+# Provisions or disables a per-org remote worker systemd instance (aidevteam-remote-worker@<org_slug>).
+#
+# What it does (add mode, default):
+#   1. Validates --org <slug>, --label, --concurrency (1|2), and total VPS concurrency against --global-cap (default 3).
+#   2. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (owner aidevrunner, 0750) and installs the
+#      template systemd unit aidevteam-remote-worker@.service.
+#   3. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:aidevrunner) from remote-worker.env.example ONLY if
+#      missing (never overwrites an existing env file, never reads or touches any token file).
+#   4. Prints next steps: create an org runner credential via Control Center admin CLI, write the token (0400),
+#      run preflight.sh --org <slug>, then `systemctl enable --now aidevteam-remote-worker@<slug>`.
+#
+# What it does (--remove):
+#   Runs `systemctl disable --now aidevteam-remote-worker@<slug>` and prints credential revocation instructions.
+#   It NEVER deletes org repos, worktrees, env files, or token files.
+#
+# Usage:
+#   add-org-runner.sh --org <slug> [--label <label>] [--concurrency 1|2] [--global-cap 3] [--dry-run]
+#   add-org-runner.sh --remove --org <slug> [--dry-run]
+#
+# Env (defaults in brackets; tests override them):
+#   RUNNER_DATA [/srv/aidevteam-runner]  RUNNER_ETC [/etc/aidevteam-runner]
+#   SYSTEMD_DIR [/etc/systemd/system]    RUNNER_USER [aidevrunner]
+
+set -euo pipefail
+
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+die_arg() { echo "ERROR: $1" >&2; exit 2; }
+die_err() { echo "ERROR: $1" >&2; exit 1; }
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+RUNNER_DATA="${RUNNER_DATA:-/srv/aidevteam-runner}"
+RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
+SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
+RUNNER_USER="${RUNNER_USER:-aidevrunner}"
+TEMPLATE_UNIT="aidevteam-remote-worker@.service"
+
+ORG=""
+LABEL=""
+CONCURRENCY="1"
+GLOBAL_CAP="3"
+REMOVE=false
+DRY_RUN=false
+LABEL_SET=false
+CONCURRENCY_SET=false
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --org) [ $# -ge 2 ] || die_arg "--org needs a value"; ORG="$2"; shift 2 ;;
+    --label) [ $# -ge 2 ] || die_arg "--label needs a value"; LABEL="$2"; LABEL_SET=true; shift 2 ;;
+    --concurrency) [ $# -ge 2 ] || die_arg "--concurrency needs a value"; CONCURRENCY="$2"; CONCURRENCY_SET=true; shift 2 ;;
+    --global-cap) [ $# -ge 2 ] || die_arg "--global-cap needs a value"; GLOBAL_CAP="$2"; shift 2 ;;
+    --remove) REMOVE=true; shift ;;
+    --dry-run) DRY_RUN=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die_arg "unknown argument: $1" ;;
+  esac
+done
+
+# ---------- validation ----------
+ORG_RE='^[a-z0-9][a-z0-9-]{1,62}$'
+LABEL_RE='^[A-Za-z0-9._:-]{1,100}$'
+
+[ -n "$ORG" ] || die_arg "--org is required"
+if ! [[ "$ORG" =~ $ORG_RE ]]; then
+  die_arg "--org must match ^[a-z0-9][a-z0-9-]{1,62}$ (2-63 chars, lowercase letters, digits, '-')"
+fi
+
+for var in RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
+  val="${!var}"
+  if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then
+    die_arg "$var must be a safe absolute path"
+  fi
+done
+if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+  die_arg "RUNNER_USER is not a valid user name"
+fi
+
+if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
+  die_arg "--global-cap must be a positive integer"
+fi
+
+run() {
+  if $DRY_RUN; then
+    printf 'DRY-RUN:'; printf ' %q' "$@"; printf '\n'
+  else
+    "$@"
+  fi
+}
+
+SERVICE_INSTANCE="aidevteam-remote-worker@${ORG}"
+ORG_DATA_DIR="$RUNNER_DATA/orgs/$ORG"
+ORG_REPOS_DIR="$ORG_DATA_DIR/repos"
+ORG_WORKTREES_DIR="$ORG_DATA_DIR/worktrees"
+ORG_ENV="$RUNNER_ETC/orgs/$ORG.env"
+ORG_TOKEN_PATH="$RUNNER_ETC/orgs/$ORG.token"
+
+if $REMOVE; then
+  if $LABEL_SET || $CONCURRENCY_SET; then
+    die_arg "--label and --concurrency cannot be used with --remove"
+  fi
+  if ! $DRY_RUN; then
+    [ "$(id -u)" -eq 0 ] || die_arg "run as root"
+    command -v systemctl >/dev/null 2>&1 || die_err "required command not found: systemctl"
+  fi
+
+  run systemctl disable --now "$SERVICE_INSTANCE" || true
+
+  cat <<EOF
+Disabled/stopped ${SERVICE_INSTANCE} (data, env, and token files were NOT deleted).
+Next steps for the operator:
+  1. List credentials for this org on Control Center:
+       node packages/db/dist/admin-cli.js runner credential list ${ORG}
+  2. Revoke the credential immediately:
+       node packages/db/dist/admin-cli.js runner credential revoke <credential_id> <github_user_id>
+  3. Kept untouched (remove manually only after backup/offboarding):
+       ${ORG_DATA_DIR}
+       ${ORG_ENV}
+       ${ORG_TOKEN_PATH}
+EOF
+  exit 0
+fi
+
+# ---------- add mode validation ----------
+if [ -z "$LABEL" ]; then
+  LABEL="runner-$ORG"
+fi
+if ! [[ "$LABEL" =~ $LABEL_RE ]]; then
+  die_arg "--label must match ^[A-Za-z0-9._:-]{1,100}$"
+fi
+if ! [[ "$CONCURRENCY" =~ ^[12]$ ]]; then
+  die_arg "--concurrency must be 1 or 2"
+fi
+
+for f in "$SCRIPT_DIR/$TEMPLATE_UNIT" "$SCRIPT_DIR/remote-worker.env.example"; do
+  [ -f "$f" ] || die_err "missing $(basename "$f") next to this script"
+done
+
+# Read only WORKER_CONCURRENCY from an env file (default 1 when omitted, matching RemoteWorkerEnvSchema).
+read_env_concurrency() {
+  local file="$1"
+  local raw
+  raw="$(grep -E '^WORKER_CONCURRENCY=' "$file" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)"
+  if [ -z "$raw" ]; then
+    echo "1"
+    return 0
+  fi
+  if ! [[ "$raw" =~ ^[1-9][0-9]*$ ]]; then
+    return 1
+  fi
+  echo "$raw"
+}
+
+legacy_concurrency=0
+if [ -L "$RUNNER_ETC/remote-worker.env" ]; then
+  die_err "$RUNNER_ETC/remote-worker.env must not be a symlink"
+elif [ -f "$RUNNER_ETC/remote-worker.env" ]; then
+  legacy_concurrency="$(read_env_concurrency "$RUNNER_ETC/remote-worker.env")" \
+    || die_err "invalid WORKER_CONCURRENCY in $RUNNER_ETC/remote-worker.env"
+fi
+
+existing_orgs_concurrency=0
+self_exists=false
+if [ -L "$ORG_ENV" ]; then
+  die_err "$ORG_ENV must not be a symlink"
+fi
+if [ -d "$RUNNER_ETC/orgs" ]; then
+  shopt -s nullglob
+  for env_path in "$RUNNER_ETC/orgs/"*.env; do
+    [ -L "$env_path" ] && die_err "org env file must not be a symlink: $env_path"
+    [ -f "$env_path" ] || continue
+    c="$(read_env_concurrency "$env_path")" || die_err "invalid WORKER_CONCURRENCY in $env_path"
+    existing_orgs_concurrency=$((existing_orgs_concurrency + c))
+    if [ "$env_path" = "$ORG_ENV" ]; then
+      self_exists=true
+    fi
+  done
+  shopt -u nullglob
+fi
+
+if $self_exists; then
+  projected_concurrency=$((legacy_concurrency + existing_orgs_concurrency))
+else
+  projected_concurrency=$((legacy_concurrency + existing_orgs_concurrency + CONCURRENCY))
+fi
+
+if [ "$projected_concurrency" -gt "$GLOBAL_CAP" ]; then
+  die_err "total VPS concurrency ($projected_concurrency) exceeds global cap ($GLOBAL_CAP) [legacy=$legacy_concurrency, existing_orgs=$existing_orgs_concurrency, requested=$CONCURRENCY]"
+fi
+
+if ! $DRY_RUN; then
+  [ "$(id -u)" -eq 0 ] || die_arg "run as root"
+  for cmd in systemctl install id; do
+    command -v "$cmd" >/dev/null 2>&1 || die_err "required command not found: $cmd"
+  done
+  id -u "$RUNNER_USER" >/dev/null 2>&1 || die_err "service user '$RUNNER_USER' does not exist (run install-remote-worker.sh first)"
+fi
+
+# ---------- directories and systemd template unit ----------
+run install -d -m 0750 -o "$RUNNER_USER" -g "$RUNNER_USER" \
+  "$RUNNER_DATA/orgs" "$ORG_DATA_DIR" "$ORG_REPOS_DIR" "$ORG_WORKTREES_DIR"
+run install -d -m 0750 -o root -g "$RUNNER_USER" "$RUNNER_ETC/orgs"
+run install -d -m 0755 -o root -g root "$SYSTEMD_DIR"
+run install -m 0644 -o root -g root "$SCRIPT_DIR/$TEMPLATE_UNIT" "$SYSTEMD_DIR/$TEMPLATE_UNIT"
+run systemctl daemon-reload
+
+# ---------- org env file (only when missing; never overwrite, never touch token file) ----------
+render_org_env() {
+  local src="$1"
+  local tok_key="WORKER_API_TOKEN""_FILE"
+  local seen_tok=false seen_lbl=false seen_conc=false seen_repo=false seen_wt=false
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      "${tok_key}="*) printf '%s=%s\n' "$tok_key" "$ORG_TOKEN_PATH"; seen_tok=true ;;
+      WORKER_LABEL=*) printf 'WORKER_LABEL=%s\n' "$LABEL"; seen_lbl=true ;;
+      WORKER_CONCURRENCY=*) printf 'WORKER_CONCURRENCY=%s\n' "$CONCURRENCY"; seen_conc=true ;;
+      CODING_RUNNER_REPO_ROOT=*) printf 'CODING_RUNNER_REPO_ROOT=%s\n' "$ORG_REPOS_DIR"; seen_repo=true ;;
+      CODING_RUNNER_WORKTREE_ROOT=*) printf 'CODING_RUNNER_WORKTREE_ROOT=%s\n' "$ORG_WORKTREES_DIR"; seen_wt=true ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done < "$src"
+  $seen_tok || printf '%s=%s\n' "$tok_key" "$ORG_TOKEN_PATH"
+  $seen_lbl || printf 'WORKER_LABEL=%s\n' "$LABEL"
+  $seen_conc || printf 'WORKER_CONCURRENCY=%s\n' "$CONCURRENCY"
+  $seen_repo || printf 'CODING_RUNNER_REPO_ROOT=%s\n' "$ORG_REPOS_DIR"
+  $seen_wt || printf 'CODING_RUNNER_WORKTREE_ROOT=%s\n' "$ORG_WORKTREES_DIR"
+}
+
+if [ -e "$ORG_ENV" ]; then
+  echo "keep existing $ORG_ENV (not read, not overwritten)"
+elif $DRY_RUN; then
+  echo "DRY-RUN: render $SCRIPT_DIR/remote-worker.env.example -> $ORG_ENV (mode 0640, owner root:$RUNNER_USER)"
+else
+  tmp_env="$(mktemp "${TMPDIR:-/tmp}/org-runner-env.XXXXXX")"
+  trap 'rm -f "$tmp_env"' EXIT
+  render_org_env "$SCRIPT_DIR/remote-worker.env.example" > "$tmp_env"
+  install -m 0640 -o root -g "$RUNNER_USER" "$tmp_env" "$ORG_ENV"
+  rm -f "$tmp_env"
+  trap - EXIT
+fi
+
+cat <<EOF
+Org runner provisioned (service NOT started; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
+Next steps for the operator:
+  1. Create an org runner credential on Control Center (prints token once):
+       node packages/db/dist/admin-cli.js runner credential create ${ORG} ${LABEL} 90 <github_user_id> --max-concurrency ${CONCURRENCY}
+  2. Write the token (without trailing newline) into ${ORG_TOKEN_PATH} (0400, owner ${RUNNER_USER}):
+       sudo install -m 0400 -o ${RUNNER_USER} -g ${RUNNER_USER} /dev/null ${ORG_TOKEN_PATH}
+       # paste token safely without shell history (e.g. read -rs tok; printf '%s' "\$tok" | sudo tee ${ORG_TOKEN_PATH} >/dev/null)
+  3. Review and edit ${ORG_ENV} (CONTROL_CENTER_URL, CODING_TEST_IMAGE, flags).
+  4. Verify with preflight:
+       sudo deploy/runner/preflight.sh --control-center-url https://<domain>/api --org ${ORG}
+  5. Enable and start:
+       sudo systemctl enable --now ${SERVICE_INSTANCE}
+EOF
