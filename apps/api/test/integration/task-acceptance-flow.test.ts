@@ -128,7 +128,6 @@ describe("P3-10 AC-1: Task acceptance flow steps 1 to 6", () => {
         slug: "pa-accept",
         name: "PA Accept",
         provider: "anthropic",
-        secretRef: "env:AIDEV_SECRET_PA_ACCEPT",
       })
       .expect(201);
     expect(paRes.body.licenseStatus).toBe("unverified");

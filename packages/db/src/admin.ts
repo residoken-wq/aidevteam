@@ -13,6 +13,7 @@ import {
   HOTFIX_STATES,
   type HotfixPriorContext,
   type HotfixState,
+  isAnthropicSecretRefAllowed,
   isRoleKey,
   manifestMatchesEffectivePolicy,
   parseIncidentId,
@@ -29,6 +30,8 @@ import {
   resolveTaskRefFromPullRequest,
   ROLE_KEYS,
   sanitizeHotfixEvidence,
+  SecretRefSchema,
+  type SecretRefStatus,
   sha256Hex,
 } from "@aidevteam/contracts";
 import { randomBytes } from "node:crypto";
@@ -3492,5 +3495,209 @@ export async function listOrgGithubInstallations(
       createdAt: row.created_at,
       revokedAt: row.revoked_at,
     }));
+  });
+}
+
+export interface SetProviderAccountSecretRefInput {
+  orgSlug: string;
+  accountSlug: string;
+  secretRef: string;
+  githubUserId: number;
+}
+
+export interface ClearProviderAccountSecretRefInput {
+  orgSlug: string;
+  accountSlug: string;
+  githubUserId: number;
+}
+
+export interface ProviderAccountSecretRefResult {
+  accountId: string;
+  orgId: string;
+  orgSlug: string;
+  accountSlug: string;
+  provider: string;
+  status: SecretRefStatus;
+}
+
+/**
+ * Set a provider account's `secret_ref` (Platform Operator only, MO-06b, ADR-010 §2.2).
+ * Validates against SecretRefSchema and enforces Anthropic's stricter ADR-007/010 allowlist when provider='anthropic'.
+ * Audits `provider.secret_ref_set` with metadata `{ account_id, provider, status }` (never the ref).
+ */
+export async function setProviderAccountSecretRef(
+  pool: Pool,
+  input: SetProviderAccountSecretRefInput,
+): Promise<ProviderAccountSecretRefResult> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.accountSlug)) {
+    throw new CliUsageError("account slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+
+  const refCheck = SecretRefSchema.safeParse(input.secretRef);
+  if (!refCheck.success) {
+    const isSecretLike = refCheck.error.issues.some(
+      (i) => (i as { params?: { problem?: string } }).params?.problem === "secret_like",
+    );
+    throw new CliUsageError(
+      isSecretLike
+        ? "secret_ref looks like a secret value; enter a reference (env:AIDEV_SECRET_... or file:/run/secrets/...)"
+        : "secret_ref must be env:AIDEV_SECRET_<NAME> or file:/run/secrets/<name>",
+    );
+  }
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [
+      input.orgSlug,
+    ]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+
+    const acctRes = await c.query<{ id: string; provider: string; archived_at: Date | null }>(
+      "SELECT id, provider, archived_at FROM provider_accounts WHERE org_id = $1 AND slug = $2 FOR UPDATE",
+      [orgId, input.accountSlug],
+    );
+    const acct = acctRes.rows[0];
+    if (!acct) {
+      throw new Error("provider account not found in org");
+    }
+    if (acct.archived_at !== null) {
+      throw new Error("provider account is archived");
+    }
+
+    if (acct.provider === "anthropic" && !isAnthropicSecretRefAllowed(input.secretRef)) {
+      throw new Error(
+        "anthropic provider account requires env:AIDEV_SECRET_ANTHROPIC_<NAME> or file:/run/secrets/anthropic-<name>",
+      );
+    }
+
+    try {
+      await c.query(
+        `UPDATE provider_accounts
+            SET secret_ref = $3,
+                updated_at = now()
+          WHERE id = $1 AND org_id = $2`,
+        [acct.id, orgId, input.secretRef],
+      );
+    } catch (err) {
+      if (typeof err === "object" && err !== null && (err as { code?: string }).code === "23505") {
+        throw new Error("secret_ref is already assigned to another provider account", { cause: err });
+      }
+      throw err;
+    }
+
+    await c.query(
+      `INSERT INTO audit_events (org_id, actor_github_user_id, action, target_type, target_id, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        orgId,
+        input.githubUserId,
+        "provider.secret_ref_set",
+        "provider_account",
+        acct.id,
+        JSON.stringify({
+          account_id: acct.id,
+          provider: acct.provider,
+          status: "configured",
+        }),
+      ],
+    );
+
+    return {
+      accountId: acct.id,
+      orgId,
+      orgSlug: input.orgSlug,
+      accountSlug: input.accountSlug,
+      provider: acct.provider,
+      status: "configured",
+    };
+  });
+}
+
+/**
+ * Clear a provider account's `secret_ref` back to NULL (Platform Operator only, MO-06b, ADR-010 §2.2).
+ * Audits `provider.secret_ref_cleared` with metadata `{ account_id, provider, status }`.
+ */
+export async function clearProviderAccountSecretRef(
+  pool: Pool,
+  input: ClearProviderAccountSecretRefInput,
+): Promise<ProviderAccountSecretRefResult> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.accountSlug)) {
+    throw new CliUsageError("account slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [
+      input.orgSlug,
+    ]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+
+    const acctRes = await c.query<{ id: string; provider: string; archived_at: Date | null }>(
+      "SELECT id, provider, archived_at FROM provider_accounts WHERE org_id = $1 AND slug = $2 FOR UPDATE",
+      [orgId, input.accountSlug],
+    );
+    const acct = acctRes.rows[0];
+    if (!acct) {
+      throw new Error("provider account not found in org");
+    }
+    if (acct.archived_at !== null) {
+      throw new Error("provider account is archived");
+    }
+
+    await c.query(
+      `UPDATE provider_accounts
+          SET secret_ref = NULL,
+              updated_at = now()
+        WHERE id = $1 AND org_id = $2`,
+      [acct.id, orgId],
+    );
+
+    await c.query(
+      `INSERT INTO audit_events (org_id, actor_github_user_id, action, target_type, target_id, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        orgId,
+        input.githubUserId,
+        "provider.secret_ref_cleared",
+        "provider_account",
+        acct.id,
+        JSON.stringify({
+          account_id: acct.id,
+          provider: acct.provider,
+          status: "missing",
+        }),
+      ],
+    );
+
+    return {
+      accountId: acct.id,
+      orgId,
+      orgSlug: input.orgSlug,
+      accountSlug: input.accountSlug,
+      provider: acct.provider,
+      status: "missing",
+    };
   });
 }

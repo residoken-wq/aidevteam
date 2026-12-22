@@ -30,6 +30,8 @@
  *   node dist/admin-cli.js github installation add    <org_slug> <installation_id> <account_login> <github_user_id>
  *   node dist/admin-cli.js github installation revoke <installation_id> <github_user_id>
  *   node dist/admin-cli.js github installation list   <org_slug>
+ *   node dist/admin-cli.js provider secret-ref set    <org_slug> <account_slug> <ref> <github_user_id>
+ *   node dist/admin-cli.js provider secret-ref clear  <org_slug> <account_slug> <github_user_id>
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -39,6 +41,7 @@ import {
   attachReleaseTrainManifest,
   checkReleaseEligibility,
   checkReleaseGate,
+  clearProviderAccountSecretRef,
   CliUsageError,
   addOrgGithubInstallation,
   createOrg,
@@ -63,6 +66,7 @@ import {
   revokeRole,
   revokeRunnerCredential,
   setOrgBudget,
+  setProviderAccountSecretRef,
   showHotfix,
   showReleaseManifest,
   unlinkProjectRepo,
@@ -627,6 +631,35 @@ async function main(): Promise<number> {
           `id=${item.id} org=${item.orgSlug} installation_id=${item.installationId} account_login=${item.accountLogin} created_by=${item.createdByGithubUserId} created_at=${item.createdAt.toISOString()} revoked_at=${item.revokedAt?.toISOString() ?? "null"}\n`,
         );
       }
+    } else if (area === "provider" && cmd === "secret-ref" && rest[0] === "set") {
+      if (rest.length !== 5) {
+        throw new CliUsageError(
+          "usage: admin-cli.js provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>",
+        );
+      }
+      const res = await setProviderAccountSecretRef(pool, {
+        orgSlug: rest[1]!,
+        accountSlug: rest[2]!,
+        secretRef: rest[3]!,
+        githubUserId: parseGithubUserId(rest[4]),
+      });
+      process.stdout.write(
+        `account_id=${res.accountId} org=${res.orgSlug} account=${res.accountSlug} provider=${res.provider} status=${res.status}\n`,
+      );
+    } else if (area === "provider" && cmd === "secret-ref" && rest[0] === "clear") {
+      if (rest.length !== 4) {
+        throw new CliUsageError(
+          "usage: admin-cli.js provider secret-ref clear <org_slug> <account_slug> <github_user_id>",
+        );
+      }
+      const res = await clearProviderAccountSecretRef(pool, {
+        orgSlug: rest[1]!,
+        accountSlug: rest[2]!,
+        githubUserId: parseGithubUserId(rest[3]),
+      });
+      process.stdout.write(
+        `account_id=${res.accountId} org=${res.orgSlug} account=${res.accountSlug} provider=${res.provider} status=${res.status}\n`,
+      );
     } else {
       throw new Error(
         "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug]",

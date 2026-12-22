@@ -37,7 +37,6 @@ async function contextFor(browser, token) {
       await maintPage.goto(`${BASE}/provider-accounts`);
       await maintPage.getByLabel("Mã (slug)").fill("pa-bind-e2e");
       await maintPage.getByLabel("Tên").fill("PA Binding E2E");
-      await maintPage.getByLabel("Tham chiếu secret").fill("env:AIDEV_SECRET_PA_BIND_E2E");
       await maintPage.getByRole("button", { name: "Tạo tài khoản" }).click();
       await maintPage.getByTestId("pa-pa-bind-e2e").filter({ hasText: "Chưa xác minh" }).waitFor();
     });

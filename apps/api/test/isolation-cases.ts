@@ -481,7 +481,6 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       slug: "pa-a-iso-session-create",
       name: "PA Session Create",
       provider: "anthropic",
-      secretRef: "env:AIDEV_SECRET_SESSION_TEST",
     }),
   },
   "PATCH /provider-accounts/{slug}": {

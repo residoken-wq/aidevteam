@@ -26,7 +26,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
     <PageWithCreate
       breadcrumbs={[...homeCrumb(me), { label: "Tài khoản provider" }]}
       title={`Tài khoản provider${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
-      subtitle="Quản lý tài khoản provider, tham chiếu secret và trạng thái giấy phép."
+      subtitle="Quản lý tài khoản provider, trạng thái cấu hình secret và trạng thái giấy phép."
       createForm={
         data !== null && canWrite ? (
           <div id="create-provider-account-form">
@@ -47,7 +47,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
       }
     >
       <p className="muted">
-        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng; hệ thống chỉ lưu tham chiếu secret.
+        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng. Tham chiếu secret do Platform Operator đặt bằng admin CLI; hệ thống chỉ hiển thị trạng thái cấu hình.
       </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
@@ -57,7 +57,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
             <GuidedEmptyState
               testId="empty-provider-accounts"
               title="Chưa có tài khoản provider nào."
-              description="Thêm tài khoản provider với tham chiếu secret ở biểu mẫu phía trên để gắn cho agent."
+              description="Thêm tài khoản provider ở biểu mẫu phía trên để gắn cho agent; Platform Operator đặt bằng admin CLI."
               readonlyDescription="Chưa có tài khoản provider nào trong tổ chức này."
               actionHref="#create-provider-account-form"
               actionLabel="Thêm tài khoản provider"
@@ -75,7 +75,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                       <th>Mã</th>
                       <th>Tên</th>
                       <th>Provider</th>
-                      <th className="col-secondary">Tham chiếu secret</th>
+                      <th className="col-secondary">Cấu hình secret</th>
                       <th title="Đã duyệt mới gắn được vào agent; Chưa xác minh hoặc Cấm thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền.">Giấy phép</th>
                       <th>Trạng thái</th>
                       {canWrite ? <th>Thao tác</th> : null}
@@ -87,8 +87,16 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                         <td data-label="Mã">{a.slug}</td>
                         <td data-label="Tên">{a.name}</td>
                         <td data-label="Provider">{a.provider}</td>
-                        <td data-label="Tham chiếu secret" className="col-secondary">
-                          <code data-capture-mask="">{a.secretRef}</code>
+                        <td data-label="Cấu hình secret" className="col-secondary">
+                          <div className="stack-xs">
+                            <span
+                              data-testid="secret-ref-status"
+                              className={a.secretRefStatus === "configured" ? "badge badge-success" : "badge badge-warning"}
+                            >
+                              {a.secretRefStatus === "configured" ? "Đã cấu hình" : "Chưa có"}
+                            </span>
+                            <span className="field-hint">Platform Operator đặt bằng admin CLI</span>
+                          </div>
                         </td>
                         <td data-label="Giấy phép">
                           <div className="cluster-sm">
@@ -99,7 +107,13 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                           </div>
                         </td>
                         <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
-                        {canWrite ? <td data-label="Thao tác">{a.archivedAt ? null : <ProviderAccountRowActions slug={a.slug} name={a.name} />}</td> : null}
+                        {canWrite ? (
+                          <td data-label="Thao tác">
+                            {a.archivedAt ? null : (
+                              <ProviderAccountRowActions slug={a.slug} name={a.name} description={a.description} />
+                            )}
+                          </td>
+                        ) : null}
                       </tr>
                     ))}
                   </tbody>

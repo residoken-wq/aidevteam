@@ -95,7 +95,6 @@ async function contextFor(browser, token) {
           slug: "pa-accept-e2e",
           name: "PA Accept E2E",
           provider: "anthropic",
-          secretRef: "env:AIDEV_SECRET_PA_ACCEPT_E2E",
         },
         headers: { Origin: BASE },
       });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSecretRef, looksLikeSecret, SecretRefSchema } from "./secret-ref";
+import { checkSecretRef, isAnthropicSecretRefAllowed, looksLikeSecret, SecretRefSchema } from "./secret-ref";
 
 describe("secret_ref format", () => {
   it.each(["env:AIDEV_SECRET_OPENAI", "env:AIDEV_SECRET_CLAUDE_KEY_2", "file:/run/secrets/claude-api-key", "file:/run/secrets/a.b_c"])("accepts %s", (ref) => {
@@ -41,5 +41,30 @@ describe("looksLikeSecret", () => {
   it("does not flag ordinary refs or names", () => {
     expect(looksLikeSecret("env:AIDEV_SECRET_OPENAI")).toBe(false);
     expect(looksLikeSecret("Claude production account")).toBe(false);
+  });
+});
+
+describe("isAnthropicSecretRefAllowed (MO-06b)", () => {
+  it.each([
+    "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST",
+    "env:AIDEV_SECRET_ANTHROPIC_KEY_2",
+    "file:/run/secrets/anthropic-alpha-test",
+    "file:/run/secrets/anthropic-01",
+  ])("accepts %s", (ref) => {
+    expect(isAnthropicSecretRefAllowed(ref)).toBe(true);
+  });
+
+  it.each([
+    "env:AIDEV_SECRET_OPENAI",
+    "env:AIDEV_SECRET_ANTHROPIC_",
+    "env:AIDEV_SECRET_ANTHROPIC_bad",
+    "file:/run/secrets/claude-api-key",
+    "file:/run/secrets/anthropic-",
+    "file:/run/secrets/anthropic-../x",
+    "file:/run/secrets/anthropic-key.txt",
+    "file:/run/secrets/anthropic-UPPER",
+    "",
+  ])("rejects %j", (ref) => {
+    expect(isAnthropicSecretRefAllowed(ref)).toBe(false);
   });
 });

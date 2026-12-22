@@ -14,8 +14,21 @@ import { redact } from "./redact";
  */
 const ENV_REF = /^env:AIDEV_SECRET_[A-Z0-9_]{1,64}$/;
 const FILE_REF = /^file:\/run\/secrets\/[a-z0-9][a-z0-9._-]{0,63}$/;
+const ANTHROPIC_ENV_REF = /^env:AIDEV_SECRET_ANTHROPIC_[A-Z0-9_]{1,54}$/;
+const ANTHROPIC_FILE_REF = /^file:\/run\/secrets\/anthropic-[a-z0-9-]{1,54}$/;
 
 export type SecretRefProblem = "secret_like" | "invalid_format";
+
+/**
+ * Anthropic secret_ref allowlist (ADR-007 §4.1, ADR-010 §2.2, MO-06 / MO-06b).
+ * Shared between admin CLI validation and the Anthropic provider secret resolver.
+ */
+export function isAnthropicSecretRefAllowed(secretRef: string): boolean {
+  if (typeof secretRef !== "string" || secretRef.length === 0 || secretRef.includes("..")) {
+    return false;
+  }
+  return ANTHROPIC_ENV_REF.test(secretRef) || ANTHROPIC_FILE_REF.test(secretRef);
+}
 
 /** Heuristic: does this look like a pasted credential rather than a reference? */
 export function looksLikeSecret(value: string): boolean {

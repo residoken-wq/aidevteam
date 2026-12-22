@@ -5,24 +5,25 @@ import {
   ProviderAccountLicenseChangeSchema,
   ProviderAccountSchema,
   ProviderAccountUpdateSchema,
+  SecretRefStatusSchema,
 } from "./provider-account";
 
-const FAKE_KEY = "sk-ant-" + "api03-FAKEfakeFAKEfakeFAKEfake";
-const valid = { slug: "claude-main", name: "Claude main", provider: "anthropic", secretRef: "env:AIDEV_SECRET_CLAUDE_MAIN" };
+const FAKE_KEY = ["sk", "-ant-", "api03-FAKEfakeFAKEfakeFAKEfake"].join("");
+const valid = { slug: "claude-main", name: "Claude main", provider: "anthropic" };
 
 describe("ProviderAccountCreateSchema", () => {
-  it("accepts a reference", () => {
+  it("accepts a provider account without secretRef", () => {
     expect(ProviderAccountCreateSchema.parse(valid)).toEqual(valid);
   });
 
-  it("rejects a pasted credential as secret_like without echoing it", () => {
-    const r = ProviderAccountCreateSchema.safeParse({ ...valid, secretRef: FAKE_KEY });
-    expect(r.success).toBe(false);
-    expect(JSON.stringify(r.error?.issues)).toContain("secret_like");
-    expect(JSON.stringify(r.error)).not.toContain(FAKE_KEY);
-  });
-
-  it.each([{ provider: "aws" }, { secretRef: "env:DATABASE_URL" }, { orgId: "x" }, { apiKey: FAKE_KEY }, { licenseStatus: "approved" }])("rejects %j", (extra) => {
+  it.each([
+    { provider: "aws" },
+    { secretRef: "env:AIDEV_SECRET_CLAUDE_MAIN" },
+    { secretRef: FAKE_KEY },
+    { orgId: "x" },
+    { apiKey: FAKE_KEY },
+    { licenseStatus: "approved" },
+  ])("rejects %j", (extra) => {
     expect(ProviderAccountCreateSchema.safeParse({ ...valid, ...extra }).success).toBe(false);
   });
 });
@@ -34,8 +35,10 @@ describe("providers", () => {
 });
 
 describe("ProviderAccountUpdateSchema", () => {
-  it("allows rotating the reference but not the provider or slug", () => {
-    expect(ProviderAccountUpdateSchema.parse({ secretRef: "file:/run/secrets/claude-new" })).toEqual({ secretRef: "file:/run/secrets/claude-new" });
+  it("allows updating name and description, but rejects secretRef, provider, slug, or empty updates", () => {
+    expect(ProviderAccountUpdateSchema.parse({ name: "Claude New" })).toEqual({ name: "Claude New" });
+    expect(ProviderAccountUpdateSchema.parse({ description: null })).toEqual({ description: null });
+    expect(ProviderAccountUpdateSchema.safeParse({ secretRef: "file:/run/secrets/claude-new" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({ provider: "google" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({ slug: "x-y" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({ licenseStatus: "approved" }).success).toBe(false);
@@ -43,7 +46,15 @@ describe("ProviderAccountUpdateSchema", () => {
   });
 });
 
-describe("LicenseStatus and ProviderAccountLicenseChangeSchema (P2-09)", () => {
+describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-06b)", () => {
+  it.each(["configured", "missing"])("SecretRefStatusSchema accepts %s", (status) => {
+    expect(SecretRefStatusSchema.safeParse(status).success).toBe(true);
+  });
+
+  it.each(["env:AIDEV_SECRET_X", "ok", ""])("SecretRefStatusSchema rejects %s", (status) => {
+    expect(SecretRefStatusSchema.safeParse(status).success).toBe(false);
+  });
+
   it.each(["approved", "unverified", "prohibited"])("LicenseStatusSchema accepts %s", (status) => {
     expect(LicenseStatusSchema.safeParse(status).success).toBe(true);
   });
@@ -63,9 +74,10 @@ describe("LicenseStatus and ProviderAccountLicenseChangeSchema (P2-09)", () => {
     },
   );
 
-  it("ProviderAccountSchema includes licenseStatus", () => {
+  it("ProviderAccountSchema includes secretRefStatus and rejects secretRef", () => {
     const full = {
       ...valid,
+      secretRefStatus: "missing",
       description: null,
       licenseStatus: "unverified",
       createdAt: "2026-11-28T00:00:00.000Z",
@@ -73,6 +85,8 @@ describe("LicenseStatus and ProviderAccountLicenseChangeSchema (P2-09)", () => {
       archivedAt: null,
     };
     expect(ProviderAccountSchema.parse(full)).toEqual(full);
+    expect(ProviderAccountSchema.safeParse({ ...full, secretRefStatus: "configured" }).success).toBe(true);
+    expect(ProviderAccountSchema.safeParse({ ...full, secretRef: "env:AIDEV_SECRET_X" }).success).toBe(false);
     expect(ProviderAccountSchema.safeParse({ ...full, licenseStatus: "unknown" }).success).toBe(false);
   });
 });

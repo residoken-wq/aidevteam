@@ -56,8 +56,8 @@ beforeAll(async () => {
   tokens.maintB = await sessionFor(900000004);
   app = await createApp({ config: testConfig(), pool, githubClient: noGithub });
   await app.init();
-  await write("post", "/provider-accounts", "maintA").send({ slug: "claude-a", name: "Claude A", provider: "anthropic", secretRef: "env:AIDEV_SECRET_CLAUDE_A" }).expect(201);
-  await write("post", "/provider-accounts", "maintB").send({ slug: "claude-b", name: "Claude B", provider: "anthropic", secretRef: "env:AIDEV_SECRET_CLAUDE_B" }).expect(201);
+  await write("post", "/provider-accounts", "maintA").send({ slug: "claude-a", name: "Claude A", provider: "anthropic" }).expect(201);
+  await write("post", "/provider-accounts", "maintB").send({ slug: "claude-b", name: "Claude B", provider: "anthropic" }).expect(201);
   await pool.query("UPDATE provider_accounts SET license_status = 'approved' WHERE slug IN ('claude-a', 'claude-b')");
   await write("post", "/agents", "maintB").send(valid("lead-b")).expect(201);
 });
@@ -151,15 +151,15 @@ describe("AC-4 validation and org chart rules", () => {
   });
 
   it("archived provider accounts cannot be attached", async () => {
-    await write("post", "/provider-accounts", "maintA").send({ slug: "old-pa", name: "Old", provider: "openai", secretRef: "env:AIDEV_SECRET_OLD_PA" }).expect(201);
+    await write("post", "/provider-accounts", "maintA").send({ slug: "old-pa", name: "Old", provider: "openai" }).expect(201);
     await write("post", "/provider-accounts/old-pa/archive", "maintA").expect(200);
     await write("post", "/agents", "maintA").send(valid("uses-old", { providerAccountSlug: "old-pa" })).expect(422);
   });
 
   it("P2-09 AC-4: rejects unverified or prohibited account with 422 provider_account_not_licensed", async () => {
     // 1. Create accounts
-    await write("post", "/provider-accounts", "maintA").send({ slug: "pa-unverified", name: "Unverified", provider: "anthropic", secretRef: "env:AIDEV_SECRET_UNVERIFIED" }).expect(201);
-    await write("post", "/provider-accounts", "maintA").send({ slug: "pa-prohibited", name: "Prohibited", provider: "anthropic", secretRef: "env:AIDEV_SECRET_PROHIBITED" }).expect(201);
+    await write("post", "/provider-accounts", "maintA").send({ slug: "pa-unverified", name: "Unverified", provider: "anthropic" }).expect(201);
+    await write("post", "/provider-accounts", "maintA").send({ slug: "pa-prohibited", name: "Prohibited", provider: "anthropic" }).expect(201);
     await pool.query("UPDATE provider_accounts SET license_status = 'prohibited' WHERE slug = 'pa-prohibited'");
 
     // 2. Reject in create

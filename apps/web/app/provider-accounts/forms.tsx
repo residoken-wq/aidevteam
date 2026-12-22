@@ -4,12 +4,11 @@ import { PROVIDERS } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
-import { SECRET_REF_HINT, validateSecretRefClient } from "../../lib/secret-ref-hint";
 
 export function CreateProviderAccountForm() {
   const router = useRouter();
   const errorId = useId();
-  const secretHintId = useId();
+  const hintId = useId();
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -18,24 +17,13 @@ export function CreateProviderAccountForm() {
     setSuccess(null);
     const form = e.currentTarget;
     const d = new FormData(form);
-    const secretRef = String(d.get("secretRef") ?? "");
-    const refInput = form.elements.namedItem("secretRef");
-    const clientWarning = validateSecretRefClient(secretRef);
-    if (clientWarning) {
-      if (refInput instanceof HTMLInputElement) refInput.value = "";
-      setError(clientWarning);
-      return;
-    }
     const description = String(d.get("description") ?? "");
     const r = await sendJson("POST", "/api/provider-accounts", {
       slug: String(d.get("slug") ?? ""),
       name: String(d.get("name") ?? ""),
       provider: String(d.get("provider") ?? ""),
-      secretRef,
       ...(description ? { description } : {}),
     });
-    // Always clear the reference field: if a real secret was pasted by mistake it must not stay on screen.
-    if (refInput instanceof HTMLInputElement) refInput.value = "";
     if (!r.ok) return setError(r.error);
     setError(null);
     setSuccess("Đã tạo tài khoản provider.");
@@ -62,54 +50,46 @@ export function CreateProviderAccountForm() {
             ))}
           </select>
         </label>
-        <div className="field">
-          <label className="field">
-            Tham chiếu secret{" "}
-            <input
-              name="secretRef"
-              required
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={SECRET_REF_HINT}
-              size={36}
-              aria-describedby={error ? `${secretHintId} ${errorId}` : secretHintId}
-            />
-          </label>
-          <p id={secretHintId} className="field-hint">
-            Đây chỉ là <strong>tên/đường dẫn</strong> tới secret trên server, Control Center <strong>không</strong> lưu giá trị secret. Không dán API key vào đây; định dạng hợp lệ: <code>{SECRET_REF_HINT}</code> (tên biến chỉ gồm chữ in hoa, số, <code>_</code>; tên file gồm chữ thường, số, <code>.</code>, <code>_</code>, <code>-</code>).
-          </p>
-        </div>
         <label className="field">
-          Mô tả <input name="description" maxLength={2000} />
+          Mô tả <input name="description" maxLength={2000} aria-describedby={hintId} />
         </label>
         <button type="submit" className="btn-primary">Tạo tài khoản</button>
       </div>
+      <p id={hintId} className="field-hint">
+        Tài khoản mới có trạng thái secret <strong>Chưa có</strong>. Platform Operator đặt bằng admin CLI.
+      </p>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
       {success ? <p role="status" className="alert-success">{success}</p> : null}
     </form>
   );
 }
 
-export function ProviderAccountRowActions({ slug, name }: { slug: string; name: string }) {
+export function ProviderAccountRowActions({
+  slug,
+  name,
+  description = null,
+}: {
+  slug: string;
+  name: string;
+  description?: string | null;
+}) {
   const router = useRouter();
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
-  const [rotating, setRotating] = useState(false);
+  const [editing, setEditing] = useState(false);
 
-  async function rotate(e: FormEvent<HTMLFormElement>) {
+  async function saveEdit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const input = e.currentTarget.elements.namedItem("secretRef") as HTMLInputElement;
-    const clientWarning = validateSecretRefClient(input.value);
-    if (clientWarning) {
-      input.value = "";
-      setError(clientWarning);
-      return;
-    }
-    const r = await sendJson("PATCH", `/api/provider-accounts/${encodeURIComponent(slug)}`, { secretRef: input.value });
-    input.value = "";
+    const d = new FormData(e.currentTarget);
+    const nextName = String(d.get("name") ?? "").trim();
+    const nextDescriptionRaw = String(d.get("description") ?? "");
+    const r = await sendJson("PATCH", `/api/provider-accounts/${encodeURIComponent(slug)}`, {
+      name: nextName,
+      description: nextDescriptionRaw.trim() === "" ? null : nextDescriptionRaw,
+    });
     if (!r.ok) return setError(r.error);
     setError(null);
-    setRotating(false);
+    setEditing(false);
     router.refresh();
   }
 
@@ -122,20 +102,23 @@ export function ProviderAccountRowActions({ slug, name }: { slug: string; name: 
 
   return (
     <span className="cluster-sm">
-      {rotating ? (
-        <form onSubmit={rotate} aria-label={`Đổi tham chiếu ${slug}`} className="form-inline-compact">
+      {editing ? (
+        <form onSubmit={saveEdit} aria-label={`Sửa tài khoản ${slug}`} className="form-inline-compact">
           <label className="cluster-sm">
-            Tham chiếu secret mới <input name="secretRef" required autoComplete="off" spellCheck={false} placeholder={SECRET_REF_HINT} aria-describedby={error ? errorId : undefined} />
+            Tên <input name="name" required maxLength={120} defaultValue={name} aria-describedby={error ? errorId : undefined} />
+          </label>
+          <label className="cluster-sm">
+            Mô tả <input name="description" maxLength={2000} defaultValue={description ?? ""} />
           </label>
           <button type="submit" className="btn-primary">Lưu</button>
-          <button type="button" className="btn-secondary" onClick={() => setRotating(false)}>
+          <button type="button" className="btn-secondary" onClick={() => setEditing(false)}>
             Hủy
           </button>
         </form>
       ) : (
         <>
-          <button type="button" className="btn-secondary" onClick={() => setRotating(true)}>
-            Đổi tham chiếu
+          <button type="button" className="btn-secondary" onClick={() => setEditing(true)}>
+            Sửa
           </button>
           <button type="button" className="btn-secondary" onClick={archive}>
             Lưu trữ

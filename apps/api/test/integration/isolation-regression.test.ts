@@ -228,7 +228,6 @@ async function seedFullProjectResources(params: {
       slug: params.providerAccountSlug,
       name: params.providerAccountName,
       provider: "anthropic",
-      secretRef: `env:AIDEV_SECRET_${params.prefix.toUpperCase()}_PA`,
     },
   }).expect(201);
   await sendReq("post", `/provider-accounts/${params.providerAccountSlug}/license`, params.who, {
