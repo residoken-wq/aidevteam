@@ -24,12 +24,13 @@ import {
   InstallationTokenProvider,
   PR_REVIEW_GITHUB_PERMISSIONS,
 } from "../client/installation-token";
+import { installationForRepo, type LegacyInstallationFallback } from "../org-installation";
 
 export const PR_REVIEW_LEASE_MINUTES = 15;
 export const DEFAULT_PR_REVIEW_BATCH_SIZE = 10;
 
 export interface PrReviewGithubClient {
-  getReviewToken(repoId: number): Promise<string>;
+  getReviewToken(repoId: number, installationId?: number): Promise<string>;
   getPullRequest(
     token: string,
     owner: string,
@@ -49,8 +50,8 @@ export function createPrReviewGithubClient(
   tokenProvider: InstallationTokenProvider,
 ): PrReviewGithubClient {
   return {
-    getReviewToken: (repoId: number) =>
-      tokenProvider.getToken(PR_REVIEW_GITHUB_PERMISSIONS, undefined, [repoId]),
+    getReviewToken: (repoId: number, installationId?: number) =>
+      tokenProvider.getToken(PR_REVIEW_GITHUB_PERMISSIONS, installationId, [repoId]),
     getPullRequest: (token, owner, repo, pullNumber) =>
       httpClient.getPullRequest(token, owner, repo, pullNumber),
     listPullRequestFiles: (token, owner, repo, pullNumber) =>
@@ -70,6 +71,7 @@ export interface ClaimedPrReview {
 export interface PrReviewServiceOptions {
   leaseMinutes?: number;
   maxAttempts?: number;
+  installationFallback?: LegacyInstallationFallback;
 }
 
 export function classifyPrReviewGithubError(err: unknown): string {
@@ -146,6 +148,7 @@ export function preparePrFilesForReview(rawFiles: readonly GithubApiPullRequestF
 export class PrReviewService {
   private readonly leaseMinutes: number;
   private readonly maxAttempts: number;
+  private readonly installationFallback?: LegacyInstallationFallback;
 
   constructor(
     private readonly pool: Pool,
@@ -155,6 +158,7 @@ export class PrReviewService {
   ) {
     this.leaseMinutes = options?.leaseMinutes ?? PR_REVIEW_LEASE_MINUTES;
     this.maxAttempts = options?.maxAttempts ?? 2;
+    this.installationFallback = options?.installationFallback;
   }
 
   async reapExpiredReviews(reason: "interrupted" | "lease_expired" = "lease_expired"): Promise<number> {
@@ -343,7 +347,29 @@ export class PrReviewService {
     let rawFiles: GithubApiPullRequestFile[];
 
     try {
-      const token = await this.githubClient.getReviewToken(claimed.repoId);
+      const installationId = await installationForRepo(
+        this.pool,
+        claimed.orgId,
+        claimed.repoId,
+        this.installationFallback,
+      );
+      if (installationId === null) {
+        const decision = decideReviewVerdict({ errorReason: "github_unavailable" });
+        await this.completeReview(claimed, {
+          headSha,
+          baseSha,
+          verdict: decision.verdict,
+          inconclusiveReason: decision.inconclusiveReason,
+          findings: [],
+          acceptance: [],
+          summary: null,
+          truncated: false,
+          model: null,
+          providerUsageId: null,
+        });
+        return;
+      }
+      const token = await this.githubClient.getReviewToken(claimed.repoId, installationId);
       pr1 = await this.githubClient.getPullRequest(token, owner, repo, claimed.prNumber);
       headSha = pr1.head.sha;
       baseSha = pr1.base.sha;

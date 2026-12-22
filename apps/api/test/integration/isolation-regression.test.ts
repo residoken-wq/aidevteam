@@ -133,6 +133,8 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "provider_usage", orgCol: "org_id", hasUpdatedAt: false },
   { table: "org_budgets", orgCol: "org_id", hasUpdatedAt: true },
   { table: "runner_credentials", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "org_github_installations", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "github_webhook_deliveries", orgCol: "org_id", hasUpdatedAt: false },
   { table: "worker_instances", orgCol: "org_id", hasUpdatedAt: false },
   { table: "audit_events", orgCol: "org_id", hasUpdatedAt: false },
 ];
@@ -1276,7 +1278,7 @@ describe("Cross-org isolation: aggregate values", () => {
 
   let statusRes: request.Response | null = null;
 
-  it("current: Org A project GitHub status shows Org B's webhook time (MO-07 fixes)", async () => {
+  it("Org A project GitHub status does not show Org B's webhook time (fixed by MO-07)", async () => {
     const deliveryId = `agg-leak-${randomBytes(8).toString("hex")}`;
     const bodySha256 = createHash("sha256").update(deliveryId).digest("hex");
     const payload = {
@@ -1286,27 +1288,32 @@ describe("Cross-org isolation: aggregate values", () => {
     };
     await pool.query(
       `INSERT INTO github_webhook_deliveries (
-         delivery_id, body_sha256, event, action, installation_id, status, payload, received_at
+         org_id, delivery_id, body_sha256, event, action, installation_id, status, payload, received_at
        )
-       VALUES ($1, $2, 'pull_request', 'opened', $3, 'received', $4::jsonb, now())`,
-      [deliveryId, bodySha256, 900187716, JSON.stringify(payload)],
+       VALUES ($1, $2, $3, 'pull_request', 'opened', $4, 'received', $5::jsonb, now())`,
+      [orgB.orgId, deliveryId, bodySha256, 900187716, JSON.stringify(payload)],
     );
     try {
       statusRes = await sendReq("get", `/projects/${orgAUnassigned.projectSlug}/github/status`, "admin_a").expect(200);
-      expect(statusRes.body.lastWebhookAt).not.toBeNull();
+      expect(statusRes.body.lastWebhookAt).toBeNull();
     } finally {
       await pool.query("DELETE FROM github_webhook_deliveries WHERE delivery_id = $1", [deliveryId]);
     }
   });
 
-  // FIXED BY MO-07
-  it.fails("returns lastWebhookAt = null for Org A project when only Org B repo has a webhook delivery", () => {
+  it("returns lastWebhookAt = null for Org A project when only Org B repo has a webhook delivery", () => {
     expect(statusRes?.body.lastWebhookAt).toBeNull();
   });
 
   let syncStatusA: number | null = null;
 
-  it("current: Org B repo sync puts Org A into 429 sync_cooldown (MO-07 fixes)", async () => {
+  it("Org B repo sync does not put Org A into 429 sync_cooldown (fixed by MO-07)", async () => {
+    await pool.query(
+      `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+       VALUES ($1, 900187715, 'alpha-test', 900000001), ($2, 900187716, 'beta-test', 900000001)
+       ON CONFLICT (installation_id) DO NOTHING`,
+      [orgAUnassigned.orgId, orgB.orgId],
+    );
     const stubSyncClient: InstallationRepoSyncClient = {
       installationId: 900187716,
       tokenProvider: {
@@ -1337,15 +1344,14 @@ describe("Cross-org isolation: aggregate values", () => {
         .set("Cookie", as("admin_a"))
         .send({});
       syncStatusA = resA.status;
-      expect(resA.status).toBe(429);
-      expect(resA.body.message).toBe("sync_cooldown");
+      expect(resA.status).toBe(200);
     } finally {
       await syncApp.close();
+      await pool.query("DELETE FROM org_github_installations WHERE installation_id IN (900187715, 900187716)");
     }
   });
 
-  // FIXED BY MO-07
-  it.fails("does not return 429 sync_cooldown to Org A immediately after Org B syncs repos", () => {
+  it("does not return 429 sync_cooldown to Org A immediately after Org B syncs repos", () => {
     expect(syncStatusA).toBe(200);
   });
 });

@@ -699,10 +699,31 @@ export const providerUsage = pgTable(
   ],
 );
 
+export const orgGithubInstallations = pgTable(
+  "org_github_installations",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    installationId: bigint("installation_id", { mode: "number" }).notNull().unique(),
+    accountLogin: text("account_login").notNull(),
+    accountId: bigint("account_id", { mode: "number" }),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [
+    check("org_github_installations_installation_id_check", sql`${t.installationId} > 0`),
+    index("org_github_installations_org_idx").on(t.orgId, t.createdAt),
+  ],
+);
+
 export const githubWebhookDeliveries = pgTable(
   "github_webhook_deliveries",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").references(() => orgs.id),
     deliveryId: text("delivery_id").notNull().unique(),
     bodySha256: text("body_sha256").notNull().unique(),
     event: text("event").notNull(),
@@ -725,6 +746,7 @@ export const githubWebhookDeliveries = pgTable(
     check("github_webhook_deliveries_process_attempts_check", sql`${t.processAttempts} >= 0`),
     check("github_webhook_deliveries_last_error_len_check", sql`${t.lastError} IS NULL OR char_length(${t.lastError}) <= 500`),
     index("github_webhook_deliveries_received_at_idx").on(t.receivedAt),
+    index("github_webhook_deliveries_org_received_idx").on(t.orgId, t.receivedAt),
   ],
 );
 
@@ -1804,6 +1826,7 @@ export const allTables = {
   github_pull_requests: githubPullRequests,
   github_repositories: githubRepositories,
   github_webhook_deliveries: githubWebhookDeliveries,
+  org_github_installations: orgGithubInstallations,
   hotfix_events: hotfixEvents,
   hotfixes,
   milestones,

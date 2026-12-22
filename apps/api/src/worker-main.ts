@@ -4,6 +4,7 @@ import { createPool, purgeExpiredSupportData, type Pool } from "@aidevteam/db";
 import { GithubAppJwtSigner } from "./github/client/app-jwt";
 import { GithubHttpClient } from "./github/client/github-http";
 import { InstallationTokenProvider } from "./github/client/installation-token";
+import { legacyInstallationFallbackFromConfig } from "./github/org-installation";
 import { PrReviewLoop } from "./github/pr-review/pr-review-loop";
 import { createPrReviewGithubClient, PrReviewService } from "./github/pr-review/pr-review.service";
 import { GithubReconcileLoop } from "./github/reconcile/reconcile-loop";
@@ -91,19 +92,20 @@ async function main(): Promise<void> {
       claudeManager: config.claudeManager,
       defaultBudgetOrg: config.defaultBudgetOrg ?? null,
     });
+    const legacyFallback = legacyInstallationFallbackFromConfig(config);
     const sync = coding.repoSync;
     let syncer: GithubRepoSyncer | null = null;
     let publisher: GithubRunPublisher | null = null;
-    if (sync.enabled && githubPrivateKeyPem !== null && sync.appId !== null && sync.installationId !== null) {
+    if (sync.enabled && githubPrivateKeyPem !== null && sync.appId !== null) {
       const httpClient = new GithubHttpClient();
       const tokenProvider = new InstallationTokenProvider({
         installationId: sync.installationId,
         signer: new GithubAppJwtSigner(sync.appId, githubPrivateKeyPem),
         httpClient,
       });
-      syncer = new GithubRepoSyncer(pool, tokenProvider, sync.installationId);
+      syncer = new GithubRepoSyncer(pool, tokenProvider, legacyFallback);
       if (coding.publishEnabled) {
-        publisher = new GithubRunPublisher(pool, tokenProvider, httpClient, sync.installationId);
+        publisher = new GithubRunPublisher(pool, tokenProvider, httpClient, legacyFallback);
       }
     }
     if (coding.publishEnabled && !publisher) {
@@ -136,8 +138,7 @@ async function main(): Promise<void> {
   if (
     config.githubReconcile?.enabled &&
     githubPrivateKeyPem !== null &&
-    config.githubReconcile.appId !== null &&
-    config.githubReconcile.installationId !== null
+    config.githubReconcile.appId !== null
   ) {
     const signer = new GithubAppJwtSigner(config.githubReconcile.appId, githubPrivateKeyPem);
     const httpClient = new GithubHttpClient();
@@ -150,7 +151,7 @@ async function main(): Promise<void> {
     const reconcileService = new GithubReconcileService(
       pool,
       reconcileClient,
-      config.githubReconcile.installationId,
+      legacyInstallationFallbackFromConfig(config),
     );
     githubReconcileLoop = new GithubReconcileLoop(reconcileService, {
       enabled: true,
@@ -163,8 +164,7 @@ async function main(): Promise<void> {
     config.claudePrReview?.enabled &&
     config.claudeManager?.enabled &&
     githubPrivateKeyPem !== null &&
-    config.claudePrReview.appId !== null &&
-    config.claudePrReview.installationId !== null
+    config.claudePrReview.appId !== null
   ) {
     const signer = new GithubAppJwtSigner(config.claudePrReview.appId, githubPrivateKeyPem);
     const httpClient = new GithubHttpClient();
@@ -181,6 +181,7 @@ async function main(): Promise<void> {
     const claudeManager = new ClaudeManager(pool, managerConfig);
     const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager, {
       maxAttempts: config.fixLoopMaxAttempts ?? 2,
+      installationFallback: legacyInstallationFallbackFromConfig(config),
     });
     prReviewLoop = new PrReviewLoop(prReviewService, { enabled: true });
     prReviewLoop.start();

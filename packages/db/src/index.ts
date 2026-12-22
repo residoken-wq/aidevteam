@@ -26,6 +26,12 @@ export {
 } from "./policy-loader";
 export {
   createOrg,
+  addOrgGithubInstallation,
+  revokeOrgGithubInstallation,
+  listOrgGithubInstallations,
+  type AddOrgGithubInstallationInput,
+  type OrgGithubInstallationRecord,
+  type RevokeOrgGithubInstallationResult,
   createRunnerCredential,
   revokeRunnerCredential,
   listRunnerCredentials,

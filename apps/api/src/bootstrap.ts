@@ -144,8 +144,8 @@ function buildWorkerRunDeps(options: { config: AppConfig }): WorkerRunDeps | nul
   const coding = options.config.workerApi?.coding;
   if (!coding?.enabled) return null;
   const pem = readWorkerApiPrivateKey(options.config);
-  if (pem === null || coding.appId === null || coding.installationId === null) {
-    throw new Error("WORKER_API_CODING_ENABLED requires the GitHub App id, installation id and private key");
+  if (pem === null || coding.appId === null) {
+    throw new Error("WORKER_API_CODING_ENABLED requires the GitHub App id and private key");
   }
   const github = new GithubHttpClient();
   return {

@@ -432,6 +432,7 @@ export class TaskContractController {
       let created: { number: number; htmlUrl: string };
       try {
         created = await this.githubIssueService.createIssue({
+          orgId: org.orgId,
           repoId: input.repoId,
           fullName: repoRow.full_name,
           title: rendered.title,

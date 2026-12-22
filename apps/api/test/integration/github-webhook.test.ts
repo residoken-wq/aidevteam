@@ -46,6 +46,16 @@ describe("GitHub webhook receiver E2E (P5-02)", () => {
       pool,
     });
     await app.init();
+    const orgId = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO orgs (slug, name) VALUES ('webhook-test-org', 'Webhook Test Org') RETURNING id",
+      )
+    ).rows[0]!.id;
+    await pool.query(
+      `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+       VALUES ($1, 424242, 'example-org', 900000001), ($1, 77001234, 'example-org-2', 900000001)`,
+      [orgId],
+    );
   });
 
   afterAll(async () => {
@@ -304,6 +314,7 @@ describe("GitHub webhook receiver E2E (P5-02)", () => {
     const fakeEmail = "dev@example.com";
     const body = JSON.stringify({
       action: "opened",
+      installation: { id: 424242 },
       pusher: { email: fakeEmail },
       comment: { body: `leaked ${fakeToken} by ${fakeEmail}` },
     });

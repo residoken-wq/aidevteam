@@ -1,5 +1,5 @@
 import type { GithubAppJwtSigner } from "./app-jwt";
-import { GithubHttpError } from "./errors";
+import { GithubClientInputError, GithubHttpError } from "./errors";
 import type { GithubHttpClient } from "./github-http";
 
 export type GithubAppPermissionAccess = "read" | "write" | "admin";
@@ -52,7 +52,7 @@ interface CachedToken {
 }
 
 export interface InstallationTokenProviderOptions {
-  installationId: number;
+  installationId?: number | null;
   signer: Pick<GithubAppJwtSigner, "sign">;
   httpClient: Pick<GithubHttpClient, "createInstallationAccessToken">;
   now?: () => number;
@@ -67,7 +67,7 @@ function canonicalizePermissions(permissions: GithubAppPermissions): string {
 }
 
 export class InstallationTokenProvider {
-  private readonly installationId: number;
+  private readonly installationId: number | null;
   private readonly signer: Pick<GithubAppJwtSigner, "sign">;
   private readonly httpClient: Pick<GithubHttpClient, "createInstallationAccessToken">;
   private readonly now: () => number;
@@ -77,7 +77,7 @@ export class InstallationTokenProvider {
   private readonly inFlight = new Map<string, Promise<CachedToken>>();
 
   constructor(options: InstallationTokenProviderOptions) {
-    this.installationId = options.installationId;
+    this.installationId = options.installationId ?? null;
     this.signer = options.signer;
     this.httpClient = options.httpClient;
     this.now = options.now ?? Date.now;
@@ -90,6 +90,9 @@ export class InstallationTokenProvider {
     repositoryIds?: readonly number[],
   ): Promise<string> {
     const installationId = installationIdOverride ?? this.installationId;
+    if (installationId === null || !Number.isSafeInteger(installationId) || installationId <= 0) {
+      throw new GithubClientInputError("missing GitHub App installationId");
+    }
     const normalizedRepoIds =
       repositoryIds !== undefined ? Array.from(new Set(repositoryIds)).sort((a, b) => a - b) : undefined;
     const repoSuffix = normalizedRepoIds !== undefined ? `:repos=${normalizedRepoIds.join(",")}` : "";

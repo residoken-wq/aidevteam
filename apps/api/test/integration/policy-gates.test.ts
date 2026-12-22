@@ -168,6 +168,11 @@ beforeAll(async () => {
   await seed(pool, { NODE_ENV: "test" });
 
   orgId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'")).rows[0]!.id;
+  await pool.query(
+    `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+     VALUES ($1, $2, 'org-test-a', $3)`,
+    [orgId, INSTALLATION_ID, OWNER_GITHUB_ID],
+  );
   projectId = (
     await pool.query<{ id: string }>(
       "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-p612-api', 'Proj P612 API') RETURNING id",

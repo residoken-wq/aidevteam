@@ -39,6 +39,8 @@ export function createApprovalVerifyGithubClient(
   tokenProvider: InstallationTokenProvider,
 ): ApprovalVerifyGithubClient {
   return {
+    // Platform exception (MO-07): release approval comment verification (/approve-*) for Control Center
+    // intentionally keeps the platform-global GitHub App installation rather than per-org installations.
     getApprovalVerifyToken: (repoId: number, installationId?: number) =>
       tokenProvider.getToken(APPROVAL_VERIFY_GITHUB_PERMISSIONS, installationId, [repoId]),
     getIssueComment: (token, owner, repo, commentId) =>

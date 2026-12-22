@@ -110,3 +110,16 @@ Người vận hành làm trên VPS (Claude không làm; không dán nội dung 
 Ghi chú:
 - Với mọi cờ tắt, `worker` chỉ xử lý run mock; không có run nào được xếp hàng khi `MOCK_WORKER_ENABLED=false`.
 - `worker` mount cùng file mật khẩu SMTP với `notifier`; hai bên lấy hàng đợi outbox bằng `FOR UPDATE SKIP LOCKED` nên không gửi trùng.
+
+## Installation theo org (MO-07, ADR-011)
+
+Mỗi org gắn với một hoặc nhiều `installation_id` riêng trong bảng `org_github_installations` thông qua CLI quản trị:
+
+```bash
+node packages/db/dist/admin-cli.js github installation add <org_slug> <installation_id> <account_login> <github_user_id>
+node packages/db/dist/admin-cli.js github installation revoke <installation_id> <github_user_id>
+node packages/db/dist/admin-cli.js github installation list <org_slug>
+```
+
+- Actor `<github_user_id>` phải nằm trong `user_allowlist`. Mọi thao tác đều ghi `audit_events`.
+- Biến môi trường `GITHUB_APP_INSTALLATION_ORG=<org_slug>`: chỉ khi đặt biến này, `GITHUB_APP_INSTALLATION_ID` cũ mới được dùng làm fallback cho đúng org có slug đó (bỏ trống → fail closed cho mọi org, trừ `release-approvals/approval-verify.service.ts` dùng installation toàn cục của platform).

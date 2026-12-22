@@ -59,6 +59,10 @@ beforeAll(async () => {
   await seed(pool, { NODE_ENV: "test" });
 
   await grantRole(pool, 900000001, "org-test-a", "org_admin");
+  await pool.query(
+    `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+     SELECT id, 900001001, slug, 900000001 FROM orgs WHERE slug = 'org-test-a'`,
+  );
   app = await createApp({
     config: testConfig({
       githubWebhook: { enabled: true, secret: FAKE_WEBHOOK_SECRET, appId: null },
@@ -397,8 +401,8 @@ describe("Group 8: GitHub webhook abuse cases not already in github-webhook.test
 
   it("does not overwrite an existing delivery when replayed with same delivery ID and a different signed body", async () => {
     const deliveryId = randomUUID();
-    const originalBody = '{"action":"opened","number":10}';
-    const modifiedBody = '{"action":"opened","number":99}';
+    const originalBody = '{"action":"opened","number":10,"installation":{"id":900001001}}';
+    const modifiedBody = '{"action":"opened","number":99,"installation":{"id":900001001}}';
 
     await request(app.getHttpServer())
       .post("/webhooks/github")

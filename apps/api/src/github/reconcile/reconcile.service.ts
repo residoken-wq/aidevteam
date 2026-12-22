@@ -13,6 +13,7 @@ import {
   InstallationTokenProvider,
   RECONCILE_GITHUB_PERMISSIONS,
 } from "../client/installation-token";
+import type { LegacyInstallationFallback } from "../org-installation";
 import { relinkPullRequest, upsertCheckRun, upsertCommitStatus, upsertPullRequest } from "../sync/upserts";
 
 export const GITHUB_RECONCILE_LOCK_KEY = "github_reconcile";
@@ -33,7 +34,7 @@ export interface ReconcileRunSummary {
 }
 
 export interface GithubReconcileClient {
-  getReconcileToken(): Promise<string>;
+  getReconcileToken(installationId?: number, repoIds?: readonly number[]): Promise<string>;
   listOpenPullRequests(token: string, owner: string, repo: string): Promise<GithubApiPullRequest[]>;
   listCheckRuns(token: string, owner: string, repo: string, sha: string): Promise<GithubApiCheckRun[]>;
   getCombinedStatus(token: string, owner: string, repo: string, sha: string): Promise<GithubApiCombinedStatus>;
@@ -44,7 +45,8 @@ export function createGithubReconcileClient(
   tokenProvider: InstallationTokenProvider,
 ): GithubReconcileClient {
   return {
-    getReconcileToken: () => tokenProvider.getToken(RECONCILE_GITHUB_PERMISSIONS),
+    getReconcileToken: (installationId?: number, repoIds?: readonly number[]) =>
+      tokenProvider.getToken(RECONCILE_GITHUB_PERMISSIONS, installationId, repoIds),
     listOpenPullRequests: (token, owner, repo) => httpClient.listOpenPullRequests(token, owner, repo),
     listCheckRuns: (token, owner, repo, sha) => httpClient.listCheckRuns(token, owner, repo, sha),
     getCombinedStatus: (token, owner, repo, sha) => httpClient.getCombinedStatus(token, owner, repo, sha),
@@ -54,6 +56,7 @@ export function createGithubReconcileClient(
 interface LinkedRepoRow {
   id: string;
   full_name: string;
+  installation_id: string | null;
 }
 
 @Injectable()
@@ -61,7 +64,7 @@ export class GithubReconcileService {
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
     private readonly client: GithubReconcileClient,
-    private readonly installationId: number,
+    private readonly installationOrFallback?: number | LegacyInstallationFallback | null,
   ) {}
 
   async runOnce(): Promise<ReconcileRunSummary> {
@@ -95,40 +98,81 @@ export class GithubReconcileService {
       lockHeld = true;
       summary.lockAcquired = true;
 
-      const repoRes = await lockClient.query<LinkedRepoRow>(
-        `SELECT gr.id::text AS id, gr.full_name
-           FROM github_repositories gr
-           INNER JOIN project_repositories pr ON pr.repo_id = gr.id
-          WHERE gr.removed_at IS NULL
-            AND gr.installation_id = $1
-          GROUP BY gr.id, gr.full_name
-          ORDER BY gr.id ASC`,
-        [this.installationId],
-      );
+      const isLegacySingleId = typeof this.installationOrFallback === "number";
+      const fallback =
+        typeof this.installationOrFallback === "object" && this.installationOrFallback !== null
+          ? this.installationOrFallback
+          : null;
+
+      const repoRes = isLegacySingleId
+        ? await lockClient.query<LinkedRepoRow>(
+            `SELECT gr.id::text AS id, gr.full_name, gr.installation_id::text AS installation_id
+               FROM github_repositories gr
+               INNER JOIN project_repositories pr ON pr.repo_id = gr.id
+              WHERE gr.removed_at IS NULL
+                AND gr.installation_id = $1
+              GROUP BY gr.id, gr.full_name, gr.installation_id
+              ORDER BY gr.id ASC`,
+            [this.installationOrFallback],
+          )
+        : await lockClient.query<LinkedRepoRow>(
+            `SELECT gr.id::text AS id, gr.full_name, gr.installation_id::text AS installation_id
+               FROM github_repositories gr
+               INNER JOIN project_repositories pr ON pr.repo_id = gr.id
+               INNER JOIN orgs o ON o.id = pr.org_id AND o.archived_at IS NULL
+              WHERE gr.removed_at IS NULL
+                AND gr.installation_id IS NOT NULL
+                AND (
+                  EXISTS (
+                    SELECT 1
+                      FROM org_github_installations ogi
+                     WHERE ogi.org_id = pr.org_id
+                       AND ogi.installation_id = gr.installation_id
+                       AND ogi.revoked_at IS NULL
+                  )
+                  OR ($1::text IS NOT NULL AND $2::bigint IS NOT NULL AND o.slug = $1 AND gr.installation_id = $2)
+                )
+              GROUP BY gr.id, gr.full_name, gr.installation_id
+              ORDER BY gr.id ASC`,
+            [fallback?.installationOrgSlug ?? null, fallback?.installationId ?? null],
+          );
 
       if (repoRes.rows.length > 0) {
-        let token: string | null = null;
-        try {
-          token = await this.client.getReconcileToken();
-        } catch (err) {
-          this.recordError(summary, err);
-        }
-
-        if (token !== null) {
-          for (const row of repoRes.rows) {
-            summary.reposScanned++;
+        const tokenByInstallation = new Map<number, string>();
+        for (const row of repoRes.rows) {
+          summary.reposScanned++;
+          const instId =
+            row.installation_id !== null
+              ? Number(row.installation_id)
+              : isLegacySingleId
+                ? (this.installationOrFallback as number)
+                : null;
+          if (instId === null) {
+            summary.reposFailed++;
+            continue;
+          }
+          let token = tokenByInstallation.get(instId) ?? null;
+          if (token === null) {
             try {
-              const counts = await this.reconcileRepo(lockClient, token, row);
-              summary.reposSucceeded++;
-              summary.pullRequestsUpserted += counts.prs;
-              summary.checkRunsUpserted += counts.checks;
-              summary.commitStatusesUpserted += counts.statuses;
+              token = await this.client.getReconcileToken(instId);
+              tokenByInstallation.set(instId, token);
             } catch (err) {
               summary.reposFailed++;
               this.recordError(summary, err);
-              if (summary.rateLimited) {
-                break;
-              }
+              continue;
+            }
+          }
+          try {
+            const counts = await this.reconcileRepo(lockClient, token, row);
+            summary.reposSucceeded++;
+            summary.pullRequestsUpserted += counts.prs;
+            summary.checkRunsUpserted += counts.checks;
+            summary.commitStatusesUpserted += counts.statuses;
+          } catch (err) {
+            summary.reposFailed++;
+            this.recordError(summary, err);
+            if (summary.rateLimited) {
+              break;
             }
           }
         }
@@ -137,7 +181,7 @@ export class GithubReconcileService {
       await writeAudit(lockClient, {
         action: "github.reconcile_run",
         targetType: "github_installation",
-        targetId: String(this.installationId),
+        targetId: isLegacySingleId ? String(this.installationOrFallback) : "per_org",
         metadata: {
           reposScanned: summary.reposScanned,
           reposSucceeded: summary.reposSucceeded,

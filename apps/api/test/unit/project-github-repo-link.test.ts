@@ -79,9 +79,9 @@ describe("ProjectGithubController repo link/unlink (unit, UXR-13)", () => {
           });
         return { rows, rowCount: rows.length };
       }
-      if (sql.includes("SELECT id::text AS id FROM github_repositories WHERE full_name = $1")) {
+      if (sql.includes("FROM github_repositories WHERE full_name = $1")) {
         const found = repos.find((r) => r.full_name === params[0]);
-        return { rows: found ? [{ id: String(found.id) }] : [], rowCount: found ? 1 : 0 };
+        return { rows: found ? [{ id: String(found.id), installation_id: null }] : [], rowCount: found ? 1 : 0 };
       }
       if (sql.includes("SELECT org_id, project_id FROM project_repositories WHERE repo_id = $1")) {
         const rows = links.filter((l) => l.repo_id === params[0]);

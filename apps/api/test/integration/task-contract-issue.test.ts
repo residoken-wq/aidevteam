@@ -254,6 +254,12 @@ beforeAll(async () => {
     );
   }
 
+  await pool.query(
+    `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+     VALUES ($1, $2, 'org-test-a', 900000001)`,
+    [orgAId, 187716338],
+  );
+
   // Insert repositories
   await pool.query(
     `INSERT INTO github_repositories (id, full_name, removed_at)

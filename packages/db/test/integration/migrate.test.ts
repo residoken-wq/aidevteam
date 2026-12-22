@@ -24,6 +24,7 @@ const EXPECTED_TABLES = [
   "notification_outbox",
   "oauth_login_states",
   "org_budgets",
+  "org_github_installations",
   "orgs",
   "platform_admins",
   "pr_reviews",

@@ -791,3 +791,31 @@ describe("loadConfig DEFAULT_BUDGET_ORG (MO-05)", () => {
     }
   });
 });
+
+describe("loadConfig GITHUB_APP_INSTALLATION_ORG (MO-07)", () => {
+  const validEnv = {
+    DATABASE_URL: "postgres://app:pass@localhost:5432/aidevteam_dev",
+    PUBLIC_BASE_URL: "https://cc.example.com",
+    GITHUB_OAUTH_CLIENT_ID: "Iv1.exampleclientid",
+    GITHUB_OAUTH_CLIENT_SECRET: "fake-oauth-client-secret-value-1234",
+  };
+
+  it("defaults to null when unset or blank", () => {
+    expect(loadConfig(validEnv).githubAppInstallationOrg).toBeNull();
+    expect(loadConfig({ ...validEnv, GITHUB_APP_INSTALLATION_ORG: "   " }).githubAppInstallationOrg).toBeNull();
+  });
+
+  it("accepts a valid org slug and trims whitespace", () => {
+    expect(
+      loadConfig({ ...validEnv, GITHUB_APP_INSTALLATION_ORG: " alpha-test " }).githubAppInstallationOrg,
+    ).toBe("alpha-test");
+  });
+
+  it("rejects invalid org slugs", () => {
+    for (const bad of ["BadSlug", "a", "org_underscore", "org with space", "../etc/passwd"]) {
+      expect(() => loadConfig({ ...validEnv, GITHUB_APP_INSTALLATION_ORG: bad })).toThrow(
+        /GITHUB_APP_INSTALLATION_ORG/,
+      );
+    }
+  });
+});
