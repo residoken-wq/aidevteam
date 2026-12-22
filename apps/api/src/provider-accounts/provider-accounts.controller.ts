@@ -86,7 +86,13 @@ export class ProviderAccountsController {
       );
       row = r.rows[0]!;
     } catch (err) {
-      rethrowConflict(err, "provider_account_slug_taken");
+      const constraint = typeof err === "object" && err !== null ? (err as { constraint?: string }).constraint : undefined;
+      rethrowConflict(
+        err,
+        constraint === "provider_accounts_secret_ref_unique_idx"
+          ? "provider_account_secret_ref_taken"
+          : "provider_account_slug_taken",
+      );
     }
     await this.audit(req, "provider_account.created", row, { provider: row.provider });
     return toDto(row);
@@ -99,17 +105,22 @@ export class ProviderAccountsController {
     const org = getOrg(req);
     const current = await this.find(org.orgId, slug);
     if (current.archived_at) throw new ConflictException({ statusCode: 409, message: "provider_account_archived" });
-    const r = await this.pool.query<Row>(
-      `UPDATE provider_accounts
-          SET name = COALESCE($3, name),
-              secret_ref = COALESCE($4, secret_ref),
-              description = CASE WHEN $5::boolean THEN $6 ELSE description END,
-              updated_at = now()
-        WHERE org_id = $1 AND id = $2 AND archived_at IS NULL
-        RETURNING ${COLUMNS}`,
-      [org.orgId, current.id, input.name ?? null, input.secretRef ?? null, input.description !== undefined, input.description ?? null],
-    );
-    const row = r.rows[0];
+    let row: Row | undefined;
+    try {
+      const r = await this.pool.query<Row>(
+        `UPDATE provider_accounts
+            SET name = COALESCE($3, name),
+                secret_ref = COALESCE($4, secret_ref),
+                description = CASE WHEN $5::boolean THEN $6 ELSE description END,
+                updated_at = now()
+          WHERE org_id = $1 AND id = $2 AND archived_at IS NULL
+          RETURNING ${COLUMNS}`,
+        [org.orgId, current.id, input.name ?? null, input.secretRef ?? null, input.description !== undefined, input.description ?? null],
+      );
+      row = r.rows[0];
+    } catch (err) {
+      rethrowConflict(err, "provider_account_secret_ref_taken");
+    }
     if (!row) throw new ConflictException({ statusCode: 409, message: "provider_account_archived" });
     // Field names only; a reference change is recorded as "secretRef", not its value.
     await this.audit(req, "provider_account.updated", row, { fields: Object.keys(input).sort().join(",") });

@@ -549,4 +549,11 @@ describe("loadWorkerConfig Worker API / remote dispatch flags (D6-8)", () => {
       /WORKER_API_CODING_ENABLED=true is required when WORKER_API_PUBLISH_ENABLED/,
     );
   });
+
+  it("validates DEFAULT_BUDGET_ORG (MO-05)", () => {
+    expect(loadWorkerConfig(base).defaultBudgetOrg).toBeNull();
+    expect(loadWorkerConfig({ ...base, DEFAULT_BUDGET_ORG: "" }).defaultBudgetOrg).toBeNull();
+    expect(loadWorkerConfig({ ...base, DEFAULT_BUDGET_ORG: "conix-default" }).defaultBudgetOrg).toBe("conix-default");
+    expect(() => loadWorkerConfig({ ...base, DEFAULT_BUDGET_ORG: "Invalid_Slug" })).toThrow(/DEFAULT_BUDGET_ORG/);
+  });
 });

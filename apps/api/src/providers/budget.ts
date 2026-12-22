@@ -1,6 +1,9 @@
-import type { Pool } from "@aidevteam/db";
+import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { getPricingForModel, type PricingTable } from "../manager/pricing";
+
+const INSTANCE_BUDGET_TIMEZONE = "Asia/Ho_Chi_Minh";
+const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 
 export interface ReserveBudgetParams {
   orgId: string;
@@ -9,15 +12,28 @@ export interface ReserveBudgetParams {
   purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review";
   reserveUsdMicros: number;
   monthlyBudgetUsd: number;
+  defaultBudgetOrg?: string | null;
+  providerAccountId?: string | null;
+  idempotencyKey?: string | null;
+  now?: Date;
   auditActionOnExceeded?: string;
 }
+
+export type ReserveBudgetRejectionReason =
+  | "org_budget_not_configured"
+  | "org_budget_exceeded"
+  | "account_budget_exceeded"
+  | "instance_budget_exceeded"
+  | "provider_account_unavailable";
 
 export interface ReserveBudgetResult {
   budgetExceeded: boolean;
   usageId: string | null;
+  reason?: ReserveBudgetRejectionReason;
 }
 
 export interface CompleteUsageParams {
+  orgId: string;
   usageId: string;
   model: string;
   costUsdMicros: number;
@@ -29,6 +45,7 @@ export interface CompleteUsageParams {
 }
 
 export interface FailUsageParams {
+  orgId: string;
   usageId: string;
   model?: string | null;
   costUsdMicros: number;
@@ -52,61 +69,266 @@ export function estimateReserveUsdMicros(
   );
 }
 
+function parseUsdDecimalToMicros(raw: string): bigint {
+  const trimmed = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new Error("invalid USD decimal value");
+  }
+  const [intPart, fracPart = ""] = trimmed.split(".");
+  return BigInt(intPart!) * 1_000_000n + BigInt(fracPart.slice(0, 6).padEnd(6, "0"));
+}
+
+async function sumUsageInMonth(
+  client: PoolClient,
+  whereClause: string,
+  whereParams: unknown[],
+  refTsIso: string | null,
+  timezone: string,
+): Promise<bigint> {
+  const pIdx = whereParams.length;
+  const tzParam = `$${pIdx + 1}`;
+  const refParam = `$${pIdx + 2}`;
+  const res = await client.query<{ spent: string }>(
+    `SELECT COALESCE(SUM(
+       CASE
+         WHEN status = 'completed' THEN cost_usd_micros
+         WHEN status = 'reserved' THEN reserved_usd_micros
+         WHEN status = 'failed' THEN COALESCE(cost_usd_micros, 0)
+         ELSE 0
+       END
+     ), 0)::text AS spent
+     FROM provider_usage
+     WHERE ${whereClause}
+       AND created_at >= (date_trunc('month', COALESCE(${refParam}::timestamptz, now()) AT TIME ZONE ${tzParam}) AT TIME ZONE ${tzParam})
+       AND created_at < ((date_trunc('month', COALESCE(${refParam}::timestamptz, now()) AT TIME ZONE ${tzParam}) + interval '1 month') AT TIME ZONE ${tzParam})`,
+    [...whereParams, timezone, refTsIso],
+  );
+  return BigInt(res.rows[0]?.spent ?? "0");
+}
+
 export async function reserveProviderBudget(
   pool: Pool,
   params: ReserveBudgetParams,
 ): Promise<ReserveBudgetResult> {
-  const budgetUsdMicros = BigInt(Math.round(params.monthlyBudgetUsd * 1_000_000));
+  if (!Number.isInteger(params.reserveUsdMicros) || params.reserveUsdMicros < 0) {
+    throw new Error("reserveUsdMicros must be a non-negative integer");
+  }
+  if (!Number.isFinite(params.monthlyBudgetUsd) || params.monthlyBudgetUsd < 0) {
+    throw new Error("monthlyBudgetUsd must be a non-negative finite number");
+  }
+  const idempotencyKey = params.idempotencyKey ?? null;
+  if (idempotencyKey !== null && !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
+    throw new Error("idempotencyKey must be 1-128 printable ASCII characters");
+  }
+
+  const instanceBudgetMicros = BigInt(Math.round(params.monthlyBudgetUsd * 1_000_000));
   const reserveBigInt = BigInt(params.reserveUsdMicros);
+  const providerAccountId = params.providerAccountId ?? null;
+  const refTsIso = params.now ? params.now.toISOString() : null;
 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
 
+    // Fixed lock order (ADR-010 §2.1): instance -> org -> account (only when account is present).
     await client.query(
       `SELECT pg_advisory_xact_lock(hashtext($1))`,
-      [`provider_budget:${params.provider}`],
+      [`provider_budget:instance:${params.provider}`],
+    );
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtext($1))`,
+      [`provider_budget:org:${params.orgId}:${params.provider}`],
+    );
+    if (providerAccountId !== null) {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtext($1))`,
+        [`provider_budget:account:${providerAccountId}`],
+      );
+    }
+
+    if (idempotencyKey !== null) {
+      const existing = await client.query<{ id: string }>(
+        `SELECT id FROM provider_usage WHERE org_id = $1 AND idempotency_key = $2 LIMIT 1`,
+        [params.orgId, idempotencyKey],
+      );
+      if (existing.rows[0]) {
+        await client.query("COMMIT");
+        return { budgetExceeded: false, usageId: existing.rows[0].id };
+      }
+    }
+
+    // 1. Resolve org budget (fail closed unless org_budgets has a row or org matches DEFAULT_BUDGET_ORG).
+    const orgBudgetRes = await client.query<{
+      monthly_budget_usd_micros: string;
+      timezone: string;
+    }>(
+      `SELECT monthly_budget_usd_micros::text, timezone
+         FROM org_budgets
+        WHERE org_id = $1 AND provider = $2`,
+      [params.orgId, params.provider],
     );
 
-    const spentRes = await client.query<{ spent: string }>(`
-      SELECT COALESCE(SUM(
-        CASE
-          WHEN status = 'completed' THEN cost_usd_micros
-          WHEN status = 'reserved' THEN reserved_usd_micros
-          WHEN status = 'failed' THEN COALESCE(cost_usd_micros, 0)
-          ELSE 0
-        END
-      ), 0)::text AS spent
-      FROM provider_usage
-      WHERE provider = $1
-        AND created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') AT TIME ZONE 'Asia/Ho_Chi_Minh')
-        AND created_at < ((date_trunc('month', now() AT TIME ZONE 'Asia/Ho_Chi_Minh') + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
-    `, [params.provider]);
+    let orgBudgetMicros: bigint;
+    let orgTimezone: string;
+    if (orgBudgetRes.rows[0]) {
+      orgBudgetMicros = BigInt(orgBudgetRes.rows[0].monthly_budget_usd_micros);
+      orgTimezone = orgBudgetRes.rows[0].timezone;
+    } else {
+      const defaultOrgSlug = params.defaultBudgetOrg ?? null;
+      let isDefaultOrg = false;
+      if (defaultOrgSlug !== null && defaultOrgSlug !== "") {
+        const orgRes = await client.query<{ slug: string }>(
+          `SELECT slug FROM orgs WHERE id = $1 AND archived_at IS NULL`,
+          [params.orgId],
+        );
+        isDefaultOrg = orgRes.rows[0]?.slug === defaultOrgSlug;
+      }
+      if (!isDefaultOrg) {
+        await writeAudit(client, {
+          action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+          orgId: params.orgId,
+          metadata: {
+            reason: "org_budget_not_configured",
+            provider: params.provider,
+            reserveUsdMicros: params.reserveUsdMicros,
+            purpose: params.purpose,
+          },
+        });
+        await client.query("COMMIT");
+        return { budgetExceeded: true, usageId: null, reason: "org_budget_not_configured" };
+      }
+      orgBudgetMicros = instanceBudgetMicros;
+      orgTimezone = INSTANCE_BUDGET_TIMEZONE;
+    }
 
-    const spent = BigInt(spentRes.rows[0]?.spent ?? "0");
+    // 2. Resolve account budget (only when providerAccountId is provided).
+    let accountBudgetMicros: bigint | null = null;
+    if (providerAccountId !== null) {
+      const acctRes = await client.query<{
+        provider: string;
+        monthly_budget_usd: string | null;
+        archived_at: Date | null;
+      }>(
+        `SELECT provider, monthly_budget_usd::text, archived_at
+           FROM provider_accounts
+          WHERE id = $1 AND org_id = $2`,
+        [providerAccountId, params.orgId],
+      );
+      const acct = acctRes.rows[0];
+      if (!acct || acct.provider !== params.provider || acct.archived_at !== null) {
+        await writeAudit(client, {
+          action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+          orgId: params.orgId,
+          metadata: {
+            reason: "provider_account_unavailable",
+            provider: params.provider,
+            providerAccountId,
+            reserveUsdMicros: params.reserveUsdMicros,
+            purpose: params.purpose,
+          },
+        });
+        await client.query("COMMIT");
+        return { budgetExceeded: true, usageId: null, reason: "provider_account_unavailable" };
+      }
+      if (acct.monthly_budget_usd !== null) {
+        accountBudgetMicros = parseUsdDecimalToMicros(acct.monthly_budget_usd);
+      }
+    }
 
-    if (spent + reserveBigInt > budgetUsdMicros) {
+    // 3. Check all applicable tiers inside the same transaction.
+    const orgSpent = await sumUsageInMonth(
+      client,
+      "org_id = $1 AND provider = $2",
+      [params.orgId, params.provider],
+      refTsIso,
+      orgTimezone,
+    );
+    if (orgSpent + reserveBigInt > orgBudgetMicros) {
       await writeAudit(client, {
         action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
         orgId: params.orgId,
         metadata: {
-          spentUsdMicros: Number(spent),
+          reason: "org_budget_exceeded",
+          provider: params.provider,
+          ...(providerAccountId ? { providerAccountId } : {}),
+          spentUsdMicros: Number(orgSpent),
           reserveUsdMicros: params.reserveUsdMicros,
-          budgetUsdMicros: Number(budgetUsdMicros),
+          budgetUsdMicros: Number(orgBudgetMicros),
           purpose: params.purpose,
         },
       });
       await client.query("COMMIT");
-      return { budgetExceeded: true, usageId: null };
+      return { budgetExceeded: true, usageId: null, reason: "org_budget_exceeded" };
+    }
+
+    if (providerAccountId !== null && accountBudgetMicros !== null) {
+      const accountSpent = await sumUsageInMonth(
+        client,
+        "provider_account_id = $1 AND org_id = $2",
+        [providerAccountId, params.orgId],
+        refTsIso,
+        orgTimezone,
+      );
+      if (accountSpent + reserveBigInt > accountBudgetMicros) {
+        await writeAudit(client, {
+          action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+          orgId: params.orgId,
+          metadata: {
+            reason: "account_budget_exceeded",
+            provider: params.provider,
+            providerAccountId,
+            spentUsdMicros: Number(accountSpent),
+            reserveUsdMicros: params.reserveUsdMicros,
+            budgetUsdMicros: Number(accountBudgetMicros),
+            purpose: params.purpose,
+          },
+        });
+        await client.query("COMMIT");
+        return { budgetExceeded: true, usageId: null, reason: "account_budget_exceeded" };
+      }
+    }
+
+    const instanceSpent = await sumUsageInMonth(
+      client,
+      "provider = $1",
+      [params.provider],
+      refTsIso,
+      INSTANCE_BUDGET_TIMEZONE,
+    );
+    if (instanceSpent + reserveBigInt > instanceBudgetMicros) {
+      await writeAudit(client, {
+        action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+        orgId: params.orgId,
+        metadata: {
+          reason: "instance_budget_exceeded",
+          provider: params.provider,
+          ...(providerAccountId ? { providerAccountId } : {}),
+          spentUsdMicros: Number(instanceSpent),
+          reserveUsdMicros: params.reserveUsdMicros,
+          budgetUsdMicros: Number(instanceBudgetMicros),
+          purpose: params.purpose,
+        },
+      });
+      await client.query("COMMIT");
+      return { budgetExceeded: true, usageId: null, reason: "instance_budget_exceeded" };
     }
 
     const insertRes = await client.query<{ id: string }>(
       `INSERT INTO provider_usage (
-         org_id, provider, model, purpose, status, reserved_usd_micros
+         org_id, provider, provider_account_id, model, purpose, status, reserved_usd_micros, idempotency_key, created_at
        ) VALUES (
-         $1, $2, $3, $4, 'reserved', $5
+         $1, $2, $3, $4, $5, 'reserved', $6, $7, COALESCE($8::timestamptz, now())
        ) RETURNING id`,
-      [params.orgId, params.provider, params.model, params.purpose, params.reserveUsdMicros],
+      [
+        params.orgId,
+        params.provider,
+        providerAccountId,
+        params.model,
+        params.purpose,
+        params.reserveUsdMicros,
+        idempotencyKey,
+        refTsIso,
+      ],
     );
 
     await client.query("COMMIT");
@@ -126,17 +348,18 @@ export async function completeProviderUsage(
   await pool.query(
     `UPDATE provider_usage
         SET status = 'completed',
-            model = $2,
-            cost_usd_micros = $3,
-            input_tokens = $4,
-            output_tokens = $5,
-            cache_read_tokens = $6,
-            cache_write_tokens = $7,
-            request_id = $8,
+            model = $3,
+            cost_usd_micros = $4,
+            input_tokens = $5,
+            output_tokens = $6,
+            cache_read_tokens = $7,
+            cache_write_tokens = $8,
+            request_id = $9,
             finished_at = now()
-      WHERE id = $1`,
+      WHERE id = $1 AND org_id = $2`,
     [
       params.usageId,
+      params.orgId,
       params.model,
       params.costUsdMicros,
       params.inputTokens,
@@ -155,17 +378,18 @@ export async function failProviderUsage(
   await pool.query(
     `UPDATE provider_usage
         SET status = 'failed',
-            model = COALESCE($2, model),
-            cost_usd_micros = $3,
-            input_tokens = $4,
-            output_tokens = $5,
-            cache_read_tokens = $6,
-            cache_write_tokens = $7,
-            request_id = $8,
+            model = COALESCE($3, model),
+            cost_usd_micros = $4,
+            input_tokens = $5,
+            output_tokens = $6,
+            cache_read_tokens = $7,
+            cache_write_tokens = $8,
+            request_id = $9,
             finished_at = now()
-      WHERE id = $1`,
+      WHERE id = $1 AND org_id = $2`,
     [
       params.usageId,
+      params.orgId,
       params.model ?? null,
       params.costUsdMicros,
       params.inputTokens ?? null,

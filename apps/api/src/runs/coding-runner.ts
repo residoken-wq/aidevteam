@@ -41,6 +41,7 @@ export interface CodingRunContext {
   description: string | null;
   contract: unknown;
   contractApprovedSha256: string | null;
+  providerAccountId?: string | null;
 }
 
 export interface CodingRunnerOptions {
@@ -432,13 +433,15 @@ export async function loadCodingRunContext(pool: Pool, runId: string): Promise<C
     description: string | null;
     contract: unknown;
     contract_approved_sha256: string | null;
+    provider_account_id: string | null;
   }>(
     `SELECT r.org_id, o.slug AS org_slug, p.slug AS project_slug, t.number AS task_number, t.title, t.description,
-            t.contract, t.contract_approved_sha256
+            t.contract, t.contract_approved_sha256, a.provider_account_id
        FROM agent_runs r
        JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
        JOIN projects p ON p.id = t.project_id AND p.org_id = r.org_id
        JOIN orgs o ON o.id = r.org_id
+       LEFT JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
       WHERE r.id = $1`,
     [runId],
   );
@@ -453,5 +456,6 @@ export async function loadCodingRunContext(pool: Pool, runId: string): Promise<C
     description: row.description,
     contract: row.contract,
     contractApprovedSha256: row.contract_approved_sha256,
+    providerAccountId: row.provider_account_id,
   };
 }

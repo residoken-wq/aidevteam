@@ -42,7 +42,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
         FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
     `);
 
-    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs LIMIT 1");
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
     testOrgId = orgRes.rows[0]!.id;
   });
 
@@ -79,6 +79,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
     it("has fixed license metadata in code", () => {
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config);
       expect(adapter.id).toBe("anthropic-claude");
@@ -93,6 +94,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
     it("refuses to initialize without approved decision D-2026-11-30-13", () => {
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       expect(
         () =>
@@ -131,6 +133,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -214,6 +217,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -264,6 +268,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -314,6 +319,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -347,6 +353,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -379,6 +386,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
       const config = testConfig({
         claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
       });
       const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 
@@ -407,6 +415,7 @@ describe("ClaudeCodingAdapter Integration Tests (P4-10, AC-1..AC-7)", { timeout:
 
     const config = testConfig({
       claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 },
+      defaultBudgetOrg: "org-test-a",
     });
     const adapter = new ClaudeCodingAdapter(pool, config, { client: fakeClient });
 

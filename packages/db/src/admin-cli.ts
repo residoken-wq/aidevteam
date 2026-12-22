@@ -25,6 +25,8 @@
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
  *   node dist/admin-cli.js release gate          <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>
  *   node dist/admin-cli.js support retention run (--dry-run | --yes-delete-data) [--days N]
+ *   node dist/admin-cli.js budget org set  <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]
+ *   node dist/admin-cli.js budget org list [org_slug]
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -43,6 +45,7 @@ import {
   linkProjectRepo,
   listBindings,
   listHotfixes,
+  listOrgBudgets,
   listPlatformAdmins,
   listProjectRepos,
   listReleaseManifests,
@@ -53,6 +56,7 @@ import {
   revokePlatformAdmin,
   revokeRole,
   revokeRunnerCredential,
+  setOrgBudget,
   showHotfix,
   showReleaseManifest,
   unlinkProjectRepo,
@@ -63,6 +67,7 @@ import {
   validateOpenReleaseTrainArgs,
   validateReleaseEligibilityArgs,
   validateReleaseGateArgs,
+  validateSetOrgBudgetArgs,
 } from "./admin";
 import { parseGithubUserId } from "./allowlist";
 import { createPool } from "./client";
@@ -101,6 +106,41 @@ function parseOptionalWindowFlag(
     throw new CliUsageError(usage);
   }
   return windowValue !== undefined ? { positional, window: windowValue } : { positional };
+}
+
+function parseOptionalTimezoneFlag(
+  tokens: readonly string[],
+  expectedPositionalCount: number,
+  usage: string,
+): { positional: string[]; timezone?: string } {
+  const positional: string[] = [];
+  let timezoneValue: string | undefined;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok === "--timezone") {
+      const next = tokens[i + 1];
+      if (next === undefined || timezoneValue !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      timezoneValue = next;
+      i += 1;
+    } else if (tok.startsWith("--timezone=")) {
+      if (timezoneValue !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      timezoneValue = tok.slice("--timezone=".length);
+    } else if (tok.startsWith("-")) {
+      throw new CliUsageError(usage);
+    } else {
+      positional.push(tok);
+    }
+  }
+
+  if (positional.length !== expectedPositionalCount) {
+    throw new CliUsageError(usage);
+  }
+  return timezoneValue !== undefined ? { positional, timezone: timezoneValue } : { positional };
 }
 
 function parseRunnerCredentialCreateArgs(tokens: readonly string[]): {
@@ -481,6 +521,31 @@ async function main(): Promise<number> {
           `hotfix=${item.id} incident=${item.incidentId} severity=${item.severity} state=${item.state} branch=${item.branchName ?? "none"} manifest=${item.manifestDigest ?? "none"} created_at=${item.createdAt.toISOString()}\n`,
         );
       }
+    } else if (area === "budget" && cmd === "org" && rest[0] === "set") {
+      const usage =
+        "usage: admin-cli.js budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]";
+      const parsed = parseOptionalTimezoneFlag(rest.slice(1), 4, usage);
+      const args = validateSetOrgBudgetArgs({
+        orgSlug: parsed.positional[0]!,
+        provider: parsed.positional[1]!,
+        usd: parsed.positional[2]!,
+        githubUserId: parsed.positional[3]!,
+        timezone: parsed.timezone,
+      });
+      const row = await setOrgBudget(pool, args);
+      process.stdout.write(
+        `org=${row.orgSlug} provider=${row.provider} monthly_budget_usd_micros=${row.monthlyBudgetUsdMicros} timezone=${row.timezone} updated_by=${row.updatedByGithubUserId ?? "null"}\n`,
+      );
+    } else if (area === "budget" && cmd === "org" && rest[0] === "list") {
+      if (rest.length > 2) {
+        throw new CliUsageError("usage: admin-cli.js budget org list [org_slug]");
+      }
+      const items = await listOrgBudgets(pool, rest[1]);
+      for (const item of items) {
+        process.stdout.write(
+          `org=${item.orgSlug} provider=${item.provider} monthly_budget_usd_micros=${item.monthlyBudgetUsdMicros} timezone=${item.timezone} updated_by=${item.updatedByGithubUserId ?? "null"} updated_at=${item.updatedAt.toISOString()}\n`,
+        );
+      }
     } else if (area === "runner" && cmd === "credential" && rest[0] === "create") {
       const args = parseRunnerCredentialCreateArgs(rest.slice(1));
       const created = await createRunnerCredential(pool, args);
@@ -512,7 +577,7 @@ async function main(): Promise<number> {
       }
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N]",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug]",
       );
     }
     return 0;

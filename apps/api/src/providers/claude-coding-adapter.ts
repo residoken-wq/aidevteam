@@ -60,7 +60,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
   constructor(
     private readonly pool: Pool,
-    private readonly config: Pick<AppConfig, "claudeManager">,
+    private readonly config: Pick<AppConfig, "claudeManager" | "defaultBudgetOrg">,
     options: ClaudeCodingAdapterOptions = {},
   ) {
     // 1. License check: must have approved decision D-2026-11-30-13 and org_api_key binding
@@ -88,9 +88,30 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     this.client = options.client ?? new RealClaudeClient(apiKey);
   }
 
-  async proposePatch(orgId: string, rawInput: CodingPatchInput): Promise<CodingPatchProposal> {
+  async proposePatch(
+    orgId: string,
+    rawInput: CodingPatchInput,
+    optionsOrRunId?: string | { providerAccountId?: string | null; idempotencyKey?: string | null },
+  ): Promise<CodingPatchProposal> {
     // Validate input contracts
     const input = CodingPatchInputSchema.parse(rawInput);
+
+    let providerAccountId: string | null = null;
+    let idempotencyKey: string | null = null;
+    if (typeof optionsOrRunId === "object" && optionsOrRunId !== null) {
+      providerAccountId = optionsOrRunId.providerAccountId ?? null;
+      idempotencyKey = optionsOrRunId.idempotencyKey ?? null;
+    } else if (typeof optionsOrRunId === "string" && /^[0-9a-f-]{36}$/i.test(optionsOrRunId)) {
+      const acctRes = await this.pool.query<{ provider_account_id: string | null }>(
+        `SELECT a.provider_account_id
+           FROM agent_runs r
+           JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+           JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
+          WHERE r.id = $1 AND r.org_id = $2`,
+        [optionsOrRunId, orgId],
+      );
+      providerAccountId = acctRes.rows[0]?.provider_account_id ?? null;
+    }
 
     const initialModel = "claude-opus-5-5";
     const maxTokens = 32000;
@@ -122,6 +143,9 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
       purpose: "coding_patch",
       reserveUsdMicros,
       monthlyBudgetUsd: this.monthlyBudgetUsd,
+      defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
+      providerAccountId,
+      idempotencyKey,
       auditActionOnExceeded: "coding.budget_exceeded",
     });
 
@@ -151,7 +175,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     try {
       response = await this.client.createMessage(requestParams);
     } catch (err) {
-      await failProviderUsage(this.pool, { usageId, costUsdMicros: 0 });
+      await failProviderUsage(this.pool, { orgId, usageId, costUsdMicros: 0 });
       throw err;
     }
 
@@ -182,6 +206,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     // Refusal handling
     if (response.stop_reason === "refusal") {
       await failProviderUsage(this.pool, {
+        orgId,
         usageId,
         model: actualModel,
         costUsdMicros,
@@ -200,6 +225,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     // Max tokens stop reason handling
     if (response.stop_reason === "max_tokens") {
       await failProviderUsage(this.pool, {
+        orgId,
         usageId,
         model: actualModel,
         costUsdMicros,
@@ -220,6 +246,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
       parsedJson = JSON.parse(rawText);
     } catch (err) {
       await failProviderUsage(this.pool, {
+        orgId,
         usageId,
         model: actualModel,
         costUsdMicros,
@@ -238,6 +265,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     const schemaValidation = CodingPatchProposalSchema.safeParse(parsedJson);
     if (!schemaValidation.success) {
       await failProviderUsage(this.pool, {
+        orgId,
         usageId,
         model: actualModel,
         costUsdMicros,
@@ -258,6 +286,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     const patchValidation = verifyCodingPatch(proposal.patch, proposal.touchedPaths, allowedPaths);
     if (!patchValidation.valid) {
       await failProviderUsage(this.pool, {
+        orgId,
         usageId,
         model: actualModel,
         costUsdMicros,
@@ -282,6 +311,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
     // Complete usage row
     await completeProviderUsage(this.pool, {
+      orgId,
       usageId,
       model: actualModel,
       costUsdMicros,

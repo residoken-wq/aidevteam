@@ -43,7 +43,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
         FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
     `);
 
-    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs LIMIT 1");
+    const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
     testOrgId = orgRes.rows[0]!.id;
   });
 
@@ -84,6 +84,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
         apiKey: fakeSecretKey,
         monthlyBudgetUsd: 100,
       },
+      defaultBudgetOrg: "org-test-a",
     });
 
     const manager = new ClaudeManager(pool, config, { client: fakeClient });
@@ -132,7 +133,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -166,7 +167,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -203,7 +204,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -242,7 +243,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
       // $0.01 = 10,000 micro-USD. Reserve for 8000 max_tokens is at least 160,000 micro-USD.
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 0.01 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 0.01 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -291,7 +292,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
       const budgetUsd = 0.485;
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: budgetUsd } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: budgetUsd }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -354,7 +355,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 0.25 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 0.25 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -392,7 +393,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 
@@ -455,7 +456,7 @@ describe("ClaudeManager Integration Tests (P4-09, AC-3..AC-7)", { timeout: 60_00
 
       const manager = new ClaudeManager(
         pool,
-        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 } }),
+        testConfig({ claudeManager: { enabled: true, apiKey: fakeSecretKey, monthlyBudgetUsd: 100 }, defaultBudgetOrg: "org-test-a" }),
         { client: fakeClient },
       );
 

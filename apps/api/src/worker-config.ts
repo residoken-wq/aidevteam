@@ -11,6 +11,7 @@ import {
   boundedIntEnvSchema,
   buildNotificationEmailConfig,
   buildWorkerApiConfig,
+  DefaultBudgetOrgSchema,
   DEFAULT_WORKER_LEASE_MS,
   FixLoopMaxAttemptsSchema,
   MAX_TIMING_MS,
@@ -112,6 +113,7 @@ const WorkerEnvSchema = z
       .string()
       .optional()
       .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
+    DEFAULT_BUDGET_ORG: DefaultBudgetOrgSchema,
     CLAUDE_PR_REVIEW_ENABLED: z
       .string()
       .optional()
@@ -317,6 +319,7 @@ export interface WorkerConfig {
     apiKey: string | null;
     monthlyBudgetUsd: number | null;
   };
+  defaultBudgetOrg?: string | null;
   claudePrReview?: {
     enabled: boolean;
     appId: number | null;
@@ -440,6 +443,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
     },
+    defaultBudgetOrg: e.DEFAULT_BUDGET_ORG,
     codingRunner: {
       enabled: e.CODING_RUNNER_ENABLED,
       repoRoot: e.CODING_RUNNER_REPO_ROOT,

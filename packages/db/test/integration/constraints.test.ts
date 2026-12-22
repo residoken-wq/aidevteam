@@ -180,8 +180,8 @@ describe("provider_accounts.license_status (P2-09)", () => {
   it.each(["approved", "unverified", "prohibited"])("accepts status %s", async (status) => {
     const slug = `pa-${Math.random().toString(36).slice(2, 10)}`;
     const r = await pool.query(
-      "INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status) VALUES ($1, $2, 'X', 'anthropic', 'env:AIDEV_SECRET_FOO', $3)",
-      [orgA, slug, status],
+      "INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status) VALUES ($1, $2, 'X', 'anthropic', $3, $4)",
+      [orgA, slug, `env:AIDEV_SECRET_FOO_${status.toUpperCase()}`, status],
     );
     expect(r.rowCount).toBe(1);
   });

@@ -31,7 +31,11 @@ const MAX_TITLE = 200;
 
 /** Collaborators that hold the secrets the remote runner must never see (GitHub App key, Anthropic API key). */
 interface CodingProposer {
-  proposePatch(orgId: string, input: CodingPatchInput): Promise<CodingPatchProposal>;
+  proposePatch(
+    orgId: string,
+    input: CodingPatchInput,
+    options?: { providerAccountId?: string | null },
+  ): Promise<CodingPatchProposal>;
 }
 
 export interface WorkerRunDeps {
@@ -134,11 +138,15 @@ export class WorkerRunService {
     await this.reserveOnce(held, ctx, "worker_api.patch_proposed", "proposal_already_used");
     let proposal: CodingPatchProposal;
     try {
-      proposal = await this.proposer(deps).proposePatch(ctx.orgId, {
-        taskTitle: ctx.title.slice(0, MAX_TITLE),
-        taskDescription: describeTask(ctx, contract),
-        files,
-      });
+      proposal = await this.proposer(deps).proposePatch(
+        ctx.orgId,
+        {
+          taskTitle: ctx.title.slice(0, MAX_TITLE),
+          taskDescription: describeTask(ctx, contract),
+          files,
+        },
+        { providerAccountId: ctx.providerAccountId ?? null },
+      );
     } catch (err) {
       fail(502, err instanceof ManagerError ? `adapter_${err.code}` : "adapter_error");
     }

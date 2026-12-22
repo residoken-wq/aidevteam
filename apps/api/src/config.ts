@@ -26,6 +26,19 @@ export const DEFAULT_WORKER_LEASE_MS = 30_000;
 /** D6-4a: remote workers run long coding runs; leases are renewed by heartbeat, a third of the lease apart. */
 export const DEFAULT_WORKER_API_LEASE_MS = 120_000;
 
+export const DefaultBudgetOrgSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return null;
+    const t = v.trim();
+    return t === "" ? null : t;
+  })
+  .refine(
+    (v) => v === null || /^[a-z0-9][a-z0-9-]{1,62}$/.test(v),
+    "DEFAULT_BUDGET_ORG must match ^[a-z0-9][a-z0-9-]{1,62}$",
+  );
+
 export const AgentMonitorStaleMsSchema = z
   .string()
   .optional()
@@ -632,6 +645,7 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
+  DEFAULT_BUDGET_ORG: DefaultBudgetOrgSchema,
   GITHUB_WEBHOOK_ENABLED: z
     .string()
     .optional()
@@ -933,6 +947,7 @@ export interface AppConfig {
     apiKey: string | null;
     monthlyBudgetUsd: number | null;
   };
+  defaultBudgetOrg?: string | null;
   githubWebhook: {
     enabled: boolean;
     secret: string | null;
@@ -1014,6 +1029,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       apiKey: e.CLAUDE_MANAGER_ENABLED ? (e.ANTHROPIC_API_KEY ?? null) : null,
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
     },
+    defaultBudgetOrg: e.DEFAULT_BUDGET_ORG,
     githubWebhook: {
       enabled: e.GITHUB_WEBHOOK_ENABLED ?? false,
       secret: e.GITHUB_WEBHOOK_ENABLED ? (e.GITHUB_WEBHOOK_SECRET ?? null) : null,

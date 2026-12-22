@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Typed Drizzle view of the schema created by migrations/*.up.sql.
@@ -198,12 +198,19 @@ export const providerAccounts = pgTable(
       .default("unverified"),
     licenseStatusChangedAt: ts("license_status_changed_at"),
     licenseStatusChangedByUserId: uuid("license_status_changed_by_user_id").references(() => users.id),
+    monthlyBudgetUsd: numeric("monthly_budget_usd", { precision: 14, scale: 6 }),
     createdByUserId: uuid("created_by_user_id").references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
     archivedAt: ts("archived_at"),
   },
-  (t) => [unique("provider_accounts_org_slug_unique").on(t.orgId, t.slug), unique("provider_accounts_id_org_unique").on(t.id, t.orgId)],
+  (t) => [
+    unique("provider_accounts_org_slug_unique").on(t.orgId, t.slug),
+    unique("provider_accounts_id_org_unique").on(t.id, t.orgId),
+    uniqueIndex("provider_accounts_secret_ref_unique_idx")
+      .on(t.secretRef)
+      .where(sql`${t.secretRef} IS NOT NULL`),
+  ],
 );
 
 export const workers = pgTable(
@@ -638,12 +645,28 @@ export const worktreeLeases = pgTable(
   ],
 );
 
+export const orgBudgets = pgTable(
+  "org_budgets",
+  {
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    provider: text("provider", { enum: ["anthropic", "openai", "google", "github", "other"] }).notNull(),
+    monthlyBudgetUsdMicros: bigint("monthly_budget_usd_micros", { mode: "number" }).notNull(),
+    timezone: text("timezone").notNull().default("Asia/Ho_Chi_Minh"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    updatedByGithubUserId: bigint("updated_by_github_user_id", { mode: "number" }),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.provider] })],
+);
+
 export const providerUsage = pgTable(
   "provider_usage",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
     orgId: uuid("org_id").notNull().references(() => orgs.id),
     provider: text("provider").notNull(),
+    providerAccountId: uuid("provider_account_id"),
     model: text("model").notNull(),
     purpose: text("purpose").notNull(),
     status: text("status").notNull().default("reserved"),
@@ -654,12 +677,25 @@ export const providerUsage = pgTable(
     cacheReadTokens: integer("cache_read_tokens"),
     cacheWriteTokens: integer("cache_write_tokens"),
     requestId: text("request_id"),
+    idempotencyKey: text("idempotency_key"),
     createdAt: ts("created_at").notNull().defaultNow(),
     finishedAt: ts("finished_at"),
   },
   (t) => [
+    foreignKey({
+      name: "provider_usage_provider_account_same_org_fk",
+      columns: [t.providerAccountId, t.orgId],
+      foreignColumns: [providerAccounts.id, providerAccounts.orgId],
+    }),
     check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
+    index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
+    index("provider_usage_provider_account_created_at_idx")
+      .on(t.providerAccountId, t.createdAt)
+      .where(sql`${t.providerAccountId} IS NOT NULL`),
+    uniqueIndex("provider_usage_org_idempotency_key_idx")
+      .on(t.orgId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} IS NOT NULL`),
   ],
 );
 
@@ -1773,6 +1809,7 @@ export const allTables = {
   milestones,
   notification_outbox: notificationOutbox,
   oauth_login_states: oauthLoginStates,
+  org_budgets: orgBudgets,
   orgs,
   platform_admins: platformAdmins,
   pr_reviews: prReviews,
