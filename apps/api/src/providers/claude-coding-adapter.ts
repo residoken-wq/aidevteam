@@ -29,6 +29,10 @@ import {
   reserveProviderBudget,
 } from "./budget";
 import type { AdapterLicense, ProviderAdapter } from "./provider-adapter";
+import {
+  resolveCodingProviderKey,
+  type ProviderSecretResolverDeps,
+} from "./provider-secret-resolver";
 
 export const CODING_SYSTEM_PROMPT =
   "You are Claude Coding Adapter, an AI software engineering assistant. " +
@@ -40,9 +44,11 @@ export const CODING_SYSTEM_PROMPT =
 
 export interface ClaudeCodingAdapterOptions {
   client?: ClaudeClientInterface;
+  clientFactory?: (apiKey: string) => ClaudeClientInterface;
   pricingTable?: PricingTable;
   licenseOverride?: Partial<AdapterLicense>;
   accountBinding?: string | null;
+  secretResolverDeps?: ProviderSecretResolverDeps;
 }
 
 export class ClaudeCodingAdapter implements ProviderAdapter {
@@ -54,7 +60,10 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     accountBinding: "org_api_key",
   };
 
-  private readonly client: ClaudeClientInterface;
+  private readonly clientOverride: ClaudeClientInterface | null;
+  private readonly clientFactory: ((apiKey: string) => ClaudeClientInterface) | null;
+  private readonly defaultApiKey: string | null;
+  private readonly secretResolverDeps?: ProviderSecretResolverDeps;
   private readonly pricingTable: PricingTable;
   private readonly monthlyBudgetUsd: number;
 
@@ -77,7 +86,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
     // 2. Explicit account binding check: requires bound API key / account
     const apiKey = options.accountBinding !== undefined ? options.accountBinding : this.config.claudeManager.apiKey;
-    if (!apiKey || apiKey.trim() === "") {
+    if ((!apiKey || apiKey.trim() === "") && !options.client && !options.clientFactory) {
       throw new Error(
         "Explicit account binding check failed: adapter requires an enterprise API key (org_api_key)",
       );
@@ -85,7 +94,10 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
     this.pricingTable = options.pricingTable ?? DEFAULT_PRICING_TABLE;
     this.monthlyBudgetUsd = this.config.claudeManager.monthlyBudgetUsd ?? 100;
-    this.client = options.client ?? new RealClaudeClient(apiKey);
+    this.defaultApiKey = apiKey && apiKey.trim() !== "" ? apiKey : null;
+    this.clientOverride = options.client ?? null;
+    this.clientFactory = options.clientFactory ?? null;
+    this.secretResolverDeps = options.secretResolverDeps;
   }
 
   async proposePatch(
@@ -112,6 +124,18 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
       );
       providerAccountId = acctRes.rows[0]?.provider_account_id ?? null;
     }
+
+    // Resolve API key per call (ADR-007 §4.2, ADR-010 §2.2); never cached across calls.
+    const resolvedKey = await resolveCodingProviderKey(
+      this.pool,
+      {
+        orgId,
+        providerAccountId,
+        defaultApiKey: this.defaultApiKey,
+        defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
+      },
+      this.secretResolverDeps,
+    );
 
     const initialModel = "claude-opus-5-5";
     const maxTokens = 32000;
@@ -144,7 +168,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
       reserveUsdMicros,
       monthlyBudgetUsd: this.monthlyBudgetUsd,
       defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
-      providerAccountId,
+      providerAccountId: resolvedKey.providerAccountId,
       idempotencyKey,
       auditActionOnExceeded: "coding.budget_exceeded",
     });
@@ -154,6 +178,10 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     }
 
     // Call Claude API
+    const client =
+      this.clientOverride ??
+      this.clientFactory?.(resolvedKey.apiKey) ??
+      new RealClaudeClient(resolvedKey.apiKey);
     const outputFormat = zodOutputFormat(CodingPatchProposalSchema);
     const requestParams: ClaudeMessageCreateParams = {
       model: initialModel,
@@ -173,7 +201,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
     let response;
     try {
-      response = await this.client.createMessage(requestParams);
+      response = await client.createMessage(requestParams);
     } catch (err) {
       await failProviderUsage(this.pool, { orgId, usageId, costUsdMicros: 0 });
       throw err;
