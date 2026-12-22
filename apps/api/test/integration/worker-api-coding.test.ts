@@ -83,6 +83,7 @@ const auth = { Authorization: `Bearer ${TOKEN}` };
 const workerApi = (coding: { enabled: boolean; publishEnabled: boolean }) => ({
   enabled: true,
   tokenSha256: [sha(TOKEN)],
+  legacyTokenOrg: "org-test-a",
   leaseMs: 120_000,
   heartbeatMs: 40_000,
   coding: { ...coding, appId: 1, installationId: INSTALLATION_ID, privateKeyFile: null },

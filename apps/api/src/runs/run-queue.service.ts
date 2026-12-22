@@ -51,12 +51,17 @@ export class RunQueue {
   /**
    * Register a new worker instance in worker_instances.
    */
-  async registerInstance(label: string, maxConcurrency = 1): Promise<string> {
+  async registerInstance(
+    label: string,
+    maxConcurrency = 1,
+    orgId: string | null = null,
+    runnerCredentialId: string | null = null,
+  ): Promise<string> {
     const res = await this.pool.query<{ id: string }>(
-      `INSERT INTO worker_instances (label, max_concurrency, started_at, last_heartbeat_at)
-       VALUES ($1, $2, now(), now())
+      `INSERT INTO worker_instances (label, max_concurrency, org_id, runner_credential_id, started_at, last_heartbeat_at)
+       VALUES ($1, $2, $3, $4, now(), now())
        RETURNING id`,
-      [label, maxConcurrency],
+      [label, maxConcurrency, orgId, runnerCredentialId],
     );
     return res.rows[0]!.id;
   }
@@ -105,8 +110,12 @@ export class RunQueue {
     leaseMs?: number,
     maxConcurrency?: number,
     workerType: WorkerType = "mock",
+    orgScope?: { orgId: string; orgMaxConcurrency?: number | null; globalMaxConcurrency?: number },
   ): Promise<ClaimedRun | null> {
     if (instanceId && !UUID_RE.test(instanceId)) {
+      return null;
+    }
+    if (orgScope && !UUID_RE.test(orgScope.orgId)) {
       return null;
     }
 
@@ -119,11 +128,15 @@ export class RunQueue {
         // Lock the instance row: concurrent claims by the same instance are serialized, so the count
         // below always sees the previous claim (READ COMMITTED re-reads per statement). A stopped
         // instance never claims. A caller-supplied limit can only tighten the registered one.
-        const instRes = await client.query<{ max_concurrency: number }>(
-          `SELECT max_concurrency FROM worker_instances WHERE id = $1 AND stopped_at IS NULL FOR UPDATE`,
+        const instRes = await client.query<{ max_concurrency: number; org_id: string | null }>(
+          `SELECT max_concurrency, org_id FROM worker_instances WHERE id = $1 AND stopped_at IS NULL FOR UPDATE`,
           [instanceId],
         );
         if (instRes.rows.length === 0) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        if (orgScope && instRes.rows[0]!.org_id !== orgScope.orgId) {
           await client.query("ROLLBACK");
           return null;
         }
@@ -145,6 +158,39 @@ export class RunQueue {
         }
       }
 
+      if (orgScope) {
+        // Serialize global/org concurrency checks across concurrent runner claims.
+        await client.query("SELECT pg_advisory_xact_lock(904001)");
+        const globalCap = orgScope.globalMaxConcurrency ?? 3;
+        const globalRes = await client.query<{ count: string }>(
+          `SELECT count(*) AS count
+             FROM agent_runs
+            WHERE status = 'RUNNING'
+              AND lease_owner IS NOT NULL
+              AND (lease_expires_at IS NULL OR lease_expires_at > now())`,
+        );
+        if (parseInt(globalRes.rows[0]!.count, 10) >= globalCap) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+
+        if (orgScope.orgMaxConcurrency !== undefined && orgScope.orgMaxConcurrency !== null) {
+          const orgRes = await client.query<{ count: string }>(
+            `SELECT count(*) AS count
+               FROM agent_runs
+              WHERE org_id = $1
+                AND status = 'RUNNING'
+                AND lease_owner IS NOT NULL
+                AND (lease_expires_at IS NULL OR lease_expires_at > now())`,
+            [orgScope.orgId],
+          );
+          if (parseInt(orgRes.rows[0]!.count, 10) >= orgScope.orgMaxConcurrency) {
+            await client.query("ROLLBACK");
+            return null;
+          }
+        }
+      }
+
       const sel = await client.query<{
         id: string;
         org_id: string;
@@ -156,11 +202,14 @@ export class RunQueue {
            FROM agent_runs r
            JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
            JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
-          WHERE r.status = 'QUEUED' AND r.available_at <= now() AND w.type = $1
+          WHERE r.status = 'QUEUED'
+            AND r.available_at <= now()
+            AND w.type = $1
+            AND ($2::uuid IS NULL OR r.org_id = $2)
           ORDER BY r.available_at, r.queued_at, r.id
           LIMIT 1
           FOR UPDATE OF r SKIP LOCKED`,
-        [workerType],
+        [workerType, orgScope?.orgId ?? null],
       );
       if (sel.rows.length === 0) {
         await client.query("ROLLBACK");
