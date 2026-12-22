@@ -18,6 +18,7 @@ import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { RateLimitService, type RateLimitRule } from "../rate-limit";
 import { APP_CONFIG, DB_POOL } from "../tokens";
+import { legacyInstallationFallbackFromConfig, orgForInstallation } from "./org-installation";
 import { verifyGithubSignature } from "./signature";
 
 export const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
@@ -126,24 +127,34 @@ export class WebhookService {
     }
 
     const bodySha256 = createHash("sha256").update(input.rawBody).digest("hex");
-    const allowed = isAllowedGithubWebhookEvent(headers.event);
-    const status = allowed ? "received" : "ignored";
-    const storedPayload = allowed ? redactDeep(payloadObj) : null;
     const action = typeof payloadObj.action === "string" ? payloadObj.action.slice(0, 128) : null;
     const installationId = extractPositiveInt(
       typeof payloadObj.installation === "object" && payloadObj.installation !== null
         ? (payloadObj.installation as { id?: unknown }).id
         : undefined,
     );
+    // MO-07 (ADR-011 §2.3): route by the HMAC-verified payload's installation.id only, never by owner/repo name.
+    // An installation not registered to any org is stored with org_id = NULL and not processed further.
+    const orgId =
+      installationId === null
+        ? null
+        : await orgForInstallation(
+            this.pool,
+            installationId,
+            legacyInstallationFallbackFromConfig(this.config),
+          );
+    const allowed = isAllowedGithubWebhookEvent(headers.event) && orgId !== null;
+    const status = allowed ? "received" : "ignored";
+    const storedPayload = allowed ? redactDeep(payloadObj) : null;
     // UNVERIFIED: X-GitHub-Hook-ID header and payload.hook_id carry the webhook configuration ID.
     const hookId =
       extractPositiveIntHeader(input.hookId) ?? extractPositiveInt(payloadObj.hook_id);
 
     const inserted = await this.pool.query<{ id: string }>(
       `INSERT INTO github_webhook_deliveries (
-         delivery_id, body_sha256, event, action, installation_id, hook_id, status, payload
+         delivery_id, body_sha256, event, action, installation_id, hook_id, status, payload, org_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT DO NOTHING
        RETURNING id`,
       [
@@ -155,8 +166,23 @@ export class WebhookService {
         hookId,
         status,
         storedPayload === null ? null : JSON.stringify(storedPayload),
+        orgId,
       ],
     );
+
+    if (
+      inserted.rowCount !== 0 &&
+      orgId === null &&
+      isAllowedGithubWebhookEvent(headers.event)
+    ) {
+      await writeAudit(this.pool, {
+        action: "github.webhook_unknown_installation",
+        targetType: "github_webhook_delivery",
+        targetId: inserted.rows[0]?.id ?? null,
+        requestId: headers.deliveryId,
+        metadata: { event: headers.event, installationId, deliveryId: headers.deliveryId },
+      });
+    }
 
     if (inserted.rowCount === 0) {
       const existing = await this.pool.query<{ id: string; delivery_id: string; body_sha256: string }>(
