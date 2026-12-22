@@ -1,8 +1,9 @@
 import {
-  getCurrentHoChiMinhMonth,
+  getCurrentMonthInTimezone,
   resolveUsageMonth,
   type UsageAnalyticsResponse,
 } from "@aidevteam/contracts";
+import { resolveOrgTimezone } from "../../lib/datetime";
 import { apiGet, type Me } from "../../lib/server-api";
 import { UsageView } from "./usage-view";
 
@@ -15,10 +16,11 @@ export default async function UsagePage({
 }) {
   const sp = await searchParams;
   const rawMonth = typeof sp.month === "string" ? sp.month : undefined;
-  const currentMonth = getCurrentHoChiMinhMonth();
-  const resolved = resolveUsageMonth(rawMonth);
 
   const me = await apiGet<Me>("/auth/me");
+  const orgTimezone = resolveOrgTimezone(me?.activeOrg?.timezone);
+  const currentMonth = getCurrentMonthInTimezone(orgTimezone);
+  const resolved = resolveUsageMonth(rawMonth, new Date(), orgTimezone);
   if (!resolved.ok) {
     return (
       <UsageView

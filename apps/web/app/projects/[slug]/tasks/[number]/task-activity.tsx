@@ -4,6 +4,7 @@ import type { TaskActivityResponse } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
+import { formatDateTime } from "../../../../../lib/datetime";
 
 const ACTION_LABELS: Record<string, string> = {
   "task.created": "Tạo task",
@@ -42,11 +43,13 @@ export function TaskActivityView({
   taskNumber,
   initialActivity,
   canWrite,
+  timezone,
 }: {
   projectSlug: string;
   taskNumber: number;
   initialActivity: TaskActivityResponse;
   canWrite: boolean;
+  timezone?: string | null;
 }) {
   const router = useRouter();
   const errorId = useId();
@@ -112,7 +115,7 @@ export function TaskActivityView({
               : item.actorGithubUserId
                 ? `#${item.actorGithubUserId}`
                 : "Hệ thống";
-            const dateStr = new Date(item.at).toLocaleString("vi-VN");
+            const dateStr = formatDateTime(item.at, timezone);
 
             return (
               <li

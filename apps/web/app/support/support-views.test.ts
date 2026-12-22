@@ -288,4 +288,19 @@ describe("Support config forms (P8-UI-02)", () => {
 
     expect(html).not.toContain('data-testid="support-setup-section"');
   });
+
+  it("formats support product timestamps using the provided org timezone", () => {
+    const htmlUtc = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: { ...sampleProduct, created_at: "2026-11-30T17:30:00.000Z" },
+        environments: [],
+        releasesByEnv: {},
+        timezone: "UTC",
+      }),
+    );
+
+    expect(htmlUtc).toContain("30/11/2026");
+    expect(htmlUtc).toContain("UTC)");
+    expect(htmlUtc).not.toContain("UTC+7");
+  });
 });

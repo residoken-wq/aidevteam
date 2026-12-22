@@ -1,5 +1,6 @@
 import type { PortfolioItem, PortfolioResponse, PortfolioWindow } from "@aidevteam/contracts";
 import Link from "next/link";
+import { formatUtcAndTimezone } from "../../lib/datetime";
 import { TableWrap } from "../components/ui";
 
 export interface PortfolioProjectOption {
@@ -13,6 +14,7 @@ export interface PortfolioViewProps {
   selectedWindow: PortfolioWindow;
   selectedProjects: readonly string[];
   orgSlug: string | null;
+  timezone?: string | null;
   invalidQueryError?: string | null;
 }
 
@@ -25,12 +27,8 @@ function shortDigest(digest: string): string {
   return digest.length > 19 ? `${digest.slice(0, 19)}…` : digest;
 }
 
-function formatUtcAndVn(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const utc = d.toISOString();
-  const vn = d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  return `${utc} (giờ Việt Nam: ${vn} UTC+7)`;
+function formatUtcAndOrg(iso: string, timezone?: string | null): string {
+  return formatUtcAndTimezone(iso, timezone);
 }
 
 function safeInternalPath(path: string): string {
@@ -131,6 +129,7 @@ export function PortfolioView({
   selectedWindow,
   selectedProjects,
   orgSlug,
+  timezone,
   invalidQueryError = null,
 }: PortfolioViewProps) {
   return (
@@ -208,7 +207,7 @@ export function PortfolioView({
       ) : (
         <>
           <p data-testid="portfolio-generated-at" className="muted text-sm">
-            Cập nhật lúc {formatUtcAndVn(data.generated_at)} · Cửa sổ: <code>{data.window}</code> (
+            Cập nhật lúc {formatUtcAndOrg(data.generated_at, timezone)} · Cửa sổ: <code>{data.window}</code> (
             <code>{data.range_utc.from}</code> → <code>{data.range_utc.to}</code>)
           </p>
 

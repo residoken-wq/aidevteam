@@ -78,6 +78,7 @@ export default async function TaskContractPage({
         githubIssuesEnabled={contractData.githubIssuesEnabled}
         linkedRepos={linkedRepos}
         canApproveOrCreateIssue={canApproveOrCreateIssue}
+        timezone={me?.activeOrg?.timezone}
       />
 
       <section aria-labelledby="contract-details-heading" className="card stack-sm">

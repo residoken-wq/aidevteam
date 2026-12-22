@@ -63,6 +63,7 @@ export default async function ProjectGithubPage({
             linkedRepos={githubData.repos}
             linkableRepos={linkableData?.repos ?? []}
             initialStatus={statusData}
+            timezone={me?.activeOrg?.timezone}
           />
           <ProjectGithubView slug={slug} state={state} data={githubData} hideReposSection />
         </>

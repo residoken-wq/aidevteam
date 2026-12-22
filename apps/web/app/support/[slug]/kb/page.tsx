@@ -111,6 +111,7 @@ export default async function SupportKbPage({
       searchReleaseVersion={searchReleaseVersion}
       searchEnvironment={searchEnvironment}
       searchResult={searchResult}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }

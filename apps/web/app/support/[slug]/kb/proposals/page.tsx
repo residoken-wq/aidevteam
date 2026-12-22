@@ -63,6 +63,7 @@ export default async function SupportKbProposalsPage({
       product={product}
       proposals={proposalsRes?.items ?? []}
       statusFilter={statusFilter}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }

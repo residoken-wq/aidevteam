@@ -2886,6 +2886,9 @@
                             "slug": {
                               "type": "string"
                             },
+                            "timezone": {
+                              "type": "string"
+                            },
                             "roles": {
                               "type": "array",
                               "items": {
@@ -2901,6 +2904,7 @@
                           },
                           "required": [
                             "slug",
+                            "timezone",
                             "roles",
                             "permissions"
                           ],

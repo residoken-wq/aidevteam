@@ -126,6 +126,23 @@ describe("Contracts tab & ContractsView (UXR-17)", () => {
     expect(html).not.toContain('data-testid="revoke-btn-7"');
   });
 
+  it("formats approvedAt using the provided org timezone", () => {
+    const htmlUtc = renderToStaticMarkup(
+      createElement(ContractsView, {
+        slug: "proj-a",
+        initial: {
+          ...initialResponse,
+          items: [{ ...sampleItem, contractState: "approved", approvedAt: "2026-11-30T17:30:00.000Z" }],
+        },
+        initialStatus: "approved",
+        canApprove: false,
+        timezone: "UTC",
+      }),
+    );
+
+    expect(htmlUtc).toContain("30/11/2026");
+  });
+
   it("renders empty state guidance when list is empty", () => {
     const html = renderToStaticMarkup(
       createElement(ContractsView, {

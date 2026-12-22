@@ -1009,4 +1009,63 @@ describe("TaskDetailView 3-step Agent Dispatch & Guard (UXR-2 / UXR-21)", () => 
     expect(html).not.toContain('data-testid="dispatch-submit-btn-42"');
     expect(html).not.toContain('name="workerSlug"');
   });
+
+  it("formats review publishedAt using the provided org timezone", () => {
+    const htmlUtc = renderToStaticMarkup(
+      createElement(TaskDetailView, {
+        projectSlug: "core-app",
+        task: baseTask,
+        initialDeps: emptyDeps,
+        initialPullRequests: [
+          {
+            repoId: 10,
+            repoFullName: "example-org/core-app",
+            number: 99,
+            title: "PR",
+            state: "open",
+            merged: false,
+            draft: false,
+            matchedBy: "branch",
+            htmlUrl: "https://github.com/example-org/core-app/pull/99",
+            ghUpdatedAt: "2026-11-30T17:00:00.000Z",
+            baseRef: "main",
+            baseSha: "a".repeat(40),
+            headRef: "ai/T42",
+            headSha: "b".repeat(40),
+            checks: [],
+          },
+        ],
+        initialPrReviews: [
+          {
+            id: "11111111-1111-4111-8111-111111111111",
+            repoId: 10,
+            repoFullName: "example-org/core-app",
+            prNumber: 99,
+            status: "completed",
+            verdict: "PASS",
+            summary: "Looks good",
+            findings: [],
+            acceptance: [],
+            inconclusiveReason: null,
+            headSha: "b".repeat(40),
+            baseSha: "a".repeat(40),
+            stale: false,
+            truncated: false,
+            model: "claude-opus-5-5",
+            checkRunId: 123,
+            checkRunUrl: "https://github.com/example-org/core-app/runs/123",
+            publishedAt: "2026-11-30T17:30:00.000Z",
+            requestedAt: "2026-11-30T17:00:00.000Z",
+            startedAt: "2026-11-30T17:01:00.000Z",
+            completedAt: "2026-11-30T17:05:00.000Z",
+          },
+        ],
+        canWrite: false,
+        timezone: "UTC",
+      }),
+    );
+
+    expect(htmlUtc).toContain("Đã đăng lúc");
+    expect(htmlUtc).toContain("30/11/2026");
+  });
 });

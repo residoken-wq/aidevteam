@@ -9,6 +9,7 @@ import {
   type Pool,
 } from "@aidevteam/db";
 import {
+  MeResponseSchema,
   ReleaseCalendarResponseSchema,
   UsageAnalyticsResponseSchema,
 } from "@aidevteam/contracts";
@@ -276,5 +277,37 @@ describe("Per-org timezone isolation across usage, budget, release calendar, and
       dedupe_key: `digest:${orgBId}:2026-12-01`,
       payload: { date: "2026-12-01", timezone: "UTC" },
     });
+  });
+
+  it("returns activeOrg.timezone from DB on GET /auth/me without leaking other org timezones or accepting request overrides (MO-09B)", async () => {
+    const meA = await api()
+      .get("/auth/me?timezone=America/New_York&org=org-test-b")
+      .set("X-Org-Id", orgBId)
+      .set("Cookie", as("adminA"))
+      .expect(200);
+    const parsedA = MeResponseSchema.parse(meA.body);
+    expect(parsedA.activeOrg?.slug).toBe("org-test-a");
+    expect(parsedA.activeOrg?.timezone).toBe("Asia/Ho_Chi_Minh");
+    expect(JSON.stringify(parsedA)).not.toContain("org-test-b");
+
+    const meB = await api()
+      .get("/auth/me?timezone=Asia/Tokyo")
+      .set("Cookie", as("adminB"))
+      .expect(200);
+    const parsedB = MeResponseSchema.parse(meB.body);
+    expect(parsedB.activeOrg?.slug).toBe("org-test-b");
+    expect(parsedB.activeOrg?.timezone).toBe("UTC");
+    expect(JSON.stringify(parsedB)).not.toContain("Asia/Ho_Chi_Minh");
+
+    // Multi-org user: orgs list does not expose other orgs' timezones; only activeOrg has timezone
+    await grantRole(pool, 900000001, "org-test-b", "viewer");
+    const multiA = await api().get("/auth/me").set("Cookie", as("adminA")).expect(200);
+    const parsedMultiA = MeResponseSchema.parse(multiA.body);
+    expect(parsedMultiA.activeOrg?.slug).toBe("org-test-a");
+    expect(parsedMultiA.activeOrg?.timezone).toBe("Asia/Ho_Chi_Minh");
+    expect(parsedMultiA.orgs.map((o) => Object.keys(o).sort())).toEqual([
+      ["roles", "slug"],
+      ["roles", "slug"],
+    ]);
   });
 });

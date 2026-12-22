@@ -144,11 +144,13 @@ export function ProjectGithubRepoManager({
   linkedRepos,
   linkableRepos,
   initialStatus = null,
+  timezone,
 }: {
   slug: string;
   linkedRepos: readonly ProjectGithubRepo[];
   linkableRepos: readonly LinkableGithubRepo[];
   initialStatus?: ProjectGithubConnectionStatus | null;
+  timezone?: string | null;
 }) {
   const router = useRouter();
   const errorId = useId();
@@ -276,7 +278,7 @@ export function ProjectGithubRepoManager({
         </ul>
       )}
 
-      <GithubConnectionStatusCard status={currentStatus} />
+      <GithubConnectionStatusCard status={currentStatus} timezone={timezone} />
 
       <div className="card stack-sm" data-testid="link-repo-block">
         <div className="cluster-between">

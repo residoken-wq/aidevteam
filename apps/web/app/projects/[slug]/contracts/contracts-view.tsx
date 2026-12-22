@@ -10,6 +10,7 @@ import type {
 import Link from "next/link";
 import { useState } from "react";
 import { apiErrorMessage, sendJson } from "../../../../lib/api-errors";
+import { formatDateTime } from "../../../../lib/datetime";
 import { EmptyState } from "../../../components/ui";
 import { getContractWarnings } from "../../../../lib/contract-warnings";
 
@@ -39,19 +40,12 @@ const EMPTY_HINT: Record<ProjectContractStatusFilter, string> = {
   all: "Dự án chưa có task nào.",
 };
 
-function formatDateTimeVi(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  } catch {
-    return iso;
-  }
-}
-
 export interface ContractsViewProps {
   slug: string;
   initial: ProjectContractsResponse;
   initialStatus: ProjectContractStatusFilter;
   canApprove: boolean;
+  timezone?: string | null;
 }
 
 export function ContractsView({
@@ -59,6 +53,7 @@ export function ContractsView({
   initial,
   initialStatus,
   canApprove,
+  timezone,
 }: ContractsViewProps) {
   const [data, setData] = useState<ProjectContractsResponse>(initial);
   const [activeStatus, setActiveStatus] = useState<ProjectContractStatusFilter>(initialStatus);
@@ -338,7 +333,7 @@ export function ContractsView({
 
                     {item.approvedAt ? (
                       <p className="muted">
-                        Duyệt lúc {formatDateTimeVi(item.approvedAt)}
+                        Duyệt lúc {formatDateTime(item.approvedAt, timezone)}
                         {item.approvedByGithubLogin ? ` bởi ${item.approvedByGithubLogin}` : ""}
                       </p>
                     ) : null}

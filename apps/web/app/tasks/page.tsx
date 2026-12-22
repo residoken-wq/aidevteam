@@ -3,6 +3,7 @@ import { TASK_PRIORITIES, TASK_STATUSES } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
+import { formatDateTime } from "../../lib/datetime";
 import { GuidedEmptyState } from "../../lib/empty-state";
 import { PageHeader, TableWrap } from "../components/ui";
 import { FilterToolbar } from "../components/filter-toolbar";
@@ -295,7 +296,7 @@ export default async function TasksSearchPage({ searchParams }: PageProps) {
                           <td data-label="Trạng thái">{t.status}</td>
                           <td data-label="Ưu tiên">{t.priority}</td>
                           <td data-label="Agent">{t.agentSlug ?? "—"}</td>
-                          <td data-label="Cập nhật" className="col-secondary">{new Date(t.updatedAt).toLocaleString("vi-VN")}</td>
+                          <td data-label="Cập nhật" className="col-secondary">{formatDateTime(t.updatedAt, me?.activeOrg?.timezone)}</td>
                         </tr>
                       ))}
                     </tbody>
