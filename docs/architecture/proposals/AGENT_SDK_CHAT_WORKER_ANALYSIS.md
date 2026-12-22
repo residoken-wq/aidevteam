@@ -1,6 +1,6 @@
 # Phân tích: Agent chat và Agent SDK worker có UI xử lý
 
-- **Trạng thái:** `PROPOSED` — phân tích để Owner quyết định, chưa phải ADR.
+- **Trạng thái:** Hướng đi Q1–Q8 (§6) được Owner đồng ý theo đề xuất (D-2026-12-22-04, 22/12/2026). Tài liệu vẫn là phân tích; thiết kế chi tiết nằm ở ADR-013/ADR-014 (SDK-0), chưa viết code trước khi ADR được duyệt.
 - **Ngày:** 22/12/2026
 - **Người soạn:** Claude (AI). Cần người đọc và quyết định; không có phần nào ở đây đã được duyệt.
 - **Liên quan:**
