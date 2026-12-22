@@ -41,3 +41,17 @@
 - Chọn tháng bằng link `Tháng trước` / `Tháng sau` (`GET /usage?month=...`), **không** dùng `<form>`.
 - Hiển thị USD làm tròn 2–4 chữ số thập phân (tính bằng `BigInt` trên UI để không mất chính xác) kèm chú thích làm tròn hiển thị.
 - Mục **Hoá đơn nhà cung cấp** luôn hiển thị **Chưa nhập**, không hiển thị bất kỳ số tiền hoá đơn nào.
+
+## 4. Ngân sách provider theo org và account (MO-05, ADR-010)
+
+- **Nguyên tắc ba tầng (`reserveProviderBudget`):** Mỗi lần đặt ngân sách kiểm tra đồng thời trong cùng transaction (advisory lock theo thứ tự cố định `instance → org → account`):
+  1. **Org (`org_budgets`):** Hạn mức tháng theo từng `(org_id, provider)` và `timezone` riêng của org (mặc định `Asia/Ho_Chi_Minh`). Org không có dòng trong `org_budgets` bị **từ chối** (fail closed), trừ khi trùng `DEFAULT_BUDGET_ORG`.
+  2. **Account (`provider_accounts.monthly_budget_usd`):** Áp dụng khi lần gọi gắn với tài khoản provider có đặt hạn mức tháng (`NULL` = chỉ áp dụng hạn mức org và instance).
+  3. **Instance (`CLAUDE_MANAGER_MONTHLY_BUDGET_USD`):** Trần chung toàn instance theo `Asia/Ho_Chi_Minh`.
+- **Biến môi trường `DEFAULT_BUDGET_ORG`:** Slug của org mặc định được phép fallback sang `CLAUDE_MANAGER_MONTHLY_BUDGET_USD` cho tới khi có dòng riêng trong `org_budgets`. Bỏ trống / không đặt biến → không org nào được fallback.
+- **Lệnh admin CLI (ghi audit; `<github_user_id>` phải có trong `user_allowlist`):**
+  - Nguồn (dev): `DATABASE_URL=… pnpm --filter @aidevteam/db admin budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
+  - Nguồn (dev): `DATABASE_URL=… pnpm --filter @aidevteam/db admin budget org list [org_slug]`
+  - Trên VPS (qua container `api`):
+    - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
+    - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org list [org_slug]`
