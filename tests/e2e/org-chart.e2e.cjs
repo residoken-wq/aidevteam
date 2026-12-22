@@ -67,11 +67,12 @@ async function contextFor(browser, token) {
       await mpage.getByTestId("agent-node-e2e-dev-a").waitFor();
       await mpage.getByTestId("agent-node-e2e-lead").waitFor();
 
-      const patchDone = mpage.waitForResponse(
-        (r) => r.request().method() === "PATCH" && r.url().includes("/agents/e2e-dev-a"),
-      );
-      await mpage.getByTestId("agent-node-e2e-dev-a").dragTo(mpage.getByTestId("agent-node-e2e-lead"), GRAB);
-      await patchDone;
+      await Promise.all([
+        mpage.waitForResponse(
+          (r) => r.request().method() === "PATCH" && r.url().includes("/agents/e2e-dev-a"),
+        ),
+        mpage.getByTestId("agent-node-e2e-dev-a").dragTo(mpage.getByTestId("agent-node-e2e-lead"), GRAB),
+      ]);
 
       await mpage.reload();
       await mpage.getByTestId("agent-node-e2e-lead").getByTestId("agent-node-e2e-dev-a").waitFor();
@@ -90,11 +91,12 @@ async function contextFor(browser, token) {
     await step("use select to move e2e-dev-a back to root", async () => {
       const devA = mpage.getByTestId("agent-node-e2e-dev-a");
       await devA.locator('select[name="reportsToSlug"]').selectOption("");
-      const patchDone = mpage.waitForResponse(
-        (r) => r.request().method() === "PATCH" && r.url().includes("/agents/e2e-dev-a"),
-      );
-      await devA.getByRole("button", { name: "Lưu" }).click();
-      const res = await patchDone;
+      const [res] = await Promise.all([
+        mpage.waitForResponse(
+          (r) => r.request().method() === "PATCH" && r.url().includes("/agents/e2e-dev-a"),
+        ),
+        devA.getByRole("button", { name: "Lưu" }).click(),
+      ]);
       assert.ok(res.ok(), `PATCH to root failed: ${res.status()}`);
 
       // router.refresh() is async: reload so the assertion reads the server state, not a mid-refresh DOM.
