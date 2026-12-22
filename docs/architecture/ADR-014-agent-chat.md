@@ -1,6 +1,6 @@
 # ADR-014: Agent chat trong Control Center (Messages API + tool use)
 
-- **Trạng thái:** `PROPOSED` (soạn theo D-2026-12-22-04; chờ Owner duyệt). **Chỉ triển khai sau gate G1.**
+- **Trạng thái:** `ACCEPTED` (soạn theo D-2026-12-22-04; Owner đồng ý theo đề xuất, kể cả mục "Owner cần kiểm tra", và merge PR #347 ngày 22/12/2026, D-2026-12-22-05). **Chỉ triển khai sau gate G1.**
 - **Ngày:** 22/12/2026
 - **Người soạn:** Claude (AI)
 - **Liên quan:**
