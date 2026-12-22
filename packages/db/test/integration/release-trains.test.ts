@@ -251,7 +251,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     });
 
     const disabledRes = runTrainCli(
-      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "14:00"],
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "17:00"],
       { APPROVAL_POLICY_FILE: disabledPolicyPath },
     );
     expect(disabledRes.status).toBe(1);
@@ -307,17 +307,17 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(missingWindow.stdout.trim()).toBe("refused reason=train_window_required");
 
     const first = runTrainCli(
-      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "14:00"],
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "17:00"],
       { APPROVAL_POLICY_FILE: validPolicyPath },
     );
     expect(first.status).toBe(0);
     const firstLine = first.stdout.trim();
-    expect(firstLine).toMatch(/^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=14:00 state=open$/);
+    expect(firstLine).toMatch(/^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=17:00 state=open$/);
 
     const trainId = /^opened train=([0-9a-f-]+) /.exec(firstLine)![1]!;
 
     const second = runTrainCli(
-      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "14:00"],
+      ["open", "org-train-a", "proj-train-a", String(ALLOWLISTED_USER_ID), "--window", "17:00"],
       { APPROVAL_POLICY_FILE: validPolicyPath },
     );
     expect(second.status).toBe(1);
@@ -443,7 +443,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     ]);
     expect(attachRes.status).toBe(0);
     expect(attachRes.stdout.trim()).toBe(
-      `attached train=${trainId} date=${trainDate} window=14:00 state=manifest_attached manifest=${trainManifestA.digest}`,
+      `attached train=${trainId} date=${trainDate} window=17:00 state=manifest_attached manifest=${trainManifestA.digest}`,
     );
 
     const attachAudit = await pool.query<{
@@ -518,7 +518,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         orgSlug: "org-train-a",
         projectSlug: "proj-train-a2",
         githubUserId: NON_ALLOWLISTED_USER_ID,
-        window: "14:00",
+        window: "17:00",
         policyFilePath: validPolicyPath,
         now: new Date("2026-12-04T06:00:00.000Z"),
       }),
@@ -529,7 +529,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       orgSlug: "org-train-a",
       projectSlug: "proj-train-a2",
       githubUserId: ALLOWLISTED_USER_ID,
-      window: "14:00",
+      window: "17:00",
       policyFilePath: validPolicyPath,
       now: new Date("2026-12-04T06:00:00.000Z"),
     });
@@ -537,7 +537,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       orgSlug: "org-train-a",
       projectSlug: "proj-train-a2",
       githubUserId: ALLOWLISTED_USER_ID,
-      window: "14:00",
+      window: "17:00",
       policyFilePath: validPolicyPath,
       now: new Date("2026-12-05T06:00:00.000Z"),
     });
@@ -551,11 +551,11 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(listRes.status).toBe(0);
     const lines = listRes.stdout.trim().split(/\r?\n/);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("date=2026-12-05 state=open manifest=none window=14:00");
-    expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none window=14:00");
+    expect(lines[0]).toContain("date=2026-12-05 state=open manifest=none window=17:00");
+    expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none window=17:00");
   });
 
-  it("8. enforces 1.0.3 multi-window rules (09:00 & 14:00) via CLI, rejects missing/unknown/duplicate/3rd window, and rejects archived 1.0.2", async () => {
+  it("8. enforces 1.0.3 multi-window rules (09:00 & 17:00) via CLI, rejects missing/unknown/duplicate/3rd window, and rejects archived 1.0.2", async () => {
     const policy102Path = writeTempPolicy(
       "policy-102-archived.yaml",
       undefined,
@@ -596,17 +596,17 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(unknownWin103.status).toBe(1);
     expect(unknownWin103.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
 
-    // 1.0.3 opens two trains on the same date with different windows (09:00 and 14:00)
+    // 1.0.3 opens two trains on the same date with different windows (09:00 and 17:00)
     const open0900 = open103(policy103Path, "09:00");
     expect(open0900.status).toBe(0);
     expect(open0900.stdout.trim()).toMatch(
       /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=09:00 state=open$/,
     );
 
-    const open1400 = open103(policy103Path, "14:00");
+    const open1400 = open103(policy103Path, "17:00");
     expect(open1400.status).toBe(0);
     expect(open1400.stdout.trim()).toMatch(
-      /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=14:00 state=open$/,
+      /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=17:00 state=open$/,
     );
 
     const train0900Id = /opened train=([0-9a-f-]+) /.exec(open0900.stdout)![1]!;
@@ -672,10 +672,10 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       trainManifestB.digest,
       String(ALLOWLISTED_USER_ID),
       "--window",
-      "14:00",
+      "17:00",
     ]);
     expect(attach1400.status).toBe(0);
-    expect(attach1400.stdout.trim()).toContain("window=14:00 state=manifest_attached");
+    expect(attach1400.stdout.trim()).toContain("window=17:00 state=manifest_attached");
 
     // DB trigger keeps train_window immutable
     let immutableErr: unknown;
