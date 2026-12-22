@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  clearProviderAccountSecretRef,
   createOrg,
   grantPlatformAdmin,
   grantRole,
@@ -12,6 +13,7 @@ import {
   revokePlatformAdmin,
   revokeRole,
   setOrgBudget,
+  setProviderAccountSecretRef,
   unlinkProjectRepo,
 } from "../../src/admin";
 import { addToAllowlist } from "../../src/allowlist";
@@ -212,5 +214,173 @@ describe("org budget admin commands (MO-05)", () => {
       "admin.org_budget_listed",
       "admin.org_budget_listed",
     ]);
+  });
+});
+
+describe("provider secret-ref admin commands (MO-06b)", () => {
+  it("sets and clears secret_ref with allowlist, uniqueness, anthropic prefix enforcement, and audit without ref", async () => {
+    const alphaId = await createOrg(pool, "alpha-test", "Alpha Test");
+    const betaId = await createOrg(pool, "beta-test", "Beta Test");
+
+    const alphaAnthropicId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider)
+         VALUES ($1, 'claude-alpha', 'Claude Alpha', 'anthropic')
+         RETURNING id`,
+        [alphaId],
+      )
+    ).rows[0]!.id;
+
+    const alphaOpenaiId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider)
+         VALUES ($1, 'codex-alpha', 'Codex Alpha', 'openai')
+         RETURNING id`,
+        [alphaId],
+      )
+    ).rows[0]!.id;
+
+    await pool.query(
+      `INSERT INTO provider_accounts (org_id, slug, name, provider)
+       VALUES ($1, 'claude-beta', 'Claude Beta', 'anthropic')`,
+      [betaId],
+    );
+
+    // Non-allowlisted user rejected
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "claude-alpha",
+        secretRef: "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST",
+        githubUserId: 900000099,
+      }),
+    ).rejects.toThrow(/allowlist/);
+
+    // Invalid ref / pasted secret rejected without echoing the submitted value
+    const fakeKey = ["sk", "-ant-", "api03-AdminTestFakeKey1234567890"].join("");
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "claude-alpha",
+        secretRef: fakeKey,
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/secret value/);
+
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "claude-alpha",
+        secretRef: "env:DATABASE_URL",
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/AIDEV_SECRET_/);
+
+    // Anthropic account rejects non-anthropic generic AIDEV_SECRET_ ref
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "claude-alpha",
+        secretRef: "env:AIDEV_SECRET_GENERIC_KEY",
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/AIDEV_SECRET_ANTHROPIC_/);
+
+    // Non-anthropic account accepts generic SecretRefSchema ref
+    const openaiSet = await setProviderAccountSecretRef(pool, {
+      orgSlug: "alpha-test",
+      accountSlug: "codex-alpha",
+      secretRef: "env:AIDEV_SECRET_OPENAI_ALPHA",
+      githubUserId: 900000020,
+    });
+    expect(openaiSet).toEqual({
+      accountId: alphaOpenaiId,
+      orgId: alphaId,
+      orgSlug: "alpha-test",
+      accountSlug: "codex-alpha",
+      provider: "openai",
+      status: "configured",
+    });
+
+    // Anthropic account accepts env:AIDEV_SECRET_ANTHROPIC_* and file:/run/secrets/anthropic-*
+    const setRes = await setProviderAccountSecretRef(pool, {
+      orgSlug: "alpha-test",
+      accountSlug: "claude-alpha",
+      secretRef: "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST",
+      githubUserId: 900000020,
+    });
+    expect(setRes).toEqual({
+      accountId: alphaAnthropicId,
+      orgId: alphaId,
+      orgSlug: "alpha-test",
+      accountSlug: "claude-alpha",
+      provider: "anthropic",
+      status: "configured",
+    });
+
+    // Duplicate ref on another account fails clearly without leaking ref
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "beta-test",
+        accountSlug: "claude-beta",
+        secretRef: "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST",
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/already assigned/);
+
+    // Clear sets secret_ref back to NULL and allows reuse if reassigned
+    const clearRes = await clearProviderAccountSecretRef(pool, {
+      orgSlug: "alpha-test",
+      accountSlug: "claude-alpha",
+      githubUserId: 900000020,
+    });
+    expect(clearRes).toEqual({
+      accountId: alphaAnthropicId,
+      orgId: alphaId,
+      orgSlug: "alpha-test",
+      accountSlug: "claude-alpha",
+      provider: "anthropic",
+      status: "missing",
+    });
+
+    const rowAfterClear = await pool.query<{ secret_ref: string | null }>(
+      "SELECT secret_ref FROM provider_accounts WHERE id = $1",
+      [alphaAnthropicId],
+    );
+    expect(rowAfterClear.rows[0]?.secret_ref).toBeNull();
+
+    // Non-allowlisted user cannot clear
+    await expect(
+      clearProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "codex-alpha",
+        githubUserId: 900000099,
+      }),
+    ).rejects.toThrow(/allowlist/);
+
+    // Audit events contain only account_id, provider, status and never the secret_ref value
+    const audits = await pool.query<{ action: string; target_id: string; metadata: Record<string, unknown> }>(
+      "SELECT action, target_id, metadata FROM audit_events WHERE action IN ('provider.secret_ref_set', 'provider.secret_ref_cleared') ORDER BY id",
+    );
+    expect(audits.rows).toEqual([
+      {
+        action: "provider.secret_ref_set",
+        target_id: alphaOpenaiId,
+        metadata: { account_id: alphaOpenaiId, provider: "openai", status: "configured" },
+      },
+      {
+        action: "provider.secret_ref_set",
+        target_id: alphaAnthropicId,
+        metadata: { account_id: alphaAnthropicId, provider: "anthropic", status: "configured" },
+      },
+      {
+        action: "provider.secret_ref_cleared",
+        target_id: alphaAnthropicId,
+        metadata: { account_id: alphaAnthropicId, provider: "anthropic", status: "missing" },
+      },
+    ]);
+    const serializedAudits = JSON.stringify(audits.rows);
+    expect(serializedAudits).not.toContain("AIDEV_SECRET_ANTHROPIC_ALPHA_TEST");
+    expect(serializedAudits).not.toContain("AIDEV_SECRET_OPENAI_ALPHA");
   });
 });

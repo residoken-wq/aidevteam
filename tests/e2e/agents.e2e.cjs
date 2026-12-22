@@ -43,7 +43,6 @@ async function contextFor(browser, token) {
       await page.goto(`${BASE}/provider-accounts`);
       await page.getByLabel("Mã (slug)").fill("agent-e2e-pa");
       await page.getByLabel("Tên").fill("Agent E2E PA");
-      await page.getByLabel("Tham chiếu secret").fill("env:AIDEV_SECRET_AGENT_E2E_PA");
       await page.getByRole("button", { name: "Tạo tài khoản" }).click();
       await page.getByTestId("pa-agent-e2e-pa").waitFor();
       if (process.env.ADMIN_TOKEN) {

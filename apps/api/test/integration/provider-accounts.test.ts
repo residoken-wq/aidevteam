@@ -1,5 +1,5 @@
 import type { INestApplication } from "@nestjs/common";
-import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { clearProviderAccountSecretRef, createPool, grantRole, migrateUp, seed, setProviderAccountSecretRef, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -9,13 +9,15 @@ import { SESSION_COOKIE } from "../../src/cookies";
 import { testConfig } from "../helpers";
 
 /**
- * P2-07 provider accounts. Fake data only:
+ * P2-07 + MO-06b provider accounts. Fake data only:
+ *   900000001 org_admin  org-test-a
  *   900000002 viewer     org-test-a
  *   900000003 maintainer org-test-a
  *   900000004 maintainer org-test-b
+ *   900000005 org_admin  org-test-b
  */
 const ORIGIN = "https://cc.example.com";
-const FAKE_KEY = "sk-ant-" + "api03-P207FakeFakeFakeFakeFakeFake";
+const FAKE_KEY = ["sk", "-ant-", "api03-P207FakeFakeFakeFakeFakeFake"].join("");
 const noGithub: GithubOAuthClient = {
   exchangeCodeForIdentity: async () => {
     throw new Error("not used");
@@ -38,7 +40,7 @@ async function sessionFor(githubUserId: number): Promise<string> {
 const as = (who: string) => `${SESSION_COOKIE}=${tokens[who]}`;
 const api = () => request(app.getHttpServer());
 const write = (method: "post" | "patch", path: string, who: string) => api()[method](path).set("Origin", ORIGIN).set("Cookie", as(who));
-const valid = (slug: string) => ({ slug, name: `Account ${slug}`, provider: "anthropic", secretRef: `env:AIDEV_SECRET_${slug.toUpperCase().replace(/-/g, "_")}` });
+const valid = (slug: string) => ({ slug, name: `Account ${slug}`, provider: "anthropic" });
 
 async function dbDump(): Promise<string> {
   const r = await pool.query(
@@ -78,13 +80,52 @@ afterAll(async () => {
   await pool.end();
 });
 
-describe("AC-1 CRUD with the right role", () => {
-  it("maintainer creates, lists, rotates the reference and archives", async () => {
+describe("AC-1 CRUD with the right role and operator-managed secret_ref (MO-06b)", () => {
+  it("maintainer creates with missing secretRefStatus, operator sets/clears ref, response never contains secretRef", async () => {
     const created = await write("post", "/provider-accounts", "maintA").send(valid("claude-main")).expect(201);
-    expect(created.body).toMatchObject({ slug: "claude-main", provider: "anthropic", secretRef: "env:AIDEV_SECRET_CLAUDE_MAIN", archivedAt: null });
+    expect(created.body).toMatchObject({
+      slug: "claude-main",
+      provider: "anthropic",
+      secretRefStatus: "missing",
+      archivedAt: null,
+    });
     expect(created.body).not.toHaveProperty("id");
-    const rotated = await write("patch", "/provider-accounts/claude-main", "maintA").send({ secretRef: "file:/run/secrets/claude-main-v2" }).expect(200);
-    expect(rotated.body.secretRef).toBe("file:/run/secrets/claude-main-v2");
+    expect(created.body).not.toHaveProperty("secretRef");
+
+    const edited = await write("patch", "/provider-accounts/claude-main", "maintA")
+      .send({ name: "Claude Main Renamed", description: "Managed by operator" })
+      .expect(200);
+    expect(edited.body).toMatchObject({
+      name: "Claude Main Renamed",
+      description: "Managed by operator",
+      secretRefStatus: "missing",
+    });
+    expect(edited.body).not.toHaveProperty("secretRef");
+
+    const configuredRef = "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST";
+    await setProviderAccountSecretRef(pool, {
+      orgSlug: "org-test-a",
+      accountSlug: "claude-main",
+      secretRef: configuredRef,
+      githubUserId: 900000001,
+    });
+
+    const afterSet = await api().get("/provider-accounts/claude-main").set("Cookie", as("maintA")).expect(200);
+    expect(afterSet.body.secretRefStatus).toBe("configured");
+    expect(afterSet.body).not.toHaveProperty("secretRef");
+    expect(JSON.stringify(afterSet.body)).not.toContain(configuredRef);
+
+    const listAfterSet = await api().get("/provider-accounts").set("Cookie", as("maintA")).expect(200);
+    expect(JSON.stringify(listAfterSet.body)).not.toContain(configuredRef);
+
+    await clearProviderAccountSecretRef(pool, {
+      orgSlug: "org-test-a",
+      accountSlug: "claude-main",
+      githubUserId: 900000001,
+    });
+    const afterClear = await api().get("/provider-accounts/claude-main").set("Cookie", as("maintA")).expect(200);
+    expect(afterClear.body.secretRefStatus).toBe("missing");
+
     await write("post", "/provider-accounts/claude-main/archive", "maintA").expect(200);
     const list = await api().get("/provider-accounts").set("Cookie", as("maintA")).expect(200);
     expect(list.body.items.map((p: { slug: string }) => p.slug)).not.toContain("claude-main");
@@ -92,12 +133,13 @@ describe("AC-1 CRUD with the right role", () => {
 });
 
 describe("AC-2 missing permission", () => {
-  it("viewer reads (incl. the reference, per RBAC_MATRIX) but cannot write", async () => {
+  it("viewer reads secretRefStatus only and cannot write", async () => {
     await write("post", "/provider-accounts", "maintA").send(valid("viewer-target")).expect(201);
     const got = await api().get("/provider-accounts/viewer-target").set("Cookie", as("viewer")).expect(200);
-    expect(got.body.secretRef).toBe("env:AIDEV_SECRET_VIEWER_TARGET");
+    expect(got.body.secretRefStatus).toBe("missing");
+    expect(got.body).not.toHaveProperty("secretRef");
     await write("post", "/provider-accounts", "viewer").send(valid("by-viewer")).expect(403);
-    await write("patch", "/provider-accounts/viewer-target", "viewer").send({ secretRef: "env:AIDEV_SECRET_HIJACK" }).expect(403);
+    await write("patch", "/provider-accounts/viewer-target", "viewer").send({ name: "Hijack" }).expect(403);
     await write("post", "/provider-accounts/viewer-target/archive", "viewer").expect(403);
   });
 
@@ -111,12 +153,12 @@ describe("AC-3 cross-org isolation", () => {
   it("org B cannot see or touch org A's account", async () => {
     await write("post", "/provider-accounts", "maintA").send(valid("org-a-only")).expect(201);
     const list = await api().get("/provider-accounts?archived=true").set("Cookie", as("maintB")).expect(200);
-    expect(JSON.stringify(list.body)).not.toContain("ORG_A_ONLY");
+    expect(JSON.stringify(list.body)).not.toContain("org-a-only");
     await api().get("/provider-accounts/org-a-only").set("Cookie", as("maintB")).expect(404);
-    await write("patch", "/provider-accounts/org-a-only", "maintB").send({ secretRef: "env:AIDEV_SECRET_STOLEN" }).expect(404);
+    await write("patch", "/provider-accounts/org-a-only", "maintB").send({ name: "Stolen" }).expect(404);
     await write("post", "/provider-accounts/org-a-only/archive", "maintB").expect(404);
     const a = await api().get("/provider-accounts/org-a-only").set("Cookie", as("maintA")).expect(200);
-    expect(a.body.secretRef).toBe("env:AIDEV_SECRET_ORG_A_ONLY");
+    expect(a.body.secretRefStatus).toBe("missing");
   });
 
   it("org id in the body is rejected", async () => {
@@ -183,7 +225,25 @@ describe("P2-09 AC-2, AC-3, AC-6: license status management", () => {
   });
 });
 
-describe("AC-4 / AC-7 secrets never stored, returned or logged", () => {
+describe("AC-4 / AC-7 secrets and secretRef cannot be set via org API (MO-06b)", () => {
+  it("org_admin sending secretRef on create or update gets 422 explaining Platform Operator / admin CLI", async () => {
+    const createRes = await write("post", "/provider-accounts", "adminA")
+      .send({ ...valid("admin-ref-blocked"), secretRef: "env:AIDEV_SECRET_ANTHROPIC_BY_ADMIN" })
+      .expect(422);
+    expect(createRes.body.issues[0]).toMatchObject({ path: "secretRef", problem: "operator_only" });
+    expect(createRes.body.issues[0].message).toMatch(/Platform Operator.*admin CLI/);
+    expect(JSON.stringify(createRes.body)).not.toContain("AIDEV_SECRET_ANTHROPIC_BY_ADMIN");
+
+    await write("post", "/provider-accounts", "adminA").send(valid("admin-patch-target")).expect(201);
+    const patchRes = await write("patch", "/provider-accounts/admin-patch-target", "adminA")
+      .send({ secretRef: "env:AIDEV_SECRET_ANTHROPIC_BY_ADMIN" })
+      .expect(422);
+    expect(patchRes.body.issues[0]).toMatchObject({ path: "secretRef", problem: "operator_only" });
+    expect(patchRes.body.issues[0].message).toMatch(/Platform Operator.*admin CLI/);
+    const after = await api().get("/provider-accounts/admin-patch-target").set("Cookie", as("adminA")).expect(200);
+    expect(after.body.secretRefStatus).toBe("missing");
+  });
+
   it("a pasted credential is refused with secret_like; value absent from response, DB and logs; event audited", async () => {
     let logged = "";
     const capture = (chunk: unknown) => {
@@ -208,18 +268,13 @@ describe("AC-4 / AC-7 secrets never stored, returned or logged", () => {
     const events = await pool.query("SELECT metadata FROM audit_events WHERE action = 'security.secret_like_rejected'");
     expect(events.rowCount).toBe(2);
     expect(events.rows[0].metadata).toEqual({ field: "secretRef" });
-    expect((await api().get("/provider-accounts/rotate-me").set("Cookie", as("maintA")).expect(200)).body.secretRef).toBe("env:AIDEV_SECRET_ROTATE_ME");
-  });
-
-  it("references to Control Center's own variables or paths are refused", async () => {
-    for (const ref of ["env:DATABASE_URL", "env:GITHUB_OAUTH_CLIENT_SECRET", "file:/etc/aidevteam/app.env", "file:/run/secrets/../../etc/passwd"]) {
-      await write("post", "/provider-accounts", "maintA").send({ ...valid("bad-ref"), secretRef: ref }).expect(422);
-    }
+    expect((await api().get("/provider-accounts/rotate-me").set("Cookie", as("maintA")).expect(200)).body.secretRefStatus).toBe("missing");
   });
 
   it("accepts openai (Codex) as a provider", async () => {
     const res = await write("post", "/provider-accounts", "maintA").send({ ...valid("codex-main"), provider: "openai" }).expect(201);
     expect(res.body.provider).toBe("openai");
+    expect(res.body.secretRefStatus).toBe("missing");
   });
 
   it("unknown providers and extra fields such as apiKey are refused", async () => {
@@ -230,16 +285,15 @@ describe("AC-4 / AC-7 secrets never stored, returned or logged", () => {
 });
 
 describe("AC-5 audit and conflicts", () => {
-  it("one event per change; rotation recorded as a field name, not a value", async () => {
+  it("one event per change; update records field names only", async () => {
     await write("post", "/provider-accounts", "maintA").send(valid("audited")).expect(201);
-    await write("patch", "/provider-accounts/audited", "maintA").send({ secretRef: "env:AIDEV_SECRET_AUDITED_V2" }).expect(200);
+    await write("patch", "/provider-accounts/audited", "maintA").send({ name: "Audited V2" }).expect(200);
     await write("post", "/provider-accounts/audited/archive", "maintA").expect(200);
     const r = await pool.query(
       "SELECT action, metadata FROM audit_events WHERE metadata->>'slug' = 'audited' AND action LIKE 'provider_account.%' ORDER BY id",
     );
     expect(r.rows.map((x) => x.action)).toEqual(["provider_account.created", "provider_account.updated", "provider_account.archived"]);
-    expect(r.rows[1].metadata).toEqual({ slug: "audited", fields: "secretRef" });
-    expect(JSON.stringify(r.rows)).not.toContain("AIDEV_SECRET_AUDITED_V2");
+    expect(r.rows[1].metadata).toEqual({ slug: "audited", fields: "name" });
   });
 
   it("duplicate slug → 409; archived account cannot be edited or archived again", async () => {

@@ -31,7 +31,7 @@ const NAV_TOOLTIPS: Record<string, string> = {
   "/support": "Quản lý sản phẩm hỗ trợ khách hàng, cơ sở tri thức và ticket.",
   "/agents": "Cấu hình vai trò AI (dev, reviewer…), năng lực và tài khoản provider sử dụng.",
   "/workers": "Quản lý nơi chạy việc (mock thử nghiệm hoặc remote_coding trên VPS) và gắn vào dự án.",
-  "/provider-accounts": "Quản lý tài khoản dịch vụ AI (Claude…) và tham chiếu secret mà agent dùng.",
+  "/provider-accounts": "Quản lý tài khoản dịch vụ AI (Claude…) và trạng thái cấu hình secret mà agent dùng.",
   "/members": "Quản lý thành viên và phân quyền trong tổ chức.",
   "/platform/orgs": "Quản trị danh sách các tổ chức trên toàn nền tảng.",
 };

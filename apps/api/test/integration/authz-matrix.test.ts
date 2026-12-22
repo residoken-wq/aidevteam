@@ -384,7 +384,6 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
         slug: "pa-b-tenant",
         name: "PA B Tenant",
         provider: "anthropic",
-        secretRef: "env:AIDEV_SECRET_PA_B_TENANT",
       })
       .expect(201);
 
@@ -683,7 +682,6 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
         slug: "pa-strict-test",
         name: "PA Strict Test",
         provider: "anthropic",
-        secretRef: "env:AIDEV_SECRET_STRICT",
       },
     },
     {

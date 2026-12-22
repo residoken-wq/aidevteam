@@ -1,12 +1,13 @@
 /**
- * P2-07 AC-8 — browser E2E for provider accounts: create → pasted secret refused and wiped from the page →
- * rotate the reference → archive; viewer is read-only. Fake data only. See tests/e2e/README.md.
+ * P2-07 + MO-06b — browser E2E for provider accounts:
+ * create without secretRef (shows "Chưa có" + Platform Operator admin CLI guidance) →
+ * direct API POST with secretRef refused (422) → edit name → archive; viewer is read-only.
+ * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
 const BASE = process.env.BASE_URL;
-const FAKE_KEY = "sk-ant-" + "api03-E2EFakeFakeFakeFakeFakeFake";
 
 async function contextFor(browser, token) {
   const ctx = await browser.newContext();
@@ -29,44 +30,43 @@ async function contextFor(browser, token) {
     const page = await (await contextFor(browser, process.env.MAINT_TOKEN)).newPage();
     page.on("dialog", (d) => d.accept());
 
-    await step("maintainer creates a provider account with a reference", async () => {
+    await step("maintainer creates a provider account without secretRef and sees missing badge + CLI guidance", async () => {
       await page.goto(`${BASE}/provider-accounts`);
+      assert.equal(await page.locator('input[name="secretRef"]').count(), 0);
       await page.getByLabel("Mã (slug)").fill("claude-e2e");
       await page.getByLabel("Tên").fill("Claude E2E");
       await page.locator('select[name="provider"]').selectOption("anthropic");
-      await page.getByLabel("Tham chiếu secret").fill("env:AIDEV_SECRET_CLAUDE_E2E");
       await page.getByRole("button", { name: "Tạo tài khoản" }).click();
-      await page.getByTestId("pa-claude-e2e").filter({ hasText: "env:AIDEV_SECRET_CLAUDE_E2E" }).waitFor();
-    });
-
-    await step("pasting a real-looking key is refused, explained, and wiped from the page", async () => {
-      await page.getByLabel("Mã (slug)").fill("pasted-key");
-      await page.getByLabel("Tên").fill("Pasted");
-      await page.getByLabel("Tham chiếu secret").fill(FAKE_KEY);
-      await page.getByRole("button", { name: "Tạo tài khoản" }).click();
-      await page.getByRole("alert").filter({ hasText: "Không dán secret" }).waitFor();
-      assert.equal(await page.getByLabel("Tham chiếu secret").inputValue(), "");
-      assert.ok(!(await page.content()).includes(FAKE_KEY), "key still present in the DOM");
-      assert.equal(await page.getByTestId("pa-pasted-key").count(), 0);
-    });
-
-    await step("rotate the reference", async () => {
       const row = page.getByTestId("pa-claude-e2e");
-      await row.getByRole("button", { name: "Đổi tham chiếu" }).click();
-      await row.locator('input[name="secretRef"]').fill("file:/run/secrets/claude-e2e-v2");
-      await row.getByRole("button", { name: "Lưu" }).click();
-      await page.getByTestId("pa-claude-e2e").filter({ hasText: "file:/run/secrets/claude-e2e-v2" }).waitFor();
+      await row.filter({ hasText: "Chưa có" }).filter({ hasText: "Platform Operator đặt bằng admin CLI" }).waitFor();
     });
 
-    await step("rotating to a pasted key is refused and the old reference stays", async () => {
+    await step("direct API request attempting to set secretRef is refused with 422", async () => {
+      const res = await page.evaluate(async (base) => {
+        const r = await fetch("/api/provider-accounts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: JSON.stringify({
+            slug: "blocked-ref-e2e",
+            name: "Blocked Ref",
+            provider: "anthropic",
+            secretRef: "env:AIDEV_SECRET_ANTHROPIC_E2E_BLOCKED",
+          }),
+        });
+        return { status: r.status, text: await r.text() };
+      }, BASE);
+      assert.equal(res.status, 422);
+      assert.ok(!res.text.includes("AIDEV_SECRET_ANTHROPIC_E2E_BLOCKED"));
+      assert.equal(await page.getByTestId("pa-blocked-ref-e2e").count(), 0);
+    });
+
+    await step("edit account name and description without secretRef", async () => {
       const row = page.getByTestId("pa-claude-e2e");
-      await row.getByRole("button", { name: "Đổi tham chiếu" }).click();
-      await row.locator('input[name="secretRef"]').fill(FAKE_KEY);
+      await row.getByRole("button", { name: "Sửa" }).click();
+      assert.equal(await row.locator('input[name="secretRef"]').count(), 0);
+      await row.locator('input[name="name"]').fill("Claude E2E Updated");
       await row.getByRole("button", { name: "Lưu" }).click();
-      await row.getByRole("alert").filter({ hasText: "Không dán secret" }).waitFor();
-      assert.ok(!(await page.content()).includes(FAKE_KEY));
-      await page.reload();
-      await page.getByTestId("pa-claude-e2e").filter({ hasText: "file:/run/secrets/claude-e2e-v2" }).waitFor();
+      await page.getByTestId("pa-claude-e2e").filter({ hasText: "Claude E2E Updated" }).waitFor();
     });
 
     await step("archive the account", async () => {
@@ -75,11 +75,11 @@ async function contextFor(browser, token) {
     });
 
     const vpage = await (await contextFor(browser, process.env.VIEWER_TOKEN)).newPage();
-    await step("viewer sees references but cannot create, rotate or archive", async () => {
+    await step("viewer sees secret status badge but cannot create, edit or archive", async () => {
       await vpage.goto(`${BASE}/provider-accounts?archived=true`);
-      await vpage.getByTestId("pa-claude-e2e").waitFor();
+      await vpage.getByTestId("pa-claude-e2e").filter({ hasText: "Chưa có" }).waitFor();
       assert.equal(await vpage.getByRole("button", { name: "Tạo tài khoản" }).count(), 0);
-      assert.equal(await vpage.getByRole("button", { name: "Đổi tham chiếu" }).count(), 0);
+      assert.equal(await vpage.getByRole("button", { name: "Sửa" }).count(), 0);
     });
   } finally {
     await browser.close();

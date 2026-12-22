@@ -165,15 +165,15 @@ export class TaskDependenciesController {
         `WITH RECURSIVE path AS (
            SELECT depends_on_task_id AS next_task_id
              FROM task_dependencies
-            WHERE project_id = $1 AND task_id = $2
+            WHERE org_id = $1 AND project_id = $2 AND task_id = $3
            UNION
            SELECT td.depends_on_task_id
              FROM task_dependencies td
              JOIN path p ON td.task_id = p.next_task_id
-            WHERE td.project_id = $1
+            WHERE td.org_id = $1 AND td.project_id = $2
          )
-         SELECT 1 FROM path WHERE next_task_id = $3 LIMIT 1`,
-        [project.id, dependsOnTask.id, targetTask.id],
+         SELECT 1 FROM path WHERE next_task_id = $4 LIMIT 1`,
+        [org.orgId, project.id, dependsOnTask.id, targetTask.id],
       );
       if ((cycleCheck.rowCount ?? 0) > 0) {
         throw new ConflictException({ statusCode: 409, message: "dependency_cycle" });

@@ -17854,8 +17854,12 @@
                               "other"
                             ]
                           },
-                          "secretRef": {
-                            "type": "string"
+                          "secretRefStatus": {
+                            "type": "string",
+                            "enum": [
+                              "configured",
+                              "missing"
+                            ]
                           },
                           "description": {
                             "type": [
@@ -17888,7 +17892,7 @@
                           "slug",
                           "name",
                           "provider",
-                          "secretRef",
+                          "secretRefStatus",
                           "description",
                           "licenseStatus",
                           "createdAt",
@@ -18016,8 +18020,12 @@
                         "other"
                       ]
                     },
-                    "secretRef": {
-                      "type": "string"
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
                     },
                     "description": {
                       "type": [
@@ -18050,7 +18058,7 @@
                     "slug",
                     "name",
                     "provider",
-                    "secretRef",
+                    "secretRefStatus",
                     "description",
                     "licenseStatus",
                     "createdAt",
@@ -18130,9 +18138,6 @@
                       "other"
                     ]
                   },
-                  "secretRef": {
-                    "type": "string"
-                  },
                   "description": {
                     "type": "string",
                     "maxLength": 2000
@@ -18141,8 +18146,7 @@
                 "required": [
                   "slug",
                   "name",
-                  "provider",
-                  "secretRef"
+                  "provider"
                 ],
                 "additionalProperties": false
               }
@@ -18179,8 +18183,12 @@
                         "other"
                       ]
                     },
-                    "secretRef": {
-                      "type": "string"
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
                     },
                     "description": {
                       "type": [
@@ -18213,7 +18221,7 @@
                     "slug",
                     "name",
                     "provider",
-                    "secretRef",
+                    "secretRefStatus",
                     "description",
                     "licenseStatus",
                     "createdAt",
@@ -18295,8 +18303,12 @@
                         "other"
                       ]
                     },
-                    "secretRef": {
-                      "type": "string"
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
                     },
                     "description": {
                       "type": [
@@ -18329,7 +18341,7 @@
                     "slug",
                     "name",
                     "provider",
-                    "secretRef",
+                    "secretRefStatus",
                     "description",
                     "licenseStatus",
                     "createdAt",
@@ -18415,9 +18427,6 @@
                     "minLength": 1,
                     "maxLength": 120
                   },
-                  "secretRef": {
-                    "type": "string"
-                  },
                   "description": {
                     "anyOf": [
                       {
@@ -18465,8 +18474,12 @@
                         "other"
                       ]
                     },
-                    "secretRef": {
-                      "type": "string"
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
                     },
                     "description": {
                       "type": [
@@ -18499,7 +18512,7 @@
                     "slug",
                     "name",
                     "provider",
-                    "secretRef",
+                    "secretRefStatus",
                     "description",
                     "licenseStatus",
                     "createdAt",
@@ -18593,8 +18606,12 @@
                         "other"
                       ]
                     },
-                    "secretRef": {
-                      "type": "string"
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
                     },
                     "description": {
                       "type": [
@@ -18627,7 +18644,7 @@
                     "slug",
                     "name",
                     "provider",
-                    "secretRef",
+                    "secretRefStatus",
                     "description",
                     "licenseStatus",
                     "createdAt",
