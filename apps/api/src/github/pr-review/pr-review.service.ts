@@ -237,10 +237,10 @@ export class PrReviewService {
         `UPDATE pr_reviews
             SET status = 'running',
                 started_at = now(),
-                lease_expires_at = now() + ($2 || ' minutes')::interval
-          WHERE id = $1 AND status = 'queued'
+                lease_expires_at = now() + ($3 || ' minutes')::interval
+          WHERE id = $1 AND org_id = $2 AND status = 'queued'
           RETURNING id`,
-        [row.id, String(this.leaseMinutes)],
+        [row.id, row.org_id, String(this.leaseMinutes)],
       );
 
       if (upd.rows.length === 0) {
@@ -502,22 +502,24 @@ export class PrReviewService {
       const upd = await client.query<{ id: string }>(
         `UPDATE pr_reviews
             SET status = 'completed',
-                head_sha = $2,
-                base_sha = $3,
-                verdict = $4,
-                inconclusive_reason = $5,
-                findings = $6,
-                acceptance = $7,
-                summary = $8,
-                truncated = $9,
-                model = $10,
-                provider_usage_id = $11,
+                head_sha = $3,
+                base_sha = $4,
+                verdict = $5,
+                inconclusive_reason = $6,
+                findings = $7,
+                acceptance = $8,
+                summary = $9,
+                truncated = $10,
+                model = $11,
+                provider_usage_id = $12,
                 completed_at = now()
           WHERE id = $1
+            AND org_id = $2
             AND status = 'running'
           RETURNING id`,
         [
           claimed.id,
+          claimed.orgId,
           result.headSha,
           result.baseSha,
           result.verdict,
@@ -606,12 +608,13 @@ export class PrReviewService {
       const upd = await client.query<{ id: string }>(
         `UPDATE pr_reviews
             SET status = 'failed',
-                inconclusive_reason = $2,
+                inconclusive_reason = $3,
                 completed_at = now()
           WHERE id = $1
+            AND org_id = $2
             AND status = 'running'
           RETURNING id`,
-        [claimed.id, reason],
+        [claimed.id, claimed.orgId, reason],
       );
 
       if (upd.rows.length === 0) {

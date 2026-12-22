@@ -130,12 +130,15 @@ describe("worktree lease management (AC-4, AC-5)", () => {
         }),
       ).rejects.toMatchObject({ code: "worktree_in_use" });
 
+      // Releasing with a different orgId is rejected (returns false) and leaves lease active
+      expect(await releaseLease(pool, lease1.id, "00000000-0000-4000-8000-000000000999")).toBe(false);
+
       // Release first lease
-      const released = await releaseLease(pool, lease1.id);
+      const released = await releaseLease(pool, lease1.id, orgId);
       expect(released).toBe(true);
 
       // Re-releasing is idempotent
-      expect(await releaseLease(pool, lease1.id)).toBe(false);
+      expect(await releaseLease(pool, lease1.id, orgId)).toBe(false);
 
       // Path can now be acquired again
       const lease2 = await acquireLease(pool, {

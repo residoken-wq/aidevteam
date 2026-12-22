@@ -327,7 +327,7 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
           expect(rejected).toHaveLength(contenderCount - 1);
 
           const winner = fulfilled[0]!.value;
-          const released = await releaseLease(adminPool, winner.id);
+          const released = await releaseLease(adminPool, winner.id, winner.orgId);
           expect(released).toBe(true);
         }
 
@@ -477,7 +477,7 @@ describe("P4-13 Worktree lease contention and parallel load (packages/worker-run
       const result = await cleanupStaleLease(adminPool, manager, { repoPath: testRepo, worktreeRoot }, lease.id);
       expect(result.status).toBe("skipped");
       expect(removed).toHaveLength(0);
-      await releaseLease(adminPool, lease.id);
+      await releaseLease(adminPool, lease.id, orgId);
     });
   });
 });

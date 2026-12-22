@@ -1149,4 +1149,63 @@ describe("AC-5 Idempotency, concurrency, SKIP LOCKED, and lease expiry", () => {
       reason: "interrupted",
     });
   });
+
+  it("does not update a pr_reviews row of orgB when orgA is passed to completeReview/markFailed", async () => {
+    const ins = await pool.query<{ id: string }>(
+      `INSERT INTO pr_reviews (org_id, project_id, task_id, repo_id, pr_number, status, requested_by, started_at, lease_expires_at)
+       VALUES ($1, $2, $3, $4, 20, 'running', $5, now(), now() + interval '10 minutes')
+       RETURNING id`,
+      [orgBId, projBId, taskOtherOrgId, REPO_B_ID, adminAUserId],
+    );
+    const reviewBId = ins.rows[0]!.id;
+
+    const worker = buildReviewWorker({
+      fetchFn: (() => {
+        throw new Error("unused");
+      }) as unknown as typeof fetch,
+      claudeClient: {
+        async createMessage() {
+          throw new Error("unused");
+        },
+      },
+    });
+
+    const wrongOrgClaimed = {
+      id: reviewBId,
+      orgId: orgAId,
+      projectId: projBId,
+      taskId: taskOtherOrgId,
+      repoId: REPO_B_ID,
+      prNumber: 20,
+    };
+
+    await (
+      worker as unknown as {
+        completeReview: (c: typeof wrongOrgClaimed, r: Record<string, unknown>) => Promise<void>;
+      }
+    ).completeReview(wrongOrgClaimed, {
+      headSha: SHA_1,
+      baseSha: SHA_BASE,
+      verdict: "PASS",
+      inconclusiveReason: null,
+      findings: [],
+      acceptance: [],
+      summary: "Should not apply",
+      truncated: false,
+      model: null,
+      providerUsageId: null,
+    });
+
+    await (
+      worker as unknown as {
+        markFailed: (c: typeof wrongOrgClaimed, reason: string) => Promise<void>;
+      }
+    ).markFailed(wrongOrgClaimed, "worker_error");
+
+    const row = await pool.query<{ status: string; verdict: string | null }>(
+      "SELECT status, verdict FROM pr_reviews WHERE id = $1",
+      [reviewBId],
+    );
+    expect(row.rows[0]).toEqual({ status: "running", verdict: null });
+  });
 });
