@@ -82,13 +82,13 @@ async function createQueuedTaskAndRun(opts: {
 }): Promise<{ taskId: string; runId: string }> {
   const taskRes = await pool.query<{ id: string }>(
     `INSERT INTO tasks (org_id, project_id, number, title, description, status)
-     VALUES ($1, $2, $3, $4, 'Fake regression task', 'TODO')
+     VALUES ($1, $2, $3, $4, 'Fake regression task', 'BACKLOG')
      RETURNING id`,
     [opts.orgId, opts.projectId, opts.taskNumber, opts.title],
   );
   const taskId = taskRes.rows[0]!.id;
   const runRes = await pool.query<{ id: string }>(
-    `INSERT INTO agent_runs (org_id, task_id, worker_id, status, triggered_by)
+    `INSERT INTO agent_runs (org_id, task_id, worker_id, status, created_by_user_id)
      VALUES ($1, $2, $3, 'QUEUED', $4)
      RETURNING id`,
     [opts.orgId, taskId, opts.workerId, opts.userId],
@@ -255,7 +255,7 @@ describe("MO-04 / ADR-009 §5: Runner credentials, org isolation, revocation, ca
       .send({
         instanceId: alphaInstanceId,
         claimToken: betaClaimToken,
-        purpose: "clone",
+        purpose: "fetch",
       })
       .expect(404);
 
@@ -381,10 +381,15 @@ describe("MO-04 / ADR-009 §5: Runner credentials, org isolation, revocation, ca
       .expect(200);
     expect(bClaimBlocked.body).toEqual({ run: null });
 
-    // Clean up running runs so later tests have a clean queue
+    // Clean up running/queued runs so later tests have a clean queue
     await pool.query(
       `UPDATE agent_runs SET status = 'SUCCEEDED', finished_at = now()
-        WHERE id = ANY($1::uuid[])`,
+        WHERE id = ANY($1::uuid[]) AND status = 'RUNNING'`,
+      [[betaRunId, a1.runId, a2.runId, a3.runId, b2.runId]],
+    );
+    await pool.query(
+      `UPDATE agent_runs SET status = 'CANCELLED', finished_at = now()
+        WHERE id = ANY($1::uuid[]) AND status = 'QUEUED'`,
       [[betaRunId, a1.runId, a2.runId, a3.runId, b2.runId]],
     );
     expect(alphaCredId).toBeTruthy();
@@ -471,11 +476,9 @@ describe("MO-05: Org-scoped & provider-account-scoped budget isolation", () => {
   });
 
   it("MO-05: Concurrent budget reservations across Alpha and Beta never exceed each org's limit", async () => {
-    // Reset usage for clean concurrent math: each org has $10.00 org limit (10_000_000 micros).
-    await pool.query("DELETE FROM provider_usage WHERE org_id IN ($1, $2)", [
-      fixtures.alpha.orgId,
-      fixtures.beta.orgId,
-    ]);
+    // Use an isolated future month so prior append-only usage in the current month does not skew math.
+    const now = new Date();
+    const isolatedMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 15));
 
     const alphaCalls = Array.from({ length: 5 }, (_, i) =>
       reserveProviderBudget(pool, {
@@ -486,6 +489,7 @@ describe("MO-05: Org-scoped & provider-account-scoped budget isolation", () => {
         reserveUsdMicros: 3_000_000, // 5 * $3 = $15 > $10 limit -> at most 3 succeed ($9)
         monthlyBudgetUsd: 100,
         idempotencyKey: `mo05-alpha-conc-${i}`,
+        now: isolatedMonth,
       }),
     );
     const betaCalls = Array.from({ length: 5 }, (_, i) =>
@@ -497,6 +501,7 @@ describe("MO-05: Org-scoped & provider-account-scoped budget isolation", () => {
         reserveUsdMicros: 3_000_000,
         monthlyBudgetUsd: 100,
         idempotencyKey: `mo05-beta-conc-${i}`,
+        now: isolatedMonth,
       }),
     );
 
@@ -717,18 +722,31 @@ describe("MO-07: GitHub installation per-org webhook routing, repo sync, and las
     const stubSyncClient: InstallationRepoSyncClient = {
       installationId: alphaInstId,
       tokenProvider: {
-        getToken: async () => "fake-installation-token-for-stub",
+        getToken: async (_perms, installationId) => `fake-token-inst-${installationId}`,
       },
       github: {
-        listInstallationRepositories: async () => [
-          {
-            id: 770011,
-            full_name: "alpha-gh-org/repo-one",
-            private: true,
-            archived: false,
-            default_branch: "main",
-          },
-        ],
+        listInstallationRepositories: async (token) => {
+          if (token === `fake-token-inst-${alphaInstId}`) {
+            return [
+              {
+                id: 770011,
+                full_name: "alpha-gh-org/repo-one",
+                private: true,
+                archived: false,
+                default_branch: "main",
+              },
+            ];
+          }
+          return [
+            {
+              id: 770012,
+              full_name: "beta-gh-org/repo-one",
+              private: true,
+              archived: false,
+              default_branch: "main",
+            },
+          ];
+        },
       },
     };
 
@@ -757,11 +775,11 @@ describe("MO-07: GitHub installation per-org webhook routing, repo sync, and las
         .expect(200);
 
       // Alpha's synced repo is not linkable by Beta
-      const betaStatus = await request(syncApp.getHttpServer())
-        .get(`/projects/${fixtures.beta.projectSlug}/github/status`)
+      const betaLinkable = await request(syncApp.getHttpServer())
+        .get(`/projects/${fixtures.beta.projectSlug}/github/linkable-repos`)
         .set("Cookie", betaCookie)
         .expect(200);
-      const betaLinkableNames = (betaStatus.body.linkableRepos as Array<{ fullName: string }>).map(
+      const betaLinkableNames = (betaLinkable.body.repos as Array<{ fullName: string }>).map(
         (r) => r.fullName,
       );
       expect(betaLinkableNames).not.toContain("alpha-gh-org/repo-one");
@@ -775,16 +793,16 @@ describe("MO-08: Composite org-scoped foreign keys reject cross-org references (
   it("MO-08: Task in Alpha referencing Beta epic or sprint fails with FK 23503", async () => {
     const betaEpic = (
       await pool.query<{ id: string }>(
-        `INSERT INTO epics (org_id, project_id, title)
-         VALUES ($1, $2, 'Beta Epic MO08') RETURNING id`,
+        `INSERT INTO epics (org_id, project_id, slug, title)
+         VALUES ($1, $2, 'beta-epic-mo08', 'Beta Epic MO08') RETURNING id`,
         [fixtures.beta.orgId, fixtures.beta.projectId],
       )
     ).rows[0]!.id;
 
     const betaSprint = (
       await pool.query<{ id: string }>(
-        `INSERT INTO sprints (org_id, project_id, name, goal)
-         VALUES ($1, $2, 'Beta Sprint MO08', 'Fake goal') RETURNING id`,
+        `INSERT INTO sprints (org_id, project_id, number, name, start_date, end_date)
+         VALUES ($1, $2, 1, 'Beta Sprint MO08', '2026-01-01', '2026-01-14') RETURNING id`,
         [fixtures.beta.orgId, fixtures.beta.projectId],
       )
     ).rows[0]!.id;
@@ -795,7 +813,7 @@ describe("MO-08: Composite org-scoped foreign keys reject cross-org references (
          VALUES ($1, $2, 901, 'Cross-org epic task', 'Fake', $3)`,
         [fixtures.alpha.orgId, fixtures.alpha.projectId, betaEpic],
       ),
-    ).rejects.toMatchObject({ code: "23503" });
+    ).rejects.toMatchObject({ code: "23503", constraint: "tasks_epic_same_org_fk" });
 
     await expect(
       pool.query(
@@ -803,7 +821,7 @@ describe("MO-08: Composite org-scoped foreign keys reject cross-org references (
          VALUES ($1, $2, 902, 'Cross-org sprint task', 'Fake', $3)`,
         [fixtures.alpha.orgId, fixtures.alpha.projectId, betaSprint],
       ),
-    ).rejects.toMatchObject({ code: "23503" });
+    ).rejects.toMatchObject({ code: "23503", constraint: "tasks_sprint_same_org_fk" });
   });
 
   it("MO-08: task_pull_requests with cross-org project_id/repo_id fails with FK 23503", async () => {
@@ -820,9 +838,9 @@ describe("MO-08: Composite org-scoped foreign keys reject cross-org references (
     );
     await pool.query(
       `INSERT INTO github_pull_requests (
-         repo_id, number, title, state, draft, merged, head_ref, head_sha, base_ref, base_sha, gh_updated_at
-       ) VALUES ($1, 1, 'Beta PR', 'open', true, false, 'feat', 'a', 'main', 'b', now())`,
-      [betaRepoId],
+         repo_id, number, gh_id, title, state, draft, merged, head_ref, head_sha, base_ref, base_sha, gh_updated_at
+       ) VALUES ($1, 1, 990880101, 'Beta PR', 'open', true, false, 'feat', $2, 'main', $3, now())`,
+      [betaRepoId, "a".repeat(40), "b".repeat(40)],
     );
 
     await expect(
@@ -831,7 +849,10 @@ describe("MO-08: Composite org-scoped foreign keys reject cross-org references (
          VALUES ($1, $2, $3, $4, 1, 'branch')`,
         [fixtures.alpha.orgId, fixtures.beta.projectId, fixtures.alpha.taskId, betaRepoId],
       ),
-    ).rejects.toMatchObject({ code: "23503" });
+    ).rejects.toMatchObject({
+      code: "23503",
+      constraint: "task_pull_requests_project_repo_same_org_fk",
+    });
   });
 
   it("MO-08: worker_instances referencing another org's runner_credential fails with FK 23503", async () => {
