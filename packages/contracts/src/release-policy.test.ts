@@ -450,7 +450,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.version).toBe("1.0.3");
-      expect(res.policy.release_train.execution_windows_local).toEqual(["09:00", "14:00"]);
+      expect(res.policy.release_train.execution_windows_local).toEqual(["09:00", "17:00"]);
       expect(res.policy.release_train.max_batches_per_project_per_day).toBe(2);
       expect(res.policy.release_train.batch_strategy).toBe("one_manifest_per_project_per_window");
       expect(res.policy.release_train.early_deploy_tolerance_minutes).toBe(15);
@@ -458,7 +458,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
       expect(res.policy.approval_channel.manifest_registered_before_approval).toBe(true);
       expect(res.policy.audit.notification_channels).toEqual(["email"]);
       expect(res.policy.audit.notification_required_before_automated_verification).toBe(true);
-      expect(getTrainWindows(res.policy)).toEqual(["09:00", "14:00"]);
+      expect(getTrainWindows(res.policy)).toEqual(["09:00", "17:00"]);
     }
 
     const withoutTol = clonePolicy103();
@@ -495,7 +495,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
     const r103 = parseReleasePolicyV1_0_3(clonePolicy103());
     expect(r103.ok).toBe(true);
     if (r103.ok) {
-      expect(getTrainWindows(r103.policy as ReleasePolicyV1_0_3)).toEqual(["09:00", "14:00"]);
+      expect(getTrainWindows(r103.policy as ReleasePolicyV1_0_3)).toEqual(["09:00", "17:00"]);
     }
   });
 

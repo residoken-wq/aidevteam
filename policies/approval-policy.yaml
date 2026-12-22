@@ -1,6 +1,7 @@
 # Release governance policy 1.0.3 — có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-08-11).
 # Claude soạn từ 1.0.2 + quyết định D-2026-12-06-01 (thông báo email), D-2026-12-06-02 (digest manifest JSON),
 # D-2026-12-08-08 (train 2 khung giờ 09:00 và 14:00, tối đa 2 lô/ngày/project), D-2026-12-08-09 (deploy sớm tối đa 15 phút).
+# D-2026-12-22-01: khung thứ 2 đổi từ 14:00 sang 17:00 (giữ policy_version 1.0.3, giờ khung không bị ghim trong parser).
 # Owner duyệt nội dung bản nháp ở PR #129, #179, #181 và duyệt bản có hiệu lực ở PR kích hoạt. Bản 1.0.2 lưu ở policies/archive/approval-policy-v1.0.2.yaml.
 # Đây là cấu hình tham chiếu; không phải bằng chứng GitHub/CI đang enforce.
 policy_id: ai-dev-team-release-governance
@@ -30,9 +31,9 @@ environments:
 release_train:
   enabled: true
   frequency: daily
-  execution_windows_local:  # D-2026-12-08-08, thay execution_time_local '14:00' (D-2026-12-05-05)
+  execution_windows_local:  # D-2026-12-08-08, thay execution_time_local '14:00' (D-2026-12-05-05); D-2026-12-22-01: khung 2 từ '14:00' sang '17:00'
   - '09:00'
-  - '14:00'
+  - '17:00'
   max_batches_per_project_per_day: 2  # D-2026-12-08-08
   early_deploy_tolerance_minutes: 15  # D-2026-12-08-09: deploy được sớm hơn mốc khung tối đa 15 phút
   applicable_severities:

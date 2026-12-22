@@ -200,7 +200,7 @@ describe("planReleaseTrain (P6-03)", () => {
       nextWindow: { window: "09:00" },
     });
 
-    // 10:00 +07 = 03:00Z -> after 09:00, before 14:00
+    // 10:00 +07 = 03:00Z -> after 09:00, before 17:00
     const between = planReleaseTrain({
       policy: policy103,
       now: new Date("2026-12-08T03:00:00.000Z"),
@@ -208,23 +208,23 @@ describe("planReleaseTrain (P6-03)", () => {
     expect(between).toMatchObject({
       ok: true,
       trainDate: "2026-12-08",
-      executionTimeLocal: "14:00",
+      executionTimeLocal: "17:00",
       isBeforeCutoff: true,
       currentWindow: { window: "09:00" },
-      nextWindow: { window: "14:00" },
+      nextWindow: { window: "17:00" },
     });
 
-    // 15:00 +07 = 08:00Z -> after 14:00
+    // 18:00 +07 = 11:00Z -> after 17:00
     const afterAll = planReleaseTrain({
       policy: policy103,
-      now: new Date("2026-12-08T08:00:00.000Z"),
+      now: new Date("2026-12-08T11:00:00.000Z"),
     });
     expect(afterAll).toMatchObject({
       ok: true,
       trainDate: "2026-12-08",
-      executionTimeLocal: "14:00",
+      executionTimeLocal: "17:00",
       isBeforeCutoff: false,
-      currentWindow: { window: "14:00" },
+      currentWindow: { window: "17:00" },
       nextWindow: null,
     });
   });
