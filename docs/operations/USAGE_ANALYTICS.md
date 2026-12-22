@@ -67,4 +67,14 @@
   - **Agent có tài khoản nhưng không đọc được key:** **chỉ org mặc định** (`DEFAULT_BUDGET_ORG`) được fallback sang `ANTHROPIC_API_KEY` (`keySource=default_fallback`), ghi audit `provider.key_fallback_used` (`key_source=default_fallback`, không ghi giá trị key hay đường dẫn), và tính chi phí vào ngân sách org/key mặc định (`provider_account_id = NULL`). Mọi org khác fail closed (`provider_key_unavailable`).
   - **Agent không có tài khoản:** org mặc định dùng `ANTHROPIC_API_KEY` (`keySource=default`); mọi org khác fail closed (`provider_key_unavailable`).
   - **Claude Manager và PR review (`ClaudeManager`):** giữ key mặc định và chỉ phục vụ org trùng `DEFAULT_BUDGET_ORG`; org khác bị từ chối (`provider_key_unavailable`).
-- **Đang chờ quyết định/migration (MO-06):** Lệnh `admin provider secret-ref clear` và việc ẩn `secret_ref` thành trạng thái `configured`/`missing` trên API/UI `org_admin` cần migration bỏ ràng buộc `NOT NULL` trên `provider_accounts.secret_ref` (`0005_provider_accounts.up.sql`).
+- **Đặt và xoá `secret_ref` (Platform Operator only — MO-06b, ADR-010 §2.2):**
+  - `org_admin` / org API (`POST`/`PATCH /provider-accounts`) **không** nhận `secretRef` (gửi lên trả `422`) và response chỉ trả `secretRefStatus` (`"configured"` | `"missing"`), không bao giờ trả chuỗi ref.
+  - Tài khoản mới tạo qua API/UI có `secret_ref = NULL` (`missing`). Chỉ Platform Operator đặt hoặc xoá qua admin CLI (user thực hiện phải có trong `user_allowlist`; ghi audit `provider.secret_ref_set` / `provider.secret_ref_cleared` với metadata `account_id`, `provider`, `status` — không ghi ref):
+    - Nguồn (dev):
+      - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
+      - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
+    - Trên VPS (qua container `api`):
+      - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
+      - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
+  - Khi `provider = 'anthropic'`, CLI bắt buộc `<ref>` thuộc allowlist ADR-007/010 (`env:AIDEV_SECRET_ANTHROPIC_<TÊN>` hoặc `file:/run/secrets/anthropic-<tên>`). `<ref>` đã gắn cho account khác bị từ chối (unique index).
+  - Nếu `secret_ref IS NULL`, resolver trả `secret_missing` và fail closed (ngoại trừ fallback có kiểm soát của `DEFAULT_BUDGET_ORG`).
