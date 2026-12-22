@@ -25,6 +25,7 @@ export const orgs = pgTable("orgs", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
+  timezone: text("timezone").notNull().default("Asia/Ho_Chi_Minh"),
   createdAt: ts("created_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
   updatedAt: ts("updated_at").notNull().defaultNow(),

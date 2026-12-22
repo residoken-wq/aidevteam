@@ -141,6 +141,22 @@ describe("Asia/Ho_Chi_Minh date & dedupe_key helpers (P7-06 Unit)", () => {
     expect(shouldTriggerDailyDigest(at0030, "00:30")).toBe(true);
     expect(shouldTriggerDailyDigest(at0030, "00:15")).toBe(true);
   });
+
+  it("uses org timezone when computing local date, digest trigger, and dedupe keys (MO-09)", () => {
+    const instant = new Date("2026-12-06T17:30:00Z"); // 2026-12-07 00:30 VN, 2026-12-06 17:30 UTC
+    expect(getLocalDateAndMinutes(instant, "UTC")).toEqual({
+      date: "2026-12-06",
+      minutesOfDay: 17 * 60 + 30,
+    });
+    expect(shouldTriggerDailyDigest(instant, "18:00", "UTC")).toBe(false);
+    expect(shouldTriggerDailyDigest(instant, "17:30", "UTC")).toBe(true);
+
+    const orgId = "22222222-2222-4222-8222-222222222222";
+    expect(buildRunAlertDedupeKey(orgId, "failure_rate_above", instant, "UTC")).toBe(
+      `run_alert:${orgId}:failure_rate_above:2026-12-06`,
+    );
+    expect(buildDailyDigestDedupeKey(orgId, instant, "UTC")).toBe(`digest:${orgId}:2026-12-06`);
+  });
 });
 
 describe("Strict payloads & informational email templates (P7-06 Unit)", () => {

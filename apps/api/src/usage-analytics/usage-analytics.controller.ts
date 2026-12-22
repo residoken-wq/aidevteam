@@ -32,7 +32,9 @@ export class UsageAnalyticsController {
       });
     }
 
-    const resolved = resolveUsageMonth(parsedQuery.data.month);
+    const orgId = getOrg(req).orgId;
+    const timezone = await this.usageService.getOrgTimezone(orgId);
+    const resolved = resolveUsageMonth(parsedQuery.data.month, new Date(), timezone);
     if (!resolved.ok) {
       throw new BadRequestException({
         statusCode: 400,
@@ -41,10 +43,10 @@ export class UsageAnalyticsController {
       });
     }
 
-    const orgId = getOrg(req).orgId;
     return this.usageService.getMonthlyUsage({
       orgId,
       month: resolved.month,
+      timezone,
       rangeUtc: resolved.rangeUtc,
       startTimestampLocal: resolved.startTimestampLocal,
     });

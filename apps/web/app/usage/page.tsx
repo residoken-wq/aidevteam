@@ -29,7 +29,7 @@ export default async function UsagePage({
         invalidMonthError={
           resolved.code === "invalid_month_format"
             ? "Định dạng tháng không hợp lệ (cần YYYY-MM)."
-            : "Tháng nằm ngoài phạm vi 24 tháng gần nhất theo giờ Asia/Ho_Chi_Minh."
+            : "Tháng nằm ngoài phạm vi 24 tháng gần nhất theo múi giờ của tổ chức."
         }
       />
     );

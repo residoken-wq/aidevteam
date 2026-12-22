@@ -25,6 +25,7 @@ function buildStrictPayload(input: EnqueueNotificationInput): Record<string, unk
     return DailyDigestPayloadSchema.parse({
       org_slug: input.orgSlug,
       date: input.date,
+      ...(input.timezone ? { timezone: input.timezone } : {}),
       runs: {
         succeeded: input.runs.succeeded,
         failed: input.runs.failed,
