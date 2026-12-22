@@ -385,6 +385,7 @@ describe("Notification rules & daily digest integration (P7-06)", { timeout: 30_
       hotfixes_opened: 1,
       trains: { open: 0, manifest_attached: 0 },
       alerts_firing: [],
+      timezone: "Asia/Ho_Chi_Minh",
     });
 
     const digestBRes = await pool.query<{ payload: Record<string, unknown> }>(
@@ -404,6 +405,7 @@ describe("Notification rules & daily digest integration (P7-06)", { timeout: 30_
         by_window: [{ train_window: "14:00", open: 1, manifest_attached: 0 }],
       },
       alerts_firing: [],
+      timezone: "Asia/Ho_Chi_Minh",
     });
   });
 
