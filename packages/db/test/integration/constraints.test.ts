@@ -147,15 +147,15 @@ describe("seed (AC-4)", () => {
   });
 });
 
-describe("provider_accounts.secret_ref (P2-07, defence in depth)", () => {
-  const insert = (ref: string) =>
+describe("provider_accounts.secret_ref (P2-07, MO-06b, defence in depth)", () => {
+  const insert = (ref: string | null) =>
     pool.query("INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref) VALUES ($1, $2, 'X', 'anthropic', $3)", [
       orgA,
       `pa-${Math.random().toString(36).slice(2, 10)}`,
       ref,
     ]);
 
-  it.each(["env:AIDEV_SECRET_CLAUDE", "file:/run/secrets/claude-key"])("accepts reference %s", async (ref) => {
+  it.each([null, "env:AIDEV_SECRET_CLAUDE", "file:/run/secrets/claude-key"])("accepts reference %s", async (ref) => {
     expect((await insert(ref)).rowCount).toBe(1);
   });
 
