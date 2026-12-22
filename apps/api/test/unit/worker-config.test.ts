@@ -472,6 +472,8 @@ describe("loadWorkerConfig Worker API / remote dispatch flags (D6-8)", () => {
     expect(c.workerApi).toEqual({
       enabled: false,
       tokenSha256: [],
+      legacyTokenOrg: null,
+      globalMaxConcurrency: 3,
       leaseMs: 120_000,
       heartbeatMs: 40_000,
       coding: {
@@ -517,7 +519,7 @@ describe("loadWorkerConfig Worker API / remote dispatch flags (D6-8)", () => {
   });
 
   it("fails closed on startup when enabled flags are missing required dependencies (matches API config)", () => {
-    expect(() => loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true" })).toThrow(/WORKER_API_TOKEN_SHA256 is required/);
+    expect(loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true" }).workerApi?.tokenSha256).toEqual([]);
     expect(() =>
       loadWorkerConfig({ ...base, WORKER_API_ENABLED: "true", WORKER_API_TOKEN_SHA256: "not-a-sha256" }),
     ).toThrow(/64-character hex/);

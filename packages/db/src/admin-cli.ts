@@ -39,6 +39,7 @@ import {
   CliUsageError,
   createOrg,
   createReleaseManifestFromFile,
+  createRunnerCredential,
   grantPlatformAdmin,
   grantRole,
   linkProjectRepo,
@@ -49,10 +50,12 @@ import {
   listProjectRepos,
   listReleaseManifests,
   listReleaseTrains,
+  listRunnerCredentials,
   openHotfix,
   openReleaseTrain,
   revokePlatformAdmin,
   revokeRole,
+  revokeRunnerCredential,
   setOrgBudget,
   showHotfix,
   showReleaseManifest,
@@ -138,6 +141,64 @@ function parseOptionalTimezoneFlag(
     throw new CliUsageError(usage);
   }
   return timezoneValue !== undefined ? { positional, timezone: timezoneValue } : { positional };
+}
+
+function parseRunnerCredentialCreateArgs(tokens: readonly string[]): {
+  orgSlug: string;
+  label: string;
+  expiresDays: number;
+  githubUserId: number;
+  maxConcurrency: number;
+} {
+  const usage =
+    "usage: admin-cli.js runner credential create <org_slug> <label> <expires_days 1..90> <github_user_id> [--max-concurrency 1|2]";
+  const positional: string[] = [];
+  let maxConcurrencyRaw: string | undefined;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok === "--max-concurrency") {
+      const next = tokens[i + 1];
+      if (next === undefined || maxConcurrencyRaw !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      maxConcurrencyRaw = next;
+      i += 1;
+    } else if (tok.startsWith("--max-concurrency=")) {
+      if (maxConcurrencyRaw !== undefined) {
+        throw new CliUsageError(usage);
+      }
+      maxConcurrencyRaw = tok.slice("--max-concurrency=".length);
+    } else if (tok.startsWith("-")) {
+      throw new CliUsageError(usage);
+    } else {
+      positional.push(tok);
+    }
+  }
+
+  if (positional.length !== 4) {
+    throw new CliUsageError(usage);
+  }
+  const expiresDaysRaw = positional[2]!;
+  if (!/^\d+$/.test(expiresDaysRaw)) {
+    throw new CliUsageError(usage);
+  }
+  const expiresDays = Number(expiresDaysRaw);
+  const githubUserId = parseGithubUserId(positional[3]);
+  let maxConcurrency = 1;
+  if (maxConcurrencyRaw !== undefined) {
+    if (!/^[12]$/.test(maxConcurrencyRaw)) {
+      throw new CliUsageError(usage);
+    }
+    maxConcurrency = Number(maxConcurrencyRaw);
+  }
+  return {
+    orgSlug: positional[0]!,
+    label: positional[1]!,
+    expiresDays,
+    githubUserId,
+    maxConcurrency,
+  };
 }
 
 function requirePool(): Pool {
@@ -483,6 +544,35 @@ async function main(): Promise<number> {
       for (const item of items) {
         process.stdout.write(
           `org=${item.orgSlug} provider=${item.provider} monthly_budget_usd_micros=${item.monthlyBudgetUsdMicros} timezone=${item.timezone} updated_by=${item.updatedByGithubUserId ?? "null"} updated_at=${item.updatedAt.toISOString()}\n`,
+        );
+      }
+    } else if (area === "runner" && cmd === "credential" && rest[0] === "create") {
+      const args = parseRunnerCredentialCreateArgs(rest.slice(1));
+      const created = await createRunnerCredential(pool, args);
+      process.stdout.write(
+        `id=${created.id} org=${created.orgSlug} label=${created.label} max_concurrency=${created.maxConcurrency} expires_at=${created.expiresAt.toISOString()} token=${created.token}\n`,
+      );
+    } else if (area === "runner" && cmd === "credential" && rest[0] === "revoke") {
+      if (rest.length !== 3) {
+        throw new CliUsageError(
+          "usage: admin-cli.js runner credential revoke <credential_id> <github_user_id>",
+        );
+      }
+      const res = await revokeRunnerCredential(pool, {
+        credentialId: rest[1]!,
+        githubUserId: parseGithubUserId(rest[2]),
+      });
+      process.stdout.write(
+        `${res.revoked ? "revoked" : "already_revoked"} id=${res.id} label=${res.label} revoked_at=${res.revokedAt?.toISOString() ?? "null"}\n`,
+      );
+    } else if (area === "runner" && cmd === "credential" && rest[0] === "list") {
+      if (rest.length !== 2) {
+        throw new CliUsageError("usage: admin-cli.js runner credential list <org_slug>");
+      }
+      const items = await listRunnerCredentials(pool, rest[1]!);
+      for (const item of items) {
+        process.stdout.write(
+          `id=${item.id} label=${item.label} sha256_prefix=${item.tokenSha256Prefix} max_concurrency=${item.maxConcurrency} created_by=${item.createdByGithubUserId} created_at=${item.createdAt.toISOString()} expires_at=${item.expiresAt.toISOString()} revoked_at=${item.revokedAt?.toISOString() ?? "null"}\n`,
         );
       }
     } else {

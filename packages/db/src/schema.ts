@@ -426,10 +426,38 @@ export const tasks = pgTable(
   ],
 );
 
+export const runnerCredentials = pgTable(
+  "runner_credentials",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    label: text("label").notNull(),
+    tokenSha256: text("token_sha256").notNull().unique(),
+    maxConcurrency: integer("max_concurrency").notNull(),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    expiresAt: ts("expires_at").notNull(),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [
+    check(
+      "runner_credentials_label_format",
+      sql`char_length(${t.label}) >= 1 AND char_length(${t.label}) <= 100 AND ${t.label} ~ '^[A-Za-z0-9._:-]+$'`,
+    ),
+    check("runner_credentials_token_sha256_hex", sql`${t.tokenSha256} ~ '^[0-9a-f]{64}$'`),
+    check("runner_credentials_max_concurrency_range", sql`${t.maxConcurrency} >= 1 AND ${t.maxConcurrency} <= 2`),
+    index("runner_credentials_org_idx").on(t.orgId, t.createdAt),
+  ],
+);
+
 export const workerInstances = pgTable(
   "worker_instances",
   {
     id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id").references(() => orgs.id),
+    runnerCredentialId: uuid("runner_credential_id").references(() => runnerCredentials.id),
     label: text("label").notNull(),
     startedAt: ts("started_at").notNull().defaultNow(),
     lastHeartbeatAt: ts("last_heartbeat_at").notNull().defaultNow(),
@@ -439,6 +467,7 @@ export const workerInstances = pgTable(
   (t) => [
     check("worker_instances_label_format", sql`char_length(${t.label}) <= 100 AND ${t.label} ~ '^[A-Za-z0-9._:-]+$'`),
     check("worker_instances_max_concurrency_range", sql`${t.maxConcurrency} >= 1 AND ${t.maxConcurrency} <= 16`),
+    index("worker_instances_org_idx").on(t.orgId),
   ],
 );
 
@@ -1797,6 +1826,7 @@ export const allTables = {
   role_bindings: roleBindings,
   roles,
   run_patch_proposals: runPatchProposals,
+  runner_credentials: runnerCredentials,
   sessions,
   sprints,
   support_conversations: supportConversations,

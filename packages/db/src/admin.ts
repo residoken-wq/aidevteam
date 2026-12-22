@@ -31,6 +31,7 @@ import {
   sanitizeHotfixEvidence,
   sha256Hex,
 } from "@aidevteam/contracts";
+import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
 import { parseGithubUserId } from "./allowlist";
@@ -2929,4 +2930,236 @@ export async function listOrgBudgets(pool: Pool, orgSlug?: string): Promise<OrgB
       updatedByGithubUserId: row.updated_by_github_user_id ? Number(row.updated_by_github_user_id) : null,
     }));
   });
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RUNNER_LABEL_RE = /^[A-Za-z0-9._:-]{1,100}$/;
+
+export interface CreateRunnerCredentialInput {
+  orgSlug: string;
+  label: string;
+  expiresDays: number;
+  githubUserId: number;
+  maxConcurrency?: number;
+}
+
+export interface CreateRunnerCredentialResult {
+  id: string;
+  orgId: string;
+  orgSlug: string;
+  label: string;
+  token: string;
+  tokenSha256Prefix: string;
+  maxConcurrency: number;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface RevokeRunnerCredentialResult {
+  revoked: boolean;
+  id: string;
+  orgId: string;
+  label: string;
+  revokedAt: Date | null;
+}
+
+export interface RunnerCredentialSummary {
+  id: string;
+  label: string;
+  tokenSha256Prefix: string;
+  maxConcurrency: number;
+  createdByGithubUserId: number;
+  createdAt: Date;
+  expiresAt: Date;
+  revokedAt: Date | null;
+}
+
+/**
+ * Create a per-org runner credential (MO-04, ADR-009 §2.2).
+ * Generates a 32-byte random bearer token, stores only its SHA-256 hex digest, and returns the plaintext token once.
+ */
+export async function createRunnerCredential(
+  pool: Pool,
+  input: CreateRunnerCredentialInput,
+): Promise<CreateRunnerCredentialResult> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!RUNNER_LABEL_RE.test(input.label)) {
+    throw new CliUsageError("label must be 1-100 characters of [A-Za-z0-9._:-]");
+  }
+  if (!Number.isInteger(input.expiresDays) || input.expiresDays < 1 || input.expiresDays > 90) {
+    throw new CliUsageError("expires_days must be an integer between 1 and 90");
+  }
+  const maxConcurrency = input.maxConcurrency ?? 1;
+  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 2) {
+    throw new CliUsageError("max-concurrency must be 1 or 2");
+  }
+  if (!Number.isSafeInteger(input.githubUserId) || input.githubUserId <= 0) {
+    throw new CliUsageError("github_user_id must be a positive integer");
+  }
+
+  const token = `rnr_${randomBytes(32).toString("base64url")}`;
+  const tokenSha256 = sha256Hex(token);
+  const tokenSha256Prefix = tokenSha256.slice(0, 8);
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [
+      input.orgSlug,
+    ]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+
+    const inserted = await c.query<{ id: string; created_at: Date; expires_at: Date }>(
+      `INSERT INTO runner_credentials (org_id, label, token_sha256, max_concurrency, created_by_github_user_id, expires_at)
+       VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => $6))
+       RETURNING id, created_at, expires_at`,
+      [orgId, input.label, tokenSha256, maxConcurrency, input.githubUserId, input.expiresDays],
+    );
+    const row = inserted.rows[0]!;
+
+    await audit(
+      c,
+      "admin.runner_credential_created",
+      orgId,
+      "runner_credential",
+      row.id,
+      {
+        label: input.label,
+        maxConcurrency,
+        expiresDays: input.expiresDays,
+        tokenSha256Prefix,
+      },
+      input.githubUserId,
+    );
+
+    return {
+      id: row.id,
+      orgId,
+      orgSlug: input.orgSlug,
+      label: input.label,
+      token,
+      tokenSha256Prefix,
+      maxConcurrency,
+      expiresAt: row.expires_at,
+      createdAt: row.created_at,
+    };
+  });
+}
+
+/**
+ * Revoke a runner credential immediately (MO-04, ADR-009 §2.2).
+ */
+export async function revokeRunnerCredential(
+  pool: Pool,
+  input: { credentialId: string; githubUserId: number },
+): Promise<RevokeRunnerCredentialResult> {
+  if (!UUID_RE.test(input.credentialId)) {
+    throw new CliUsageError("credential_id must be a valid UUID");
+  }
+  if (!Number.isSafeInteger(input.githubUserId) || input.githubUserId <= 0) {
+    throw new CliUsageError("github_user_id must be a positive integer");
+  }
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const updated = await c.query<{ id: string; org_id: string; label: string; revoked_at: Date }>(
+      `UPDATE runner_credentials
+          SET revoked_at = now()
+        WHERE id = $1 AND revoked_at IS NULL
+        RETURNING id, org_id, label, revoked_at`,
+      [input.credentialId],
+    );
+    if (updated.rows[0]) {
+      const row = updated.rows[0];
+      await audit(
+        c,
+        "admin.runner_credential_revoked",
+        row.org_id,
+        "runner_credential",
+        row.id,
+        { label: row.label },
+        input.githubUserId,
+      );
+      return {
+        revoked: true,
+        id: row.id,
+        orgId: row.org_id,
+        label: row.label,
+        revokedAt: row.revoked_at,
+      };
+    }
+
+    const existing = await c.query<{ id: string; org_id: string; label: string; revoked_at: Date | null }>(
+      "SELECT id, org_id, label, revoked_at FROM runner_credentials WHERE id = $1",
+      [input.credentialId],
+    );
+    if (!existing.rows[0]) {
+      throw new Error("runner credential not found");
+    }
+    const row = existing.rows[0];
+    return {
+      revoked: false,
+      id: row.id,
+      orgId: row.org_id,
+      label: row.label,
+      revokedAt: row.revoked_at,
+    };
+  });
+}
+
+/**
+ * List runner credentials for an org without exposing tokens or full SHA-256 hashes (MO-04).
+ */
+export async function listRunnerCredentials(pool: Pool, orgSlug: string): Promise<RunnerCredentialSummary[]> {
+  if (!SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  const org = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1", [orgSlug]);
+  if (!org.rows[0]) {
+    throw new Error("org not found");
+  }
+  const r = await pool.query<{
+    id: string;
+    label: string;
+    token_sha256_prefix: string;
+    max_concurrency: number;
+    created_by_github_user_id: string;
+    created_at: Date;
+    expires_at: Date;
+    revoked_at: Date | null;
+  }>(
+    `SELECT id,
+            label,
+            left(token_sha256, 8) AS token_sha256_prefix,
+            max_concurrency,
+            created_by_github_user_id::text,
+            created_at,
+            expires_at,
+            revoked_at
+       FROM runner_credentials
+      WHERE org_id = $1
+      ORDER BY created_at DESC, id DESC`,
+    [org.rows[0].id],
+  );
+  return r.rows.map((row) => ({
+    id: row.id,
+    label: row.label,
+    tokenSha256Prefix: row.token_sha256_prefix,
+    maxConcurrency: row.max_concurrency,
+    createdByGithubUserId: Number(row.created_by_github_user_id),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    revokedAt: row.revoked_at,
+  }));
 }

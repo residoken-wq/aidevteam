@@ -86,7 +86,9 @@ beforeAll(async () => {
   userId = (await pool.query<{ id: string }>("SELECT id FROM users ORDER BY created_at LIMIT 1")).rows[0]!.id;
 
   app = await createApp({
-    config: testConfig({ workerApi: { enabled: true, tokenSha256: [sha(TOKEN)], leaseMs: 120_000, heartbeatMs: 40_000 } }),
+    config: testConfig({
+      workerApi: { enabled: true, tokenSha256: [sha(TOKEN)], legacyTokenOrg: "org-test-a", leaseMs: 120_000, heartbeatMs: 40_000 },
+    }),
     pool,
     githubClient: noGithub,
   });

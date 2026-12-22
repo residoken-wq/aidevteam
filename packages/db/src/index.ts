@@ -26,6 +26,13 @@ export {
 } from "./policy-loader";
 export {
   createOrg,
+  createRunnerCredential,
+  revokeRunnerCredential,
+  listRunnerCredentials,
+  type CreateRunnerCredentialInput,
+  type CreateRunnerCredentialResult,
+  type RevokeRunnerCredentialResult,
+  type RunnerCredentialSummary,
   grantRole,
   revokeRole,
   listBindings,
