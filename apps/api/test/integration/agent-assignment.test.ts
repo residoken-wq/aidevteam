@@ -71,7 +71,6 @@ beforeAll(async () => {
     slug: "pa-approved",
     name: "PA Approved",
     provider: "anthropic",
-    secretRef: "env:AIDEV_SECRET_PA_APP",
   }).expect(201);
   await pool.query("UPDATE provider_accounts SET license_status = 'approved' WHERE slug = 'pa-approved'");
 
@@ -79,14 +78,12 @@ beforeAll(async () => {
     slug: "pa-unverified",
     name: "PA Unverified",
     provider: "anthropic",
-    secretRef: "env:AIDEV_SECRET_PA_UNV",
   }).expect(201);
 
   await write("post", "/provider-accounts", "maintA").send({
     slug: "pa-prohibited",
     name: "PA Prohibited",
     provider: "anthropic",
-    secretRef: "env:AIDEV_SECRET_PA_PROH",
   }).expect(201);
   await pool.query("UPDATE provider_accounts SET license_status = 'prohibited' WHERE slug = 'pa-prohibited'");
 });

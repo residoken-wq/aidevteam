@@ -1,13 +1,16 @@
 import { readFileSync } from "node:fs";
+import { isAnthropicSecretRefAllowed } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { ManagerError } from "../manager/errors";
 
+export { isAnthropicSecretRefAllowed };
+
 /**
- * Resolves Anthropic provider account API keys from `secret_ref` (ADR-007 §4.1-4.2, ADR-010 §2.2, MO-06).
+ * Resolves Anthropic provider account API keys from `secret_ref` (ADR-007 §4.1-4.2, ADR-010 §2.2, MO-06 / MO-06b).
  *
  * Security invariants:
- * - Allowlist strictly enforced:
+ * - Allowlist strictly enforced via shared `isAnthropicSecretRefAllowed` from `@aidevteam/contracts`:
  *   - `env:AIDEV_SECRET_ANTHROPIC_<NAME>` (`<NAME>`: `[A-Z0-9_]+`)
  *   - `file:/run/secrets/anthropic-<name>` (`<name>`: `[a-z0-9-]+`, no `..`, no extra `/`)
  * - Queries `provider_accounts` with `WHERE id = $1 AND org_id = $2` and requires
@@ -18,8 +21,6 @@ import { ManagerError } from "../manager/errors";
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ANTHROPIC_ENV_SECRET_REF_RE = /^env:AIDEV_SECRET_ANTHROPIC_[A-Z0-9_]{1,54}$/;
-const ANTHROPIC_FILE_SECRET_REF_RE = /^file:\/run\/secrets\/anthropic-[a-z0-9-]{1,54}$/;
 
 export type ProviderKeySource = "account" | "default" | "default_fallback";
 
@@ -37,13 +38,6 @@ export interface ResolvedProviderKey {
 export type ProviderAccountSecretResult =
   | { readonly ok: true; readonly apiKey: string; readonly providerAccountId: string }
   | { readonly ok: false; readonly code: "provider_key_unavailable"; readonly reason: string };
-
-export function isAnthropicSecretRefAllowed(secretRef: string): boolean {
-  if (typeof secretRef !== "string" || secretRef.length === 0 || secretRef.includes("..")) {
-    return false;
-  }
-  return ANTHROPIC_ENV_SECRET_REF_RE.test(secretRef) || ANTHROPIC_FILE_SECRET_REF_RE.test(secretRef);
-}
 
 export function readAnthropicSecretRef(
   secretRef: string,
@@ -130,7 +124,10 @@ export async function resolveProviderAccountSecret(
   if (acct.archived_at !== null) {
     return { ok: false, code: "provider_key_unavailable", reason: "account_archived" };
   }
-  if (!acct.secret_ref || !isAnthropicSecretRefAllowed(acct.secret_ref)) {
+  if (acct.secret_ref === null) {
+    return { ok: false, code: "provider_key_unavailable", reason: "secret_missing" };
+  }
+  if (!isAnthropicSecretRefAllowed(acct.secret_ref)) {
     return { ok: false, code: "provider_key_unavailable", reason: "secret_ref_disallowed" };
   }
 

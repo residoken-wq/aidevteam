@@ -1,9 +1,25 @@
-import { Body, ConflictException, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import {
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UnprocessableEntityException,
+} from "@nestjs/common";
+import {
+  looksLikeSecret,
   ProviderAccountCreateSchema,
   ProviderAccountLicenseChangeSchema,
   ProviderAccountListQuerySchema,
   ProviderAccountUpdateSchema,
+  SECRET_REF_OPERATOR_ONLY_MESSAGE,
   SlugSchema,
   type ProviderAccount,
 } from "@aidevteam/contracts";
@@ -21,7 +37,7 @@ interface Row {
   slug: string;
   name: string;
   provider: ProviderAccount["provider"];
-  secret_ref: string;
+  has_secret_ref: boolean;
   description: string | null;
   license_status: ProviderAccount["licenseStatus"];
   created_at: Date;
@@ -29,13 +45,14 @@ interface Row {
   archived_at: Date | null;
 }
 
-const COLUMNS = "id, slug, name, provider, secret_ref, description, license_status, created_at, updated_at, archived_at";
+const COLUMNS =
+  "id, slug, name, provider, (secret_ref IS NOT NULL) AS has_secret_ref, description, license_status, created_at, updated_at, archived_at";
 
 const toDto = (r: Row): ProviderAccount => ({
   slug: r.slug,
   name: r.name,
   provider: r.provider,
-  secretRef: r.secret_ref,
+  secretRefStatus: r.has_secret_ref ? "configured" : "missing",
   description: r.description,
   licenseStatus: r.license_status,
   createdAt: r.created_at.toISOString(),
@@ -44,7 +61,8 @@ const toDto = (r: Row): ProviderAccount => ({
 });
 
 /**
- * Provider accounts of the session's org (P2-07). Stores secret references only; never contacts the provider.
+ * Provider accounts of the session's org (P2-07, MO-06b).
+ * secret_ref is managed exclusively by Platform Operator via admin CLI; org API exposes only secretRefStatus ("configured" | "missing").
  * Same tenant rules as projects: every statement filters on the session org; other orgs → 404; archive only.
  */
 @Controller("provider-accounts")
@@ -80,19 +98,13 @@ export class ProviderAccountsController {
     let row: Row;
     try {
       const r = await this.pool.query<Row>(
-        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, description, created_by_user_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`,
-        [org.orgId, input.slug, input.name, input.provider, input.secretRef, input.description ?? null, actor.userId],
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, description, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
+        [org.orgId, input.slug, input.name, input.provider, input.description ?? null, actor.userId],
       );
       row = r.rows[0]!;
     } catch (err) {
-      const constraint = typeof err === "object" && err !== null ? (err as { constraint?: string }).constraint : undefined;
-      rethrowConflict(
-        err,
-        constraint === "provider_accounts_secret_ref_unique_idx"
-          ? "provider_account_secret_ref_taken"
-          : "provider_account_slug_taken",
-      );
+      rethrowConflict(err, "provider_account_slug_taken");
     }
     await this.audit(req, "provider_account.created", row, { provider: row.provider });
     return toDto(row);
@@ -105,24 +117,17 @@ export class ProviderAccountsController {
     const org = getOrg(req);
     const current = await this.find(org.orgId, slug);
     if (current.archived_at) throw new ConflictException({ statusCode: 409, message: "provider_account_archived" });
-    let row: Row | undefined;
-    try {
-      const r = await this.pool.query<Row>(
-        `UPDATE provider_accounts
-            SET name = COALESCE($3, name),
-                secret_ref = COALESCE($4, secret_ref),
-                description = CASE WHEN $5::boolean THEN $6 ELSE description END,
-                updated_at = now()
-          WHERE org_id = $1 AND id = $2 AND archived_at IS NULL
-          RETURNING ${COLUMNS}`,
-        [org.orgId, current.id, input.name ?? null, input.secretRef ?? null, input.description !== undefined, input.description ?? null],
-      );
-      row = r.rows[0];
-    } catch (err) {
-      rethrowConflict(err, "provider_account_secret_ref_taken");
-    }
+    const r = await this.pool.query<Row>(
+      `UPDATE provider_accounts
+          SET name = COALESCE($3, name),
+              description = CASE WHEN $4::boolean THEN $5 ELSE description END,
+              updated_at = now()
+        WHERE org_id = $1 AND id = $2 AND archived_at IS NULL
+        RETURNING ${COLUMNS}`,
+      [org.orgId, current.id, input.name ?? null, input.description !== undefined, input.description ?? null],
+    );
+    const row = r.rows[0];
     if (!row) throw new ConflictException({ statusCode: 409, message: "provider_account_archived" });
-    // Field names only; a reference change is recorded as "secretRef", not its value.
     await this.audit(req, "provider_account.updated", row, { fields: Object.keys(input).sort().join(",") });
     return toDto(row);
   }
@@ -200,11 +205,11 @@ export class ProviderAccountsController {
     return toDto(row);
   }
 
-  /** Validate; if a credential was pasted into a secret_ref field, record that (without the value) before 422. */
+  /** Reject secretRef in org API (operator-only via admin CLI); audit if a credential-like value was pasted. */
   private async validate<S extends z.ZodType>(req: Request, schema: S, body: unknown): Promise<z.output<S>> {
-    const r = schema.safeParse(body);
-    if (!r.success) {
-      const secretLike = r.error.issues.some((i) => (i as { params?: { problem?: string } }).params?.problem === "secret_like");
+    if (typeof body === "object" && body !== null && Object.prototype.hasOwnProperty.call(body, "secretRef")) {
+      const rawSecretRef = (body as { secretRef?: unknown }).secretRef;
+      const secretLike = typeof rawSecretRef === "string" && looksLikeSecret(rawSecretRef);
       if (secretLike) {
         const actor = getAuth(req);
         await writeAudit(this.pool, {
@@ -216,6 +221,17 @@ export class ProviderAccountsController {
           metadata: { field: "secretRef" },
         });
       }
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: [
+          {
+            path: "secretRef",
+            message: SECRET_REF_OPERATOR_ONLY_MESSAGE,
+            problem: secretLike ? "secret_like" : "operator_only",
+          },
+        ],
+      });
     }
     return parseOr422(schema, body);
   }

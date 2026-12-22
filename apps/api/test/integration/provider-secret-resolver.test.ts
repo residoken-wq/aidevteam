@@ -258,6 +258,47 @@ describe("Provider secret_ref resolver & org isolation (MO-06: T05)", { timeout:
     });
   });
 
+  it("returns secret_missing when secret_ref IS NULL and fails closed for non-default org (MO-06b)", async () => {
+    await setOrgBudget(pool, {
+      orgSlug: "org-test-b",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 50_000_000n,
+      githubUserId: allowlistedUserId,
+    });
+
+    const nullAcctB = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-b-null', 'Null Ref B', 'anthropic', NULL, 'approved')
+         RETURNING id`,
+        [orgBId],
+      )
+    ).rows[0]!.id;
+
+    const res = await resolveProviderAccountSecret(pool, orgBId, nullAcctB);
+    expect(res).toEqual({
+      ok: false,
+      code: "provider_key_unavailable",
+      reason: "secret_missing",
+    });
+
+    const adapter = new ClaudeCodingAdapter(
+      pool,
+      testConfig({
+        claudeManager: { enabled: true, apiKey: defaultFakeKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
+      }),
+      {
+        clientFactory: () => {
+          throw new Error("must not construct client");
+        },
+      },
+    );
+    await expect(
+      adapter.proposePatch(orgBId, baseInput, { providerAccountId: nullAcctB }),
+    ).rejects.toThrowError(expect.objectContaining({ code: "provider_key_unavailable" }));
+  });
+
   it("never falls back for non-default org when account key is missing, unapproved, archived, or agent has no account", async () => {
     await setOrgBudget(pool, {
       orgSlug: "org-test-b",
