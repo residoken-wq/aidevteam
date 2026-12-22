@@ -5,6 +5,7 @@ import {
   buildApprovalReceiptsFilename,
   buildApprovalReceiptsJsonExport,
   buildReleaseCalendarResponse,
+  RELEASE_CALENDAR_TIMEZONE,
   type ApprovalDecision,
   type ApprovalEnvironment,
   type ApprovalReceiptExportRow,
@@ -85,11 +86,20 @@ export class ReleaseCalendarService {
 
   constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
 
+  async getOrgTimezone(orgId: string): Promise<string> {
+    const res = await this.pool.query<{ timezone: string }>(
+      "SELECT timezone FROM orgs WHERE id = $1 AND archived_at IS NULL",
+      [orgId],
+    );
+    return res.rows[0]?.timezone ?? RELEASE_CALENDAR_TIMEZONE;
+  }
+
   async getCalendar(params: {
     orgId: string;
     userId: string;
     roles: readonly string[];
     month: string;
+    timezone: string;
     rangeUtc: { from: string; to: string };
     startTimestampLocal: string;
     projectSlug?: string;
@@ -123,7 +133,7 @@ export class ReleaseCalendarService {
     };
 
     const trainFilter = buildScopeFilter([params.orgId, monthStartDate], "p");
-    const tsFilter = buildScopeFilter([params.orgId, params.startTimestampLocal], "p");
+    const tsFilter = buildScopeFilter([params.orgId, params.startTimestampLocal, params.timezone], "p");
 
     const [trainsRes, manifestsRes, approvalsRes, hotfixesRes] = await Promise.all([
       this.pool.query<TrainRow>(
@@ -158,8 +168,8 @@ export class ReleaseCalendarService {
              ON p.id = rm.project_id
             AND p.org_id = rm.org_id
           WHERE rm.org_id = $1
-            AND rm.created_at >= ($2::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-            AND rm.created_at < (($2::timestamp + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+            AND rm.created_at >= ($2::timestamp AT TIME ZONE $3)
+            AND rm.created_at < (($2::timestamp + interval '1 month') AT TIME ZONE $3)
             ${tsFilter.sql}
           ORDER BY rm.created_at ASC, p.slug ASC, rm.id ASC`,
         tsFilter.params,
@@ -176,8 +186,8 @@ export class ReleaseCalendarService {
              ON p.id = ra.project_id
             AND p.org_id = ra.org_id
           WHERE ra.org_id = $1
-            AND ra.decided_at >= ($2::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-            AND ra.decided_at < (($2::timestamp + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+            AND ra.decided_at >= ($2::timestamp AT TIME ZONE $3)
+            AND ra.decided_at < (($2::timestamp + interval '1 month') AT TIME ZONE $3)
             ${tsFilter.sql}
           ORDER BY ra.decided_at ASC, p.slug ASC, ra.id ASC`,
         tsFilter.params,
@@ -193,8 +203,8 @@ export class ReleaseCalendarService {
              ON p.id = h.project_id
             AND p.org_id = h.org_id
           WHERE h.org_id = $1
-            AND h.created_at >= ($2::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-            AND h.created_at < (($2::timestamp + interval '1 month') AT TIME ZONE 'Asia/Ho_Chi_Minh')
+            AND h.created_at >= ($2::timestamp AT TIME ZONE $3)
+            AND h.created_at < (($2::timestamp + interval '1 month') AT TIME ZONE $3)
             ${tsFilter.sql}
           ORDER BY h.created_at ASC, p.slug ASC, h.id ASC`,
         tsFilter.params,
@@ -203,6 +213,7 @@ export class ReleaseCalendarService {
 
     return buildReleaseCalendarResponse({
       month: params.month,
+      timezone: params.timezone,
       project: params.projectSlug ?? null,
       rangeUtc: params.rangeUtc,
       trains: trainsRes.rows,

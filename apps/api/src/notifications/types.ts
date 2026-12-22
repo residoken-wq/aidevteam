@@ -1,4 +1,5 @@
 import {
+  OrgTimezoneSchema,
   redact,
   RUN_ALERT_RULES,
   type ApprovalCommandEnvironment,
@@ -85,6 +86,7 @@ export const DailyDigestPayloadSchema = z
   .object({
     org_slug: OrgSlugSchema,
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    timezone: OrgTimezoneSchema.optional(),
     runs: z
       .object({
         succeeded: z.number().int().nonnegative(),
@@ -177,6 +179,7 @@ export type EnqueueNotificationInput =
       eventKind: "daily_digest";
       orgSlug: string;
       date: string;
+      timezone?: string;
       runs: {
         succeeded: number;
         failed: number;

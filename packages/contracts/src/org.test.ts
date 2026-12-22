@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OrgCreateSchema, OrgUpdateSchema } from "./org";
+import { isValidOrgTimezone, OrgCreateSchema, OrgTimezoneSchema, OrgUpdateSchema } from "./org";
 import { PERMISSIONS, PLATFORM_PERMISSIONS, ROLE_KEYS, ROLE_PERMISSIONS } from "./rbac";
 
 describe("org contracts", () => {
@@ -37,5 +37,27 @@ describe("platform permissions are separate from org roles", () => {
   it("no org role grants a platform permission", () => {
     for (const role of ROLE_KEYS) for (const p of PLATFORM_PERMISSIONS) expect(ROLE_PERMISSIONS[role].has(p as never)).toBe(false);
     for (const p of PLATFORM_PERMISSIONS) expect((PERMISSIONS as readonly string[]).includes(p)).toBe(false);
+  });
+});
+
+describe("isValidOrgTimezone (MO-09)", () => {
+  it("accepts valid IANA timezones and UTC", () => {
+    expect(isValidOrgTimezone("Asia/Ho_Chi_Minh")).toBe(true);
+    expect(isValidOrgTimezone("UTC")).toBe(true);
+    expect(isValidOrgTimezone("America/New_York")).toBe(true);
+    expect(isValidOrgTimezone("America/Argentina/Buenos_Aires")).toBe(true);
+    expect(isValidOrgTimezone("Etc/GMT+7")).toBe(true);
+    expect(OrgTimezoneSchema.safeParse("Asia/Tokyo").success).toBe(true);
+  });
+
+  it("rejects empty, path traversal, oversized, and unknown timezones", () => {
+    expect(isValidOrgTimezone("")).toBe(false);
+    expect(isValidOrgTimezone("../etc/passwd")).toBe(false);
+    expect(isValidOrgTimezone("Asia/..")).toBe(false);
+    expect(isValidOrgTimezone("A".repeat(65))).toBe(false);
+    expect(isValidOrgTimezone("Asia/NotARealCity")).toBe(false);
+    expect(isValidOrgTimezone("Invalid")).toBe(false);
+    expect(isValidOrgTimezone("Asia / Ho_Chi_Minh")).toBe(false);
+    expect(OrgTimezoneSchema.safeParse("../").success).toBe(false);
   });
 });

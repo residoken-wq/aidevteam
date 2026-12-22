@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { APPROVAL_DECISIONS, APPROVAL_ENVIRONMENTS } from "./approval";
 import { HOTFIX_STATES } from "./hotfix";
+import { OrgTimezoneSchema } from "./org";
 import { ProjectSlugSchema } from "./project";
 import { RELEASE_TRAIN_STATES } from "./release-train";
 import {
   getCurrentHoChiMinhMonth,
+  getCurrentMonthInTimezone,
   resolveUsageMonth,
   shiftUsageMonth,
+  toDateStringInTimezone,
   toHoChiMinhDateString,
   USAGE_MONTH_WINDOW,
   USAGE_TIMEZONE,
@@ -104,7 +107,7 @@ export const ReleaseCalendarRangeUtcSchema = z
 export const ReleaseCalendarResponseSchema = z
   .object({
     month: ReleaseCalendarMonthSchema,
-    timezone: z.literal(RELEASE_CALENDAR_TIMEZONE),
+    timezone: OrgTimezoneSchema,
     project: z.string().nullable(),
     range_utc: ReleaseCalendarRangeUtcSchema,
     note: z.literal(RELEASE_CALENDAR_DISPLAY_NOTE),
@@ -116,15 +119,18 @@ export type ReleaseCalendarResponse = z.infer<typeof ReleaseCalendarResponseSche
 
 export {
   getCurrentHoChiMinhMonth,
+  getCurrentMonthInTimezone,
   shiftUsageMonth as shiftReleaseCalendarMonth,
+  toDateStringInTimezone,
   toHoChiMinhDateString as toVietnamDateString,
 };
 
 export function resolveReleaseCalendarMonth(
   month: string | undefined,
   now: Date = new Date(),
+  timeZone: string = RELEASE_CALENDAR_TIMEZONE,
 ) {
-  return resolveUsageMonth(month, now);
+  return resolveUsageMonth(month, now, timeZone);
 }
 
 export interface ReleaseCalendarRawTrain {
@@ -182,6 +188,7 @@ function getOrCreateDay(
  */
 export function buildReleaseCalendarResponse(params: {
   month: string;
+  timezone?: string;
   project: string | null;
   rangeUtc: { from: string; to: string };
   trains: readonly ReleaseCalendarRawTrain[];
@@ -189,6 +196,7 @@ export function buildReleaseCalendarResponse(params: {
   approvals: readonly ReleaseCalendarRawApproval[];
   hotfixes: readonly ReleaseCalendarRawHotfix[];
 }): ReleaseCalendarResponse {
+  const timezone = params.timezone ?? RELEASE_CALENDAR_TIMEZONE;
   const monthPrefix = `${params.month}-`;
   const dayMap = new Map<string, ReleaseCalendarDay>();
 
@@ -205,9 +213,9 @@ export function buildReleaseCalendarResponse(params: {
 
   for (const manifest of params.manifests) {
     const createdAtIso = toIsoString(manifest.created_at);
-    const vnDate = toHoChiMinhDateString(createdAtIso);
-    if (!vnDate.startsWith(monthPrefix)) continue;
-    getOrCreateDay(dayMap, vnDate).manifests.push({
+    const localDate = toDateStringInTimezone(createdAtIso, timezone);
+    if (!localDate.startsWith(monthPrefix)) continue;
+    getOrCreateDay(dayMap, localDate).manifests.push({
       project_slug: manifest.project_slug,
       digest: manifest.digest,
       release_version: manifest.release_version,
@@ -218,9 +226,9 @@ export function buildReleaseCalendarResponse(params: {
 
   for (const approval of params.approvals) {
     const decidedAtIso = toIsoString(approval.decided_at);
-    const vnDate = toHoChiMinhDateString(decidedAtIso);
-    if (!vnDate.startsWith(monthPrefix)) continue;
-    getOrCreateDay(dayMap, vnDate).approvals.push({
+    const localDate = toDateStringInTimezone(decidedAtIso, timezone);
+    if (!localDate.startsWith(monthPrefix)) continue;
+    getOrCreateDay(dayMap, localDate).approvals.push({
       project_slug: approval.project_slug,
       environment: approval.environment,
       decision: approval.decision,
@@ -232,9 +240,9 @@ export function buildReleaseCalendarResponse(params: {
 
   for (const hotfix of params.hotfixes) {
     const createdAtIso = toIsoString(hotfix.created_at);
-    const vnDate = toHoChiMinhDateString(createdAtIso);
-    if (!vnDate.startsWith(monthPrefix)) continue;
-    getOrCreateDay(dayMap, vnDate).hotfixes.push({
+    const localDate = toDateStringInTimezone(createdAtIso, timezone);
+    if (!localDate.startsWith(monthPrefix)) continue;
+    getOrCreateDay(dayMap, localDate).hotfixes.push({
       project_slug: hotfix.project_slug,
       incident_id: hotfix.incident_id,
       severity: hotfix.severity,
@@ -247,7 +255,7 @@ export function buildReleaseCalendarResponse(params: {
 
   return ReleaseCalendarResponseSchema.parse({
     month: params.month,
-    timezone: RELEASE_CALENDAR_TIMEZONE,
+    timezone,
     project: params.project,
     range_utc: params.rangeUtc,
     note: RELEASE_CALENDAR_DISPLAY_NOTE,

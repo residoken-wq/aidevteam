@@ -13,7 +13,9 @@ import {
   revokePlatformAdmin,
   revokeRole,
   setOrgBudget,
+  setOrgTimezone,
   setProviderAccountSecretRef,
+  showOrgTimezone,
   unlinkProjectRepo,
 } from "../../src/admin";
 import { addToAllowlist } from "../../src/allowlist";
@@ -382,5 +384,49 @@ describe("provider secret-ref admin commands (MO-06b)", () => {
     const serializedAudits = JSON.stringify(audits.rows);
     expect(serializedAudits).not.toContain("AIDEV_SECRET_ANTHROPIC_ALPHA_TEST");
     expect(serializedAudits).not.toContain("AIDEV_SECRET_OPENAI_ALPHA");
+  });
+});
+
+describe("org timezone admin commands (MO-09)", () => {
+  it("sets and shows org timezone, enforces valid IANA, isolates by slug, and writes audit", async () => {
+    await createOrg(pool, "tz-org-a", "TZ Org A");
+    await createOrg(pool, "tz-org-b", "TZ Org B");
+
+    expect(await showOrgTimezone(pool, "tz-org-a")).toMatchObject({
+      orgSlug: "tz-org-a",
+      timezone: "Asia/Ho_Chi_Minh",
+    });
+
+    const changed = await setOrgTimezone(pool, "tz-org-a", "UTC");
+    expect(changed).toMatchObject({
+      orgSlug: "tz-org-a",
+      previousTimezone: "Asia/Ho_Chi_Minh",
+      timezone: "UTC",
+    });
+
+    // Org B remains unchanged; wrong slug cannot read or mutate
+    expect(await showOrgTimezone(pool, "tz-org-b")).toMatchObject({
+      orgSlug: "tz-org-b",
+      timezone: "Asia/Ho_Chi_Minh",
+    });
+    await expect(showOrgTimezone(pool, "tz-org-missing")).rejects.toThrow(/org not found/);
+    await expect(setOrgTimezone(pool, "tz-org-missing", "UTC")).rejects.toThrow(/org not found/);
+    await expect(setOrgTimezone(pool, "tz-org-a", "../bad")).rejects.toThrow(/invalid timezone/);
+    await expect(setOrgTimezone(pool, "tz-org-a", "Asia/NotARealCity")).rejects.toThrow(/invalid timezone/);
+
+    const audits = await pool.query<{ action: string; org_id: string; metadata: Record<string, unknown> }>(
+      "SELECT action, org_id, metadata FROM audit_events WHERE action = 'org.timezone_changed' ORDER BY id",
+    );
+    expect(audits.rows).toHaveLength(1);
+    expect(audits.rows[0]).toMatchObject({
+      action: "org.timezone_changed",
+      org_id: changed.orgId,
+      metadata: {
+        source: "cli",
+        orgSlug: "tz-org-a",
+        previousTimezone: "Asia/Ho_Chi_Minh",
+        newTimezone: "UTC",
+      },
+    });
   });
 });
