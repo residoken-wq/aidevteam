@@ -609,6 +609,7 @@ export class TaskPrReviewsController {
       let created: CreatedGithubCheckRunResult;
       try {
         created = await this.githubCheckRunService.createCheckRun({
+          orgId: org.orgId,
           repoId: Number(row.repo_id),
           fullName: row.repo_full_name,
           headSha: row.head_sha,

@@ -556,4 +556,15 @@ describe("loadWorkerConfig Worker API / remote dispatch flags (D6-8)", () => {
     expect(loadWorkerConfig({ ...base, DEFAULT_BUDGET_ORG: "conix-default" }).defaultBudgetOrg).toBe("conix-default");
     expect(() => loadWorkerConfig({ ...base, DEFAULT_BUDGET_ORG: "Invalid_Slug" })).toThrow(/DEFAULT_BUDGET_ORG/);
   });
+
+  it("validates GITHUB_APP_INSTALLATION_ORG (MO-07)", () => {
+    expect(loadWorkerConfig(base).githubAppInstallationOrg).toBeNull();
+    expect(loadWorkerConfig({ ...base, GITHUB_APP_INSTALLATION_ORG: "" }).githubAppInstallationOrg).toBeNull();
+    expect(loadWorkerConfig({ ...base, GITHUB_APP_INSTALLATION_ORG: "alpha-test" }).githubAppInstallationOrg).toBe(
+      "alpha-test",
+    );
+    expect(() => loadWorkerConfig({ ...base, GITHUB_APP_INSTALLATION_ORG: "Invalid_Slug" })).toThrow(
+      /GITHUB_APP_INSTALLATION_ORG/,
+    );
+  });
 });

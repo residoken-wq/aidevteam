@@ -257,16 +257,22 @@ async function resolveOrgAndProject(
   return { orgId, projectId };
 }
 
-async function resolveRepoId(c: PoolClient, repoFullName: string): Promise<number> {
+async function resolveRepoInfo(
+  c: PoolClient,
+  repoFullName: string,
+): Promise<{ repoId: number; installationId: number | null }> {
   assertValidRepoFullName(repoFullName);
-  const repo = await c.query<{ id: string }>(
-    "SELECT id::text AS id FROM github_repositories WHERE full_name = $1",
+  const repo = await c.query<{ id: string; installation_id: string | null }>(
+    "SELECT id::text AS id, installation_id::text AS installation_id FROM github_repositories WHERE full_name = $1",
     [repoFullName],
   );
   if (!repo.rows[0]) {
     throw new ProjectRepoLinkError("repo_not_found", "repository not found in github_repositories");
   }
-  return Number(repo.rows[0].id);
+  return {
+    repoId: Number(repo.rows[0].id),
+    installationId: repo.rows[0].installation_id !== null ? Number(repo.rows[0].installation_id) : null,
+  };
 }
 
 async function writeProjectRepoAudit(
@@ -299,9 +305,31 @@ async function writeProjectRepoAudit(
 }
 
 async function linkProjectRepoInTx(c: PoolClient, target: ProjectRepoTargetById): Promise<boolean> {
-  const repoId = await resolveRepoId(c, target.repoFullName);
+  const { repoId, installationId } = await resolveRepoInfo(c, target.repoFullName);
   // Serialize cross-org and cross-project link checks per repository without requiring a schema migration.
   await c.query("SELECT pg_advisory_xact_lock(hashtext('project_repo_link:' || $1::text))", [repoId]);
+
+  if (installationId !== null) {
+    const inst = await c.query<{ org_id: string; revoked_at: Date | null }>(
+      "SELECT org_id, revoked_at FROM org_github_installations WHERE installation_id = $1",
+      [installationId],
+    );
+    const instRow = inst.rows[0];
+    if (instRow) {
+      if (instRow.org_id !== target.orgId) {
+        throw new ProjectRepoLinkError(
+          "repo_linked_other_org",
+          "repository installation belongs to another org",
+        );
+      }
+      if (instRow.revoked_at !== null) {
+        throw new ProjectRepoLinkError(
+          "repo_linked_other_org",
+          "repository installation is revoked",
+        );
+      }
+    }
+  }
 
   const existing = await c.query<{ org_id: string; project_id: string }>(
     "SELECT org_id, project_id FROM project_repositories WHERE repo_id = $1",
@@ -340,7 +368,7 @@ async function linkProjectRepoInTx(c: PoolClient, target: ProjectRepoTargetById)
 }
 
 async function unlinkProjectRepoInTx(c: PoolClient, target: ProjectRepoTargetById): Promise<boolean> {
-  const repoId = await resolveRepoId(c, target.repoFullName);
+  const { repoId } = await resolveRepoInfo(c, target.repoFullName);
   const del = await c.query(
     "DELETE FROM project_repositories WHERE org_id = $1 AND project_id = $2 AND repo_id = $3",
     [target.orgId, target.projectId, repoId],
@@ -3162,4 +3190,307 @@ export async function listRunnerCredentials(pool: Pool, orgSlug: string): Promis
     expiresAt: row.expires_at,
     revokedAt: row.revoked_at,
   }));
+}
+
+export interface AddOrgGithubInstallationInput {
+  orgSlug: string;
+  installationId: number;
+  accountLogin: string;
+  accountId?: number | null;
+  githubUserId: number;
+}
+
+export interface OrgGithubInstallationRecord {
+  id: string;
+  orgId: string;
+  orgSlug: string;
+  installationId: number;
+  accountLogin: string;
+  accountId: number | null;
+  createdByGithubUserId: number;
+  createdAt: Date;
+  revokedAt: Date | null;
+}
+
+export interface RevokeOrgGithubInstallationResult {
+  revoked: boolean;
+  id: string;
+  orgId: string;
+  installationId: number;
+  accountLogin: string;
+  revokedAt: Date | null;
+}
+
+const ACCOUNT_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,98}[A-Za-z0-9])?$/;
+
+function assertPositiveSafeInt(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new CliUsageError(`${label} must be a positive integer`);
+  }
+}
+
+/**
+ * Bind a GitHub App installation to an org (MO-07, ADR-011 §2.1).
+ * Fails if the actor is not on user_allowlist or if the installation belongs to another org.
+ */
+export async function addOrgGithubInstallation(
+  pool: Pool,
+  input: AddOrgGithubInstallationInput,
+): Promise<OrgGithubInstallationRecord> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  assertPositiveSafeInt(input.installationId, "installation_id");
+  const accountLogin = input.accountLogin.trim();
+  if (!ACCOUNT_LOGIN_RE.test(accountLogin)) {
+    throw new CliUsageError("account_login must be a valid GitHub login");
+  }
+  if (input.accountId !== undefined && input.accountId !== null) {
+    assertPositiveSafeInt(input.accountId, "account_id");
+  }
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [
+      input.orgSlug,
+    ]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+
+    const existing = await c.query<{
+      id: string;
+      org_id: string;
+      revoked_at: Date | null;
+    }>(
+      "SELECT id, org_id, revoked_at FROM org_github_installations WHERE installation_id = $1 FOR UPDATE",
+      [input.installationId],
+    );
+    if (existing.rows[0]) {
+      const ex = existing.rows[0];
+      if (ex.org_id !== orgId) {
+        throw new Error(`installation ${input.installationId} is already assigned to another org`);
+      }
+      if (ex.revoked_at === null) {
+        throw new Error(`installation ${input.installationId} is already active for org ${input.orgSlug}`);
+      }
+      const reactivated = await c.query<{
+        id: string;
+        account_id: string | null;
+        created_at: Date;
+        revoked_at: Date | null;
+      }>(
+        `UPDATE org_github_installations
+            SET revoked_at = NULL,
+                account_login = $2,
+                account_id = COALESCE($3, account_id),
+                created_by_github_user_id = $4
+          WHERE id = $1
+          RETURNING id, account_id::text, created_at, revoked_at`,
+        [ex.id, accountLogin, input.accountId ?? null, input.githubUserId],
+      );
+      const row = reactivated.rows[0]!;
+      await audit(
+        c,
+        "admin.github_installation_added",
+        orgId,
+        "org_github_installation",
+        row.id,
+        {
+          installationId: String(input.installationId),
+          accountLogin,
+          reactivated: true,
+        },
+        input.githubUserId,
+      );
+      return {
+        id: row.id,
+        orgId,
+        orgSlug: input.orgSlug,
+        installationId: input.installationId,
+        accountLogin,
+        accountId: row.account_id !== null ? Number(row.account_id) : null,
+        createdByGithubUserId: input.githubUserId,
+        createdAt: row.created_at,
+        revokedAt: row.revoked_at,
+      };
+    }
+
+    const inserted = await c.query<{
+      id: string;
+      account_id: string | null;
+      created_at: Date;
+      revoked_at: Date | null;
+    }>(
+      `INSERT INTO org_github_installations (
+         org_id, installation_id, account_login, account_id, created_by_github_user_id
+       )
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, account_id::text, created_at, revoked_at`,
+      [orgId, input.installationId, accountLogin, input.accountId ?? null, input.githubUserId],
+    );
+    const row = inserted.rows[0]!;
+
+    await audit(
+      c,
+      "admin.github_installation_added",
+      orgId,
+      "org_github_installation",
+      row.id,
+      {
+        installationId: String(input.installationId),
+        accountLogin,
+      },
+      input.githubUserId,
+    );
+
+    return {
+      id: row.id,
+      orgId,
+      orgSlug: input.orgSlug,
+      installationId: input.installationId,
+      accountLogin,
+      accountId: row.account_id !== null ? Number(row.account_id) : null,
+      createdByGithubUserId: input.githubUserId,
+      createdAt: row.created_at,
+      revokedAt: row.revoked_at,
+    };
+  });
+}
+
+/**
+ * Revoke a GitHub App installation binding (MO-07, ADR-011 §2.1).
+ */
+export async function revokeOrgGithubInstallation(
+  pool: Pool,
+  input: { installationId: number; githubUserId: number },
+): Promise<RevokeOrgGithubInstallationResult> {
+  assertPositiveSafeInt(input.installationId, "installation_id");
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+
+    const updated = await c.query<{
+      id: string;
+      org_id: string;
+      account_login: string;
+      revoked_at: Date;
+    }>(
+      `UPDATE org_github_installations
+          SET revoked_at = now()
+        WHERE installation_id = $1 AND revoked_at IS NULL
+        RETURNING id, org_id, account_login, revoked_at`,
+      [input.installationId],
+    );
+    if (updated.rows[0]) {
+      const row = updated.rows[0];
+      await audit(
+        c,
+        "admin.github_installation_revoked",
+        row.org_id,
+        "org_github_installation",
+        row.id,
+        {
+          installationId: String(input.installationId),
+          accountLogin: row.account_login,
+        },
+        input.githubUserId,
+      );
+      return {
+        revoked: true,
+        id: row.id,
+        orgId: row.org_id,
+        installationId: input.installationId,
+        accountLogin: row.account_login,
+        revokedAt: row.revoked_at,
+      };
+    }
+
+    const existing = await c.query<{
+      id: string;
+      org_id: string;
+      account_login: string;
+      revoked_at: Date | null;
+    }>(
+      "SELECT id, org_id, account_login, revoked_at FROM org_github_installations WHERE installation_id = $1",
+      [input.installationId],
+    );
+    if (!existing.rows[0]) {
+      throw new Error(`github installation ${input.installationId} not found`);
+    }
+    const row = existing.rows[0];
+    return {
+      revoked: false,
+      id: row.id,
+      orgId: row.org_id,
+      installationId: input.installationId,
+      accountLogin: row.account_login,
+      revokedAt: row.revoked_at,
+    };
+  });
+}
+
+/**
+ * List GitHub App installations bound to an org (MO-07).
+ */
+export async function listOrgGithubInstallations(
+  pool: Pool,
+  orgSlug: string,
+): Promise<OrgGithubInstallationRecord[]> {
+  if (!SLUG_RE.test(orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  return tx(pool, async (c) => {
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1", [orgSlug]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+    const r = await c.query<{
+      id: string;
+      installation_id: string;
+      account_login: string;
+      account_id: string | null;
+      created_by_github_user_id: string;
+      created_at: Date;
+      revoked_at: Date | null;
+    }>(
+      `SELECT id,
+              installation_id::text,
+              account_login,
+              account_id::text,
+              created_by_github_user_id::text,
+              created_at,
+              revoked_at
+         FROM org_github_installations
+        WHERE org_id = $1
+        ORDER BY created_at DESC, id DESC`,
+      [orgId],
+    );
+    await audit(c, "admin.github_installations_listed", orgId, "org", orgId, {
+      orgSlug,
+      count: String(r.rows.length),
+    });
+    return r.rows.map((row) => ({
+      id: row.id,
+      orgId,
+      orgSlug,
+      installationId: Number(row.installation_id),
+      accountLogin: row.account_login,
+      accountId: row.account_id !== null ? Number(row.account_id) : null,
+      createdByGithubUserId: Number(row.created_by_github_user_id),
+      createdAt: row.created_at,
+      revokedAt: row.revoked_at,
+    }));
+  });
 }

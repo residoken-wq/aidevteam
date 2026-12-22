@@ -27,6 +27,9 @@
  *   node dist/admin-cli.js support retention run (--dry-run | --yes-delete-data) [--days N]
  *   node dist/admin-cli.js budget org set  <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]
  *   node dist/admin-cli.js budget org list [org_slug]
+ *   node dist/admin-cli.js github installation add    <org_slug> <installation_id> <account_login> <github_user_id>
+ *   node dist/admin-cli.js github installation revoke <installation_id> <github_user_id>
+ *   node dist/admin-cli.js github installation list   <org_slug>
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -37,6 +40,7 @@ import {
   checkReleaseEligibility,
   checkReleaseGate,
   CliUsageError,
+  addOrgGithubInstallation,
   createOrg,
   createReleaseManifestFromFile,
   createRunnerCredential,
@@ -46,6 +50,7 @@ import {
   listBindings,
   listHotfixes,
   listOrgBudgets,
+  listOrgGithubInstallations,
   listPlatformAdmins,
   listProjectRepos,
   listReleaseManifests,
@@ -53,6 +58,7 @@ import {
   listRunnerCredentials,
   openHotfix,
   openReleaseTrain,
+  revokeOrgGithubInstallation,
   revokePlatformAdmin,
   revokeRole,
   revokeRunnerCredential,
@@ -573,6 +579,52 @@ async function main(): Promise<number> {
       for (const item of items) {
         process.stdout.write(
           `id=${item.id} label=${item.label} sha256_prefix=${item.tokenSha256Prefix} max_concurrency=${item.maxConcurrency} created_by=${item.createdByGithubUserId} created_at=${item.createdAt.toISOString()} expires_at=${item.expiresAt.toISOString()} revoked_at=${item.revokedAt?.toISOString() ?? "null"}\n`,
+        );
+      }
+    } else if (area === "github" && cmd === "installation" && rest[0] === "add") {
+      if (rest.length !== 5) {
+        throw new CliUsageError(
+          "usage: admin-cli.js github installation add <org_slug> <installation_id> <account_login> <github_user_id>",
+        );
+      }
+      const instId = Number(rest[2]);
+      if (!/^[1-9]\d{0,15}$/.test(rest[2]!) || !Number.isSafeInteger(instId)) {
+        throw new CliUsageError("installation_id must be a positive integer");
+      }
+      const added = await addOrgGithubInstallation(pool, {
+        orgSlug: rest[1]!,
+        installationId: instId,
+        accountLogin: rest[3]!,
+        githubUserId: parseGithubUserId(rest[4]),
+      });
+      process.stdout.write(
+        `id=${added.id} org=${added.orgSlug} installation_id=${added.installationId} account_login=${added.accountLogin} created_at=${added.createdAt.toISOString()}\n`,
+      );
+    } else if (area === "github" && cmd === "installation" && rest[0] === "revoke") {
+      if (rest.length !== 3) {
+        throw new CliUsageError(
+          "usage: admin-cli.js github installation revoke <installation_id> <github_user_id>",
+        );
+      }
+      const instId = Number(rest[1]);
+      if (!/^[1-9]\d{0,15}$/.test(rest[1]!) || !Number.isSafeInteger(instId)) {
+        throw new CliUsageError("installation_id must be a positive integer");
+      }
+      const res = await revokeOrgGithubInstallation(pool, {
+        installationId: instId,
+        githubUserId: parseGithubUserId(rest[2]),
+      });
+      process.stdout.write(
+        `${res.revoked ? "revoked" : "already_revoked"} id=${res.id} installation_id=${res.installationId} account_login=${res.accountLogin} revoked_at=${res.revokedAt?.toISOString() ?? "null"}\n`,
+      );
+    } else if (area === "github" && cmd === "installation" && rest[0] === "list") {
+      if (rest.length !== 2) {
+        throw new CliUsageError("usage: admin-cli.js github installation list <org_slug>");
+      }
+      const items = await listOrgGithubInstallations(pool, rest[1]!);
+      for (const item of items) {
+        process.stdout.write(
+          `id=${item.id} org=${item.orgSlug} installation_id=${item.installationId} account_login=${item.accountLogin} created_by=${item.createdByGithubUserId} created_at=${item.createdAt.toISOString()} revoked_at=${item.revokedAt?.toISOString() ?? "null"}\n`,
         );
       }
     } else {

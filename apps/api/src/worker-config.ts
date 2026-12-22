@@ -12,6 +12,7 @@ import {
   buildNotificationEmailConfig,
   buildWorkerApiConfig,
   DefaultBudgetOrgSchema,
+  GithubAppInstallationOrgSchema,
   DEFAULT_WORKER_LEASE_MS,
   FixLoopMaxAttemptsSchema,
   MAX_TIMING_MS,
@@ -114,6 +115,7 @@ const WorkerEnvSchema = z
       .optional()
       .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
     DEFAULT_BUDGET_ORG: DefaultBudgetOrgSchema,
+    GITHUB_APP_INSTALLATION_ORG: GithubAppInstallationOrgSchema,
     CLAUDE_PR_REVIEW_ENABLED: z
       .string()
       .optional()
@@ -320,6 +322,7 @@ export interface WorkerConfig {
     monthlyBudgetUsd: number | null;
   };
   defaultBudgetOrg?: string | null;
+  githubAppInstallationOrg?: string | null;
   claudePrReview?: {
     enabled: boolean;
     appId: number | null;
@@ -444,6 +447,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
     },
     defaultBudgetOrg: e.DEFAULT_BUDGET_ORG,
+    githubAppInstallationOrg: e.GITHUB_APP_INSTALLATION_ORG,
     codingRunner: {
       enabled: e.CODING_RUNNER_ENABLED,
       repoRoot: e.CODING_RUNNER_REPO_ROOT,

@@ -39,6 +39,19 @@ export const DefaultBudgetOrgSchema = z
     "DEFAULT_BUDGET_ORG must match ^[a-z0-9][a-z0-9-]{1,62}$",
   );
 
+export const GithubAppInstallationOrgSchema = z
+  .string()
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return null;
+    const t = v.trim();
+    return t === "" ? null : t;
+  })
+  .refine(
+    (v) => v === null || /^[a-z0-9][a-z0-9-]{1,62}$/.test(v),
+    "GITHUB_APP_INSTALLATION_ORG must match ^[a-z0-9][a-z0-9-]{1,62}$",
+  );
+
 export const AgentMonitorStaleMsSchema = z
   .string()
   .optional()
@@ -646,6 +659,7 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => (v === undefined || v === "" ? undefined : Number(v))),
   DEFAULT_BUDGET_ORG: DefaultBudgetOrgSchema,
+  GITHUB_APP_INSTALLATION_ORG: GithubAppInstallationOrgSchema,
   GITHUB_WEBHOOK_ENABLED: z
     .string()
     .optional()
@@ -948,6 +962,7 @@ export interface AppConfig {
     monthlyBudgetUsd: number | null;
   };
   defaultBudgetOrg?: string | null;
+  githubAppInstallationOrg?: string | null;
   githubWebhook: {
     enabled: boolean;
     secret: string | null;
@@ -1030,6 +1045,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       monthlyBudgetUsd: e.CLAUDE_MANAGER_ENABLED ? (e.CLAUDE_MANAGER_MONTHLY_BUDGET_USD ?? null) : null,
     },
     defaultBudgetOrg: e.DEFAULT_BUDGET_ORG,
+    githubAppInstallationOrg: e.GITHUB_APP_INSTALLATION_ORG,
     githubWebhook: {
       enabled: e.GITHUB_WEBHOOK_ENABLED ?? false,
       secret: e.GITHUB_WEBHOOK_ENABLED ? (e.GITHUB_WEBHOOK_SECRET ?? null) : null,

@@ -9,6 +9,7 @@ import {
 } from "@aidevteam/worker-runtime";
 import type { GithubHttpClient } from "./client/github-http";
 import type { GithubAppPermissions, InstallationTokenProvider } from "./client/installation-token";
+import { isInstallationOwnedByOrg, type LegacyInstallationFallback } from "./org-installation";
 
 // UNVERIFIED against the live App: reading repository contents with an installation token needs
 // "Contents: read" (https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps).
@@ -66,15 +67,15 @@ export class GithubRepoSyncer {
   constructor(
     private readonly pool: Pool,
     private readonly tokens: Pick<InstallationTokenProvider, "getToken">,
-    private readonly installationId: number,
+    private readonly installationOrFallback?: number | LegacyInstallationFallback,
     private readonly mirror: (options: SyncRepoMirrorOptions) => Promise<void> = syncRepoMirror,
   ) {}
 
   async sync(target: RepoSyncTarget): Promise<RepoSyncResult> {
-    const repo = await loadLinkedRepo(this.pool, target, this.installationId);
+    const repo = await loadLinkedRepo(this.pool, target, this.installationOrFallback);
     let token: string;
     try {
-      token = await this.tokens.getToken(REPO_MIRROR_GITHUB_PERMISSIONS, this.installationId, [repo.repoId]);
+      token = await this.tokens.getToken(REPO_MIRROR_GITHUB_PERMISSIONS, repo.installationId, [repo.repoId]);
     } catch {
       throw new RepoSyncError("repo_sync_failed");
     }
@@ -91,13 +92,14 @@ export interface LinkedRepo {
   repoId: number;
   fullName: string;
   defaultBranch: string;
+  installationId: number;
 }
 
-/** The single, usable GitHub repository linked to a project on the configured installation (fail closed). */
+/** The single, usable GitHub repository linked to a project on an active installation owned by the org (fail closed). */
 export async function loadLinkedRepo(
   pool: Pool,
   target: { orgId: string; projectSlug: string },
-  installationId: number,
+  installationOrFallback?: number | LegacyInstallationFallback,
 ): Promise<LinkedRepo> {
   const rows = (
     await pool.query<{
@@ -120,17 +122,32 @@ export async function loadLinkedRepo(
   if (rows.length > 1) throw new RepoSyncError("repo_ambiguous");
   const repo = rows[0]!;
   const defaultBranch = repo.default_branch ?? "";
+  const repoInstId = repo.installation_id !== null ? Number(repo.installation_id) : null;
   if (
     repo.removed_at !== null ||
     repo.archived === true ||
-    repo.installation_id === null ||
-    Number(repo.installation_id) !== installationId ||
+    repoInstId === null ||
     !BRANCH_RE.test(defaultBranch) ||
     defaultBranch.includes("..")
   ) {
     throw new RepoSyncError("repo_unavailable");
   }
-  return { repoId: Number(repo.repo_id), fullName: repo.full_name, defaultBranch };
+  if (typeof installationOrFallback === "number") {
+    if (repoInstId !== installationOrFallback) {
+      throw new RepoSyncError("repo_unavailable");
+    }
+  } else {
+    const owned = await isInstallationOwnedByOrg(pool, target.orgId, repoInstId, installationOrFallback);
+    if (!owned) {
+      throw new RepoSyncError("repo_unavailable");
+    }
+  }
+  return {
+    repoId: Number(repo.repo_id),
+    fullName: repo.full_name,
+    defaultBranch,
+    installationId: repoInstId,
+  };
 }
 
 export interface RunPublishTarget {
@@ -162,13 +179,13 @@ export class GithubRunPublisher {
     private readonly pool: Pool,
     private readonly tokens: Pick<InstallationTokenProvider, "getToken">,
     private readonly github: Pick<GithubHttpClient, "createPullRequest">,
-    private readonly installationId: number,
+    private readonly installationOrFallback?: number | LegacyInstallationFallback,
     private readonly push: (options: PushRunBranchOptions) => Promise<void> = pushRunBranch,
     private readonly readBranchSha: (repoPath: string, branch: string) => Promise<string> = defaultReadBranchSha,
   ) {}
 
   async publish(target: RunPublishTarget): Promise<RunPublishResult> {
-    const repo = await loadLinkedRepo(this.pool, target, this.installationId);
+    const repo = await loadLinkedRepo(this.pool, target, this.installationOrFallback);
     if (!target.branch.startsWith("ai/") || !SHA_RE.test(target.headSha)) {
       throw new RepoSyncError("publish_branch_mismatch");
     }
@@ -180,7 +197,7 @@ export class GithubRunPublisher {
 
     let token: string;
     try {
-      token = await this.tokens.getToken(RUN_PUBLISH_GITHUB_PERMISSIONS, this.installationId, [repo.repoId]);
+      token = await this.tokens.getToken(RUN_PUBLISH_GITHUB_PERMISSIONS, repo.installationId, [repo.repoId]);
     } catch {
       throw new RepoSyncError("publish_push_failed");
     }

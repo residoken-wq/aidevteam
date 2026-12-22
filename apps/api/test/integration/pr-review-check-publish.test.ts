@@ -252,6 +252,12 @@ beforeAll(async () => {
     [REPO_MAIN_ID, REPO_ORG_B_ID, INSTALLATION_ID, REPO_AC4_ID],
   );
   await pool.query(
+    `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+     VALUES ($1, $2, 'example-org', 900000001)
+     ON CONFLICT (installation_id) DO NOTHING`,
+    [orgAId, INSTALLATION_ID],
+  );
+  await pool.query(
     `INSERT INTO project_repositories (org_id, project_id, repo_id)
      VALUES ($1, $2, $3), ($4, $5, $6), ($1, $2, $7)`,
     [orgAId, projAId, REPO_MAIN_ID, orgBId, projBId, REPO_ORG_B_ID, REPO_AC4_ID],

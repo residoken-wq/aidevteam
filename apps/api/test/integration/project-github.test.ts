@@ -709,6 +709,12 @@ describe("UXR-16 POST /projects/:slug/github/linkable-repos/sync", () => {
   });
 
   it("returns 502 github_unavailable without partial writes when GitHub fails", async () => {
+    await pool.query(
+      `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+       VALUES ($1, 187716338, 'example-org', 900000001)
+       ON CONFLICT (installation_id) DO NOTHING`,
+      [orgAId],
+    );
     fetchMode = "fail";
     const res = await syncApi()
       .post("/projects/proj-gh-empty/github/linkable-repos/sync")
@@ -726,11 +732,18 @@ describe("UXR-16 POST /projects/:slug/github/linkable-repos/sync", () => {
   });
 
   it("returns 409 sync_in_progress when advisory lock github_repo_sync is held", async () => {
+    await pool.query(
+      `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+       VALUES ($1, 187716338, 'example-org', 900000001)
+       ON CONFLICT (installation_id) DO NOTHING`,
+      [orgAId],
+    );
     const holder = await pool.connect();
     try {
       await holder.query("BEGIN");
       const lockRes = await holder.query<{ acquired: boolean }>(
-        "SELECT pg_try_advisory_xact_lock(hashtext('github_repo_sync')) AS acquired",
+        "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS acquired",
+        [`github_repo_sync:${orgAId}`],
       );
       expect(lockRes.rows[0]!.acquired).toBe(true);
 
@@ -748,6 +761,12 @@ describe("UXR-16 POST /projects/:slug/github/linkable-repos/sync", () => {
   });
 
   it("syncs paginated repos with minimal metadata:read token, records audit, updates linkable-repos, and enforces 30s cooldown (429)", async () => {
+    await pool.query(
+      `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+       VALUES ($1, 187716338, 'example-org', 900000001)
+       ON CONFLICT (installation_id) DO NOTHING`,
+      [orgAId],
+    );
     fetchMode = "ok";
     const callsBefore = repoCallCount;
 
@@ -848,10 +867,10 @@ describe("UXR-19 GET /projects/:slug/github/status", () => {
       // Seed webhook delivery
       const webhookTime = new Date("2026-12-19T07:30:00.000Z");
       await pool.query(
-        `INSERT INTO github_webhook_deliveries (delivery_id, body_sha256, event, status, received_at)
-         VALUES ($1, $2, 'installation_repositories', 'received', $3)
+        `INSERT INTO github_webhook_deliveries (org_id, delivery_id, body_sha256, event, status, received_at)
+         VALUES ($1, $2, $3, 'installation_repositories', 'received', $4)
          ON CONFLICT (delivery_id) DO NOTHING`,
-        ["uxr19-delivery-1", "1".repeat(64), webhookTime],
+        [orgAId, "uxr19-delivery-1", "1".repeat(64), webhookTime],
       );
 
       // Seed an older sync audit for Org A and a NEWER sync audit for Org B

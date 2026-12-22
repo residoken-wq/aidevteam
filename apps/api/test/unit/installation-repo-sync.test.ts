@@ -50,15 +50,24 @@ function makeReq(orgId = ORG_A, userId = "user-1", githubUserId = 900000001): Re
   return req;
 }
 
-function createMockDb(opts: { lockAcquired?: boolean; cooldownHit?: boolean } = {}) {
+function createMockDb(opts: { lockAcquired?: boolean; cooldownHit?: boolean; installationId?: number | null } = {}) {
   const txLog: string[] = [];
   const upserts: unknown[][] = [];
   const audits: unknown[][] = [];
   let released = false;
+  const mockInstallationId = opts.installationId === undefined ? 187716338 : opts.installationId;
 
   const queryFn = async (sql: string, params: unknown[] = []) => {
     if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") {
       txLog.push(sql);
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("FROM org_github_installations")) {
+      return mockInstallationId !== null
+        ? { rows: [{ installation_id: String(mockInstallationId) }], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
+    }
+    if (sql.includes("FROM orgs WHERE id = $1 AND slug = $2")) {
       return { rows: [], rowCount: 0 };
     }
     if (sql.includes("pg_try_advisory_xact_lock")) {
@@ -115,9 +124,6 @@ describe("GithubInstallationRepoSyncService & ProjectGithubController sync (UXR-
 
       const configs = [
         testConfig(),
-        testConfig({
-          githubIssues: { enabled: false, appId: 6002521, installationId: null, privateKeyFile: validFile },
-        }),
         testConfig({
           githubIssues: { enabled: false, appId: null, installationId: 187716338, privateKeyFile: validFile },
         }),
@@ -232,7 +238,7 @@ describe("GithubInstallationRepoSyncService & ProjectGithubController sync (UXR-
 
     expect(res).toEqual({ seen: 2, upserted: 2 });
     expect(getToken).toHaveBeenCalledTimes(1);
-    expect(getToken).toHaveBeenCalledWith(INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS);
+    expect(getToken).toHaveBeenCalledWith(INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS, 187716338);
     expect(INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS).toEqual({ metadata: "read" });
     expect(fetchCount).toBe(2);
     expect(db.txLog).toEqual(["BEGIN", "COMMIT"]);

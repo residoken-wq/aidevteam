@@ -1,6 +1,7 @@
-import { Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
+import type { Pool } from "@aidevteam/db";
+import { ConflictException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { readGithubIssuesPrivateKey, type AppConfig } from "../config";
-import { APP_CONFIG, GITHUB_ISSUE_FETCH, GITHUB_ISSUE_PRIVATE_KEY } from "../tokens";
+import { APP_CONFIG, DB_POOL, GITHUB_ISSUE_FETCH, GITHUB_ISSUE_PRIVATE_KEY } from "../tokens";
 import { GithubAppJwtSigner } from "./client/app-jwt";
 import { classifyGithubClientError, GithubClientInputError } from "./client/errors";
 import { GithubHttpClient } from "./client/github-http";
@@ -8,8 +9,10 @@ import {
   InstallationTokenProvider,
   ISSUE_CREATE_GITHUB_PERMISSIONS,
 } from "./client/installation-token";
+import { installationForRepo, legacyInstallationFallbackFromConfig } from "./org-installation";
 
 export interface CreateGithubIssueInput {
+  orgId?: string;
   repoId: number;
   fullName: string;
   title: string;
@@ -33,6 +36,7 @@ export class GithubIssueService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Optional() @Inject(GITHUB_ISSUE_FETCH) fetchFn?: typeof fetch,
     @Optional() @Inject(GITHUB_ISSUE_PRIVATE_KEY) preloadedPem?: string | null,
+    @Optional() @Inject(DB_POOL) private readonly pool?: Pool,
   ) {
     this.enabled = config.githubIssues.enabled;
     if (!this.enabled) {
@@ -40,11 +44,7 @@ export class GithubIssueService {
     }
 
     const pem = preloadedPem ?? readGithubIssuesPrivateKey(config);
-    if (
-      pem === null ||
-      config.githubIssues.appId === null ||
-      config.githubIssues.installationId === null
-    ) {
+    if (pem === null || config.githubIssues.appId === null) {
       throw new Error("invalid GitHub issues configuration");
     }
 
@@ -74,9 +74,26 @@ export class GithubIssueService {
     }
     const [owner, repo] = parts;
 
+    let installationIdOverride: number | undefined;
+    if (this.pool && input.orgId) {
+      const resolved = await installationForRepo(
+        this.pool,
+        input.orgId,
+        input.repoId,
+        legacyInstallationFallbackFromConfig(this.config),
+      );
+      if (resolved === null) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: "github_installation_not_configured",
+        });
+      }
+      installationIdOverride = resolved;
+    }
+
     const token = await this.tokenProvider.getToken(
       ISSUE_CREATE_GITHUB_PERMISSIONS,
-      undefined,
+      installationIdOverride,
       [input.repoId],
     );
     const created = await this.httpClient.createIssue(token, owner, repo, {

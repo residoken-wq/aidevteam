@@ -294,6 +294,13 @@ export class ProjectGithubController {
              WHERE pr_other.repo_id = gr.id
                AND pr_other.org_id <> $1
           )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM org_github_installations ogi
+             WHERE ogi.installation_id = gr.installation_id
+               AND ogi.revoked_at IS NULL
+               AND ogi.org_id <> $1
+          )
         ORDER BY gr.full_name ASC, gr.id ASC`,
       [orgId],
     );
@@ -328,7 +335,10 @@ export class ProjectGithubController {
 
     const [webhookRes, syncRes, linkableRepos, linkedRes] = await Promise.all([
       this.pool.query<{ last_webhook_at: Date | string | null }>(
-        `SELECT max(received_at) AS last_webhook_at FROM github_webhook_deliveries`,
+        `SELECT max(received_at) AS last_webhook_at
+           FROM github_webhook_deliveries
+          WHERE org_id = $1`,
+        [org.orgId],
       ),
       this.pool.query<{ last_repo_sync_at: Date | string | null }>(
         `SELECT max(occurred_at) AS last_repo_sync_at

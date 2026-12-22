@@ -64,13 +64,14 @@ export class GithubSyncService {
 
       const sel = await client.query<{
         id: string;
+        org_id: string | null;
         event: string;
         action: string | null;
         installation_id: string | null;
         payload: unknown;
         received_at: Date;
       }>(
-        `SELECT id, event, action, installation_id, payload, received_at
+        `SELECT id, org_id, event, action, installation_id, payload, received_at
            FROM github_webhook_deliveries
           WHERE process_state = 'pending'
             AND (next_attempt_at IS NULL OR next_attempt_at <= now())
@@ -131,6 +132,18 @@ export class GithubSyncService {
 
       const orderedOps = orderSyncOperations(result.operations);
       for (const op of orderedOps) {
+        if (row.org_id !== null) {
+          const targetRepoId = getSyncOpRepoId(op);
+          if (targetRepoId !== null) {
+            const otherOrg = await client.query(
+              `SELECT 1 FROM project_repositories WHERE repo_id = $1 AND org_id <> $2 LIMIT 1`,
+              [targetRepoId, row.org_id],
+            );
+            if ((otherOrg.rowCount ?? 0) > 0) {
+              continue;
+            }
+          }
+        }
         if (this.options?.onBeforeApplyOperation) {
           await this.options.onBeforeApplyOperation(op, client);
         }
@@ -177,5 +190,24 @@ export class GithubSyncService {
     } finally {
       client.release();
     }
+  }
+}
+
+function getSyncOpRepoId(op: SyncOperation): number | null {
+  switch (op.kind) {
+    case "upsert_repository":
+      return op.repo.id;
+    case "upsert_pull_request":
+      return op.pr.repoId;
+    case "upsert_issue":
+      return op.issue.repoId;
+    case "upsert_check_run":
+      return op.checkRun.repoId;
+    case "upsert_commit_status":
+      return op.commitStatus.repoId;
+    case "enqueue_approval_verification":
+      return op.verification.repoId;
+    case "mark_installation_repositories_removed":
+      return null;
   }
 }

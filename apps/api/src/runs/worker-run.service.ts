@@ -22,6 +22,7 @@ import {
   RUN_PUBLISH_GITHUB_PERMISSIONS,
   runPullRequestBody,
 } from "../github/repo-sync";
+import { legacyInstallationFallbackFromConfig } from "../github/org-installation";
 import { ManagerError } from "../manager/errors";
 import { ClaudeCodingAdapter } from "../providers/claude-coding-adapter";
 import { APP_CONFIG, DB_POOL, WORKER_RUN_DEPS } from "../tokens";
@@ -43,7 +44,7 @@ export interface WorkerRunDeps {
   github: Pick<GithubHttpClient, "createPullRequest" | "getPullRequest">;
   /** Defaults to ClaudeCodingAdapter on the app pool (budget reserved per org, as for local runs). */
   proposer?: CodingProposer;
-  installationId: number;
+  installationId?: number | null;
 }
 
 export interface HeldRun {
@@ -100,13 +101,13 @@ export class WorkerRunService {
     const deps = this.requireCoding();
     if (purpose === "push" && !this.config.workerApi?.coding?.publishEnabled) fail(403, "publish_disabled");
     const ctx = await this.requireHeldRun(held);
-    const repo = await this.linkedRepo(ctx, deps);
+    const repo = await this.linkedRepo(ctx);
     if (purpose === "push") await this.reserveOnce(held, ctx, "worker_api.push_token_issued", "push_token_already_issued");
     let token: string;
     try {
       token = await deps.tokens.getToken(
         purpose === "push" ? RUN_PUBLISH_GITHUB_PERMISSIONS : REPO_MIRROR_GITHUB_PERMISSIONS,
-        deps.installationId,
+        repo.installationId,
         [repo.repoId],
       );
     } catch {
@@ -218,12 +219,12 @@ export class WorkerRunService {
     const ctx = await this.requireHeldRun(held);
     this.contract(ctx);
     if (input.branch !== runBranchName(ctx.taskNumber, ctx.title, held.runId)) fail(422, "branch_mismatch");
-    const repo = await this.linkedRepo(ctx, deps);
+    const repo = await this.linkedRepo(ctx);
     await this.reserveOnce(held, ctx, "worker_api.pull_request_requested", "pull_request_already_requested");
 
     let token: string;
     try {
-      token = await deps.tokens.getToken(RUN_PUBLISH_GITHUB_PERMISSIONS, deps.installationId, [repo.repoId]);
+      token = await deps.tokens.getToken(RUN_PUBLISH_GITHUB_PERMISSIONS, repo.installationId, [repo.repoId]);
     } catch {
       fail(502, "github_token_failed");
     }
@@ -292,9 +293,13 @@ export class WorkerRunService {
     }
   }
 
-  private async linkedRepo(ctx: CodingRunContext, deps: WorkerRunDeps) {
+  private async linkedRepo(ctx: CodingRunContext) {
     try {
-      return await loadLinkedRepo(this.pool, { orgId: ctx.orgId, projectSlug: ctx.projectSlug }, deps.installationId);
+      return await loadLinkedRepo(
+        this.pool,
+        { orgId: ctx.orgId, projectSlug: ctx.projectSlug },
+        legacyInstallationFallbackFromConfig(this.config),
+      );
     } catch (err) {
       if (err instanceof RepoSyncError) fail(409, err.code);
       throw err;

@@ -26,6 +26,7 @@ import {
   INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS,
   InstallationTokenProvider,
 } from "./client/installation-token";
+import { installationForOrg, legacyInstallationFallbackFromConfig } from "./org-installation";
 import { buildMinimalRepoOp, type SyncOperation } from "./sync/processor";
 import { orderSyncOperations, upsertRepository } from "./sync/upserts";
 
@@ -121,7 +122,7 @@ export class GithubInstallationRepoSyncService {
     return isGithubAppSyncConfigured(this.config, this.preloadedPem);
   }
 
-  private resolveClient(): InstallationRepoSyncClient | null {
+  private resolveClient(): Omit<InstallationRepoSyncClient, "installationId"> | null {
     if (this.injectedClient) {
       return this.injectedClient;
     }
@@ -129,9 +130,9 @@ export class GithubInstallationRepoSyncService {
       return this.cachedClient;
     }
 
-    const { appId, installationId, privateKeyFile } = selectGithubAppSyncConfig(this.config);
+    const { appId, privateKeyFile } = selectGithubAppSyncConfig(this.config);
 
-    if (appId === null || installationId === null) {
+    if (appId === null) {
       return null;
     }
 
@@ -159,13 +160,12 @@ export class GithubInstallationRepoSyncService {
     const signer = new GithubAppJwtSigner(appId, pem);
     const httpClient = new GithubHttpClient({ fetchFn: this.fetchFn });
     const tokenProvider = new InstallationTokenProvider({
-      installationId,
       signer,
       httpClient,
     });
 
     this.cachedClient = {
-      installationId,
+      installationId: 0,
       tokenProvider,
       github: httpClient,
     };
@@ -181,15 +181,28 @@ export class GithubInstallationRepoSyncService {
       });
     }
 
+    const installationId = await installationForOrg(
+      this.pool,
+      input.orgId,
+      legacyInstallationFallbackFromConfig(this.config),
+    );
+    if (installationId === null) {
+      throw new ConflictException({
+        statusCode: 409,
+        message: "github_installation_not_configured",
+      });
+    }
+
     const dbClient = await this.pool.connect();
     let txOpen = false;
     try {
       await dbClient.query("BEGIN");
       txOpen = true;
 
+      const orgLockKey = `${GITHUB_REPO_SYNC_LOCK_KEY}:${input.orgId}`;
       const lockRes = await dbClient.query<{ acquired: boolean }>(
         "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS acquired",
-        [GITHUB_REPO_SYNC_LOCK_KEY],
+        [orgLockKey],
       );
       if (!lockRes.rows[0]?.acquired) {
         await dbClient.query("ROLLBACK");
@@ -201,10 +214,11 @@ export class GithubInstallationRepoSyncService {
         `SELECT occurred_at
            FROM audit_events
           WHERE action = 'github.repos_synced'
+            AND org_id = $2
             AND occurred_at > now() - ($1::int * interval '1 second')
           ORDER BY occurred_at DESC
           LIMIT 1`,
-        [GITHUB_REPO_SYNC_COOLDOWN_SECONDS],
+        [GITHUB_REPO_SYNC_COOLDOWN_SECONDS, input.orgId],
       );
       if (cooldownRes.rows.length > 0) {
         await dbClient.query("ROLLBACK");
@@ -219,6 +233,7 @@ export class GithubInstallationRepoSyncService {
       try {
         const token = await clientConfig.tokenProvider.getToken(
           INSTALLATION_REPO_LIST_GITHUB_PERMISSIONS,
+          installationId,
         );
         repos = await clientConfig.github.listInstallationRepositories(token);
       } catch {
@@ -234,7 +249,7 @@ export class GithubInstallationRepoSyncService {
       for (const repo of repos) {
         dedupedOps.set(
           repo.id,
-          buildMinimalRepoOp(repo, clientConfig.installationId, {
+          buildMinimalRepoOp(repo, installationId, {
             markRemoved: false,
             clearRemoved: true,
             removedAt: null,
@@ -260,7 +275,7 @@ export class GithubInstallationRepoSyncService {
         actorUserId: input.actorUserId,
         actorGithubUserId: input.actorGithubUserId,
         targetType: "github_installation",
-        targetId: String(clientConfig.installationId),
+        targetId: String(installationId),
         requestId: input.requestId,
         metadata: {
           projectSlug: input.projectSlug,
