@@ -48,11 +48,12 @@ async function contextFor(browser, token) {
     const card = page.getByTestId(`task-${n}`);
     await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
-    const done = page.waitForResponse(
-      (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
-    );
-    await card.getByRole("button", { name: "Chuyển" }).click();
-    await done;
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
+      ),
+      card.getByRole("button", { name: "Chuyển" }).click(),
+    ]);
   };
 
   let runAId = "";
@@ -179,11 +180,12 @@ async function contextFor(browser, token) {
 
       const depForm = cardB.getByRole("form", { name: "Thêm phụ thuộc cho task #2" });
       await depForm.getByLabel("Số task phụ thuộc").fill("1");
-      const postDep = maintPage.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
-      );
-      await depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click();
-      await postDep;
+      await Promise.all([
+        maintPage.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
+        ),
+        depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click(),
+      ]);
 
       // Card B now displays "Bị chặn"
       const blockedLabel = cardB.getByTestId("task-2-blocked");
@@ -192,16 +194,16 @@ async function contextFor(browser, token) {
 
       // Attempt to dispatch B -> confirmation dialog -> 409 task_blocked
       const dispatchForm = cardB.getByRole("form", { name: "Chạy mock task #2" });
-      const postDisp = maintPage.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dispatch"),
-      );
       await dispatchForm.getByRole("button", { name: "Chạy mock" }).click();
 
       const confirmDialog = maintPage.locator("dialog[open]");
       await confirmDialog.waitFor();
-      await confirmDialog.getByRole("button", { name: "Xác nhận", exact: true }).click();
-
-      const res = await postDisp;
+      const [res] = await Promise.all([
+        maintPage.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dispatch"),
+        ),
+        confirmDialog.getByRole("button", { name: "Xác nhận", exact: true }).click(),
+      ]);
       assert.equal(res.status(), 409, "Dispatching blocked task must return 409 Conflict");
 
       // Error message is displayed in dispatch form

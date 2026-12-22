@@ -47,9 +47,10 @@ async function contextFor(browser, token) {
     const card = page.getByTestId(`task-${n}`);
     await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
-    const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
-    await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-    await done;
+    await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`)),
+      card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+    ]);
   };
   const createTask = async (page, title, description) => {
     await page.getByTestId("toggle-create-task-panel").click();
@@ -96,9 +97,10 @@ async function contextFor(browser, token) {
     });
 
     await step("drag a card BACKLOG → Cần làm", async () => {
-      const committed = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/tasks/1/transitions"));
-      await page.getByTestId("task-1").dragTo(page.getByTestId("col-TODO"), GRAB);
-      await committed;
+      await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/tasks/1/transitions")),
+        page.getByTestId("task-1").dragTo(page.getByTestId("col-TODO"), GRAB),
+      ]);
       await inCol(page, "TODO", 1).waitFor();
       await page.reload();
       await inCol(page, "TODO", 1).waitFor();
