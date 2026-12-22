@@ -169,6 +169,11 @@ beforeAll(async () => {
   ).rows[0]!.id;
   userId = (await pool.query<{ id: string }>("SELECT id FROM users ORDER BY created_at LIMIT 1")).rows[0]!.id;
   await pool.query(
+    `INSERT INTO org_github_installations (org_id, installation_id, account_login, created_by_github_user_id)
+     VALUES ($1, $2, 'org-test-a', 900000001)`,
+    [orgId, INSTALLATION_ID],
+  );
+  await pool.query(
     "INSERT INTO github_repositories (id, installation_id, full_name, default_branch) VALUES ($1, $2, 'example-org/remote-repo', 'main')",
     [REPO_ID, INSTALLATION_ID],
   );
