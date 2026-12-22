@@ -333,19 +333,19 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(openedAudits.rows[0]!.n).toBe(1);
   });
 
-  it("4. blocks direct SQL second insert for the same (project_id, train_date) with unique_violation", async () => {
-    const existing = await pool.query<{ train_date: string }>(
-      "SELECT train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
+  it("4. blocks direct SQL second insert for the same (project_id, train_date, train_window) with unique_violation", async () => {
+    const existing = await pool.query<{ train_date: string; train_window: string }>(
+      "SELECT train_date::text, train_window FROM release_trains WHERE project_id = $1 LIMIT 1",
       [projAId],
     );
-    const trainDate = existing.rows[0]!.train_date;
+    const { train_date: trainDate, train_window: trainWindow } = existing.rows[0]!;
 
     let dupErr: unknown;
     try {
       await pool.query(
-        `INSERT INTO release_trains (org_id, project_id, train_date, state, opened_by_github_user_id)
-         VALUES ($1, $2, $3::date, 'open', $4)`,
-        [orgAId, projAId, trainDate, ALLOWLISTED_USER_ID],
+        `INSERT INTO release_trains (org_id, project_id, train_date, train_window, state, opened_by_github_user_id)
+         VALUES ($1, $2, $3::date, $4, 'open', $5)`,
+        [orgAId, projAId, trainDate, trainWindow, ALLOWLISTED_USER_ID],
       );
     } catch (err) {
       dupErr = err;
