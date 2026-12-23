@@ -4,11 +4,15 @@
 #
 # What it does (add mode, default):
 #   1. Validates --org <slug>, --label, --concurrency (1|2), and total VPS concurrency against --global-cap (default 3).
-#   2. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (owner aidevrunner, 0750) and installs the
-#      template systemd unit aidevteam-remote-worker@.service.
-#   3. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:aidevrunner) from remote-worker.env.example ONLY if
-#      missing (never overwrites an existing env file, never reads or touches any token file).
-#   4. Prints next steps: create an org runner credential via Control Center admin CLI, write the token (0400),
+#   2. Derives a safe <=32-char per-org Linux user/group (aidevrunner-<slug> or adr-<prefix>-<hash6>) and creates
+#      the system user/group (`useradd --system --no-create-home --shell /usr/sbin/nologin`) if missing.
+#   3. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (0750, owner <user>:<group>), installs the
+#      template unit aidevteam-remote-worker@.service, and writes drop-in
+#      /etc/systemd/system/aidevteam-remote-worker@<slug>.service.d/user.conf (User=<user>, Group=<group>).
+#   4. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:<group>) from remote-worker.env.example ONLY if
+#      missing (never overwrites an existing env file, never reads or prints any token content). If an existing
+#      env/token file is present, normalizes ownership/mode (env 0640 root:<group>, token 0400 <user>:<group>).
+#   5. Prints next steps: create an org runner credential via Control Center admin CLI, write the token (0400),
 #      run preflight.sh --org <slug>, then `systemctl enable --now aidevteam-remote-worker@<slug>`.
 #
 # What it does (--remove):
@@ -35,6 +39,11 @@ RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 RUNNER_USER="${RUNNER_USER:-aidevrunner}"
 TEMPLATE_UNIT="aidevteam-remote-worker@.service"
+ORG_USER_LIB="$SCRIPT_DIR/org-user-lib.sh"
+
+[ -f "$ORG_USER_LIB" ] || die_err "missing $(basename "$ORG_USER_LIB") next to this script"
+# shellcheck source=deploy/runner/org-user-lib.sh
+source "$ORG_USER_LIB"
 
 ORG=""
 LABEL=""
@@ -89,7 +98,12 @@ run() {
   fi
 }
 
+ORG_USER="$(org_linux_user "$ORG")" || die_err "failed to derive Linux user for org '$ORG'"
+ORG_GROUP="$ORG_USER"
+
 SERVICE_INSTANCE="aidevteam-remote-worker@${ORG}"
+DROPIN_DIR="$SYSTEMD_DIR/${SERVICE_INSTANCE}.service.d"
+DROPIN_FILE="$DROPIN_DIR/user.conf"
 ORG_DATA_DIR="$RUNNER_DATA/orgs/$ORG"
 ORG_REPOS_DIR="$ORG_DATA_DIR/repos"
 ORG_WORKTREES_DIR="$ORG_DATA_DIR/worktrees"
@@ -191,18 +205,52 @@ fi
 
 if ! $DRY_RUN; then
   [ "$(id -u)" -eq 0 ] || die_arg "run as root"
-  for cmd in systemctl install id; do
+  for cmd in systemctl install id useradd chmod chown; do
     command -v "$cmd" >/dev/null 2>&1 || die_err "required command not found: $cmd"
   done
-  id -u "$RUNNER_USER" >/dev/null 2>&1 || die_err "service user '$RUNNER_USER' does not exist (run install-remote-worker.sh first)"
 fi
 
-# ---------- directories and systemd template unit ----------
-run install -d -m 0750 -o "$RUNNER_USER" -g "$RUNNER_USER" \
-  "$RUNNER_DATA/orgs" "$ORG_DATA_DIR" "$ORG_REPOS_DIR" "$ORG_WORKTREES_DIR"
-run install -d -m 0750 -o root -g "$RUNNER_USER" "$RUNNER_ETC/orgs"
-run install -d -m 0755 -o root -g root "$SYSTEMD_DIR"
+# ---------- per-org Linux user/group, directories, systemd unit and drop-in ----------
+if $DRY_RUN || ! id -u "$ORG_USER" >/dev/null 2>&1; then
+  if ! $DRY_RUN && command -v getent >/dev/null 2>&1 && getent group "$ORG_GROUP" >/dev/null 2>&1; then
+    run useradd --system --no-create-home --shell /usr/sbin/nologin -g "$ORG_GROUP" "$ORG_USER"
+  else
+    run useradd --system --no-create-home --shell /usr/sbin/nologin "$ORG_USER"
+  fi
+fi
+
+# Parent directories allow traversal (--x) for per-org users without exposing directory listings.
+if [ -d "$RUNNER_DATA" ]; then
+  run chmod o+x "$RUNNER_DATA"
+else
+  run install -d -m 0751 -o root -g root "$RUNNER_DATA"
+fi
+run install -d -m 0711 -o root -g root "$RUNNER_DATA/orgs"
+run install -d -m 0750 -o "$ORG_USER" -g "$ORG_GROUP" \
+  "$ORG_DATA_DIR" "$ORG_REPOS_DIR" "$ORG_WORKTREES_DIR"
+run chown -R "$ORG_USER:$ORG_GROUP" "$ORG_DATA_DIR"
+run chmod 0750 "$ORG_DATA_DIR" "$ORG_REPOS_DIR" "$ORG_WORKTREES_DIR"
+
+if [ -d "$RUNNER_ETC" ]; then
+  run chmod o+x "$RUNNER_ETC"
+else
+  run install -d -m 0751 -o root -g root "$RUNNER_ETC"
+fi
+run install -d -m 0711 -o root -g root "$RUNNER_ETC/orgs"
+run install -d -m 0755 -o root -g root "$SYSTEMD_DIR" "$DROPIN_DIR"
 run install -m 0644 -o root -g root "$SCRIPT_DIR/$TEMPLATE_UNIT" "$SYSTEMD_DIR/$TEMPLATE_UNIT"
+
+[ -L "$DROPIN_FILE" ] && die_err "$DROPIN_FILE must not be a symlink"
+if $DRY_RUN; then
+  echo "DRY-RUN: write $DROPIN_FILE (User=$ORG_USER, Group=$ORG_GROUP, mode 0644, owner root:root)"
+else
+  tmp_dropin="$(mktemp "${TMPDIR:-/tmp}/org-runner-user-conf.XXXXXX")"
+  trap 'rm -f "$tmp_dropin"' EXIT
+  printf '[Service]\nUser=%s\nGroup=%s\n' "$ORG_USER" "$ORG_GROUP" > "$tmp_dropin"
+  install -m 0644 -o root -g root "$tmp_dropin" "$DROPIN_FILE"
+  rm -f "$tmp_dropin"
+  trap - EXIT
+fi
 run systemctl daemon-reload
 
 # ---------- org env file (only when missing; never overwrite, never touch token file) ----------
@@ -231,28 +279,39 @@ render_org_env() {
 
 if [ -e "$ORG_ENV" ]; then
   echo "keep existing $ORG_ENV (not read, not overwritten)"
+  run chown "root:$ORG_GROUP" "$ORG_ENV"
+  run chmod 0640 "$ORG_ENV"
 elif $DRY_RUN; then
-  echo "DRY-RUN: render $SCRIPT_DIR/remote-worker.env.example -> $ORG_ENV (mode 0640, owner root:$RUNNER_USER)"
+  echo "DRY-RUN: render $SCRIPT_DIR/remote-worker.env.example -> $ORG_ENV (mode 0640, owner root:$ORG_GROUP)"
 else
   tmp_env="$(mktemp "${TMPDIR:-/tmp}/org-runner-env.XXXXXX")"
   trap 'rm -f "$tmp_env"' EXIT
   render_org_env "$SCRIPT_DIR/remote-worker.env.example" > "$tmp_env"
-  install -m 0640 -o root -g "$RUNNER_USER" "$tmp_env" "$ORG_ENV"
+  install -m 0640 -o root -g "$ORG_GROUP" "$tmp_env" "$ORG_ENV"
   rm -f "$tmp_env"
   trap - EXIT
 fi
 
+if [ -L "$ORG_TOKEN_PATH" ]; then
+  die_err "$ORG_TOKEN_PATH must not be a symlink"
+elif [ -f "$ORG_TOKEN_PATH" ]; then
+  run chown "$ORG_USER:$ORG_GROUP" "$ORG_TOKEN_PATH"
+  run chmod 0400 "$ORG_TOKEN_PATH"
+fi
+
 cat <<EOF
-Org runner provisioned (service NOT started; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
+Org runner provisioned (service NOT started; user ${ORG_USER}:${ORG_GROUP}; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
 Next steps for the operator:
   1. Create an org runner credential on Control Center (prints token once):
        node packages/db/dist/admin-cli.js runner credential create ${ORG} ${LABEL} 90 <github_user_id> --max-concurrency ${CONCURRENCY}
-  2. Write the token (without trailing newline) into ${ORG_TOKEN_PATH} (0400, owner ${RUNNER_USER}):
-       sudo install -m 0400 -o ${RUNNER_USER} -g ${RUNNER_USER} /dev/null ${ORG_TOKEN_PATH}
+  2. Write the token (without trailing newline) into ${ORG_TOKEN_PATH} (0400, owner ${ORG_USER}:${ORG_GROUP}):
+       sudo install -m 0400 -o ${ORG_USER} -g ${ORG_GROUP} /dev/null ${ORG_TOKEN_PATH}
        # paste token safely without shell history (e.g. read -rs tok; printf '%s' "\$tok" | sudo tee ${ORG_TOKEN_PATH} >/dev/null)
   3. Review and edit ${ORG_ENV} (CONTROL_CENTER_URL, CODING_TEST_IMAGE, flags).
-  4. Verify with preflight:
+  4. Apply host egress firewall for ${ORG_USER} if enabled:
+       sudo deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --user ${ORG_USER} --apply
+  5. Verify with preflight:
        sudo deploy/runner/preflight.sh --control-center-url https://<domain>/api --org ${ORG}
-  5. Enable and start:
+  6. Enable and start:
        sudo systemctl enable --now ${SERVICE_INSTANCE}
 EOF
