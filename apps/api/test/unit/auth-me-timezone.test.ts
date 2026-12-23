@@ -18,12 +18,14 @@ describe("AuthController.me & RbacService org timezone (MO-09B)", () => {
           {
             org_id: "org-a-id",
             slug: "org-test-a",
+            name: "Org Test A",
             timezone: "Asia/Ho_Chi_Minh",
             roles: ["org_admin"],
           },
           {
             org_id: "org-b-id",
             slug: "org-test-b",
+            name: "Org Test B",
             timezone: "UTC",
             roles: ["viewer"],
           },
@@ -35,8 +37,8 @@ describe("AuthController.me & RbacService org timezone (MO-09B)", () => {
 
     const memberships = await rbac.memberships("user-1");
     expect(memberships).toEqual([
-      { orgId: "org-a-id", orgSlug: "org-test-a", timezone: "Asia/Ho_Chi_Minh", roles: ["org_admin"] },
-      { orgId: "org-b-id", orgSlug: "org-test-b", timezone: "UTC", roles: ["viewer"] },
+      { orgId: "org-a-id", orgSlug: "org-test-a", orgName: "Org Test A", timezone: "Asia/Ho_Chi_Minh", roles: ["org_admin"] },
+      { orgId: "org-b-id", orgSlug: "org-test-b", orgName: "Org Test B", timezone: "UTC", roles: ["viewer"] },
     ]);
 
     const orgA = rbac.resolveOrg(memberships, "org-a-id");
@@ -72,6 +74,10 @@ describe("AuthController.me & RbacService org timezone (MO-09B)", () => {
     expect(meA.orgs).toEqual([
       { slug: "org-test-a", roles: ["org_admin"] },
       { slug: "org-test-b", roles: ["viewer"] },
+    ]);
+    expect(meA.memberships).toEqual([
+      { slug: "org-test-a", name: "Org Test A", roles: ["org_admin"] },
+      { slug: "org-test-b", name: "Org Test B", roles: ["viewer"] },
     ]);
 
     const reqB = { query: { timezone: "Asia/Tokyo" }, headers: {} } as unknown as Request;

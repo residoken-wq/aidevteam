@@ -41,6 +41,8 @@ import { RunMetricsController } from "./run-metrics/run-metrics.controller";
 import { RunMetricsService } from "./run-metrics/run-metrics.service";
 import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
 import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service";
+import { BudgetsController } from "./budgets/budgets.controller";
+import { BudgetsService } from "./budgets/budgets.service";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
@@ -118,6 +120,7 @@ export const APP_CONTROLLERS: Type[] = [
   PortfolioController,
   RunMetricsController,
   UsageAnalyticsController,
+  BudgetsController,
   ApprovalsController,
   ApprovalReceiptsExportController,
   ReleaseCalendarController,
@@ -243,6 +246,7 @@ export class AppModule {
         PortfolioService,
         RunMetricsService,
         UsageAnalyticsService,
+        BudgetsService,
         SupportEmbedService,
         KbRetrievalService,
         SupportKbProposalsService,
