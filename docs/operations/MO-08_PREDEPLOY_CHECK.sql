@@ -1,6 +1,8 @@
 -- MO-08 Pre-deploy check (read-only).
 -- Run against production before applying migration 0055_org_composite_fks.
 -- Expected result: all counts = 0. If any count > 0, resolve data inconsistency before migrating.
+-- The first query works on any schema. The second query needs migration 0051 (runner_credentials);
+-- before 0051 the column does not exist and that check is trivially 0, so skip it.
 
 SELECT
   'support_kb_edit_proposals_document_same_org_fk' AS constraint_name,
@@ -50,7 +52,9 @@ WHERE NOT EXISTS (
   SELECT 1 FROM project_repositories pr
   WHERE pr.project_id = tpr.project_id AND pr.repo_id = tpr.repo_id AND pr.org_id = tpr.org_id
 )
-UNION ALL
+;
+
+-- Only after 0051_runner_credentials has been applied:
 SELECT
   'worker_instances_runner_credential_same_org_fk' AS constraint_name,
   count(*)::bigint AS violating_rows

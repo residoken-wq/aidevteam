@@ -2114,8 +2114,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
-      "notes": "Giai đoạn MO-2; ADT-009; Owner review: Có (deploy) · MO-10 PR_OPEN residoken-wq/aidevteam#354: systemd template theo org, add-org-runner.sh, preflight --org; chờ Owner (deploy, lệch ADR-009)",
+      "status": "MERGED",
+      "notes": "Giai đoạn MO-2; ADT-009; Owner review: Có (deploy) · MO-10 MERGED residoken-wq/aidevteam#354 (Owner duyệt 23/12): systemd template theo org, add-org-runner.sh, preflight --org; lên production trong 0.11.0 (23/12); còn mở: user riêng theo org, đưa test vào CI",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
