@@ -12,6 +12,7 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
+import { RunQueue } from "../../src/runs/run-queue.service";
 import type { WorkerRunDeps } from "../../src/runs/worker-run.service";
 import { testConfig } from "../helpers";
 import { setupTwoOrgFixtures, type TwoOrgFixtures } from "../two-org-fixtures";
@@ -470,5 +471,104 @@ describe("Per-org runner credentials (MO-04 / ADR-009 §5)", () => {
       .set("Authorization", `Bearer ${betaToken}`)
       .expect(200);
     expect(betaClaim.body.run.runId).toBe(betaRun);
+  });
+
+  it("returns 401 and blocks completion when credential is revoked mid-lease, then lets lease expire via reaper (ADR-009 §5)", async () => {
+    const shortLeaseApp = await createApp({
+      config: testConfig({
+        workerApi: {
+          enabled: true,
+          tokenSha256: [],
+          legacyTokenOrg: null,
+          globalMaxConcurrency: 3,
+          leaseMs: 150,
+          heartbeatMs: 50,
+          coding: {
+            enabled: true,
+            publishEnabled: false,
+            appId: null,
+            installationId: null,
+            privateKeyFile: null,
+          },
+        },
+      }),
+      pool,
+      githubClient: noGithub,
+      workerRunDeps: null,
+    });
+    await shortLeaseApp.init();
+
+    try {
+      const shortApi = () => request(shortLeaseApp.getHttpServer());
+      const reg = await shortApi()
+        .post("/worker-api/v1/instances")
+        .set("Authorization", `Bearer ${alphaToken}`)
+        .send({ label: "alpha-short-lease", maxConcurrency: 1 })
+        .expect(201);
+      const instId = reg.body.instanceId as string;
+
+      const runId = await queueRemoteRun(
+        fixtures.alpha.orgId,
+        fixtures.alpha.projectId,
+        fixtures.alpha.workerId,
+        fixtures.alpha.userId,
+      );
+
+      const claimed = await shortApi()
+        .post(`/worker-api/v1/instances/${instId}/claim`)
+        .set("Authorization", `Bearer ${alphaToken}`)
+        .expect(200);
+      expect(claimed.body.run.runId).toBe(runId);
+      const claimToken = claimed.body.run.claimToken as string;
+
+      // Revoke the credential while the runner holds an active lease
+      await revokeRunnerCredential(pool, { credentialId: alphaCredId, githubUserId: ALLOWLIST_ID });
+
+      // Next request (heartbeat + complete) returns 401; run must NOT be completed
+      await shortApi()
+        .post(`/worker-api/v1/instances/${instId}/heartbeat`)
+        .set("Authorization", `Bearer ${alphaToken}`)
+        .send({ runs: [{ runId, claimToken }] })
+        .expect(401);
+
+      await shortApi()
+        .post(`/worker-api/v1/runs/${runId}/complete`)
+        .set("Authorization", `Bearer ${alphaToken}`)
+        .send({
+          instanceId: instId,
+          claimToken,
+          status: "SUCCEEDED",
+          summary: "should be rejected after revoke",
+          log: "rejected",
+        })
+        .expect(401);
+
+      const stillRunning = await pool.query<{ status: string; finished_at: Date | null }>(
+        "SELECT status, finished_at FROM agent_runs WHERE id = $1",
+        [runId],
+      );
+      expect(stillRunning.rows[0]).toEqual({ status: "RUNNING", finished_at: null });
+
+      // Short lease (150ms) expires via existing reaper mechanism without long sleeps
+      const queue = new RunQueue(pool);
+      let reaped: Awaited<ReturnType<RunQueue["reapExpiredRuns"]>> = [];
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline) {
+        reaped = await queue.reapExpiredRuns();
+        if (reaped.some((r) => r.id === runId)) break;
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      expect(reaped.some((r) => r.id === runId)).toBe(true);
+
+      const afterExpire = await pool.query<{ status: string; error_code: string | null; finished_at: Date | null }>(
+        "SELECT status, error_code, finished_at FROM agent_runs WHERE id = $1",
+        [runId],
+      );
+      expect(afterExpire.rows[0]!.status).toBe("INTERRUPTED");
+      expect(afterExpire.rows[0]!.error_code).toBe("lease_expired");
+      expect(afterExpire.rows[0]!.finished_at).not.toBeNull();
+    } finally {
+      await shortLeaseApp.close();
+    }
   });
 });
