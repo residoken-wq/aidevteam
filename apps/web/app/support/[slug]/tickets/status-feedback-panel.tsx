@@ -98,6 +98,7 @@ export interface StatusFeedbackPanelProps {
   initialDraft?: SupportTicketStatusFeedbackResponse | null;
   initialUnavailable?: boolean;
   canPublish?: boolean;
+  timezone?: string | null;
 }
 
 export function StatusFeedbackPanel({
@@ -106,6 +107,7 @@ export function StatusFeedbackPanel({
   initialDraft = null,
   initialUnavailable = false,
   canPublish = false,
+  timezone,
 }: StatusFeedbackPanelProps) {
   const localeId = useId();
   const [locale, setLocale] = useState<SupportFeedbackLocale>("vi");
@@ -297,7 +299,7 @@ export function StatusFeedbackPanel({
 
       {published ? (
         <p role="status" className="text-sm" data-testid="status-feedback-published-info">
-          Đã gửi vào widget lúc {formatUtcAndVn(published.publishedAt)} bởi GitHub ID{" "}
+          Đã gửi vào widget lúc {formatUtcAndVn(published.publishedAt, timezone)} bởi GitHub ID{" "}
           <strong>{published.publishedByGithubUserId}</strong>.
         </p>
       ) : null}

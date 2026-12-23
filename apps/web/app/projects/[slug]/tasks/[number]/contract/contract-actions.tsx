@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { sendJson } from "../../../../../../lib/api-errors";
 import { ConfirmDialog } from "../../../../../../lib/confirm-dialog";
+import { formatDateTime } from "../../../../../../lib/datetime";
 
 export interface ContractActionsProps {
   slug: string;
@@ -21,14 +22,7 @@ export interface ContractActionsProps {
   githubIssuesEnabled: boolean;
   linkedRepos: ProjectGithubRepo[];
   canApproveOrCreateIssue: boolean;
-}
-
-function formatDateTimeVi(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  } catch {
-    return iso;
-  }
+  timezone?: string | null;
 }
 
 export function ContractActions({
@@ -41,6 +35,7 @@ export function ContractActions({
   githubIssuesEnabled,
   linkedRepos,
   canApproveOrCreateIssue,
+  timezone,
 }: ContractActionsProps) {
   const router = useRouter();
   const [selectedRepoId, setSelectedRepoId] = useState<number | "">(linkedRepos[0]?.id ?? "");
@@ -60,7 +55,7 @@ export function ContractActions({
     } else if (!approval.matchesCurrentContract) {
       approvalStatusText = "Contract đã sửa sau khi duyệt, cần duyệt lại";
     } else {
-      approvalStatusText = `Đã duyệt bởi ${approverLabel} lúc ${formatDateTimeVi(approval.approvedAt)}`;
+      approvalStatusText = `Đã duyệt bởi ${approverLabel} lúc ${formatDateTime(approval.approvedAt, timezone)}`;
     }
   }
 

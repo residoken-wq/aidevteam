@@ -155,4 +155,30 @@ describe("GithubConnectionStatusCard & formatVietnamRelativeTime (UXR-19)", () =
     expect(refreshed?.linkableRepoCount).toBe(2);
     expect(refreshed?.lastRepoSyncAt).toBe("2026-12-19T08:05:00.000Z");
   });
+
+  it("formats absolute timestamp in the provided org timezone", () => {
+    const now = new Date("2026-12-01T00:05:00.000Z");
+    const utcFormatted = formatVietnamRelativeTime("2026-11-30T17:30:00.000Z", now, "UTC");
+    expect(utcFormatted?.absolute).toContain("30/11/2026");
+    expect(utcFormatted?.absolute).toContain("(UTC)");
+    expect(utcFormatted?.absolute).not.toContain("(UTC+7)");
+
+    const html = renderToStaticMarkup(
+      createElement(GithubConnectionStatusCard, {
+        now,
+        timezone: "Asia/Tokyo",
+        status: {
+          appConfigured: true,
+          webhookEnabled: true,
+          syncEnabled: true,
+          lastWebhookAt: "2026-11-30T17:30:00.000Z",
+          lastRepoSyncAt: null,
+          linkableRepoCount: 1,
+          linkedRepoCount: 1,
+        },
+      }),
+    );
+    expect(html).toContain("(UTC+9)");
+    expect(html).not.toContain("(UTC+7)");
+  });
 });

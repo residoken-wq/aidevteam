@@ -41,9 +41,10 @@ async function contextFor(browser, token) {
     await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
     // Optimistic board: wait for the server to commit before dispatching (else task_not_dispatchable can race).
-    const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
-    await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-    await done;
+    await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`)),
+      card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+    ]);
   };
   const createTask = async (page, title, description) => {
     await page.getByTestId("toggle-create-task-panel").click();

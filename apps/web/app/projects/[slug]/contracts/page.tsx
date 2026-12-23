@@ -66,6 +66,7 @@ export default async function ProjectContractsPage({
             initial={contractsData}
             initialStatus={initialStatus}
             canApprove={canApprove}
+            timezone={me?.activeOrg?.timezone}
           />
         </>
       )}

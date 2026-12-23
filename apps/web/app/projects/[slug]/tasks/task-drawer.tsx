@@ -3,6 +3,7 @@
 import type { Epic, Sprint, Task, TaskActivityResponse, TaskDependencies, TaskStatus } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { formatDateTime } from "../../../../lib/datetime";
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -58,6 +59,7 @@ export interface TaskDrawerProps {
   deps?: TaskDependencies;
   epics?: Epic[];
   sprints?: Sprint[];
+  timezone?: string | null;
   onClose: () => void;
 }
 
@@ -74,6 +76,7 @@ export function TaskDrawer({
   deps,
   epics = [],
   sprints = [],
+  timezone,
   onClose,
 }: TaskDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -274,7 +277,7 @@ export function TaskDrawer({
                   : item.actorGithubUserId
                     ? `#${item.actorGithubUserId}`
                     : "Hệ thống";
-                const dateStr = new Date(item.at).toLocaleString("vi-VN");
+                const dateStr = formatDateTime(item.at, timezone);
                 return (
                   <li
                     key={`${item.kind}-${item.at}-${idx}`}

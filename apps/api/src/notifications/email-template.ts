@@ -123,10 +123,11 @@ export function renderNotificationEmail(eventKind: NotificationEventKind, rawPay
         ? ` [${payload.trains.by_window.map((w) => `${w.train_window}: open=${w.open}, manifest_attached=${w.manifest_attached}`).join("; ")}]`
         : "";
     const subject = `[Control Center] daily_digest (${orgSlug} ${payload.date})`;
+    const tz = payload.timezone ?? "Asia/Ho_Chi_Minh";
     const text = [
       "Event: daily_digest",
       `Org: ${orgSlug}`,
-      `Date (Asia/Ho_Chi_Minh): ${payload.date}`,
+      `Date (${tz}): ${payload.date}`,
       `Runs (24h): succeeded=${payload.runs.succeeded}, failed=${payload.runs.failed}, cancelled=${payload.runs.cancelled}`,
       `Approvals (24h): uat=${payload.approvals.uat}, production=${payload.approvals.production}, rejected=${payload.approvals.rejected}`,
       `Hotfix Opened (24h): ${payload.hotfixes_opened}`,

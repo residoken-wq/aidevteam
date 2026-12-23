@@ -95,6 +95,7 @@ export default async function TasksPage({
             currentAgent={agentFilter}
             currentQ={qFilter}
             initialTaskNumber={initialTaskNumber}
+            timezone={me?.activeOrg?.timezone}
           />
         </>
       )}

@@ -26,6 +26,8 @@ export {
 } from "./policy-loader";
 export {
   createOrg,
+  setOrgTimezone,
+  showOrgTimezone,
   addOrgGithubInstallation,
   revokeOrgGithubInstallation,
   listOrgGithubInstallations,

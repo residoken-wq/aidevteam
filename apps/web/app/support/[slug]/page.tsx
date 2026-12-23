@@ -73,6 +73,7 @@ export default async function SupportProductDetailPage({
       releasesByEnv={releasesByEnv}
       canWrite={canWrite}
       canViewTickets={canViewTickets}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }

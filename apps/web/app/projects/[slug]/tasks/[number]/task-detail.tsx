@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../../../../lib/api-errors";
+import { formatDateTime } from "../../../../../lib/datetime";
 import { getRunStatusMeta, runStatusBadgeClass } from "../../../../../lib/run-status";
 import { DispatchMockForm, type DispatchWorkerOption } from "../dispatch-form";
 
@@ -33,14 +34,6 @@ const LABELS: Record<TaskStatus, string> = {
   CANCELLED: "Đã hủy",
 };
 const PRIORITY: Record<Task["priority"], string> = { low: "Thấp", medium: "Trung bình", high: "Cao" };
-
-function formatDateTimeVi(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  } catch {
-    return iso;
-  }
-}
 
 function fixLoopBadgeLabel(fixLoop: FixLoopState): string | null {
   switch (fixLoop.status) {
@@ -118,6 +111,7 @@ export function TaskDetailView({
   initialPublishConfirmReviewId = null,
   initialFixConfirmPrKey = null,
   canWrite,
+  timezone,
 }: {
   projectSlug: string;
   task: Task;
@@ -137,6 +131,7 @@ export function TaskDetailView({
   initialPublishConfirmReviewId?: string | null;
   initialFixConfirmPrKey?: string | null;
   canWrite: boolean;
+  timezone?: string | null;
 }) {
   const router = useRouter();
   const addErrorId = useId();
@@ -630,7 +625,7 @@ export function TaskDetailView({
                           </div>
                           {latestReview.publishedAt ? (
                             <div data-testid={`pr-${pr.number}-review-published`} className="text-sm mt-1">
-                              <span>Đã đăng lúc {formatDateTimeVi(latestReview.publishedAt)}</span>
+                              <span>Đã đăng lúc {formatDateTime(latestReview.publishedAt, timezone)}</span>
                               {(() => {
                                 const safeCheckUrl = safeGithubHtmlUrl(latestReview.checkRunUrl);
                                 return safeCheckUrl ? (

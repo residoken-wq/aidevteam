@@ -28,7 +28,7 @@ export default async function RunMetricsPage({
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem số liệu thực thi trong tổ chức này.</p>
       ) : (
-        <RunMetricsView data={data} />
+        <RunMetricsView data={data} timezone={me?.activeOrg?.timezone} />
       )}
     </div>
   );

@@ -2,6 +2,8 @@
 /**
  * Operator CLI (reads DATABASE_URL; never prints it). Every change is audited.
  *   node dist/admin-cli.js org create <slug> <name...>
+ *   node dist/admin-cli.js org timezone set <org_slug> <tz>
+ *   node dist/admin-cli.js org timezone show <org_slug>
  *   node dist/admin-cli.js role grant  <github_user_id> <org_slug> <org_admin|maintainer|viewer>
  *   node dist/admin-cli.js role revoke <github_user_id> <org_slug> <role>
  *   node dist/admin-cli.js role list   <org_slug>
@@ -66,8 +68,10 @@ import {
   revokeRole,
   revokeRunnerCredential,
   setOrgBudget,
+  setOrgTimezone,
   setProviderAccountSecretRef,
   showHotfix,
+  showOrgTimezone,
   showReleaseManifest,
   unlinkProjectRepo,
   validateAdvanceHotfixArgs,
@@ -329,6 +333,20 @@ async function main(): Promise<number> {
     if (area === "org" && cmd === "create" && rest.length >= 2) {
       const id = await createOrg(pool, rest[0]!, rest.slice(1).join(" "));
       console.warn(`created org ${rest[0]} (${id})`);
+    } else if (area === "org" && cmd === "timezone" && rest[0] === "set") {
+      if (rest.length !== 3) {
+        throw new CliUsageError("usage: admin-cli.js org timezone set <org_slug> <tz>");
+      }
+      const res = await setOrgTimezone(pool, rest[1]!, rest[2]!);
+      process.stdout.write(
+        `org=${res.orgSlug} previous_timezone=${res.previousTimezone} timezone=${res.timezone}\n`,
+      );
+    } else if (area === "org" && cmd === "timezone" && rest[0] === "show") {
+      if (rest.length !== 2) {
+        throw new CliUsageError("usage: admin-cli.js org timezone show <org_slug>");
+      }
+      const res = await showOrgTimezone(pool, rest[1]!);
+      process.stdout.write(`org=${res.orgSlug} timezone=${res.timezone}\n`);
     } else if (area === "role" && (cmd === "grant" || cmd === "revoke") && rest.length === 3) {
       const id = parseGithubUserId(rest[0]);
       const changed =

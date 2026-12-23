@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { getPricingForModel, type PricingTable } from "../manager/pricing";
 
+// Instance-wide budget spans all orgs (which may have different timezones), so it uses a fixed reference timezone.
 const INSTANCE_BUDGET_TIMEZONE = "Asia/Ho_Chi_Minh";
 const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/;
 
@@ -176,12 +177,16 @@ export async function reserveProviderBudget(
     } else {
       const defaultOrgSlug = params.defaultBudgetOrg ?? null;
       let isDefaultOrg = false;
+      let defaultOrgTimezone = INSTANCE_BUDGET_TIMEZONE;
       if (defaultOrgSlug !== null && defaultOrgSlug !== "") {
-        const orgRes = await client.query<{ slug: string }>(
-          `SELECT slug FROM orgs WHERE id = $1 AND archived_at IS NULL`,
+        const orgRes = await client.query<{ slug: string; timezone: string }>(
+          `SELECT slug, timezone FROM orgs WHERE id = $1 AND archived_at IS NULL`,
           [params.orgId],
         );
         isDefaultOrg = orgRes.rows[0]?.slug === defaultOrgSlug;
+        if (orgRes.rows[0]?.timezone) {
+          defaultOrgTimezone = orgRes.rows[0].timezone;
+        }
       }
       if (!isDefaultOrg) {
         await writeAudit(client, {
@@ -198,7 +203,7 @@ export async function reserveProviderBudget(
         return { budgetExceeded: true, usageId: null, reason: "org_budget_not_configured" };
       }
       orgBudgetMicros = instanceBudgetMicros;
-      orgTimezone = INSTANCE_BUDGET_TIMEZONE;
+      orgTimezone = defaultOrgTimezone;
     }
 
     // 2. Resolve account budget (only when providerAccountId is provided).
@@ -288,6 +293,7 @@ export async function reserveProviderBudget(
       }
     }
 
+    // Instance-wide cap aggregates across all orgs; intentionally fixed to INSTANCE_BUDGET_TIMEZONE (Asia/Ho_Chi_Minh).
     const instanceSpent = await sumUsageInMonth(
       client,
       "provider = $1",

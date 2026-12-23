@@ -21,7 +21,10 @@ export class ReleaseCalendarController {
   @Get("calendar")
   async getCalendar(@Req() req: Request, @Query() query: unknown): Promise<ReleaseCalendarResponse> {
     const q = parseOr422(ReleaseCalendarQuerySchema, query);
-    const resolved = resolveReleaseCalendarMonth(q.month);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const timezone = await this.service.getOrgTimezone(org.orgId);
+    const resolved = resolveReleaseCalendarMonth(q.month, new Date(), timezone);
     if (!resolved.ok) {
       throw new UnprocessableEntityException({
         statusCode: 422,
@@ -30,13 +33,12 @@ export class ReleaseCalendarController {
       });
     }
 
-    const org = getOrg(req);
-    const auth = getAuth(req);
     return this.service.getCalendar({
       orgId: org.orgId,
       userId: auth.userId,
       roles: org.roles,
       month: resolved.month,
+      timezone,
       rangeUtc: resolved.rangeUtc,
       startTimestampLocal: resolved.startTimestampLocal,
       projectSlug: q.project,

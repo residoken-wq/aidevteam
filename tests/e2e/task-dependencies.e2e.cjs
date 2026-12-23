@@ -48,11 +48,12 @@ async function contextFor(browser, token) {
     const card = page.getByTestId(`task-${n}`);
     await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
-    const done = page.waitForResponse(
-      (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
-    );
-    await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-    await done;
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
+      ),
+      card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+    ]);
   };
 
   const createTask = async (page, title) => {
@@ -118,11 +119,12 @@ async function contextFor(browser, token) {
       const depForm = cardB.getByRole("form", { name: "Thêm phụ thuộc cho task #2" });
       await depForm.getByLabel("Số task phụ thuộc").fill("1");
 
-      const postDep = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
-      );
-      await depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click();
-      await postDep;
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
+        ),
+        depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click(),
+      ]);
 
       // Card B should now display "Bị chặn"
       const blockedLabel = cardB.getByTestId("task-2-blocked");
@@ -136,13 +138,16 @@ async function contextFor(browser, token) {
 
       // Submit dispatch form
       const dispatchForm = cardB.getByRole("form", { name: "Chạy mock task #2" });
-      const dispatchPost = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dispatch"),
-      );
       await dispatchForm.getByRole("button", { name: "Chạy mock", exact: true }).click();
       // P3-09: dispatch now asks for confirmation in a dialog
-      await page.locator("dialog[open]").getByRole("button", { name: "Xác nhận", exact: true }).click();
-      const res = await dispatchPost;
+      const confirmDialog = page.locator("dialog[open]");
+      await confirmDialog.waitFor();
+      const [res] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dispatch"),
+        ),
+        confirmDialog.getByRole("button", { name: "Xác nhận", exact: true }).click(),
+      ]);
       assert.equal(res.status(), 409, "Dispatch should be refused with 409");
 
       // Error message is displayed in dispatch form
@@ -167,11 +172,12 @@ async function contextFor(browser, token) {
       const depFormA = cardA.getByRole("form", { name: "Thêm phụ thuộc cho task #1" });
       await depFormA.getByLabel("Số task phụ thuộc").fill("2");
 
-      const postCycle = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/1/dependencies"),
-      );
-      await depFormA.getByRole("button", { name: "Thêm phụ thuộc" }).click();
-      const res = await postCycle;
+      const [res] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/1/dependencies"),
+        ),
+        depFormA.getByRole("button", { name: "Thêm phụ thuộc" }).click(),
+      ]);
       assert.equal(res.status(), 409, "Adding cycle dependency should return 409");
 
       // Error message is displayed in dependency form

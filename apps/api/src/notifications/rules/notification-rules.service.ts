@@ -36,6 +36,7 @@ export interface NotificationRulesEvaluationSummary {
 interface OrgRow {
   id: string;
   slug: string;
+  timezone: string;
 }
 
 interface ApprovalsCountRow {
@@ -81,7 +82,7 @@ export class NotificationRulesService {
     }
 
     const orgsRes = await this.pool.query<OrgRow>(
-      `SELECT id, slug
+      `SELECT id, slug, timezone
          FROM orgs
         WHERE archived_at IS NULL
         ORDER BY slug ASC, id ASC`,
@@ -150,7 +151,7 @@ export class NotificationRulesService {
 
     let alertsEnqueued = 0;
     for (const alert of firingAlerts) {
-      const dedupeKey = buildRunAlertDedupeKey(org.id, alert.rule, now);
+      const dedupeKey = buildRunAlertDedupeKey(org.id, alert.rule, now, org.timezone);
       const outboxId = await enqueueNotificationOutbox(client, {
         orgId: org.id,
         eventKind: "run_alert_firing",
@@ -179,7 +180,7 @@ export class NotificationRulesService {
     }
 
     let digestsEnqueued = 0;
-    if (shouldTriggerDailyDigest(now, this.options.digestTimeLocal)) {
+    if (shouldTriggerDailyDigest(now, this.options.digestTimeLocal, org.timezone)) {
       const approvalsRes = await client.query<ApprovalsCountRow>(
         `SELECT
            COUNT(*) FILTER (WHERE environment = 'uat' AND decision = 'approved')::int AS uat,
@@ -232,8 +233,8 @@ export class NotificationRulesService {
         });
       }
 
-      const localDate = getLocalDateAndMinutes(now).date;
-      const dedupeKey = buildDailyDigestDedupeKey(org.id, now);
+      const localDate = getLocalDateAndMinutes(now, org.timezone).date;
+      const dedupeKey = buildDailyDigestDedupeKey(org.id, now, org.timezone);
       const alertsFiring: RunAlertRule[] = firingAlerts.map((a) => a.rule);
 
       const outboxId = await enqueueNotificationOutbox(client, {
@@ -241,6 +242,7 @@ export class NotificationRulesService {
         eventKind: "daily_digest",
         orgSlug: org.slug,
         date: localDate,
+        timezone: org.timezone,
         runs: {
           succeeded: metrics.counts.SUCCEEDED,
           failed: metrics.counts.FAILED,

@@ -26,6 +26,7 @@ export default async function PortfolioPage({
         selectedWindow={fallbackWindow}
         selectedProjects={[]}
         orgSlug={me?.activeOrg?.slug ?? null}
+        timezone={me?.activeOrg?.timezone}
         invalidQueryError="Tham số lọc không hợp lệ (cửa sổ chỉ nhận 7d hoặc 30d; tối đa 20 dự án)."
       />
     );
@@ -54,6 +55,7 @@ export default async function PortfolioPage({
       selectedWindow={window}
       selectedProjects={project}
       orgSlug={me?.activeOrg?.slug ?? null}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }
