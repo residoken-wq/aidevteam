@@ -125,6 +125,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /support/embed/tickets",
       "POST /worker-api/v1/instances",
       "POST /worker-api/v1/instances/{instanceId}/heartbeat",
+      "POST /worker-api/v1/instances/{instanceId}/claim",
       "POST /worker-api/v1/runs/{runId}/complete",
       "POST /worker-api/v1/runs/{runId}/repo-token",
       "POST /worker-api/v1/runs/{runId}/propose-patch",
