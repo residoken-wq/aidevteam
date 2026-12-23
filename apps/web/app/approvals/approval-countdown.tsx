@@ -27,6 +27,8 @@ export function formatUtcAndVnTimestamp(iso: string): { utc: string; vn: string 
   const date = new Date(ms);
   return {
     utc: `${formatDateTimeInZone(date, "UTC")} UTC`,
+    // Kept fixed to Asia/Ho_Chi_Minh (policy timezone): approval TTL deadlines belong to
+    // policies/approval-policy.yaml rather than the active org's display timezone (MO-09B).
     vn: `${formatDateTimeInZone(date, "Asia/Ho_Chi_Minh")} (UTC+7)`,
   };
 }

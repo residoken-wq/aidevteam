@@ -89,6 +89,7 @@ export default async function SupportTicketDetailPage({
       canProposeKbEdit={canProposeKbEdit}
       kbDocuments={kbDocuments}
       canPublishStatusFeedback={canWriteTicket}
+      timezone={me?.activeOrg?.timezone}
     />
   );
 }

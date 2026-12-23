@@ -61,11 +61,12 @@ async function contextFor(browser, token) {
     const card = page.getByTestId(`task-${n}`);
     await openCardActions(card, n);
     await card.getByLabel("Chuyển sang").selectOption({ label });
-    const done = page.waitForResponse(
-      (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
-    );
-    await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-    await done;
+    await Promise.all([
+      page.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`),
+      ),
+      card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+    ]);
   };
 
   const createTask = async (page, title) => {
@@ -133,11 +134,12 @@ async function contextFor(browser, token) {
 
       const depForm = card2.getByRole("form", { name: "Thêm phụ thuộc cho task #2" });
       await depForm.getByLabel("Số task phụ thuộc").fill("1");
-      const postDep = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
-      );
-      await depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click();
-      await postDep;
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dependencies"),
+        ),
+        depForm.getByRole("button", { name: "Thêm phụ thuộc" }).click(),
+      ]);
 
       const blockedLabel = card2.getByTestId("task-2-blocked");
       await blockedLabel.waitFor();
@@ -236,11 +238,12 @@ async function contextFor(browser, token) {
       await cancelBtn.click();
       await dialog.waitFor();
 
-      const postCancel = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes(`/runs/${runId}/cancel`),
-      );
-      await dialog.getByRole("button", { name: "Xác nhận hủy" }).click();
-      await postCancel;
+      await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes(`/runs/${runId}/cancel`),
+        ),
+        dialog.getByRole("button", { name: "Xác nhận hủy" }).click(),
+      ]);
 
       // Run status transitions to CANCELLED
       // The page refreshes after the POST: wait for the new status instead of reading it immediately.
@@ -260,11 +263,12 @@ async function contextFor(browser, token) {
       const dialog = page.locator("dialog[open]");
       await dialog.waitFor();
 
-      const postDispatch = page.waitForResponse(
-        (r) => r.request().method() === "POST" && r.url().includes("/dispatch"),
-      );
-      await dialog.getByRole("button", { name: "Xác nhận" }).click();
-      const response = await postDispatch;
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().method() === "POST" && r.url().includes("/tasks/2/dispatch"),
+        ),
+        dialog.getByRole("button", { name: "Xác nhận" }).click(),
+      ]);
       assert.equal(response.status(), 409, "Expected 409 Conflict for blocked task dispatch");
 
       // Verify Vietnamese error message appears on the card alert

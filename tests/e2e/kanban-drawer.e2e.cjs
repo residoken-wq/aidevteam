@@ -283,9 +283,10 @@ async function contextFor(browser, token) {
         await actions.locator("summary", { hasText: "Thao tác" }).click();
       }
       await card.getByLabel("Chuyển sang").selectOption({ label: "Cần làm" });
-      const done = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`));
-      await card.getByRole("button", { name: "Chuyển", exact: true }).click();
-      await done;
+      await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/tasks/${n}/transitions`)),
+        card.getByRole("button", { name: "Chuyển", exact: true }).click(),
+      ]);
       await inCol(page, "TODO", n).waitFor();
 
       // Verify scroll position deviation <= 50px

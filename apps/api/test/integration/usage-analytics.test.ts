@@ -217,6 +217,7 @@ describe("RBAC and Auth (P7-03)", () => {
         return {
           orgId: active.orgId,
           orgSlug: active.orgSlug,
+          timezone: active.timezone,
           roles: ["dashboard_only_probe"],
           permissions: new Set(["dashboard:read"]),
         };

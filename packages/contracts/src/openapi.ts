@@ -75,6 +75,7 @@ import {
   OrgCreateSchema,
   OrgListQuerySchema,
   OrgSchema,
+  OrgTimezoneSchema,
   OrgUpdateSchema,
 } from "./org";
 import { DashboardSchema } from "./dashboard";
@@ -281,6 +282,7 @@ export const MeResponseSchema = z.object({
   orgs: z.array(z.object({ slug: z.string(), roles: z.array(z.string()) })),
   activeOrg: z.object({
     slug: z.string(),
+    timezone: OrgTimezoneSchema,
     roles: z.array(z.string()),
     permissions: z.array(z.string()),
   }).nullable(),

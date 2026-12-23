@@ -128,4 +128,40 @@ describe("RunMetricsView (P7-02)", () => {
     expect(html).not.toContain('data-testid="metrics-truncated-warning"');
     expect(html).toContain('data-testid="metrics-top-errors-empty"');
   });
+
+  it("formats generated_at using the provided org timezone", () => {
+    const data: RunMetricsResponse = {
+      window: "24h",
+      generated_at: "2026-11-30T17:30:00.000Z",
+      stale_ms: 30_000,
+      truncated: false,
+      counts: {
+        QUEUED: 0,
+        RUNNING: 0,
+        SUCCEEDED: 0,
+        FAILED: 0,
+        CANCELLED: 0,
+        INTERRUPTED: 0,
+      },
+      failure_rate: null,
+      queue_wait_ms: { count: 0, p50: null, p95: null, max: null },
+      run_duration_ms: { count: 0, p50: null, p95: null, max: null },
+      top_error_codes: [],
+      backlog: { due: 0, waiting_retry: 0, oldest_due_queued_at: null },
+      stuck: { running_unconfirmed: 0, queued_over_threshold: null },
+      thresholds: {
+        failure_rate_above: null,
+        queue_wait_p95_above_ms: null,
+        queued_max_age_ms: null,
+        running_unconfirmed_above: null,
+      },
+      alerts: [],
+    };
+    const htmlTokyo = renderToStaticMarkup(
+      createElement(RunMetricsView, { data, timezone: "Asia/Tokyo" }),
+    );
+    expect(htmlTokyo).toContain("1/12/2026");
+    expect(htmlTokyo).toContain("UTC+9)");
+    expect(htmlTokyo).not.toContain("UTC+7");
+  });
 });

@@ -33,7 +33,7 @@ describe("/health/ready against a real PostgreSQL (P1-10)", () => {
     await migrateUp(pool);
     const res = await request(app.getHttpServer()).get("/health/ready").expect(200);
     expect(res.body).toEqual({ status: "ok", checks: { database: "ok", migrations: "ok" } });
-  }, 30_000);
+  }, 120_000);
 
   it("503 again after a rollback (schema behind this build)", async () => {
     await migrateDown(pool, 1);

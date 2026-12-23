@@ -28,6 +28,7 @@ export interface SupportKbViewProps {
   searchReleaseVersion: string;
   searchEnvironment: SupportEnvironment | "";
   searchResult: SupportKbSearchResponse | null;
+  timezone?: string | null;
 }
 
 const KB_STATUS_LABELS: Record<SupportKbDocumentStatus, string> = {
@@ -93,6 +94,7 @@ export function SupportKbView({
   searchReleaseVersion,
   searchEnvironment,
   searchResult,
+  timezone,
 }: SupportKbViewProps) {
   if (!canRead || product === null) {
     return (
@@ -225,7 +227,7 @@ export function SupportKbView({
                       <td data-label="Người duyệt (GitHub ID)" className="num col-secondary">
                         {doc.approved_by !== null ? String(doc.approved_by) : "—"}
                       </td>
-                      <td data-label="Ngày" className="col-secondary">{formatUtcAndVn(doc.approved_at ?? doc.created_at)}</td>
+                      <td data-label="Ngày" className="col-secondary">{formatUtcAndVn(doc.approved_at ?? doc.created_at, timezone)}</td>
                       <td data-label="Thao tác">
                         <div className="cluster-sm">
                           <Link

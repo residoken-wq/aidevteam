@@ -7,6 +7,7 @@ import type {
 } from "@aidevteam/contracts";
 import { SupportEnvironmentSchema } from "@aidevteam/contracts";
 import Link from "next/link";
+import { formatUtcAndTimezone } from "../../lib/datetime";
 import { EmptyState, PageHeader, TableWrap } from "../components/ui";
 import {
   CreateSupportEnvironmentForm,
@@ -36,6 +37,7 @@ export interface SupportDetailViewProps {
   releasesByEnv: Partial<Record<SupportEnvironment, readonly SupportProductRelease[]>>;
   canWrite?: boolean;
   canViewTickets?: boolean;
+  timezone?: string | null;
 }
 
 const PRODUCT_STATUS_LABELS: Record<SupportProductStatus, string> = {
@@ -54,11 +56,8 @@ function shortDigest(digest: string): string {
   return digest.length > 19 ? `${digest.slice(0, 19)}…` : digest;
 }
 
-export function formatUtcAndVn(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const vn = d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-  return `${d.toISOString()} (${vn} UTC+7)`;
+export function formatUtcAndVn(iso: string, timezone?: string | null): string {
+  return formatUtcAndTimezone(iso, timezone);
 }
 
 export function SupportProductNav({
@@ -265,6 +264,7 @@ export function SupportDetailView({
   releasesByEnv,
   canWrite = false,
   canViewTickets = false,
+  timezone,
 }: SupportDetailViewProps) {
   const showForms = canWrite && product.status !== "archived";
   const configured = new Set(environments.map((e) => e.environment));
@@ -304,9 +304,9 @@ export function SupportDetailView({
             </span>
           </dd>
           <dt>Ngày tạo</dt>
-          <dd>{formatUtcAndVn(product.created_at)}</dd>
+          <dd>{formatUtcAndVn(product.created_at, timezone)}</dd>
           <dt>Cập nhật lần cuối</dt>
-          <dd>{formatUtcAndVn(product.updated_at)}</dd>
+          <dd>{formatUtcAndVn(product.updated_at, timezone)}</dd>
         </dl>
         {showForms ? <EditSupportProductForm product={product} /> : null}
       </section>
@@ -419,7 +419,7 @@ export function SupportDetailView({
                                 "—"
                               )}
                             </td>
-                            <td>{formatUtcAndVn(rel.created_at)}</td>
+                            <td>{formatUtcAndVn(rel.created_at, timezone)}</td>
                           </tr>
                         ))}
                       </tbody>

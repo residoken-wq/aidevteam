@@ -21,7 +21,7 @@ export default async function AgentMonitorPage() {
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem giám sát agent trong tổ chức này.</p>
       ) : (
-        <AgentMonitorView initialData={data} />
+        <AgentMonitorView initialData={data} timezone={me?.activeOrg?.timezone} />
       )}
     </div>
   );

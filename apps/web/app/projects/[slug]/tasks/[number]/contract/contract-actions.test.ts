@@ -196,4 +196,26 @@ describe("AC-7 ContractActions Web UI", () => {
     expect(actionsSrc).not.toContain("dangerouslySetInnerHTML");
     expect(pageSrc).not.toContain("dangerouslySetInnerHTML");
   });
+
+  it("formats approvedAt using the provided org timezone", () => {
+    const htmlUtc = renderToStaticMarkup(
+      createElement(ContractActions, {
+        slug: "proj-a",
+        taskNumber: "1",
+        taskTitle: "Title",
+        hasContract: true,
+        approval: {
+          ...approvedApproval,
+          approvedAt: "2026-11-30T17:30:00.000Z",
+        },
+        githubIssue: null,
+        githubIssuesEnabled: false,
+        linkedRepos: [],
+        canApproveOrCreateIssue: false,
+        timezone: "UTC",
+      }),
+    );
+
+    expect(htmlUtc).toContain("30/11/2026");
+  });
 });

@@ -23,6 +23,7 @@ export interface SupportTicketsListViewProps {
   product: SupportProduct;
   tickets: SupportAdminTicketListResponse;
   statusFilter: SupportTicketStatus | "";
+  timezone?: string | null;
 }
 
 export interface SupportTicketDetailViewProps {
@@ -41,6 +42,7 @@ export interface SupportTicketDetailViewProps {
   kbDocuments?: readonly SupportKbDocument[];
   /** Caller may publish an approved status feedback draft to the widget (support_ticket:read + task:write, P8-10C). */
   canPublishStatusFeedback?: boolean;
+  timezone?: string | null;
 }
 
 const TICKET_KIND_LABELS: Record<SupportTicketKind, string> = {
@@ -110,6 +112,7 @@ export function SupportTicketsListView({
   product,
   tickets,
   statusFilter,
+  timezone,
 }: SupportTicketsListViewProps) {
   const slug = product.project_slug;
   const { items, limit, offset } = tickets;
@@ -227,7 +230,7 @@ export function SupportTicketsListView({
                         <span className="badge badge-warning">chưa xác minh</span>
                       ) : null}
                     </td>
-                    <td data-label="Ngày tạo" className="col-secondary">{formatUtcAndVn(ticket.created_at)}</td>
+                    <td data-label="Ngày tạo" className="col-secondary">{formatUtcAndVn(ticket.created_at, timezone)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -287,6 +290,7 @@ export function SupportTicketDetailView({
   canProposeKbEdit = false,
   kbDocuments = [],
   canPublishStatusFeedback = false,
+  timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
   const duplicateOf = "duplicateOf" in ticket ? ticket.duplicateOf : null;
@@ -345,10 +349,10 @@ export function SupportTicketDetailView({
           <dt>Chấp thuận gửi evidence</dt>
           <dd>
             {ticket.evidence_consent ? "Đã đồng ý" : "Không"}
-            {ticket.consent_at ? ` (${formatUtcAndVn(ticket.consent_at)})` : ""}
+            {ticket.consent_at ? ` (${formatUtcAndVn(ticket.consent_at, timezone)})` : ""}
           </dd>
           <dt>Ngày tạo</dt>
-          <dd>{formatUtcAndVn(ticket.created_at)}</dd>
+          <dd>{formatUtcAndVn(ticket.created_at, timezone)}</dd>
         </dl>
       </section>
 
@@ -378,7 +382,7 @@ export function SupportTicketDetailView({
         <section className="section-block card stack-sm" data-testid="ticket-suggestions-panel">
           <h2>Gợi ý (chỉ tham khảo, cần người xác nhận)</h2>
           <p className="text-sm muted">
-            Tạo lúc {formatUtcAndVn(suggestions.generated_at)} — chỉ đọc, không tự động tạo task hay
+            Tạo lúc {formatUtcAndVn(suggestions.generated_at, timezone)} — chỉ đọc, không tự động tạo task hay
             gửi thông báo.
           </p>
 
@@ -429,7 +433,7 @@ export function SupportTicketDetailView({
                 · SLA phản hồi đầu:{" "}
                 <code>{suggestions.severity_decision.sla_targets.first_response_minutes} phút</code> ·
                 GitHub user ID <code>{suggestions.severity_decision.decided_by_github_user_id}</code> lúc{" "}
-                {formatUtcAndVn(suggestions.severity_decision.decided_at)}
+                {formatUtcAndVn(suggestions.severity_decision.decided_at, timezone)}
                 <br />
                 <span className="text-sm muted">Lý do: {suggestions.severity_decision.reason}</span>
               </p>
@@ -510,6 +514,7 @@ export function SupportTicketDetailView({
         initialDraft={statusFeedback}
         initialUnavailable={statusFeedbackUnavailable}
         canPublish={canPublishStatusFeedback}
+        timezone={timezone}
       />
 
       {canProposeKbEdit ? (
