@@ -81,6 +81,16 @@ export interface CodingRunnerOptions {
    * Without it, a contract with test commands is never published: the commit stays local.
    */
   runTests?: (input: { runId: string; workspacePath: string; commands: string[][] }) => Promise<TestRunResult>;
+  /** MO-10: optional hook invoked after removing the per-run worktree directory with path and byte counts. */
+  onWorkspaceCleanup?: (evidence: WorkspaceCleanupEvidence) => void;
+}
+
+export interface WorkspaceCleanupEvidence {
+  runId: string;
+  worktreePath: string;
+  bytesBefore: number;
+  bytesAfter: number;
+  removed: boolean;
 }
 
 /** Output accepted by `MockOutputSchema` (status + summary only); details stay in the summary text. */
@@ -253,9 +263,26 @@ export class CodingRunner implements MockRunner {
     } finally {
       // The commit stays on the run's branch in the repository; only the working directory is removed.
       if (workspacePath) {
+        const recordCleanup = this.options.onWorkspaceCleanup;
+        const bytesBefore = recordCleanup ? measureDirectoryBytes(workspacePath) : 0;
         await manager
           .remove({ repoPath, worktreeRoot: this.options.worktreeRoot, path: workspacePath })
           .catch(() => undefined);
+        if (recordCleanup) {
+          const existsAfter = fs.existsSync(workspacePath);
+          const bytesAfter = existsAfter ? measureDirectoryBytes(workspacePath) : 0;
+          try {
+            recordCleanup({
+              runId,
+              worktreePath: workspacePath,
+              bytesBefore,
+              bytesAfter,
+              removed: !existsAfter,
+            });
+          } catch {
+            // Never let cleanup logging mask the run outcome or throw from finally.
+          }
+        }
       }
       manager.dispose();
       fs.rmSync(homeDir, { recursive: true, force: true });
@@ -306,6 +333,38 @@ export function parseApprovedContract(contract: unknown, contractApprovedSha256:
     return null;
   }
   return parsed.data;
+}
+
+function measureDirectoryBytes(root: string): number {
+  let total = 0;
+  const stack: string[] = [root];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(current);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      total += st.size;
+      continue;
+    }
+    if (st.isDirectory()) {
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(current);
+      } catch {
+        continue;
+      }
+      for (const name of entries) {
+        stack.push(path.join(current, name));
+      }
+    } else {
+      total += st.size;
+    }
+  }
+  return total;
 }
 
 export function approvedContract(ctx: CodingRunContext): TaskContract {
