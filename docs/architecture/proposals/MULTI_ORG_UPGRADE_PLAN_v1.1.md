@@ -116,7 +116,7 @@ Quy ước:
 | MO-09 | — | Timezone theo org (cột `orgs.timezone`, mặc định `Asia/Ho_Chi_Minh`) cho budget, release calendar, usage, notification (F-04) | T09, T16 | Có |
 
 **Gate G1:**
-- T01–T09 và T14 (bản REST) pass trên staging với 2 org giả. Owner review từng PR.
+- T01–T09 pass bằng integration test trên CI với 2 org giả (D-2026-12-23-01, D-2026-12-23-02; nghĩa T01, T02, T08 theo D-2026-12-23-03). T14 chuyển sang gate trước khi bật MO-12. Owner review từng PR. Bằng chứng: `docs/reports/G1_EVIDENCE.md`.
 - **Trước G1: không onboard org thứ hai có run `remote_coding` hay provider account thật.**
 
 ### Giai đoạn MO-2 — Runner theo org trên VPS runner
