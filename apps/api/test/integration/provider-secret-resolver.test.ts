@@ -1,13 +1,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Logger } from "@nestjs/common";
 import { canonicalContractSha256, type TaskContract } from "@aidevteam/contracts";
 import { createPool, migrateUp, seed, setOrgBudget, type Pool } from "@aidevteam/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaudeClientInterface } from "../../src/manager/claude-client";
 import { ClaudeManager } from "../../src/manager/claude-manager";
 import { ClaudeCodingAdapter } from "../../src/providers/claude-coding-adapter";
-import { resolveProviderAccountSecret } from "../../src/providers/provider-secret-resolver";
+import {
+  readAnthropicSecretRef,
+  resolveCodingProviderKey,
+  resolveProviderAccountSecret,
+} from "../../src/providers/provider-secret-resolver";
 import { CodingRunner } from "../../src/runs/coding-runner";
 import { testConfig } from "../helpers";
 
@@ -597,6 +602,194 @@ describe("Provider secret_ref resolver & org isolation (MO-06: T05)", { timeout:
       });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("never leaks fake key values or full env:/file: refs in logger or audit_events across error branches (T05)", async () => {
+    const orgBKey = fakeTestKey("t05-orgb-0001");
+    const disallowedKey = fakeTestKey("t05-disallowed-0002");
+    const orgBEnvRef = "env:AIDEV_SECRET_ANTHROPIC_ORG_B_T05";
+    const disallowedEnvRef = "env:AIDEV_SECRET_OUTSIDE_ALLOWLIST_T05";
+    const disallowedFileRef = "file:/run/secrets/other-t05-fake";
+    const arbitraryFileRef = "file:/etc/shadow-t05-fake";
+    const missingFileB = "/run/secrets/anthropic-missing-t05-b";
+    const missingFileA = "/run/secrets/anthropic-missing-t05-a";
+    const missingFileBRef = `file:${missingFileB}`;
+    const missingFileARef = `file:${missingFileA}`;
+
+    await setOrgBudget(pool, {
+      orgSlug: "org-test-b",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 50_000_000n,
+      githubUserId: allowlistedUserId,
+    });
+
+    const acctB = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-b-t05', 'Acct B T05', 'anthropic', $2, 'approved')
+         RETURNING id`,
+        [orgBId, orgBEnvRef],
+      )
+    ).rows[0]!.id;
+
+    const acctDisallowedEnv = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-bad-env-t05', 'Bad Env T05', 'anthropic', $2, 'approved')
+         RETURNING id`,
+        [orgAId, disallowedEnvRef],
+      )
+    ).rows[0]!.id;
+
+    const acctDisallowedFile = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-bad-file-t05', 'Bad File T05', 'anthropic', $2, 'approved')
+         RETURNING id`,
+        [orgBId, disallowedFileRef],
+      )
+    ).rows[0]!.id;
+
+    const acctMissingFileB = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-missing-file-b-t05', 'Missing File B', 'anthropic', $2, 'approved')
+         RETURNING id`,
+        [orgBId, missingFileBRef],
+      )
+    ).rows[0]!.id;
+
+    const acctMissingFileA = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+         VALUES ($1, 'acct-missing-file-a-t05', 'Missing File A', 'anthropic', $2, 'approved')
+         RETURNING id`,
+        [orgAId, missingFileARef],
+      )
+    ).rows[0]!.id;
+
+    let capturedLog = "";
+    const appendLog = (...args: unknown[]) => {
+      capturedLog += `${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`;
+    };
+    const logSpies = [
+      vi.spyOn(Logger.prototype, "log").mockImplementation(appendLog as never),
+      vi.spyOn(Logger.prototype, "warn").mockImplementation(appendLog as never),
+      vi.spyOn(Logger.prototype, "error").mockImplementation(appendLog as never),
+      vi.spyOn(Logger.prototype, "debug").mockImplementation(appendLog as never),
+      vi.spyOn(Logger.prototype, "verbose").mockImplementation(appendLog as never),
+      vi.spyOn(process.stdout, "write").mockImplementation(((c: unknown) => {
+        capturedLog += String(c);
+        return true;
+      }) as never),
+      vi.spyOn(process.stderr, "write").mockImplementation(((c: unknown) => {
+        capturedLog += String(c);
+        return true;
+      }) as never),
+    ];
+
+    const deps = {
+      env: {
+        AIDEV_SECRET_ANTHROPIC_ORG_B_T05: orgBKey,
+        AIDEV_SECRET_OUTSIDE_ALLOWLIST_T05: disallowedKey,
+      },
+      readFile: (p: string) => {
+        throw new Error(`ENOENT: no such file ${p}`);
+      },
+    };
+
+    const adapter = new ClaudeCodingAdapter(
+      pool,
+      testConfig({
+        claudeManager: { enabled: true, apiKey: defaultFakeKey, monthlyBudgetUsd: 100 },
+        defaultBudgetOrg: "org-test-a",
+      }),
+      {
+        secretResolverDeps: deps,
+        clientFactory: () => makeFakeClient(),
+      },
+    );
+
+    const errorMessages: string[] = [];
+    try {
+      // 1. Org B account passed on an Org A run
+      const rCrossOrg = await resolveProviderAccountSecret(pool, orgAId, acctB, deps);
+      expect(rCrossOrg).toEqual({
+        ok: false,
+        code: "provider_key_unavailable",
+        reason: "account_not_found",
+      });
+      await adapter.proposePatch(orgAId, baseInput, { providerAccountId: acctB });
+      await expect(
+        resolveCodingProviderKey(
+          pool,
+          { orgId: orgAId, providerAccountId: acctB, defaultApiKey: null, defaultBudgetOrg: null },
+          deps,
+        ),
+      ).rejects.toThrowError().catch((e) => errorMessages.push(String(e)));
+
+      // 2. Refs outside allowlist (disallowed env + disallowed file)
+      const rBadEnv = await resolveProviderAccountSecret(pool, orgAId, acctDisallowedEnv, deps);
+      expect(rBadEnv).toEqual({
+        ok: false,
+        code: "provider_key_unavailable",
+        reason: "secret_ref_disallowed",
+      });
+      await adapter.proposePatch(orgAId, baseInput, { providerAccountId: acctDisallowedEnv });
+
+      const rBadFile = await resolveProviderAccountSecret(pool, orgBId, acctDisallowedFile, deps);
+      expect(rBadFile).toEqual({
+        ok: false,
+        code: "provider_key_unavailable",
+        reason: "secret_ref_disallowed",
+      });
+      expect(readAnthropicSecretRef(arbitraryFileRef, deps)).toBeNull();
+      try {
+        await adapter.proposePatch(orgBId, baseInput, { providerAccountId: acctDisallowedFile });
+      } catch (e) {
+        errorMessages.push(e instanceof Error ? e.message : String(e));
+      }
+
+      // 3. Missing file on both non-default org B and default org A (fallback audit)
+      const rMissingB = await resolveProviderAccountSecret(pool, orgBId, acctMissingFileB, deps);
+      expect(rMissingB).toEqual({
+        ok: false,
+        code: "provider_key_unavailable",
+        reason: "secret_missing",
+      });
+      try {
+        await adapter.proposePatch(orgBId, baseInput, { providerAccountId: acctMissingFileB });
+      } catch (e) {
+        errorMessages.push(e instanceof Error ? e.message : String(e));
+      }
+      await adapter.proposePatch(orgAId, baseInput, { providerAccountId: acctMissingFileA });
+    } finally {
+      for (const spy of logSpies) spy.mockRestore();
+    }
+
+    const auditsStr = JSON.stringify((await pool.query("SELECT * FROM audit_events")).rows);
+    const errorsStr = errorMessages.join("\n");
+
+    const sensitiveStrings = [
+      defaultFakeKey,
+      orgBKey,
+      disallowedKey,
+      orgBEnvRef,
+      disallowedEnvRef,
+      disallowedFileRef,
+      arbitraryFileRef,
+      missingFileBRef,
+      missingFileARef,
+      missingFileB,
+      missingFileA,
+      "/etc/shadow-t05-fake",
+    ];
+
+    for (const sensitive of sensitiveStrings) {
+      expect(capturedLog).not.toContain(sensitive);
+      expect(auditsStr).not.toContain(sensitive);
+      expect(errorsStr).not.toContain(sensitive);
     }
   });
 });
