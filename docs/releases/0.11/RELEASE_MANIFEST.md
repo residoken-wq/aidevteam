@@ -125,7 +125,7 @@ Slug phải khớp `^[a-z0-9][a-z0-9-]{1,62}$`. Sai định dạng thì api khô
 | Tham số | Giá trị |
 |---|---|
 | `--manifest-path` | `docs/releases/0.11/manifest.json` |
-| `--manifest-sha256` | Claude ghi sau khi chốt commit hồ sơ (SHA-256 của blob trên `main`) |
+| `--manifest-sha256` | `00e751e8c88e99ef5f47d7fbad455c30ab695ef30b514dbca47ef009de06b2fd` (blob trong git, LF) |
 | `--release-sh-sha256` | `5a149ee0541f37da373e20d37aa1410428602c8adb39f8153ec99c2d4f4c2dfb` (không đổi so với 0.10.0) |
 | `--manifest-digest` | `sha256:4c8392c5064a063ecfad28937d4bd8e844a7242cce7dfb5dbe446578efb89c57` |
 | `--expected-flags` | `CLAUDE_MANAGER_ENABLED,WORKER_API_CODING_ENABLED,WORKER_API_ENABLED` (như 0.10.0; Owner xác nhận) |
