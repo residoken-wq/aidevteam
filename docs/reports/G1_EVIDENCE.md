@@ -1,6 +1,6 @@
 # Gate G1 (multi-org, giai đoạn MO-1): bằng chứng
 
-- **Trạng thái:** `EVIDENCE READY — CHỜ OWNER KÝ G1`. Claude soạn ngày 23/12/2026. Tài liệu này không phải approval.
+- **Trạng thái:** `G1 PASSED` — Owner ký ngày 23/12/2026 (D-2026-12-23-04). Claude soạn tài liệu; approval là quyết định của Owner trong DECISION_LOG, không phải tài liệu này.
 - **Định nghĩa G1** (kế hoạch v1.1 §3, sửa theo D-2026-12-23-01..03): T01–T09 pass bằng integration test trên CI với 2 org giả; Owner review từng PR. T14 chuyển sang gate trước khi bật MO-12.
 - **Nguồn nghĩa T-ID:** UAT v1.0 `SOURCE_MISSING`. T03–T07 và T09 lấy theo cột "Test (UAT v1.0)" của kế hoạch v1.1 và mục test của ADR-009..011. T01, T02, T08 theo D-2026-12-23-03.
 
@@ -44,7 +44,7 @@ Kiểm chứng test có tác dụng (mutation, chạy local bởi agy1 trên Pos
 | #357 | P10-02B | Claude (đêm 22/12) |
 | #366 | G1-T1 | Owner |
 
-G1 yêu cầu "Owner review từng PR": Owner cần review lại #352, #353, #355, #357 (hoặc ghi chấp nhận) trước khi ký G1.
+G1 yêu cầu "Owner review từng PR": Owner chấp nhận #352, #353, #355, #357 như đã merge (D-2026-12-23-04).
 
 ## 4. Giới hạn
 
@@ -54,5 +54,6 @@ G1 yêu cầu "Owner review từng PR": Owner cần review lại #352, #353, #35
 
 ## Owner cần kiểm tra
 
-- [ ] Review hoặc chấp nhận #352, #353, #355, #357.
-- [ ] Ký G1: comment trên PR chứa tài liệu này, hoặc ghi quyết định vào `DECISION_LOG.md`.
+- [x] Chấp nhận #352, #353, #355, #357 (D-2026-12-23-04).
+- [x] Ký G1 (D-2026-12-23-04).
+- [ ] Trước khi onboard org thứ hai có run thật: MO-10b merge, quyết định mô hình Docker trên VPS runner, checklist onboarding §4.7.
