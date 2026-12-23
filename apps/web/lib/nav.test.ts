@@ -26,7 +26,7 @@ function fakeMe(opts: {
 }
 
 describe("navItems (AC-1)", () => {
-  it("returns all 11 main nav links in Làm việc · Theo dõi · Cấu hình order for org_admin", () => {
+  it("returns all 12 main nav links in Làm việc · Theo dõi · Cấu hình order for org_admin", () => {
     const perms = Array.from(ROLE_PERMISSIONS.org_admin);
     const me = fakeMe({ roles: ["org_admin"], permissions: perms });
     const items = navItems(me);
@@ -38,6 +38,7 @@ describe("navItems (AC-1)", () => {
       "Tìm task",
       "Lượt chạy",
       "Duyệt release",
+      "Ngân sách",
       "Hỗ trợ khách hàng",
       "Agent",
       "Worker",
@@ -47,7 +48,7 @@ describe("navItems (AC-1)", () => {
     expect(items.every((i) => i.section === "main")).toBe(true);
   });
 
-  it("returns 10 main links for maintainer (excludes Thành viên)", () => {
+  it("returns 11 main links for maintainer (excludes Thành viên)", () => {
     const perms = Array.from(ROLE_PERMISSIONS.maintainer);
     const me = fakeMe({ roles: ["maintainer"], permissions: perms });
     const items = navItems(me);
@@ -59,6 +60,7 @@ describe("navItems (AC-1)", () => {
       "Tìm task",
       "Lượt chạy",
       "Duyệt release",
+      "Ngân sách",
       "Hỗ trợ khách hàng",
       "Agent",
       "Worker",
@@ -67,7 +69,7 @@ describe("navItems (AC-1)", () => {
     expect(items.map((i) => i.href)).not.toContain("/members");
   });
 
-  it("returns main links for viewer including Hỗ trợ khách hàng (excludes Thành viên and Quản trị tổ chức)", () => {
+  it("returns main links for viewer including Ngân sách and Hỗ trợ khách hàng (excludes Thành viên and Quản trị tổ chức)", () => {
     const perms = Array.from(ROLE_PERMISSIONS.viewer);
     const me = fakeMe({ roles: ["viewer"], permissions: perms });
     const items = navItems(me);
@@ -79,6 +81,7 @@ describe("navItems (AC-1)", () => {
       "Tìm task",
       "Lượt chạy",
       "Duyệt release",
+      "Ngân sách",
       "Hỗ trợ khách hàng",
       "Agent",
       "Worker",
@@ -121,6 +124,7 @@ describe("navItems (AC-1)", () => {
       "Tìm task",
       "Lượt chạy",
       "Duyệt release",
+      "Ngân sách",
       "Hỗ trợ khách hàng",
       "Agent",
       "Worker",
@@ -139,6 +143,7 @@ describe("navItems (AC-1)", () => {
     expect(items.map((i) => i.href)).not.toContain("/dashboard");
     expect(items.map((i) => i.href)).not.toContain("/inbox");
     expect(items.map((i) => i.href)).not.toContain("/provider-accounts");
+    expect(items.map((i) => i.href)).not.toContain("/budgets");
     expect(items.map((i) => i.href)).not.toContain("/approvals");
     expect(items.map((i) => i.href)).not.toContain("/support");
     expect(items.map((i) => i.href)).not.toContain("/members");
@@ -195,6 +200,7 @@ describe("navSections", () => {
       "Tìm task",
       "Lượt chạy",
       "Duyệt release",
+      "Ngân sách",
       "Hỗ trợ khách hàng",
       "Agent",
       "Worker",

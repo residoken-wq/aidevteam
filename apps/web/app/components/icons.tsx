@@ -186,6 +186,16 @@ export function IconFilter(props: IconProps) {
   );
 }
 
+export function IconWallet(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 10h18" />
+      <circle cx="16.5" cy="14.5" r="1" fill="currentColor" />
+    </SvgBase>
+  );
+}
+
 export function IconChevronDown(props: IconProps) {
   return (
     <SvgBase {...props}>
@@ -212,6 +222,8 @@ export function NavIcon({ href, size = 18, className }: { href: string; size?: n
       return <IconPlay size={size} className={className} />;
     case "/approvals":
       return <IconShieldCheck size={size} className={className} />;
+    case "/budgets":
+      return <IconWallet size={size} className={className} />;
     case "/support":
       return <IconLifeBuoy size={size} className={className} />;
     case "/members":
