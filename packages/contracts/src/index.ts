@@ -25,6 +25,7 @@ export * from "./run-metrics";
 export * from "./dashboard";
 export * from "./portfolio";
 export * from "./usage-analytics";
+export * from "./budget";
 export * from "./approval";
 export * from "./release-calendar";
 export * from "./audit-explorer";

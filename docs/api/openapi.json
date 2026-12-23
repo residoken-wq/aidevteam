@@ -2878,6 +2878,32 @@
                         "additionalProperties": false
                       }
                     },
+                    "memberships": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "name",
+                          "roles"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "activeOrg": {
                       "anyOf": [
                         {
@@ -2926,6 +2952,7 @@
                     "githubUserId",
                     "githubLogin",
                     "orgs",
+                    "memberships",
                     "activeOrg",
                     "platformPermissions"
                   ],
@@ -2946,6 +2973,290 @@
           }
         },
         "x-permission": "authenticated"
+      }
+    },
+    "/budgets": {
+      "get": {
+        "summary": "Get monthly budgets and usage for the active organization and its provider accounts",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orgSlug": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                    },
+                    "timezone": {
+                      "type": "string"
+                    },
+                    "month": {
+                      "type": "string",
+                      "pattern": "^(\\d{4})-(0[1-9]|1[0-2])$"
+                    },
+                    "rangeUtc": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "generatedAt": {
+                      "type": "string"
+                    },
+                    "orgBudgets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "anthropic",
+                              "openai",
+                              "google",
+                              "github",
+                              "other"
+                            ]
+                          },
+                          "limitUsdMicros": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "usedUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "reservedUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "totalUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "remainingUsdMicros": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "percentUsed": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "alertLevel": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "warning",
+                              "exceeded",
+                              "unconfigured"
+                            ]
+                          },
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "org_budget",
+                              "default_fallback",
+                              "usage_only"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "provider",
+                          "limitUsdMicros",
+                          "usedUsdMicros",
+                          "reservedUsdMicros",
+                          "totalUsdMicros",
+                          "remainingUsdMicros",
+                          "percentUsed",
+                          "alertLevel",
+                          "source",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "accountBudgets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slug": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "anthropic",
+                              "openai",
+                              "google",
+                              "github",
+                              "other"
+                            ]
+                          },
+                          "licenseStatus": {
+                            "type": "string",
+                            "enum": [
+                              "approved",
+                              "unverified",
+                              "prohibited"
+                            ]
+                          },
+                          "limitUsdMicros": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "usedUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "reservedUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "totalUsdMicros": {
+                            "type": "string",
+                            "pattern": "^\\d+$"
+                          },
+                          "remainingUsdMicros": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^\\d+$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "percentUsed": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "alertLevel": {
+                            "type": "string",
+                            "enum": [
+                              "ok",
+                              "warning",
+                              "exceeded",
+                              "unconfigured"
+                            ]
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "name",
+                          "provider",
+                          "licenseStatus",
+                          "limitUsdMicros",
+                          "usedUsdMicros",
+                          "reservedUsdMicros",
+                          "totalUsdMicros",
+                          "remainingUsdMicros",
+                          "percentUsed",
+                          "alertLevel",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "orgSlug",
+                    "timezone",
+                    "month",
+                    "rangeUtc",
+                    "generatedAt",
+                    "orgBudgets",
+                    "accountBudgets"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "provider_account:read"
       }
     },
     "/dashboard": {
