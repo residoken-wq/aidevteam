@@ -4,14 +4,18 @@
 #
 # Usage:
 #   sudo deploy/runner/preflight.sh --control-center-url https://<host>[:port][/<prefix>] \
+#        [--org <slug>] [--global-cap <N>] \
 #        [--test-image ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex>]
-#   Example: --control-center-url https://<domain>/api
+#   Example: --control-center-url https://<domain>/api --org acme
 #
 # Checks:
 #   - docker has the runsc runtime and userns-remap enabled;
 #   - the installed release (current/node, current/app/dist/remote-worker-main.js) is in place;
 #   - the worker token file: regular file, mode 0400, owner RUNNER_USER, 32..256 bytes. Its content is NEVER read;
 #   - the env file: mode 0640, group RUNNER_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
+#   - with --org <slug>: org directories (repos, worktrees) exist with mode 0750 owned by RUNNER_USER,
+#     org env has required keys pointing to org paths and token file, no two orgs share directory/token/label,
+#     and total runner concurrency <= --global-cap (default 3);
 #   - Control Center answers GET /health/live;
 #   - host egress firewall (D6-9): OUTPUT hook for RUNNER_USER and final REJECT in AIDEV-RUNNER-HOST-OUT (v4/v6),
 #     WARN when D-6 flags are off, FAIL when WORKER_REMOTE_PUBLISH_ENABLED=true or CODING_TEST_SANDBOX_ENABLED=true;
@@ -19,26 +23,30 @@
 #
 # Exit: 0 all checks pass, 1 at least one check failed, 2 bad arguments.
 # Paths (overridable, same defaults as install-remote-worker.sh):
-#   RUNNER_HOME [/opt/aidevteam-runner]  RUNNER_ETC [/etc/aidevteam-runner]  RUNNER_USER [aidevrunner]
+#   RUNNER_HOME [/opt/aidevteam-runner]  RUNNER_DATA [/srv/aidevteam-runner]
+#   RUNNER_ETC [/etc/aidevteam-runner]   RUNNER_USER [aidevrunner]
 
 set -uo pipefail
 
 RUNNER_HOME="${RUNNER_HOME:-/opt/aidevteam-runner}"
+RUNNER_DATA="${RUNNER_DATA:-/srv/aidevteam-runner}"
 RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
 RUNNER_USER="${RUNNER_USER:-aidevrunner}"
-TOKEN_FILE="$RUNNER_ETC/worker-token"
-ENV_FILE="$RUNNER_ETC/remote-worker.env"
+ORG=""
+GLOBAL_CAP="3"
 
 CC_URL=""
 TEST_IMAGE=""
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 die_arg() { echo "ERROR: $1" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --control-center-url) [ $# -ge 2 ] || die_arg "--control-center-url needs a value"; CC_URL="$2"; shift 2 ;;
     --test-image) [ $# -ge 2 ] || die_arg "--test-image needs a value"; TEST_IMAGE="$2"; shift 2 ;;
+    --org) [ $# -ge 2 ] || die_arg "--org needs a value"; ORG="$2"; shift 2 ;;
+    --global-cap) [ $# -ge 2 ] || die_arg "--global-cap needs a value"; GLOBAL_CAP="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die_arg "unknown argument: $1" ;;
   esac
@@ -53,11 +61,25 @@ CC_URL="${CC_URL%/}"
 if [ -n "$TEST_IMAGE" ] && ! [[ "$TEST_IMAGE" =~ ^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/aidevteam-runner@sha256:[0-9a-f]{64}$ ]]; then
   die_arg "--test-image must be ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex> (tags refused)"
 fi
+if [ -n "$ORG" ] && ! [[ "$ORG" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]]; then
+  die_arg "--org must match ^[a-z0-9][a-z0-9-]{1,62}$"
+fi
+if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
+  die_arg "--global-cap must be a positive integer"
+fi
 if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then die_arg "RUNNER_USER is not a valid user name"; fi
-for var in RUNNER_HOME RUNNER_ETC; do
+for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC; do
   val="${!var}"
   if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then die_arg "$var must be a safe absolute path"; fi
 done
+
+if [ -n "$ORG" ]; then
+  TOKEN_FILE="$RUNNER_ETC/orgs/$ORG.token"
+  ENV_FILE="$RUNNER_ETC/orgs/$ORG.env"
+else
+  TOKEN_FILE="$RUNNER_ETC/worker-token"
+  ENV_FILE="$RUNNER_ETC/remote-worker.env"
+fi
 
 pass=0; fail=0; warn=0
 ok()   { echo "PASS  $1"; pass=$((pass + 1)); }
@@ -137,6 +159,181 @@ else
     fi
   elif [ "$sandbox" = "false" ] && [ -n "$uid_base_raw" ]; then
     bad "CODING_TEST_USERNS_UID_BASE must be empty when CODING_TEST_SANDBOX_ENABLED=false"
+  fi
+fi
+
+# ---------- per-org checks (MO-10, read-only) ----------
+if [ -n "$ORG" ]; then
+  normalize_path() {
+    local p="$1"
+    [ -n "$p" ] || return 0
+    while [[ "$p" == */ && "$p" != "/" ]]; do p="${p%/}"; done
+    if [ -L "$p" ] || [[ "$p" == *..* ]]; then
+      if command -v realpath >/dev/null 2>&1; then
+        realpath -m "$p" 2>/dev/null || printf '%s\n' "$p"
+        return 0
+      fi
+    fi
+    printf '%s\n' "$p"
+  }
+  paths_overlap() {
+    local a="$1" b="$2"
+    [ -n "$a" ] && [ -n "$b" ] || return 1
+    [ "$a" = "$b" ] && return 0
+    if [ "$a" = "/" ] || [ "$b" = "/" ]; then return 0; fi
+    [[ "$a" == "$b/"* ]] && return 0
+    [[ "$b" == "$a/"* ]] && return 0
+    return 1
+  }
+  env_value() {
+    local file="$1" key="$2" line val=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        "${key}="*)
+          val="${line#${key}=}"
+          val="${val//\"/}"
+          val="${val//\'/}"
+          val="${val//[[:space:]]/}"
+          ;;
+      esac
+    done < "$file"
+    printf '%s\n' "$val"
+  }
+
+  ORG_DATA_DIR="$RUNNER_DATA/orgs/$ORG"
+  ORG_REPOS_DIR="$ORG_DATA_DIR/repos"
+  ORG_WORKTREES_DIR="$ORG_DATA_DIR/worktrees"
+  EXPECTED_ORG_TOK_PATH="$RUNNER_ETC/orgs/$ORG.token"
+  for org_dir in "$ORG_DATA_DIR" "$ORG_REPOS_DIR" "$ORG_WORKTREES_DIR"; do
+    if [ -L "$org_dir" ]; then
+      bad "org directory is a symlink: $org_dir"
+    elif [ ! -d "$org_dir" ]; then
+      bad "org directory missing: $org_dir"
+    else
+      read -r d_mode d_user d_group <<<"$(stat -c '%a %U %G' "$org_dir" 2>/dev/null || echo '? ? ?')"
+      if [ "$d_mode" = "750" ] && [ "$d_user" = "$RUNNER_USER" ] && [ "$d_group" = "$RUNNER_USER" ]; then
+        ok "org directory $org_dir (0750 $RUNNER_USER:$RUNNER_USER)"
+      else
+        bad "org directory $org_dir permissions are $d_mode $d_user:$d_group, want 750 $RUNNER_USER:$RUNNER_USER"
+      fi
+    fi
+  done
+
+  k_tok_file="WORKER_API_TOKEN""_FILE"
+  if [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then
+    for req_key in CONTROL_CENTER_URL "$k_tok_file" WORKER_LABEL WORKER_CONCURRENCY CODING_RUNNER_REPO_ROOT CODING_RUNNER_WORKTREE_ROOT; do
+      req_val="$(env_value "$ENV_FILE" "$req_key")"
+      if [ -n "$req_val" ]; then
+        ok "org env defines $req_key"
+      else
+        bad "org env missing or empty key: $req_key"
+      fi
+    done
+
+    org_tok_cfg="$(env_value "$ENV_FILE" "$k_tok_file")"
+    org_lbl_cfg="$(env_value "$ENV_FILE" WORKER_LABEL)"
+    org_conc_cfg="$(env_value "$ENV_FILE" WORKER_CONCURRENCY)"
+    org_repo_cfg="$(env_value "$ENV_FILE" CODING_RUNNER_REPO_ROOT)"
+    org_wt_cfg="$(env_value "$ENV_FILE" CODING_RUNNER_WORKTREE_ROOT)"
+
+    if [ "$(normalize_path "$org_tok_cfg")" = "$(normalize_path "$EXPECTED_ORG_TOK_PATH")" ]; then
+      ok "org env token path matches $EXPECTED_ORG_TOK_PATH"
+    else
+      bad "org env $k_tok_file does not point to $EXPECTED_ORG_TOK_PATH"
+    fi
+    if [ "$(normalize_path "$org_repo_cfg")" = "$(normalize_path "$ORG_REPOS_DIR")" ]; then
+      ok "org env repo root points to $ORG_REPOS_DIR"
+    else
+      bad "org env CODING_RUNNER_REPO_ROOT does not point to $ORG_REPOS_DIR"
+    fi
+    if [ "$(normalize_path "$org_wt_cfg")" = "$(normalize_path "$ORG_WORKTREES_DIR")" ]; then
+      ok "org env worktree root points to $ORG_WORKTREES_DIR"
+    else
+      bad "org env CODING_RUNNER_WORKTREE_ROOT does not point to $ORG_WORKTREES_DIR"
+    fi
+    if [[ "$org_lbl_cfg" =~ ^[A-Za-z0-9._:-]{1,100}$ ]]; then
+      ok "org env WORKER_LABEL format valid"
+    else
+      bad "org env WORKER_LABEL is invalid"
+    fi
+    if [[ "$org_conc_cfg" =~ ^[12]$ ]]; then
+      ok "org env WORKER_CONCURRENCY=$org_conc_cfg (1..2)"
+    else
+      bad "org env WORKER_CONCURRENCY must be 1 or 2"
+    fi
+  fi
+
+  # Cross-org isolation and global concurrency cap across legacy + all org envs.
+  env_files=()
+  if [ -f "$RUNNER_ETC/remote-worker.env" ] && [ ! -L "$RUNNER_ETC/remote-worker.env" ]; then
+    env_files+=("$RUNNER_ETC/remote-worker.env")
+  fi
+  if [ -d "$RUNNER_ETC/orgs" ]; then
+    for f in "$RUNNER_ETC/orgs/"*.env; do
+      [ -e "$f" ] || continue
+      if [ -L "$f" ]; then
+        bad "org env file is a symlink: $f"
+      elif [ -f "$f" ]; then
+        env_files+=("$f")
+      fi
+    done
+  fi
+
+  total_concurrency=0
+  isolation_conflict=false
+  names=() repos=() wts=() toks=() lbls=()
+  for ef in "${env_files[@]}"; do
+    ef_name="$(basename "$ef")"
+    c_val="$(env_value "$ef" WORKER_CONCURRENCY)"
+    if [ -z "$c_val" ]; then
+      c_val="1"
+    fi
+    if [[ "$c_val" =~ ^[1-9][0-9]*$ ]]; then
+      total_concurrency=$((total_concurrency + c_val))
+    else
+      bad "invalid WORKER_CONCURRENCY in $ef"
+    fi
+    names+=("$ef_name")
+    repos+=("$(normalize_path "$(env_value "$ef" CODING_RUNNER_REPO_ROOT)")")
+    wts+=("$(normalize_path "$(env_value "$ef" CODING_RUNNER_WORKTREE_ROOT)")")
+    toks+=("$(normalize_path "$(env_value "$ef" "$k_tok_file")")")
+    lbls+=("$(env_value "$ef" WORKER_LABEL)")
+  done
+
+  n_envs="${#names[@]}"
+  for ((i = 0; i < n_envs; i++)); do
+    for ((j = i + 1; j < n_envs; j++)); do
+      if paths_overlap "${repos[$i]}" "${repos[$j]}"; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share or nest CODING_RUNNER_REPO_ROOT"
+        isolation_conflict=true
+      fi
+      if paths_overlap "${wts[$i]}" "${wts[$j]}"; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share or nest CODING_RUNNER_WORKTREE_ROOT"
+        isolation_conflict=true
+      fi
+      if paths_overlap "${repos[$i]}" "${wts[$j]}" || paths_overlap "${wts[$i]}" "${repos[$j]}"; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} overlap repo and worktree roots"
+        isolation_conflict=true
+      fi
+      if [ -n "${toks[$i]}" ] && [ "${toks[$i]}" = "${toks[$j]}" ]; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share $k_tok_file"
+        isolation_conflict=true
+      fi
+      if [ -n "${lbls[$i]}" ] && [ "${lbls[$i]}" = "${lbls[$j]}" ]; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share WORKER_LABEL"
+        isolation_conflict=true
+      fi
+    done
+  done
+  if ! $isolation_conflict; then
+    ok "org isolation verified across $n_envs runner config(s)"
+  fi
+
+  if [ "$total_concurrency" -le "$GLOBAL_CAP" ]; then
+    ok "total runner concurrency $total_concurrency <= global cap $GLOBAL_CAP"
+  else
+    bad "total runner concurrency $total_concurrency exceeds global cap $GLOBAL_CAP"
   fi
 fi
 

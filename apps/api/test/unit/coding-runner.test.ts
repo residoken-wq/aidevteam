@@ -110,6 +110,26 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(proposer.calls[0]!.taskDescription).toContain("AC-1: a bằng 2");
   });
 
+  it("MO-10: reports worktree path and before/after bytes on cleanup even when the run fails", async () => {
+    const events: Array<{ runId: string; worktreePath: string; bytesBefore: number; bytesAfter: number; removed: boolean }> = [];
+    const failingProposer = new FakeProposer(new ManagerError("budget_exceeded", "budget exceeded"));
+    const r = new CodingRunner({} as Pool, failingProposer, {
+      repoRoot,
+      worktreeRoot,
+      baseRef: "main",
+      loadContext: async () => ctx(),
+      onWorkspaceCleanup: (ev) => events.push(ev),
+    });
+    const out = await r.run({ runId: RUN_ID, attempt: 1 });
+    expect(out).toEqual({ status: "FAILED", summary: "adapter_budget_exceeded" });
+    expect(events).toHaveLength(1);
+    expect(events[0]!.runId).toBe(RUN_ID);
+    expect(events[0]!.worktreePath).toBe(path.join(worktreeRoot, RUN_ID));
+    expect(events[0]!.bytesBefore).toBeGreaterThan(0);
+    expect(events[0]!.bytesAfter).toBe(0);
+    expect(events[0]!.removed).toBe(true);
+  });
+
   it("refuses a task whose contract is not approved (or changed since approval) without calling the adapter", async () => {
     const proposer = new FakeProposer({ summary: "x", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] });
     for (const sha of [null, "0".repeat(64)]) {

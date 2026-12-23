@@ -1,5 +1,6 @@
 import {
   canonicalContractSha256,
+  redact,
   type CodingPatchInput,
   type CodingPatchProposal,
   type RunStatus,
@@ -12,7 +13,13 @@ import {
   type PushRunBranchOptions,
   type SyncRepoMirrorOptions,
 } from "@aidevteam/worker-runtime";
-import { CodingRunner, type CodingPatchProposer, type CodingRunContext, type CodingRunnerOptions } from "../coding-runner";
+import {
+  CodingRunner,
+  type CodingPatchProposer,
+  type CodingRunContext,
+  type CodingRunnerOptions,
+  type WorkspaceCleanupEvidence,
+} from "../coding-runner";
 import type { ClaimedRun, CompleteRunInput, CompleteRunResult, ReapedRun } from "../run-queue.service";
 import type { RunQueuePort } from "../worker-process";
 import { WorkerApiError, type HeldRunRef, type WorkerApiClient } from "./worker-api-client";
@@ -33,6 +40,11 @@ type WorkerApiPort = Pick<
   "register" | "heartbeat" | "stop" | "claim" | "complete" | "repoToken" | "proposePatch" | "pullRequest"
 >;
 
+export function formatWorkspaceCleanupLog(evidence: WorkspaceCleanupEvidence): string {
+  const safePath = evidence.worktreePath.replace(/[\r\n\0]/g, "");
+  return `worktree_cleanup path=${safePath} bytes_before=${evidence.bytesBefore} bytes_after=${evidence.bytesAfter} removed=${evidence.removed}`;
+}
+
 /**
  * D-6 slice D6-4c: the worker loop's queue on the runner VPS, backed by the Worker API instead of PostgreSQL.
  * Keeps the claim payload (task, approved contract, claim token) in memory for the coding runner; nothing is
@@ -41,6 +53,7 @@ type WorkerApiPort = Pick<
 export class RemoteRunQueue implements RunQueuePort {
   private instanceId: string | null;
   private readonly claimed = new Map<string, WorkerApiClaimedRun>();
+  private readonly cleanupEvidence = new Map<string, WorkspaceCleanupEvidence>();
 
   constructor(
     private readonly client: WorkerApiPort,
@@ -95,17 +108,32 @@ export class RemoteRunQueue implements RunQueuePort {
     return [];
   }
 
+  recordCleanupEvidence(evidence: WorkspaceCleanupEvidence): void {
+    this.cleanupEvidence.set(evidence.runId, evidence);
+  }
+
   async complete(runId: string, claimToken: string, result: CompleteRunInput): Promise<CompleteRunResult> {
     const instanceId = this.instanceId;
     this.claimed.delete(runId);
+    const evidence = this.cleanupEvidence.get(runId);
+    this.cleanupEvidence.delete(runId);
     if (!instanceId) return { applied: false };
     const status: "SUCCEEDED" | "FAILED" = result.status === "SUCCEEDED" ? "SUCCEEDED" : "FAILED";
+    let finalLog = redact(result.log ?? "");
+    if (evidence) {
+      const cleanupLine = redact(formatWorkspaceCleanupLog(evidence));
+      const maxBase = Math.max(0, 65_536 - cleanupLine.length - 1);
+      const base = finalLog.slice(0, maxBase);
+      finalLog = (base ? `${base}\n${cleanupLine}` : cleanupLine).slice(0, 65_536);
+    } else {
+      finalLog = finalLog.slice(0, 65_536);
+    }
     const applied = await this.client.complete(runId, {
       instanceId,
       claimToken,
       status,
       summary: result.summary ?? "",
-      log: result.log ?? "",
+      log: finalLog,
       errorCode: result.errorCode ?? null,
     });
     return applied ? { applied, status: status as RunStatus } : { applied };
@@ -174,6 +202,7 @@ export function createRemoteCodingRunner(
     baseRef: "main",
     loadContext: async (runId) => queue.context(runId),
     runTests: options.runTests,
+    onWorkspaceCleanup: (evidence) => queue.recordCleanupEvidence(evidence),
     syncRepo: async (target) => {
       const repo = await client.repoToken(queue.held(target.runId), "fetch");
       if (!BRANCH_RE.test(repo.defaultBranch) || repo.defaultBranch.includes("..")) {
