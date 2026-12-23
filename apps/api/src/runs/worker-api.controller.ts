@@ -33,6 +33,7 @@ import {
 import type { Pool } from "@aidevteam/db";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { Public } from "../rbac/decorators";
 import { APP_CONFIG, DB_POOL } from "../tokens";
@@ -86,7 +87,7 @@ export class WorkerApiController {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
     const input = parseOr422(WorkerApiHeartbeatRequestSchema, body);
-    await this.requireInstanceInOrg(id, api);
+    await this.requireInstanceInOrg(id, api, "POST /worker-api/v1/instances/:instanceId/heartbeat");
     if (!(await this.runQueue.heartbeatInstance(id))) {
       throw new GoneException({ statusCode: 410, message: "instance_stopped" });
     }
@@ -99,7 +100,7 @@ export class WorkerApiController {
   async stop(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<void> {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
-    await this.requireInstanceInOrg(id, api);
+    await this.requireInstanceInOrg(id, api, "POST /worker-api/v1/instances/:instanceId/stop");
     await this.runQueue.stopInstance(id);
   }
 
@@ -109,7 +110,7 @@ export class WorkerApiController {
   async claim(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<WorkerApiClaimResponse> {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
-    await this.requireInstanceInOrg(id, api);
+    await this.requireInstanceInOrg(id, api, "POST /worker-api/v1/instances/:instanceId/claim");
     // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" workers.
     const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding", {
       orgId: api.orgId,
@@ -151,8 +152,8 @@ export class WorkerApiController {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiCompleteRequestSchema, body);
-    await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api);
+    await this.requireRunInOrg(id, api, "POST /worker-api/v1/runs/:runId/complete");
+    await this.requireInstanceInOrg(input.instanceId, api, "POST /worker-api/v1/runs/:runId/complete");
     // Only the instance holding the lease may finish the run (the claim token is checked again on update).
     const owned = await this.pool.query(
       `SELECT 1 FROM agent_runs WHERE id = $1 AND org_id = $4 AND lease_owner = $2 AND claim_token = $3 AND status = 'RUNNING'`,
@@ -183,8 +184,8 @@ export class WorkerApiController {
     res.setHeader("Cache-Control", "no-store");
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiRepoTokenRequestSchema, body);
-    await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api);
+    await this.requireRunInOrg(id, api, "POST /worker-api/v1/runs/:runId/repo-token");
+    await this.requireInstanceInOrg(input.instanceId, api, "POST /worker-api/v1/runs/:runId/repo-token");
     return this.runs.repoToken({ runId: id, instanceId: input.instanceId, claimToken: input.claimToken }, input.purpose);
   }
 
@@ -201,8 +202,8 @@ export class WorkerApiController {
     res.setHeader("Cache-Control", "no-store");
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiProposePatchRequestSchema, body);
-    await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api);
+    await this.requireRunInOrg(id, api, "POST /worker-api/v1/runs/:runId/propose-patch");
+    await this.requireInstanceInOrg(input.instanceId, api, "POST /worker-api/v1/runs/:runId/propose-patch");
     const proposal = await this.runs.proposePatch(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       input.files,
@@ -221,8 +222,8 @@ export class WorkerApiController {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, runId);
     const input = parseOr422(WorkerApiPullRequestRequestSchema, body);
-    await this.requireRunInOrg(id, api.orgId);
-    await this.requireInstanceInOrg(input.instanceId, api);
+    await this.requireRunInOrg(id, api, "POST /worker-api/v1/runs/:runId/pull-request");
+    await this.requireInstanceInOrg(input.instanceId, api, "POST /worker-api/v1/runs/:runId/pull-request");
     return this.runs.pullRequest(
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       { branch: input.branch, headSha: input.headSha, summary: input.summary },
@@ -232,6 +233,7 @@ export class WorkerApiController {
   private async requireInstanceInOrg(
     instanceId: string,
     api: { orgId: string; credentialId: string | null },
+    route: string,
   ): Promise<void> {
     if (api.credentialId === null) {
       // Instances registered before 0051 have no org. The legacy shared token is bound to one org
@@ -248,16 +250,40 @@ export class WorkerApiController {
       [instanceId, api.orgId],
     );
     if ((res.rowCount ?? 0) === 0) {
+      await writeAudit(this.pool, {
+        action: "worker_api.cross_org_denied",
+        orgId: api.orgId,
+        targetType: "route",
+        targetId: route,
+        metadata: {
+          reason: "instance_not_in_org",
+          credentialId: api.credentialId,
+        },
+      });
       throw new NotFoundException();
     }
   }
 
-  private async requireRunInOrg(runId: string, orgId: string): Promise<void> {
+  private async requireRunInOrg(
+    runId: string,
+    api: { orgId: string; credentialId: string | null },
+    route: string,
+  ): Promise<void> {
     const res = await this.pool.query(
       `SELECT 1 FROM agent_runs WHERE id = $1 AND org_id = $2`,
-      [runId, orgId],
+      [runId, api.orgId],
     );
     if ((res.rowCount ?? 0) === 0) {
+      await writeAudit(this.pool, {
+        action: "worker_api.cross_org_denied",
+        orgId: api.orgId,
+        targetType: "route",
+        targetId: route,
+        metadata: {
+          reason: "run_not_in_org",
+          credentialId: api.credentialId,
+        },
+      });
       throw new NotFoundException();
     }
   }

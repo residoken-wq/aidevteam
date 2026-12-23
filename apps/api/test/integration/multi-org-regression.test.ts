@@ -220,7 +220,23 @@ describe("MO-04 / ADR-009 §5: Runner credentials, org isolation, revocation, ca
     betaClaimToken = betaClaim.body.run.claimToken as string;
   });
 
-  it("MO-04 / ADR-009 §5: Alpha callbacks (heartbeat, complete, repoToken, proposePatch, pullRequest) on Beta run/instance return 404 or do not renew", async () => {
+  it("MO-04 / ADR-009 §5: Alpha callbacks (claim, stop, heartbeat, complete, repoToken, proposePatch, pullRequest) on Beta run/instance return 404 or do not renew, and write org-Alpha audit without Beta data or tokens", async () => {
+    const maxAuditBefore = (
+      await pool.query<{ id: string }>("SELECT COALESCE(MAX(id), 0)::text AS id FROM audit_events")
+    ).rows[0]!.id;
+
+    // Claim targeting Beta's instanceId -> 404
+    await api()
+      .post(`/worker-api/v1/instances/${betaInstanceId}/claim`)
+      .set("Authorization", `Bearer ${ALPHA_RUNNER_TOKEN}`)
+      .expect(404);
+
+    // Stop targeting Beta's instanceId -> 404
+    await api()
+      .post(`/worker-api/v1/instances/${betaInstanceId}/stop`)
+      .set("Authorization", `Bearer ${ALPHA_RUNNER_TOKEN}`)
+      .expect(404);
+
     // Heartbeat targeting Beta's instanceId -> 404
     await api()
       .post(`/worker-api/v1/instances/${betaInstanceId}/heartbeat`)
@@ -282,6 +298,41 @@ describe("MO-04 / ADR-009 §5: Runner credentials, org isolation, revocation, ca
         summary: "cross-org PR attempt",
       })
       .expect(404);
+
+    // ADR-009 §5 / T04: every 404 cross-org denial is audited under Alpha org without Beta data or tokens
+    const deniedAudits = await pool.query<{
+      org_id: string | null;
+      action: string;
+      target_type: string | null;
+      target_id: string | null;
+      metadata: Record<string, unknown>;
+    }>(
+      `SELECT org_id, action, target_type, target_id, metadata
+         FROM audit_events
+        WHERE id > $1::bigint
+          AND action = 'worker_api.cross_org_denied'
+        ORDER BY id`,
+      [maxAuditBefore],
+    );
+    expect(deniedAudits.rows).toHaveLength(7);
+    for (const row of deniedAudits.rows) {
+      expect(row.org_id).toBe(fixtures.alpha.orgId);
+      const serialized = JSON.stringify(row);
+      for (const forbidden of [
+        ALPHA_RUNNER_TOKEN,
+        BETA_RUNNER_TOKEN,
+        betaClaimToken,
+        fixtures.beta.orgId,
+        fixtures.beta.orgSlug,
+        fixtures.beta.projectId,
+        fixtures.beta.userId,
+        betaRunId,
+        betaInstanceId,
+        "Beta Test Org",
+      ]) {
+        expect(serialized).not.toContain(forbidden);
+      }
+    }
   });
 
   it("MO-04 / ADR-009 §5: Revoked or expired runner credential gets 401 immediately", async () => {
