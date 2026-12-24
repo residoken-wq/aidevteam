@@ -115,3 +115,15 @@ export {
   type HotfixSummary,
   type ShowHotfixResult,
 } from "./admin";
+export {
+  checkOrgOnboarding,
+  formatOnboardCheck,
+  parseOnboardCheckArgs,
+  runOrgOnboardCheck,
+  ONBOARD_CREDENTIAL_EXPIRY_WARN_DAYS,
+  ONBOARD_HEARTBEAT_MAX_AGE_MINUTES,
+  type OnboardCheckArgs,
+  type OnboardCheckResult,
+  type OnboardItem,
+  type OnboardStatus,
+} from "./org-onboard-check";
