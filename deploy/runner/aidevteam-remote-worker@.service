@@ -1,6 +1,10 @@
-# MO-10 (ADR-009 §2.3 on D6-4d systemd model): per-org remote coding worker template on the runner VPS host.
+# MO-10 / MO-10b (ADR-009 §2.3 on D6-4d systemd model): per-org remote coding worker template on the runner VPS host.
 # Instantiated as aidevteam-remote-worker@<org_slug> by deploy/runner/add-org-runner.sh.
 #
+# - Runs under a dedicated Linux user/group per org (aidevrunner-%i by default; for slugs > 20 chars,
+#   add-org-runner.sh writes a drop-in user.conf overriding User=/Group= to fit Linux's 32-char limit).
+# - Keeps SupplementaryGroups=docker while gVisor container execution requires Docker daemon access
+#   (see docs/operations/RUNNER_PER_ORG.md for the docker group isolation caveat and options).
 # - Talks to Control Center only through the Worker API (D-2026-12-12-14); no DATABASE_URL, no GitHub App key,
 #   no ANTHROPIC_API_KEY on this host.
 # - The per-org worker token is read from WORKER_API_TOKEN_FILE (/etc/aidevteam-runner/orgs/%i.token, 0400),
@@ -15,8 +19,8 @@ Requires=docker.service
 
 [Service]
 Type=simple
-User=aidevrunner
-Group=aidevrunner
+User=aidevrunner-%i
+Group=aidevrunner-%i
 SupplementaryGroups=docker
 EnvironmentFile=/etc/aidevteam-runner/orgs/%i.env
 Environment=NODE_ENV=production
