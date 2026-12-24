@@ -11,26 +11,29 @@
 # Checks:
 #   - docker has the runsc runtime and userns-remap enabled;
 #   - the installed release (current/node, current/app/dist/remote-worker-main.js) is in place;
-#   - the worker token file: regular file, mode 0400, owner RUNNER_USER, 32..256 bytes. Its content is NEVER read;
-#   - the env file: mode 0640, group RUNNER_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
-#   - with --org <slug>: org directories (repos, worktrees) exist with mode 0750 owned by RUNNER_USER,
-#     org env has required keys pointing to org paths and token file, no two orgs share directory/token/label,
-#     and total runner concurrency <= --global-cap (default 3);
+#   - the worker token file: regular file, mode 0400, owner TARGET_USER (RUNNER_USER, or per-org user with --org), 32..256 bytes. Its content is NEVER read;
+#   - the env file: mode 0640, group TARGET_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
+#   - with --org <slug>: per-org Linux user/group exists (distinct from shared RUNNER_USER), systemd template + drop-in
+#     user.conf match per-org user, org directories (repos, worktrees) exist with mode 0750 owned by per-org user:group,
+#     token/env/workspace are unreadable by other orgs, org env has required keys pointing to org paths and token file,
+#     no two orgs share directory/token/label/Linux user, and total runner concurrency <= --global-cap (default 3);
 #   - Control Center answers GET /health/live;
-#   - host egress firewall (D6-9): OUTPUT hook for RUNNER_USER and final REJECT in AIDEV-RUNNER-HOST-OUT (v4/v6),
+#   - host egress firewall (D6-9): OUTPUT hook for TARGET_USER and final REJECT in AIDEV-RUNNER-HOST-OUT (v4/v6),
 #     WARN when D-6 flags are off, FAIL when WORKER_REMOTE_PUBLISH_ENABLED=true or CODING_TEST_SANDBOX_ENABLED=true;
 #   - with --test-image: the image runs under gVisor as UID 10001, rootfs read-only, no docker.sock, no network.
 #
 # Exit: 0 all checks pass, 1 at least one check failed, 2 bad arguments.
 # Paths (overridable, same defaults as install-remote-worker.sh):
 #   RUNNER_HOME [/opt/aidevteam-runner]  RUNNER_DATA [/srv/aidevteam-runner]
-#   RUNNER_ETC [/etc/aidevteam-runner]   RUNNER_USER [aidevrunner]
+#   RUNNER_ETC [/etc/aidevteam-runner]   SYSTEMD_DIR [/etc/systemd/system]   RUNNER_USER [aidevrunner]
 
 set -uo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RUNNER_HOME="${RUNNER_HOME:-/opt/aidevteam-runner}"
 RUNNER_DATA="${RUNNER_DATA:-/srv/aidevteam-runner}"
 RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
+SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 RUNNER_USER="${RUNNER_USER:-aidevrunner}"
 ORG=""
 GLOBAL_CAP="3"
@@ -68,15 +71,27 @@ if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
   die_arg "--global-cap must be a positive integer"
 fi
 if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then die_arg "RUNNER_USER is not a valid user name"; fi
-for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC; do
+for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
   val="${!var}"
   if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then die_arg "$var must be a safe absolute path"; fi
 done
 
+ORG_USER=""
+ORG_GROUP=""
 if [ -n "$ORG" ]; then
+  ORG_USER_LIB="$SCRIPT_DIR/org-user-lib.sh"
+  [ -f "$ORG_USER_LIB" ] || die_arg "missing $(basename "$ORG_USER_LIB") next to this script"
+  # shellcheck source=deploy/runner/org-user-lib.sh
+  source "$ORG_USER_LIB"
+  ORG_USER="$(org_linux_user "$ORG")" || die_arg "cannot derive Linux user for org '$ORG'"
+  ORG_GROUP="$ORG_USER"
+  TARGET_USER="$ORG_USER"
+  TARGET_GROUP="$ORG_GROUP"
   TOKEN_FILE="$RUNNER_ETC/orgs/$ORG.token"
   ENV_FILE="$RUNNER_ETC/orgs/$ORG.env"
 else
+  TARGET_USER="$RUNNER_USER"
+  TARGET_GROUP="$RUNNER_USER"
   TOKEN_FILE="$RUNNER_ETC/worker-token"
   ENV_FILE="$RUNNER_ETC/remote-worker.env"
 fi
@@ -117,8 +132,12 @@ elif [ ! -f "$TOKEN_FILE" ]; then
   bad "worker token file missing: $TOKEN_FILE (RUNNER_ISOLATION.md step 6)"
 else
   read -r t_mode t_user t_size <<<"$(stat -c '%a %U %s' "$TOKEN_FILE" 2>/dev/null || echo '? ? 0')"
-  if [ "$t_mode" = "400" ]; then ok "worker token file mode 0400"; else bad "worker token file mode is $t_mode, want 400"; fi
-  if [ "$t_user" = "$RUNNER_USER" ]; then ok "worker token file owned by $RUNNER_USER"; else bad "worker token file owner is $t_user, want $RUNNER_USER"; fi
+  if [ "$t_mode" = "400" ]; then ok "worker token file mode 0400"; else bad "worker token file mode is $t_mode, want 400 (no group/other access)"; fi
+  if [ "$t_user" = "$TARGET_USER" ]; then ok "worker token file owned by $TARGET_USER"; else bad "worker token file owner is $t_user, want $TARGET_USER"; fi
+  if [ -n "$ORG" ]; then
+    t_group="$(stat -c '%G' "$TOKEN_FILE" 2>/dev/null || echo '?')"
+    if [ "$t_group" = "$TARGET_GROUP" ]; then ok "worker token file group $TARGET_GROUP"; else bad "worker token file group is $t_group, want $TARGET_GROUP"; fi
+  fi
   if [ "$t_size" -ge 32 ] 2>/dev/null && [ "$t_size" -le 257 ]; then ok "worker token file size plausible"; else bad "worker token file size $t_size bytes, want 32..256 (no trailing newline needed)"; fi
 fi
 
@@ -128,8 +147,12 @@ if [ ! -f "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
   bad "env file missing or a symlink: $ENV_FILE"
 else
   read -r e_mode e_group <<<"$(stat -c '%a %G' "$ENV_FILE" 2>/dev/null || echo '? ?')"
-  if [ "$e_mode" = "640" ]; then ok "env file mode 0640"; else bad "env file mode is $e_mode, want 640"; fi
-  if [ "$e_group" = "$RUNNER_USER" ]; then ok "env file group $RUNNER_USER"; else bad "env file group is $e_group, want $RUNNER_USER"; fi
+  if [ "$e_mode" = "640" ]; then ok "env file mode 0640"; else bad "env file mode is $e_mode, want 0640 (no other access)"; fi
+  if [ "$e_group" = "$TARGET_GROUP" ]; then ok "env file group $TARGET_GROUP"; else bad "env file group is $e_group, want $TARGET_GROUP"; fi
+  if [ -n "$ORG" ]; then
+    e_owner="$(stat -c '%U' "$ENV_FILE" 2>/dev/null || echo '?')"
+    if [ "$e_owner" = "root" ]; then ok "env file owned by root"; else bad "env file owner is $e_owner, want root"; fi
+  fi
   flag_value() { # last assignment of an exact key; only true/false are reported
     local v
     v="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)"
@@ -201,6 +224,90 @@ if [ -n "$ORG" ]; then
     printf '%s\n' "$val"
   }
 
+  systemd_ini_value() {
+    local file="$1" key="$2" line val=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        "${key}="*)
+          val="${line#${key}=}"
+          val="${val//[[:space:]]/}"
+          ;;
+      esac
+    done < "$file"
+    printf '%s\n' "$val"
+  }
+
+  # Per-org dedicated Linux user/group and systemd unit/drop-in checks (MO-10b)
+  if [ "$ORG_USER" = "$RUNNER_USER" ] || [ "$ORG_USER" = "root" ]; then
+    bad "per-org user '$ORG_USER' must not equal shared '$RUNNER_USER' or root"
+  elif org_uid="$(id -u "$ORG_USER" 2>/dev/null)"; then
+    ok "per-org Linux user '$ORG_USER' exists (uid=$org_uid)"
+    if org_pgrp="$(id -gn "$ORG_USER" 2>/dev/null || true)" && [ -n "$org_pgrp" ]; then
+      if [ "$org_pgrp" = "$ORG_GROUP" ]; then
+        ok "per-org primary group is $ORG_GROUP"
+      else
+        bad "per-org primary group is $org_pgrp, want $ORG_GROUP"
+      fi
+    fi
+  else
+    bad "per-org Linux user '$ORG_USER' does not exist (run deploy/runner/add-org-runner.sh --org $ORG)"
+  fi
+
+  TEMPLATE_UNIT_PATH="$SYSTEMD_DIR/aidevteam-remote-worker@.service"
+  if [ -L "$TEMPLATE_UNIT_PATH" ]; then
+    bad "template unit is a symlink: $TEMPLATE_UNIT_PATH"
+  elif [ ! -f "$TEMPLATE_UNIT_PATH" ]; then
+    bad "template unit missing: $TEMPLATE_UNIT_PATH"
+  else
+    tpl_user="$(systemd_ini_value "$TEMPLATE_UNIT_PATH" User)"
+    tpl_group="$(systemd_ini_value "$TEMPLATE_UNIT_PATH" Group)"
+    if [ "$tpl_user" = "aidevrunner-%i" ] && [ "$tpl_group" = "aidevrunner-%i" ]; then
+      ok "template unit delegates User/Group per instance (aidevrunner-%i)"
+    else
+      bad "template unit User=$tpl_user Group=$tpl_group, want aidevrunner-%i (not shared $RUNNER_USER)"
+    fi
+  fi
+
+  DROPIN_FILE="$SYSTEMD_DIR/aidevteam-remote-worker@${ORG}.service.d/user.conf"
+  if [ -L "$DROPIN_FILE" ]; then
+    bad "systemd drop-in is a symlink: $DROPIN_FILE"
+  elif [ ! -f "$DROPIN_FILE" ]; then
+    bad "systemd drop-in missing: $DROPIN_FILE (run deploy/runner/add-org-runner.sh --org $ORG)"
+  else
+    read -r di_mode di_user <<<"$(stat -c '%a %U' "$DROPIN_FILE" 2>/dev/null || echo '? ?')"
+    if [ "$di_user" = "root" ] && { [ "$di_mode" = "644" ] || [ "$di_mode" = "640" ] || [ "$di_mode" = "600" ] || [ "$di_mode" = "444" ] || [ "$di_mode" = "440" ] || [ "$di_mode" = "400" ]; }; then
+      ok "systemd drop-in $DROPIN_FILE owned by root (mode $di_mode)"
+    else
+      bad "systemd drop-in $DROPIN_FILE permissions are $di_mode $di_user, want root and not group/world writable"
+    fi
+    di_cfg_user="$(systemd_ini_value "$DROPIN_FILE" User)"
+    di_cfg_group="$(systemd_ini_value "$DROPIN_FILE" Group)"
+    if [ "$di_cfg_user" = "$ORG_USER" ] && [ "$di_cfg_group" = "$ORG_GROUP" ]; then
+      ok "systemd drop-in sets User=$ORG_USER Group=$ORG_GROUP"
+    else
+      bad "systemd drop-in sets User=$di_cfg_user Group=$di_cfg_group, want $ORG_USER:$ORG_GROUP"
+    fi
+  fi
+
+  for parent_dir in "$RUNNER_DATA" "$RUNNER_DATA/orgs" "$RUNNER_ETC" "$RUNNER_ETC/orgs"; do
+    if [ -L "$parent_dir" ]; then
+      bad "parent directory is a symlink: $parent_dir"
+    elif [ -d "$parent_dir" ]; then
+      read -r p_mode p_user <<<"$(stat -c '%a %U' "$parent_dir" 2>/dev/null || echo '? ?')"
+      if [[ "$p_mode" =~ ^[0-7]{3,4}$ ]]; then
+        p_other="${p_mode: -1}"
+        if [ "$((p_other & 2))" -ne 0 ]; then
+          bad "parent directory $parent_dir is world-writable (mode $p_mode)"
+        elif [ "$p_user" != "$ORG_USER" ] && [ "$((p_other & 1))" -eq 0 ]; then
+          bad "parent directory $parent_dir missing o+x traversal for per-org user (mode $p_mode)"
+        else
+          ok "parent directory $parent_dir traversal safe (mode $p_mode)"
+        fi
+      fi
+    fi
+  done
+
   ORG_DATA_DIR="$RUNNER_DATA/orgs/$ORG"
   ORG_REPOS_DIR="$ORG_DATA_DIR/repos"
   ORG_WORKTREES_DIR="$ORG_DATA_DIR/worktrees"
@@ -212,10 +319,10 @@ if [ -n "$ORG" ]; then
       bad "org directory missing: $org_dir"
     else
       read -r d_mode d_user d_group <<<"$(stat -c '%a %U %G' "$org_dir" 2>/dev/null || echo '? ? ?')"
-      if [ "$d_mode" = "750" ] && [ "$d_user" = "$RUNNER_USER" ] && [ "$d_group" = "$RUNNER_USER" ]; then
-        ok "org directory $org_dir (0750 $RUNNER_USER:$RUNNER_USER)"
+      if [ "$d_mode" = "750" ] && [ "$d_user" = "$ORG_USER" ] && [ "$d_group" = "$ORG_GROUP" ]; then
+        ok "org directory $org_dir (0750 $ORG_USER:$ORG_GROUP)"
       else
-        bad "org directory $org_dir permissions are $d_mode $d_user:$d_group, want 750 $RUNNER_USER:$RUNNER_USER"
+        bad "org directory $org_dir permissions are $d_mode $d_user:$d_group, want 750 $ORG_USER:$ORG_GROUP"
       fi
     fi
   done
@@ -282,7 +389,7 @@ if [ -n "$ORG" ]; then
 
   total_concurrency=0
   isolation_conflict=false
-  names=() repos=() wts=() toks=() lbls=()
+  names=() repos=() wts=() toks=() lbls=() users=() cfg_users=()
   for ef in "${env_files[@]}"; do
     ef_name="$(basename "$ef")"
     c_val="$(env_value "$ef" WORKER_CONCURRENCY)"
@@ -294,11 +401,58 @@ if [ -n "$ORG" ]; then
     else
       bad "invalid WORKER_CONCURRENCY in $ef"
     fi
+    ef_tok="$(normalize_path "$(env_value "$ef" "$k_tok_file")")"
+    ef_user=""
+    ef_cfg_user=""
+    if [ "$ef" != "$RUNNER_ETC/remote-worker.env" ]; then
+      ef_slug="${ef_name%.env}"
+      ef_user="$(org_linux_user "$ef_slug" 2>/dev/null || true)"
+      if [ -z "$ef_user" ] || [ "$ef_user" = "$RUNNER_USER" ] || [ "$ef_user" = "root" ]; then
+        bad "org isolation violation: invalid derived user '$ef_user' for $ef_name"
+        isolation_conflict=true
+      fi
+      ef_dropin="$SYSTEMD_DIR/aidevteam-remote-worker@${ef_slug}.service.d/user.conf"
+      if [ -f "$ef_dropin" ] && [ ! -L "$ef_dropin" ]; then
+        ef_cfg_user="$(systemd_ini_value "$ef_dropin" User)"
+        if [ "$ef_cfg_user" = "$RUNNER_USER" ] || [ "$ef_cfg_user" = "root" ]; then
+          bad "org isolation violation: $ef_name drop-in uses shared/root user '$ef_cfg_user'"
+          isolation_conflict=true
+        elif [ -n "$ef_user" ] && [ "$ef_cfg_user" != "$ef_user" ]; then
+          bad "org isolation violation: $ef_name drop-in user '$ef_cfg_user' != expected '$ef_user'"
+          isolation_conflict=true
+        fi
+      else
+        ef_cfg_user="$ef_user"
+      fi
+
+      # Verify each org's env and token files are not readable by other org users.
+      read -r ef_mode ef_grp <<<"$(stat -c '%a %G' "$ef" 2>/dev/null || echo '? ?')"
+      if [ "$ef_mode" != "640" ] || { [ -n "$ef_user" ] && [ "$ef_grp" != "$ef_user" ]; }; then
+        bad "org isolation violation: $ef permissions are $ef_mode group=$ef_grp, want 640 group=$ef_user"
+        isolation_conflict=true
+      fi
+      if [ -n "$ef_tok" ] && [ -L "$ef_tok" ]; then
+        bad "org isolation violation: token file for $ef_name is a symlink: $ef_tok"
+        isolation_conflict=true
+      elif [ -n "$ef_tok" ] && [ -f "$ef_tok" ]; then
+        read -r et_mode et_user et_grp <<<"$(stat -c '%a %U %G' "$ef_tok" 2>/dev/null || echo '? ? ?')"
+        if [ "$et_mode" != "400" ] || { [ -n "$ef_user" ] && { [ "$et_user" != "$ef_user" ] || [ "$et_grp" != "$ef_user" ]; }; }; then
+          bad "org isolation violation: token $ef_tok readable or wrong owner ($et_mode $et_user:$et_grp, want 400 $ef_user:$ef_user)"
+          isolation_conflict=true
+        fi
+      fi
+    else
+      ef_user="$RUNNER_USER"
+      ef_cfg_user="$RUNNER_USER"
+    fi
+
     names+=("$ef_name")
     repos+=("$(normalize_path "$(env_value "$ef" CODING_RUNNER_REPO_ROOT)")")
     wts+=("$(normalize_path "$(env_value "$ef" CODING_RUNNER_WORKTREE_ROOT)")")
-    toks+=("$(normalize_path "$(env_value "$ef" "$k_tok_file")")")
+    toks+=("$ef_tok")
     lbls+=("$(env_value "$ef" WORKER_LABEL)")
+    users+=("$ef_user")
+    cfg_users+=("$ef_cfg_user")
   done
 
   n_envs="${#names[@]}"
@@ -322,6 +476,14 @@ if [ -n "$ORG" ]; then
       fi
       if [ -n "${lbls[$i]}" ] && [ "${lbls[$i]}" = "${lbls[$j]}" ]; then
         bad "org isolation violation: ${names[$i]} and ${names[$j]} share WORKER_LABEL"
+        isolation_conflict=true
+      fi
+      if [ -n "${users[$i]}" ] && [ "${users[$i]}" = "${users[$j]}" ]; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share Linux user '${users[$i]}'"
+        isolation_conflict=true
+      fi
+      if [ -n "${cfg_users[$i]}" ] && [ "${cfg_users[$i]}" = "${cfg_users[$j]}" ]; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share configured Linux user '${cfg_users[$i]}'"
         isolation_conflict=true
       fi
     done
@@ -355,9 +517,9 @@ fw_issue() {
   fi
 }
 
-runner_uid="$(id -u "$RUNNER_USER" 2>/dev/null || true)"
+runner_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
 if ! [[ "$runner_uid" =~ ^[0-9]+$ ]]; then
-  fw_issue "host egress firewall: cannot resolve UID for $RUNNER_USER"
+  fw_issue "host egress firewall: cannot resolve UID for $TARGET_USER"
 else
   check_host_fw() {
     local label="$1" tool="$2"

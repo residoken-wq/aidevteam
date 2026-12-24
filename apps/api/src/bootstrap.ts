@@ -14,6 +14,9 @@ import { GithubAppJwtSigner } from "./github/client/app-jwt";
 import { GithubHttpClient } from "./github/client/github-http";
 import { InstallationTokenProvider } from "./github/client/installation-token";
 import type { WorkerRunDeps } from "./runs/worker-run.service";
+import { createLlmProxyMiddleware } from "./llm-proxy/llm-proxy";
+import { RunQueue } from "./runs/run-queue.service";
+import { DB_POOL } from "./tokens";
 import { RedactingLogger } from "./logger";
 import { securityHeadersMiddleware } from "./security-headers";
 
@@ -54,6 +57,19 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
       readLimitedJson(req, res, next, MAX_WORKER_PATCH_BODY_BYTES);
     });
   }
+
+  // SDK-1 (ADR-013 §2.2): LLM proxy for sdk_agent runs. Reads its own size-limited body and answers every path under
+  // /llm-proxy itself; with SDK_AGENT_ENABLED off it passes through and the route does not exist.
+  app.use(
+    "/llm-proxy",
+    createLlmProxyMiddleware({
+      pool: app.get(DB_POOL),
+      config: options.config,
+      runQueue: app.get(RunQueue),
+      secretResolverDeps: options.llmProxySecretResolverDeps,
+      fetchImpl: options.llmProxyFetch,
+    }),
+  );
 
   // Capture raw bytes for POST /webhooks/github (5 MiB limit) without altering body limits on other routes.
   // Registered before app.init() so it runs ahead of Nest's global JSON/urlencoded body parsers.

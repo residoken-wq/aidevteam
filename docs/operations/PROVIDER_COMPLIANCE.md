@@ -16,6 +16,21 @@
 | CI → ghcr.io | Image ứng dụng (không chứa secret — `.dockerignore`) | Package private |
 | Người vận hành → AGY / Claude Code | Mã nguồn repo này | Theo O-06 / chính sách AI của PACE |
 
+## SDK-1: proxy LLM cho `sdk_agent` (ADR-013 §2.2, §2.8)
+
+> Ghi ngày 23/12/2026 khi làm SDK-1. Mục này **ghi nhận ràng buộc**, **không** kết luận pháp lý về điều khoản Anthropic.
+
+- **Nguồn điều khoản:** trang [Legal and Compliance](https://code.claude.com/docs/en/legal-and-compliance) của Claude Code (SDK-0, V8). SDK và binary `claude` dùng license độc quyền của Anthropic. Trang có các mục: không sửa binary, không vô hiệu hoá cơ chế xác thực tích hợp, giới hạn việc trung gian / bán lại mức dùng cho bên thứ ba. `provider_terms` cho cách dùng này vẫn là `UNVERIFIED`.
+- **Proxy làm gì:** endpoint `POST /llm-proxy/v1/messages` trong process `api` (tắt mặc định, `SDK_AGENT_ENABLED=false`). Proxy nhận run token của agent, đổi sang key Anthropic của org (MO-06) rồi chuyển request tới `api.anthropic.com`. Run token không bao giờ được chuyển tới Anthropic.
+- **Ràng buộc đã cài trong code SDK-1:**
+  - Proxy chỉ chuyển request của chính run đang `RUNNING`, bằng key của org sở hữu run. Key của org này không dùng cho org khác (truy vấn key lọc theo `org_id`; org không phải org mặc định thì không có fallback).
+  - Cờ `orgs.sdk_agent_enabled` chỉ có hiệu lực với org mặc định (`DEFAULT_BUDGET_ORG`). Org khác bật cờ vẫn không claim được run và proxy trả 403, cho tới khi Owner rà điều khoản Anthropic hiện hành và ghi quyết định vào `DECISION_LOG.md`.
+  - Proxy không lưu nội dung prompt hay response; chỉ lưu số token và chi phí (`provider_usage`, `purpose = 'sdk_agent'`, gắn `run_id`).
+  - Chỉ cho đúng một đường dẫn và các header `anthropic-version`, `anthropic-beta`; model theo allowlist, `max_tokens` có trần, có trần chi phí từng run.
+- **Chưa làm ở SDK-1 (SDK-2):** cài binary chính thức từ npm vào image runner (không sửa, không vá), worker `sdk_agent` trên runner.
+- **Bật trên production:** cần Owner duyệt riêng (ADR-013 §2.1).
+
 ## Owner cần kiểm tra
 - [ ] Ai ở PACE xác nhận `provider_terms` cho Anthropic, Google Antigravity, GitHub; hạn chót?
 - [ ] Văn bản duyệt nội bộ cho Anthropic (`internal_data_approval`) — có hay chưa?
+- [ ] SDK-1: rà điều khoản Anthropic hiện hành cho việc proxy request của agent bằng key của org; ghi quyết định vào `DECISION_LOG.md` trước khi bật `sdk_agent` cho org khác org mặc định (ADR-013 §2.8).

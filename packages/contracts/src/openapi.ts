@@ -124,6 +124,7 @@ import {
 import { ErrorIssueSchema, ErrorResponseSchema } from "./error";
 import { GithubWebhookResponseSchema } from "./github-webhook";
 import {
+  WorkerApiClaimRequestSchema,
   WorkerApiClaimResponseSchema,
   WorkerApiCompleteRequestSchema,
   WorkerApiCompleteResponseSchema,
@@ -226,6 +227,8 @@ export interface OpenApiOperationDef {
   summary: string;
   permission?: string;
   request?: z.ZodType;
+  /** The body may be omitted (e.g. SDK-1 claim: empty body = remote_coding). */
+  requestOptional?: boolean;
   query?: z.ZodType;
   headers?: OpenApiParameter[];
   responses: Record<number | string, z.ZodType | null>;
@@ -1881,9 +1884,11 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "POST",
     path: "/worker-api/v1/instances/{instanceId}/claim",
-    summary: "Claim one queued run for a remote worker instance",
+    summary: "Claim one queued run for a remote worker instance (optional body selects sdk_agent, SDK-1)",
     permission: "public",
     headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiClaimRequestSchema,
+    requestOptional: true,
     responses: { 200: WorkerApiClaimResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
   },
   {
@@ -2635,7 +2640,7 @@ export function buildOpenApiDocument(): OpenApiDocument {
 
       if (op.request) {
         operationObject.requestBody = {
-          required: true,
+          required: !op.requestOptional,
           content: {
             "application/json": {
               schema: cleanJsonSchema(op.request),

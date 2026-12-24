@@ -2119,6 +2119,28 @@
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
+      "id": "MO-10b",
+      "title": "[MO-10b] User Linux riêng theo org trên VPS runner",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "Giai đoạn MO-2; ADT-009 · MO-10b MERGED residoken-wq/aidevteam#369 (Owner duyệt 23/12/2026, D-2026-12-23-05): user/group riêng mỗi org, token 0400, preflight bắt dùng chung user; chưa chạy trên VPS thật",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-10d",
+      "title": "[MO-10d] Docker rootless theo user của từng org trên VPS runner",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Giai đoạn MO-2; D-2026-12-23-05; bỏ worker khỏi nhóm docker; kiểm gVisor runsc trên rootless, đo RAM; điều kiện trước khi onboard org thứ hai có run thật; Owner review: Có (deploy)",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
       "id": "MO-11",
       "title": "[MO-11] E2E thật: bounded patch → draft PR cho org pilot trên repo thử",
       "labels": [

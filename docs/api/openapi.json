@@ -26925,7 +26925,7 @@
     },
     "/worker-api/v1/instances/{instanceId}/claim": {
       "post": {
-        "summary": "Claim one queued run for a remote worker instance",
+        "summary": "Claim one queued run for a remote worker instance (optional body selects sdk_agent, SDK-1)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -27098,6 +27098,10 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "runToken": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{43}$"
                             }
                           },
                           "required": [
@@ -27177,7 +27181,31 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "workerType": {
+                    "default": "remote_coding",
+                    "type": "string",
+                    "enum": [
+                      "remote_coding",
+                      "sdk_agent"
+                    ]
+                  }
+                },
+                "required": [
+                  "workerType"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/worker-api/v1/instances/{instanceId}/heartbeat": {
@@ -28032,7 +28060,8 @@
                             "type": "string",
                             "enum": [
                               "mock",
-                              "remote_coding"
+                              "remote_coding",
+                              "sdk_agent"
                             ]
                           },
                           "workspacePath": {
@@ -28193,7 +28222,8 @@
                       "type": "string",
                       "enum": [
                         "mock",
-                        "remote_coding"
+                        "remote_coding",
+                        "sdk_agent"
                       ]
                     },
                     "workspacePath": {
@@ -28358,7 +28388,8 @@
                       "type": "string",
                       "enum": [
                         "mock",
-                        "remote_coding"
+                        "remote_coding",
+                        "sdk_agent"
                       ]
                     },
                     "workspacePath": {
@@ -28473,7 +28504,8 @@
                       "type": "string",
                       "enum": [
                         "mock",
-                        "remote_coding"
+                        "remote_coding",
+                        "sdk_agent"
                       ]
                     },
                     "workspacePath": {
@@ -28653,7 +28685,8 @@
                       "type": "string",
                       "enum": [
                         "mock",
-                        "remote_coding"
+                        "remote_coding",
+                        "sdk_agent"
                       ]
                     },
                     "workspacePath": {

@@ -52,7 +52,17 @@ export const WorkerApiClaimedRunSchema = z
     title: z.string(),
     description: z.string().nullable(),
     contract: TaskContractSchema.nullable(),
+    /**
+     * SDK-1 (ADR-013 §2.2): LLM proxy run token, returned once and only for `sdk_agent` claims. The server stores only
+     * its SHA-256; it expires with the lease and is revoked when the run finishes, is cancelled or loses its lease.
+     */
+    runToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
   })
+  .strict();
+
+/** SDK-1: which worker type the instance claims for. Empty body = "remote_coding" (unchanged behaviour). */
+export const WorkerApiClaimRequestSchema = z
+  .object({ workerType: z.enum(["remote_coding", "sdk_agent"]).default("remote_coding") })
   .strict();
 
 export const WorkerApiClaimResponseSchema = z.object({ run: WorkerApiClaimedRunSchema.nullable() }).strict();
@@ -75,6 +85,7 @@ export const WorkerApiCompleteRequestSchema = z
 
 export const WorkerApiCompleteResponseSchema = z.object({ applied: z.boolean() }).strict();
 
+export type WorkerApiClaimRequest = z.infer<typeof WorkerApiClaimRequestSchema>;
 export type WorkerApiRegisterRequest = z.infer<typeof WorkerApiRegisterRequestSchema>;
 export type WorkerApiRegisterResponse = z.infer<typeof WorkerApiRegisterResponseSchema>;
 export type WorkerApiHeartbeatRequest = z.infer<typeof WorkerApiHeartbeatRequestSchema>;

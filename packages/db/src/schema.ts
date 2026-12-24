@@ -29,6 +29,9 @@ export const orgs = pgTable("orgs", {
   createdAt: ts("created_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+  // SDK-1 (migration 0057, ADR-013 §2.1/§2.2): per-org sdk_agent switch and per-run cost cap (NULL = proxy refuses).
+  sdkAgentEnabled: boolean("sdk_agent_enabled").notNull().default(false),
+  sdkAgentRunBudgetUsdMicros: bigint("sdk_agent_run_budget_usd_micros", { mode: "number" }),
 });
 
 export const users = pgTable("users", {
@@ -224,7 +227,8 @@ export const workers = pgTable(
     slug: text("slug").notNull(),
     name: text("name").notNull(),
     // "remote_coding" (migration 0046, D6-6a): runs are claimed only through the Worker API.
-    type: text("type", { enum: ["mock", "remote_coding"] }).notNull(),
+    // "sdk_agent" (migration 0057, ADR-013 §2.1): Agent SDK runs, claimed through the Worker API with a run token.
+    type: text("type", { enum: ["mock", "remote_coding", "sdk_agent"] }).notNull(),
     workspacePath: text("workspace_path").notNull(),
     projectId: uuid("project_id"),
     enabled: boolean("enabled").notNull().default(true),
@@ -469,6 +473,7 @@ export const workerInstances = pgTable(
     check("worker_instances_label_format", sql`char_length(${t.label}) <= 100 AND ${t.label} ~ '^[A-Za-z0-9._:-]+$'`),
     check("worker_instances_max_concurrency_range", sql`${t.maxConcurrency} >= 1 AND ${t.maxConcurrency} <= 16`),
     index("worker_instances_org_idx").on(t.orgId),
+    unique("worker_instances_id_org_unique").on(t.id, t.orgId),
   ],
 );
 
@@ -532,6 +537,36 @@ export const agentRuns = pgTable(
     check("agent_runs_retry_count_range", sql`${t.retryCount} BETWEEN 0 AND 3`),
     check("agent_runs_dead_letter_reason_check", sql`${t.deadLetterReason} IN ('max_retries', 'circuit_open')`),
     check("agent_runs_dead_letter_pair_check", sql`(${t.deadLetteredAt} IS NULL) = (${t.deadLetterReason} IS NULL)`),
+  ],
+);
+
+/**
+ * SDK-1 (migration 0057, ADR-013 §2.2): LLM proxy run tokens. Only the SHA-256 is stored; the token expires with the
+ * lease and a trigger on agent_runs revokes it when the run leaves RUNNING or loses its lease.
+ */
+export const runLlmTokens = pgTable(
+  "run_llm_tokens",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    runId: uuid("run_id").notNull(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    workerInstanceId: uuid("worker_instance_id").notNull(),
+    tokenSha256: text("token_sha256").notNull().unique(),
+    expiresAt: ts("expires_at").notNull(),
+    revokedAt: ts("revoked_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("run_llm_tokens_token_sha256_hex", sql`${t.tokenSha256} ~ '^[0-9a-f]{64}$'`),
+    foreignKey({ name: "run_llm_tokens_run_same_org_fk", columns: [t.runId, t.orgId], foreignColumns: [agentRuns.id, agentRuns.orgId] }),
+    foreignKey({
+      name: "run_llm_tokens_instance_same_org_fk",
+      columns: [t.workerInstanceId, t.orgId],
+      foreignColumns: [workerInstances.id, workerInstances.orgId],
+    }),
+    uniqueIndex("run_llm_tokens_one_active_per_run").on(t.runId).where(sql`${t.revokedAt} IS NULL`),
   ],
 );
 
@@ -679,16 +714,24 @@ export const providerUsage = pgTable(
     cacheWriteTokens: integer("cache_write_tokens"),
     requestId: text("request_id"),
     idempotencyKey: text("idempotency_key"),
+    // SDK-1 (migration 0057): run the LLM proxy usage belongs to; the per-run cost cap sums by it.
+    runId: uuid("run_id"),
     createdAt: ts("created_at").notNull().defaultNow(),
     finishedAt: ts("finished_at"),
   },
   (t) => [
     foreignKey({
+      name: "provider_usage_run_same_org_fk",
+      columns: [t.runId, t.orgId],
+      foreignColumns: [agentRuns.id, agentRuns.orgId],
+    }),
+    index("provider_usage_run_idx").on(t.runId).where(sql`${t.runId} IS NOT NULL`),
+    foreignKey({
       name: "provider_usage_provider_account_same_org_fk",
       columns: [t.providerAccountId, t.orgId],
       foreignColumns: [providerAccounts.id, providerAccounts.orgId],
     }),
-    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review')`),
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
     index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
     index("provider_usage_provider_account_created_at_idx")
@@ -1849,6 +1892,7 @@ export const allTables = {
   release_trains: releaseTrains,
   role_bindings: roleBindings,
   roles,
+  run_llm_tokens: runLlmTokens,
   run_patch_proposals: runPatchProposals,
   runner_credentials: runnerCredentials,
   sessions,
