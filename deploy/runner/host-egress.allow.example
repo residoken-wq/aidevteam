@@ -14,8 +14,10 @@
 # - Documentation IP ranges below follow RFC 5737 (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24).
 #   Replace with real IPs only on the runner VPS (never commit real IPs to the repo).
 #
-# Note: Image pulls (`docker pull`) are performed by root / dockerd, not by `aidevrunner`,
-# so ghcr.io does not need to be in this host worker allowlist.
+# Note: With per-org rootless Docker (MO-10d), `dockerd-rootless` and `docker pull` run under the
+# per-org user's UID (not root/dockerd), so `ghcr.io` and its CDN IPv4 ranges (`tcp 443`) MUST be
+# included in this allowlist (or images pre-pulled) when `CODING_TEST_SANDBOX_ENABLED=true`.
+# (In legacy rootful mode, image pulls ran as root/dockerd.)
 
 # 1. Control Center Worker API (HTTPS)
 203.0.113.10 tcp 443

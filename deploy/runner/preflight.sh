@@ -9,23 +9,31 @@
 #   Example: --control-center-url https://<domain>/api --org acme
 #
 # Checks:
-#   - docker has the runsc runtime and userns-remap enabled;
+#   - without --org: docker has the runsc runtime and userns-remap enabled;
+#   - with --org <slug>: per-org Linux user/group exists (distinct from shared RUNNER_USER and NOT in `docker` group),
+#     systemd lingering is enabled, /etc/subuid & /etc/subgid ranges (>=65536) exist without overlap,
+#     rootless Docker socket /run/user/<uid>/docker.sock is present and `docker info` (over that socket)
+#     confirms `rootless` and the `runsc` runtime, systemd template has no `SupplementaryGroups=docker` or
+#     `docker.service` dependency, and drop-in user.conf sets numeric DOCKER_HOST, BindPaths/ReadWritePaths
+#     for /run/user/<uid>, and After/Requires=user@<uid>.service;
 #   - the installed release (current/node, current/app/dist/remote-worker-main.js) is in place;
 #   - the worker token file: regular file, mode 0400, owner TARGET_USER (RUNNER_USER, or per-org user with --org), 32..256 bytes. Its content is NEVER read;
 #   - the env file: mode 0640, group TARGET_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
-#   - with --org <slug>: per-org Linux user/group exists (distinct from shared RUNNER_USER), systemd template + drop-in
-#     user.conf match per-org user, org directories (repos, worktrees) exist with mode 0750 owned by per-org user:group,
+#   - with --org <slug>: org directories (repos, worktrees) exist with mode 0750 owned by per-org user:group,
 #     token/env/workspace are unreadable by other orgs, org env has required keys pointing to org paths and token file,
-#     no two orgs share directory/token/label/Linux user, and total runner concurrency <= --global-cap (default 3);
+#     no two orgs share directory/token/label/Linux user or overlap subuid/subgid ranges, and total runner concurrency <= --global-cap (default 3);
 #   - Control Center answers GET /health/live;
 #   - host egress firewall (D6-9): OUTPUT hook for TARGET_USER and final REJECT in AIDEV-RUNNER-HOST-OUT (v4/v6),
-#     WARN when D-6 flags are off, FAIL when WORKER_REMOTE_PUBLISH_ENABLED=true or CODING_TEST_SANDBOX_ENABLED=true;
+#     WARN when D-6 flags are off, FAIL when WORKER_REMOTE_PUBLISH_ENABLED=true or CODING_TEST_SANDBOX_ENABLED=true
+#     (and with --org + sandbox, warns if no tcp/443 rule is present for rootless image pulls);
 #   - with --test-image: the image runs under gVisor as UID 10001, rootfs read-only, no docker.sock, no network.
 #
 # Exit: 0 all checks pass, 1 at least one check failed, 2 bad arguments.
 # Paths (overridable, same defaults as install-remote-worker.sh):
 #   RUNNER_HOME [/opt/aidevteam-runner]  RUNNER_DATA [/srv/aidevteam-runner]
 #   RUNNER_ETC [/etc/aidevteam-runner]   SYSTEMD_DIR [/etc/systemd/system]   RUNNER_USER [aidevrunner]
+#   SUBUID_FILE [/etc/subuid]            SUBGID_FILE [/etc/subgid]
+#   LINGER_DIR [/var/lib/systemd/linger] RUN_USER_DIR [/run/user]
 
 set -uo pipefail
 
@@ -35,6 +43,10 @@ RUNNER_DATA="${RUNNER_DATA:-/srv/aidevteam-runner}"
 RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 RUNNER_USER="${RUNNER_USER:-aidevrunner}"
+SUBUID_FILE="${SUBUID_FILE:-/etc/subuid}"
+SUBGID_FILE="${SUBGID_FILE:-/etc/subgid}"
+LINGER_DIR="${LINGER_DIR:-/var/lib/systemd/linger}"
+RUN_USER_DIR="${RUN_USER_DIR:-/run/user}"
 ORG=""
 GLOBAL_CAP="3"
 
@@ -71,7 +83,7 @@ if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
   die_arg "--global-cap must be a positive integer"
 fi
 if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then die_arg "RUNNER_USER is not a valid user name"; fi
-for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
+for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR SUBUID_FILE SUBGID_FILE LINGER_DIR RUN_USER_DIR; do
   val="${!var}"
   if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then die_arg "$var must be a safe absolute path"; fi
 done
@@ -103,8 +115,43 @@ note() { echo "WARN  $1"; warn=$((warn + 1)); }
 
 # ---------- docker daemon ----------
 userns_enabled=false
+org_uid=""
+ORG_DOCKER_SOCK=""
+if [ -n "$ORG" ]; then
+  org_uid="$(id -u "$ORG_USER" 2>/dev/null || true)"
+  if [[ "$org_uid" =~ ^[0-9]+$ ]]; then
+    ORG_DOCKER_SOCK="${RUN_USER_DIR}/${org_uid}/docker.sock"
+    export DOCKER_HOST="unix://${ORG_DOCKER_SOCK}"
+    if [ -L "$ORG_DOCKER_SOCK" ]; then
+      bad "rootless docker socket is a symlink: $ORG_DOCKER_SOCK"
+    elif [ ! -e "$ORG_DOCKER_SOCK" ]; then
+      bad "rootless docker socket missing: $ORG_DOCKER_SOCK (enable linger and start user docker.service for $ORG_USER)"
+    elif [ "$RUN_USER_DIR" = "/run/user" ] && [ ! -S "$ORG_DOCKER_SOCK" ]; then
+      bad "rootless docker socket is not a UNIX socket: $ORG_DOCKER_SOCK"
+    else
+      ok "rootless docker socket present: $ORG_DOCKER_SOCK"
+    fi
+  else
+    bad "cannot resolve UID for $ORG_USER to check rootless docker socket"
+  fi
+fi
+
 if ! command -v docker >/dev/null 2>&1; then
   bad "docker CLI not found"
+elif [ -n "$ORG" ]; then
+  if [ -z "$ORG_DOCKER_SOCK" ] || [ ! -e "$ORG_DOCKER_SOCK" ] || [ -L "$ORG_DOCKER_SOCK" ]; then
+    bad "skipping rootless docker info: socket unavailable for $ORG_USER"
+  else
+    runtimes="$(docker info --format '{{json .Runtimes}}' 2>/dev/null || true)"
+    if grep -q '"runsc"' <<<"$runtimes"; then ok "rootless docker ($ORG_USER) has the runsc runtime"; else bad "rootless docker ($ORG_USER) has no runsc runtime (~/.config/docker/daemon.json)"; fi
+    secopts="$(docker info --format '{{json .SecurityOptions}}' 2>/dev/null || true)"
+    if grep -qE 'name=rootless|"rootless"' <<<"$secopts"; then
+      userns_enabled=true
+      ok "rootless docker ($ORG_USER) is running in rootless userns mode"
+    else
+      bad "docker daemon at $ORG_DOCKER_SOCK is not running in rootless mode (SecurityOptions missing rootless)"
+    fi
+  fi
 else
   runtimes="$(docker info --format '{{json .Runtimes}}' 2>/dev/null || true)"
   if grep -q '"runsc"' <<<"$runtimes"; then ok "docker has the runsc runtime"; else bad "docker has no runsc runtime (RUNNER_ISOLATION.md step 2)"; fi
@@ -238,10 +285,10 @@ if [ -n "$ORG" ]; then
     printf '%s\n' "$val"
   }
 
-  # Per-org dedicated Linux user/group and systemd unit/drop-in checks (MO-10b)
+  # Per-org dedicated Linux user/group, no docker group, linger, subuid/subgid, systemd unit & drop-in (MO-10b / MO-10d)
   if [ "$ORG_USER" = "$RUNNER_USER" ] || [ "$ORG_USER" = "root" ]; then
     bad "per-org user '$ORG_USER' must not equal shared '$RUNNER_USER' or root"
-  elif org_uid="$(id -u "$ORG_USER" 2>/dev/null)"; then
+  elif [[ "$org_uid" =~ ^[0-9]+$ ]]; then
     ok "per-org Linux user '$ORG_USER' exists (uid=$org_uid)"
     if org_pgrp="$(id -gn "$ORG_USER" 2>/dev/null || true)" && [ -n "$org_pgrp" ]; then
       if [ "$org_pgrp" = "$ORG_GROUP" ]; then
@@ -250,9 +297,70 @@ if [ -n "$ORG" ]; then
         bad "per-org primary group is $org_pgrp, want $ORG_GROUP"
       fi
     fi
+    org_groups="$(id -nG "$ORG_USER" 2>/dev/null || true)"
+    if [[ " $org_groups " == *" docker "* ]]; then
+      bad "per-org user '$ORG_USER' must NOT belong to the 'docker' group (root-equivalent)"
+    else
+      ok "per-org user '$ORG_USER' is not in the 'docker' group"
+    fi
   else
     bad "per-org Linux user '$ORG_USER' does not exist (run deploy/runner/add-org-runner.sh --org $ORG)"
   fi
+
+  # Systemd lingering check
+  if [ -f "$LINGER_DIR/$ORG_USER" ]; then
+    ok "systemd lingering enabled for $ORG_USER"
+  elif [ "$LINGER_DIR" = "/var/lib/systemd/linger" ] && command -v loginctl >/dev/null 2>&1 \
+       && [ "$(loginctl show-user "$ORG_USER" -p Linger --value 2>/dev/null || true)" = "yes" ]; then
+    ok "systemd lingering enabled for $ORG_USER"
+  else
+    bad "systemd lingering missing for $ORG_USER (run loginctl enable-linger $ORG_USER)"
+  fi
+
+  # Subuid / subgid range checks (valid >= 65536 and non-overlapping)
+  check_subid_for_user() {
+    local file="$1" label="$2" target_user="$3"
+    if [ -L "$file" ]; then
+      bad "$label file is a symlink: $file"
+      return 1
+    elif [ ! -f "$file" ]; then
+      bad "$label file missing: $file"
+      return 1
+    fi
+    local rc=0
+    awk -F: -v u="$target_user" '
+      /^[[:space:]]*(#|$)/ { next }
+      {
+        if (NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[1-9][0-9]*$/) exit 3
+        s = $2 + 0; c = $3 + 0; e = s + c - 1
+        if ($1 == u) {
+          if (found) exit 4
+          found = 1; us = s; uc = c; ue = e
+        } else {
+          os[++n] = s; oe[n] = e
+        }
+      }
+      END {
+        if (!found) exit 1
+        if (uc < 65536) exit 5
+        for (i = 1; i <= n; i++) {
+          if (us <= oe[i] && os[i] <= ue) exit 6
+        }
+        exit 0
+      }
+    ' "$file" || rc=$?
+    case "$rc" in
+      0) ok "$label range for $target_user is valid (>=65536) and non-overlapping" ;;
+      1) bad "$label entry missing for $target_user in $file" ;;
+      3) bad "$label file malformed: $file" ;;
+      4) bad "duplicate $target_user entries in $file" ;;
+      5) bad "$label count for $target_user in $file is < 65536" ;;
+      6) bad "$label range for $target_user overlaps another entry in $file" ;;
+      *) bad "$label validation failed for $target_user (code=$rc)" ;;
+    esac
+  }
+  check_subid_for_user "$SUBUID_FILE" "subuid" "$ORG_USER"
+  check_subid_for_user "$SUBGID_FILE" "subgid" "$ORG_USER"
 
   TEMPLATE_UNIT_PATH="$SYSTEMD_DIR/aidevteam-remote-worker@.service"
   if [ -L "$TEMPLATE_UNIT_PATH" ]; then
@@ -266,6 +374,22 @@ if [ -n "$ORG" ]; then
       ok "template unit delegates User/Group per instance (aidevrunner-%i)"
     else
       bad "template unit User=$tpl_user Group=$tpl_group, want aidevrunner-%i (not shared $RUNNER_USER)"
+    fi
+    if grep -qE '^[[:space:]]*SupplementaryGroups=.*\bdocker\b' "$TEMPLATE_UNIT_PATH"; then
+      bad "template unit must not set SupplementaryGroups=docker"
+    else
+      ok "template unit does not set SupplementaryGroups=docker"
+    fi
+    if grep -qE '^[[:space:]]*(After|Requires)=.*\bdocker\.service\b' "$TEMPLATE_UNIT_PATH"; then
+      bad "template unit must not depend on system docker.service"
+    else
+      ok "template unit has no dependency on system docker.service"
+    fi
+    tpl_protect_home="$(systemd_ini_value "$TEMPLATE_UNIT_PATH" ProtectHome)"
+    if [ "$tpl_protect_home" = "yes" ] || [ "$tpl_protect_home" = "true" ]; then
+      bad "template unit ProtectHome=$tpl_protect_home blocks /run/user/<uid>/docker.sock (use ProtectHome=tmpfs)"
+    else
+      ok "template unit ProtectHome=$tpl_protect_home allows drop-in socket bind"
     fi
   fi
 
@@ -287,6 +411,29 @@ if [ -n "$ORG" ]; then
       ok "systemd drop-in sets User=$ORG_USER Group=$ORG_GROUP"
     else
       bad "systemd drop-in sets User=$di_cfg_user Group=$di_cfg_group, want $ORG_USER:$ORG_GROUP"
+    fi
+    if grep -qE '^[[:space:]]*SupplementaryGroups=.*\bdocker\b' "$DROPIN_FILE"; then
+      bad "systemd drop-in must not set SupplementaryGroups=docker"
+    fi
+    if [[ "$org_uid" =~ ^[0-9]+$ ]]; then
+      expected_docker_host="DOCKER_HOST=unix:///run/user/${org_uid}/docker.sock"
+      if grep -qE "^[[:space:]]*Environment=.*${expected_docker_host}([[:space:]]|$)" "$DROPIN_FILE"; then
+        ok "systemd drop-in sets $expected_docker_host"
+      else
+        bad "systemd drop-in missing Environment=$expected_docker_host (note: %U expands to 0 in system units)"
+      fi
+      if grep -qE "^[[:space:]]*BindPaths=.*(/run/user/${org_uid})([[:space:]]|$)" "$DROPIN_FILE" \
+         && grep -qE "^[[:space:]]*ReadWritePaths=.*(/run/user/${org_uid})([[:space:]]|$)" "$DROPIN_FILE"; then
+        ok "systemd drop-in permits /run/user/${org_uid} via BindPaths/ReadWritePaths"
+      else
+        bad "systemd drop-in missing BindPaths/ReadWritePaths for /run/user/${org_uid}"
+      fi
+      if grep -qE "^[[:space:]]*After=.*\buser@${org_uid}\.service\b" "$DROPIN_FILE" \
+         && grep -qE "^[[:space:]]*Requires=.*\buser@${org_uid}\.service\b" "$DROPIN_FILE"; then
+        ok "systemd drop-in orders/requires user@${org_uid}.service"
+      else
+        bad "systemd drop-in missing After/Requires=user@${org_uid}.service"
+      fi
     fi
   fi
 
@@ -410,6 +557,12 @@ if [ -n "$ORG" ]; then
       if [ -z "$ef_user" ] || [ "$ef_user" = "$RUNNER_USER" ] || [ "$ef_user" = "root" ]; then
         bad "org isolation violation: invalid derived user '$ef_user' for $ef_name"
         isolation_conflict=true
+      else
+        ef_groups="$(id -nG "$ef_user" 2>/dev/null || true)"
+        if [[ " $ef_groups " == *" docker "* ]]; then
+          bad "org isolation violation: $ef_name user '$ef_user' belongs to 'docker' group"
+          isolation_conflict=true
+        fi
       fi
       ef_dropin="$SYSTEMD_DIR/aidevteam-remote-worker@${ef_slug}.service.d/user.conf"
       if [ -f "$ef_dropin" ] && [ ! -L "$ef_dropin" ]; then
@@ -542,6 +695,15 @@ else
   }
   check_host_fw "IPv4" iptables
   check_host_fw "IPv6" ip6tables
+  if [ -n "$ORG" ] && { [ "$sandbox" = "true" ] || [ -n "$TEST_IMAGE" ]; }; then
+    if command -v iptables >/dev/null 2>&1 && iptables -C OUTPUT -m owner --uid-owner "$runner_uid" -j AIDEV-RUNNER-HOST-OUT >/dev/null 2>&1; then
+      if iptables -S AIDEV-RUNNER-HOST-OUT 2>/dev/null | grep -qE '^-A AIDEV-RUNNER-HOST-OUT .*-p tcp .*--dport 443 .*-j ACCEPT'; then
+        ok "host egress IPv4 chain includes tcp/443 rule (required for rootless $ORG_USER registry pulls)"
+      else
+        note "host egress IPv4 chain has no tcp/443 rule; rootless Docker pulls images as $ORG_USER so allowlist needs ghcr.io/CDN or pre-pull image"
+      fi
+    fi
+  fi
 fi
 
 # ---------- test image under gVisor (checklist §4 items 1-4 + no network) ----------
