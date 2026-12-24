@@ -9,6 +9,9 @@ import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 import { computeRetryDecision, isBreakerOpen, isRetryableErrorCode } from "./retry-policy";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+/** ADR-013 §2.1: at most one sdk_agent run on the whole runner VPS until the spike has measured the load. */
+export const SDK_AGENT_MAX_CONCURRENCY = 1;
 
 export interface ClaimedRun {
   id: string;
@@ -111,8 +114,16 @@ export class RunQueue {
     maxConcurrency?: number,
     workerType: WorkerType = "mock",
     orgScope?: { orgId: string; orgMaxConcurrency?: number | null; globalMaxConcurrency?: number },
+    /**
+     * SDK-1: store the SHA-256 of an LLM proxy run token for the claimed run in the same transaction
+     * (expires with the lease). Only used for sdk_agent claims, which always have an instance.
+     */
+    runToken?: { sha256: string },
   ): Promise<ClaimedRun | null> {
     if (instanceId && !UUID_RE.test(instanceId)) {
+      return null;
+    }
+    if (runToken && (!instanceId || !SHA256_HEX_RE.test(runToken.sha256))) {
       return null;
     }
     if (orgScope && !UUID_RE.test(orgScope.orgId)) {
@@ -162,16 +173,21 @@ export class RunQueue {
         // Serialize global/org concurrency checks across concurrent runner claims.
         await client.query("SELECT pg_advisory_xact_lock(904001)");
         const globalCap = orgScope.globalMaxConcurrency ?? 3;
-        const globalRes = await client.query<{ count: string }>(
-          `SELECT count(*) AS count
+        // The VPS-wide cap (ADR-009) covers every runner worker type: remote_coding and sdk_agent (ADR-013 §2.1).
+        const globalRes = await client.query<{ count: string; sdk_count: string }>(
+          `SELECT count(*) AS count, count(*) FILTER (WHERE w.type = 'sdk_agent') AS sdk_count
              FROM agent_runs r
              JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
             WHERE r.status = 'RUNNING'
-              AND w.type = 'remote_coding'
+              AND w.type IN ('remote_coding', 'sdk_agent')
               AND r.lease_owner IS NOT NULL
               AND (r.lease_expires_at IS NULL OR r.lease_expires_at > now())`,
         );
         if (parseInt(globalRes.rows[0]!.count, 10) >= globalCap) {
+          await client.query("ROLLBACK");
+          return null;
+        }
+        if (workerType === "sdk_agent" && parseInt(globalRes.rows[0]!.sdk_count, 10) >= SDK_AGENT_MAX_CONCURRENCY) {
           await client.query("ROLLBACK");
           return null;
         }
@@ -183,7 +199,7 @@ export class RunQueue {
                JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
               WHERE r.org_id = $1
                 AND r.status = 'RUNNING'
-                AND w.type = 'remote_coding'
+                AND w.type IN ('remote_coding', 'sdk_agent')
                 AND r.lease_owner IS NOT NULL
                 AND (r.lease_expires_at IS NULL OR r.lease_expires_at > now())`,
             [orgScope.orgId],
@@ -257,6 +273,13 @@ export class RunQueue {
         await client.query("ROLLBACK");
         return null;
       }
+      if (runToken) {
+        await client.query(
+          `INSERT INTO run_llm_tokens (run_id, org_id, worker_instance_id, token_sha256, expires_at)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [job.id, job.org_id, instanceId, runToken.sha256, upd.rows[0]!.lease_expires_at],
+        );
+      }
       await client.query("COMMIT");
 
       return {
@@ -290,14 +313,27 @@ export class RunQueue {
     if (!UUID_RE.test(instanceId) || !UUID_RE.test(runId) || !UUID_RE.test(claimToken)) {
       return false;
     }
+    // SDK-1: an LLM proxy run token expires with the lease, so it is extended together with it (no-op for runs
+    // without a token).
     const res = await this.pool.query<{ id: string }>(
-      `UPDATE agent_runs
-          SET lease_expires_at = now() + ($1 || ' milliseconds')::interval
-        WHERE id = $2
-          AND lease_owner = $3
-          AND claim_token = $4
-          AND status = 'RUNNING'
-        RETURNING id`,
+      `WITH renewed AS (
+         UPDATE agent_runs
+            SET lease_expires_at = now() + ($1 || ' milliseconds')::interval
+          WHERE id = $2
+            AND lease_owner = $3
+            AND claim_token = $4
+            AND status = 'RUNNING'
+          RETURNING id, org_id, lease_expires_at
+       ), tokens AS (
+         UPDATE run_llm_tokens t
+            SET expires_at = renewed.lease_expires_at
+           FROM renewed
+          WHERE t.run_id = renewed.id
+            AND t.org_id = renewed.org_id
+            AND t.worker_instance_id = $3
+            AND t.revoked_at IS NULL
+       )
+       SELECT id FROM renewed`,
       [String(leaseMs), runId, instanceId, claimToken],
     );
     return (res.rowCount ?? 0) > 0;

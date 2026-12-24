@@ -613,6 +613,105 @@ export function buildWorkerApiConfig(data: WorkerApiEnvInput): WorkerApiConfig {
   };
 }
 
+/** SDK-1 (ADR-013 §2.2): LLM proxy for sdk_agent runs. Off unless SDK_AGENT_ENABLED=true; fails closed when unset. */
+export interface SdkAgentConfig {
+  enabled: boolean;
+  /** Exact model ids the proxy forwards; empty = every request refused. */
+  modelAllowlist: string[];
+  /** Highest `max_tokens` a request may ask for; null = every request refused. */
+  maxTokensCeiling: number | null;
+  /** Anthropic origin the proxy forwards to (tests point it at a local fake server). */
+  upstreamUrl: string;
+  /** Largest request body accepted (bytes). */
+  maxBodyBytes: number;
+}
+
+export const DEFAULT_SDK_AGENT_UPSTREAM_URL = "https://api.anthropic.com";
+export const DEFAULT_SDK_AGENT_MAX_BODY_BYTES = 8 * 1024 * 1024;
+const SDK_AGENT_MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,99}$/;
+
+export const sdkAgentEnvShape = {
+  SDK_AGENT_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  SDK_AGENT_MODEL_ALLOWLIST: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)),
+  SDK_AGENT_MAX_TOKENS_CEILING: z
+    .string()
+    .optional()
+    .transform((v) => {
+      if (v === undefined || v.trim() === "") return null;
+      if (!/^\d+$/.test(v.trim())) return NaN;
+      return Number(v.trim());
+    })
+    .refine(
+      (n) => n === null || (Number.isInteger(n) && n >= 1 && n <= 128_000),
+      "SDK_AGENT_MAX_TOKENS_CEILING must be an integer between 1 and 128000",
+    ),
+  SDK_AGENT_UPSTREAM_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? DEFAULT_SDK_AGENT_UPSTREAM_URL : v.trim()))
+    .pipe(httpsOrigin),
+  SDK_AGENT_MAX_BODY_BYTES: boundedIntEnvSchema(
+    "SDK_AGENT_MAX_BODY_BYTES",
+    DEFAULT_SDK_AGENT_MAX_BODY_BYTES,
+    64 * 1024,
+    32 * 1024 * 1024,
+  ),
+};
+
+export interface SdkAgentEnvInput {
+  SDK_AGENT_ENABLED: boolean;
+  SDK_AGENT_MODEL_ALLOWLIST: string[];
+  SDK_AGENT_MAX_TOKENS_CEILING: number | null;
+  SDK_AGENT_UPSTREAM_URL: string;
+  SDK_AGENT_MAX_BODY_BYTES: number;
+  WORKER_API_ENABLED: boolean;
+  CLAUDE_MANAGER_ENABLED: boolean;
+}
+
+export function validateSdkAgentEnv(data: SdkAgentEnvInput, ctx: z.RefinementCtx): void {
+  if (data.SDK_AGENT_MODEL_ALLOWLIST.some((m) => !SDK_AGENT_MODEL_RE.test(m))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SDK_AGENT_MODEL_ALLOWLIST"],
+      message: "SDK_AGENT_MODEL_ALLOWLIST must be comma-separated model ids (lowercase letters, digits, . and -)",
+    });
+  }
+  if (!data.SDK_AGENT_ENABLED) return;
+  const required: [boolean, string, string][] = [
+    [data.WORKER_API_ENABLED, "WORKER_API_ENABLED", "WORKER_API_ENABLED=true is required when SDK_AGENT_ENABLED is true"],
+    [data.CLAUDE_MANAGER_ENABLED, "CLAUDE_MANAGER_ENABLED", "CLAUDE_MANAGER_ENABLED=true is required when SDK_AGENT_ENABLED is true"],
+    [
+      data.SDK_AGENT_MODEL_ALLOWLIST.length > 0,
+      "SDK_AGENT_MODEL_ALLOWLIST",
+      "SDK_AGENT_MODEL_ALLOWLIST is required when SDK_AGENT_ENABLED is true",
+    ],
+    [
+      data.SDK_AGENT_MAX_TOKENS_CEILING !== null,
+      "SDK_AGENT_MAX_TOKENS_CEILING",
+      "SDK_AGENT_MAX_TOKENS_CEILING is required when SDK_AGENT_ENABLED is true",
+    ],
+  ];
+  for (const [ok, path, message] of required) {
+    if (!ok) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+  }
+}
+
+export function buildSdkAgentConfig(data: SdkAgentEnvInput): SdkAgentConfig {
+  return {
+    enabled: data.SDK_AGENT_ENABLED,
+    modelAllowlist: data.SDK_AGENT_ENABLED ? data.SDK_AGENT_MODEL_ALLOWLIST : [],
+    maxTokensCeiling: data.SDK_AGENT_ENABLED ? data.SDK_AGENT_MAX_TOKENS_CEILING : null,
+    upstreamUrl: data.SDK_AGENT_UPSTREAM_URL,
+    maxBodyBytes: data.SDK_AGENT_MAX_BODY_BYTES,
+  };
+}
+
 const EnvSchema = z.object({
   PORT: z.string().optional(),
   MOCK_WORKER_ENABLED: z
@@ -741,6 +840,7 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => v === "true"),
   ...workerApiEnvShape,
+  ...sdkAgentEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -895,6 +995,7 @@ const EnvSchema = z.object({
   validateReleaseApprovalVerifyEnv(data, ctx);
   validateNotificationEmailEnv(data, ctx);
   validateWorkerApiEnv(data, ctx);
+  validateSdkAgentEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -1006,6 +1107,7 @@ export interface AppConfig {
   runMetricsRowLimit?: number;
   supportGateway?: SupportGatewayConfig;
   workerApi?: WorkerApiConfig;
+  sdkAgent?: SdkAgentConfig;
 }
 
 /**
@@ -1100,6 +1202,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       },
     },
     workerApi: buildWorkerApiConfig(e),
+    sdkAgent: buildSdkAgentConfig(e),
   };
 }
 

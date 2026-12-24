@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   Body,
   Controller,
@@ -16,6 +16,7 @@ import {
   canonicalContractSha256,
   redact,
   TaskContractSchema,
+  WorkerApiClaimRequestSchema,
   WorkerApiCompleteRequestSchema,
   WorkerApiHeartbeatRequestSchema,
   WorkerApiProposePatchRequestSchema,
@@ -39,6 +40,7 @@ import { Public } from "../rbac/decorators";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
 import { loadCodingRunContext } from "./coding-runner";
+import { isSdkAgentOrgEligible } from "../llm-proxy/sdk-agent-eligibility";
 import { RunQueue } from "./run-queue.service";
 import { WorkerRunService } from "./worker-run.service";
 
@@ -107,16 +109,41 @@ export class WorkerApiController {
   @Public()
   @Post("instances/:instanceId/claim")
   @HttpCode(200)
-  async claim(@Req() req: Request, @Param("instanceId") instanceId: string): Promise<WorkerApiClaimResponse> {
+  async claim(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("instanceId") instanceId: string,
+    @Body() body: unknown,
+  ): Promise<WorkerApiClaimResponse> {
     const api = await this.authorize(req);
     const id = parseOr422(UuidParam, instanceId);
+    // SDK-1: an empty body keeps the D6-6a behaviour (remote_coding runs only).
+    const input = parseOr422(WorkerApiClaimRequestSchema, body ?? {});
     await this.requireInstanceInOrg(id, api, "POST /worker-api/v1/instances/:instanceId/claim");
-    // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" workers.
-    const job = await this.runQueue.claim(id, api.leaseMs, undefined, "remote_coding", {
-      orgId: api.orgId,
-      orgMaxConcurrency: api.orgMaxConcurrency,
-      globalMaxConcurrency: api.globalMaxConcurrency,
-    });
+    let runToken: string | undefined;
+    if (input.workerType === "sdk_agent") {
+      // Invisible unless SDK_AGENT_ENABLED; only orgs allowed by ADR-013 §2.1/§2.8 get sdk_agent runs.
+      if (!this.config.sdkAgent?.enabled) throw new NotFoundException();
+      if (!(await isSdkAgentOrgEligible(this.pool, api.orgId, this.config.defaultBudgetOrg ?? null))) {
+        return { run: null };
+      }
+      // The plaintext leaves the server once, in this response; only its SHA-256 is stored.
+      runToken = randomBytes(32).toString("base64url");
+      res.setHeader("Cache-Control", "no-store");
+    }
+    // D6-6a: the Worker API only hands out runs dispatched to "remote_coding" (or, SDK-1, "sdk_agent") workers.
+    const job = await this.runQueue.claim(
+      id,
+      api.leaseMs,
+      undefined,
+      input.workerType,
+      {
+        orgId: api.orgId,
+        orgMaxConcurrency: api.orgMaxConcurrency,
+        globalMaxConcurrency: api.globalMaxConcurrency,
+      },
+      runToken ? { sha256: createHash("sha256").update(runToken).digest("hex") } : undefined,
+    );
     if (!job) return { run: null };
     const ctx = await loadCodingRunContext(this.pool, job.id);
     if (!ctx) return { run: null };
@@ -137,6 +164,7 @@ export class WorkerApiController {
         title: ctx.title,
         description: ctx.description,
         contract: approved && parsed.success ? parsed.data : null,
+        ...(runToken ? { runToken } : {}),
       },
     };
   }

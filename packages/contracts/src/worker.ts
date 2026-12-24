@@ -6,9 +6,13 @@ import { DescriptionSchema, ListQuerySchema, NameSchema, SlugSchema } from "./co
  * - "mock": runs are processed by the mock runner (Release 0.1, CLAUDE.md §2 rule 8 — no real AGY).
  * - "remote_coding" (D-6, D6-6a): runs are claimed only through the Worker API by the remote coding worker on
  *   the runner VPS (REAL_AGENT_RUN.md §3.3); the mock runner never claims them.
+ * - "sdk_agent" (SDK-1, ADR-013 §2.1): Agent SDK runs, claimed through the Worker API with an LLM proxy run token.
+ *   Not creatable through this API yet: dispatch and the runner side come with SDK-2.
  */
-export const WORKER_TYPES = ["mock", "remote_coding"] as const;
+export const WORKER_TYPES = ["mock", "remote_coding", "sdk_agent"] as const;
 export type WorkerType = (typeof WORKER_TYPES)[number];
+/** Worker types the CRUD API accepts on create (sdk_agent waits for SDK-2 and an Owner decision to enable it). */
+export const CREATABLE_WORKER_TYPES = ["mock", "remote_coding"] as const;
 
 const SYSTEM_DIRS = ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr"];
 
@@ -29,7 +33,7 @@ export const WorkerCreateSchema = z
   .object({
     slug: SlugSchema,
     name: NameSchema,
-    type: z.enum(WORKER_TYPES),
+    type: z.enum(CREATABLE_WORKER_TYPES),
     workspacePath: WorkspacePathSchema,
     projectSlug: SlugSchema.optional(),
     description: DescriptionSchema.optional(),

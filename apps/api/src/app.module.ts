@@ -5,6 +5,7 @@ import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { HttpGithubOAuthClient, type GithubOAuthClient } from "./auth/github-client";
 import type { AppConfig } from "./config";
+import type { ProviderSecretResolverDeps } from "./providers/provider-secret-resolver";
 import { AuditController } from "./audit/audit.controller";
 import { HealthController } from "./health/health.controller";
 import { HealthService } from "./health/health.service";
@@ -161,6 +162,9 @@ export interface AppOptions {
   githubRepoSyncClient?: InstallationRepoSyncClient | null;
   /** D6-4b: GitHub token provider, GitHub client and Claude proposer for remote runs (built in createApp). */
   workerRunDeps?: WorkerRunDeps | null;
+  /** SDK-1 test hooks: secret resolver environment and fetch for the LLM proxy (production uses process.env/fetch). */
+  llmProxySecretResolverDeps?: ProviderSecretResolverDeps;
+  llmProxyFetch?: typeof fetch;
 }
 
 class PoolCloser implements OnApplicationShutdown {

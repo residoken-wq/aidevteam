@@ -10,7 +10,7 @@ export interface ReserveBudgetParams {
   orgId: string;
   provider: string;
   model: string;
-  purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review";
+  purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review" | "sdk_agent";
   reserveUsdMicros: number;
   monthlyBudgetUsd: number;
   defaultBudgetOrg?: string | null;
@@ -18,6 +18,11 @@ export interface ReserveBudgetParams {
   idempotencyKey?: string | null;
   now?: Date;
   auditActionOnExceeded?: string;
+  /**
+   * SDK-1 (ADR-013 §2.2 step 4): per-run cost cap. Checked in the same transaction as the org/account/instance tiers,
+   * after the org lock, so concurrent requests of one run cannot together exceed the cap. The usage row records run_id.
+   */
+  runCap?: { runId: string; capUsdMicros: number } | null;
 }
 
 export type ReserveBudgetRejectionReason =
@@ -25,7 +30,8 @@ export type ReserveBudgetRejectionReason =
   | "org_budget_exceeded"
   | "account_budget_exceeded"
   | "instance_budget_exceeded"
-  | "provider_account_unavailable";
+  | "provider_account_unavailable"
+  | "run_budget_exceeded";
 
 export interface ReserveBudgetResult {
   budgetExceeded: boolean;
@@ -319,11 +325,47 @@ export async function reserveProviderBudget(
       return { budgetExceeded: true, usageId: null, reason: "instance_budget_exceeded" };
     }
 
+    const runCap = params.runCap ?? null;
+    if (runCap !== null) {
+      const runRes = await client.query<{ spent: string }>(
+        `SELECT COALESCE(SUM(
+           CASE
+             WHEN status = 'completed' THEN cost_usd_micros
+             WHEN status = 'reserved' THEN reserved_usd_micros
+             WHEN status = 'failed' THEN COALESCE(cost_usd_micros, 0)
+             ELSE 0
+           END
+         ), 0)::text AS spent
+           FROM provider_usage
+          WHERE org_id = $1 AND run_id = $2`,
+        [params.orgId, runCap.runId],
+      );
+      const runSpent = BigInt(runRes.rows[0]?.spent ?? "0");
+      if (runSpent + reserveBigInt > BigInt(runCap.capUsdMicros)) {
+        await writeAudit(client, {
+          action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+          orgId: params.orgId,
+          targetType: "agent_run",
+          targetId: runCap.runId,
+          metadata: {
+            reason: "run_budget_exceeded",
+            provider: params.provider,
+            spentUsdMicros: Number(runSpent),
+            reserveUsdMicros: params.reserveUsdMicros,
+            budgetUsdMicros: runCap.capUsdMicros,
+            purpose: params.purpose,
+          },
+        });
+        await client.query("COMMIT");
+        return { budgetExceeded: true, usageId: null, reason: "run_budget_exceeded" };
+      }
+    }
+
     const insertRes = await client.query<{ id: string }>(
       `INSERT INTO provider_usage (
-         org_id, provider, provider_account_id, model, purpose, status, reserved_usd_micros, idempotency_key, created_at
+         org_id, provider, provider_account_id, model, purpose, status, reserved_usd_micros, idempotency_key, created_at, run_id
        ) VALUES (
-         $1, $2, $3, $4, $5, 'reserved', $6, $7, COALESCE($8::timestamptz, now())
+         $1, $2, $3, $4, $5, 'reserved', $6, $7, COALESCE($8::timestamptz, now()), $9
        ) RETURNING id`,
       [
         params.orgId,
@@ -334,6 +376,7 @@ export async function reserveProviderBudget(
         params.reserveUsdMicros,
         idempotencyKey,
         refTsIso,
+        runCap?.runId ?? null,
       ],
     );
 
