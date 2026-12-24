@@ -22,7 +22,6 @@ After=network-online.target
 Type=simple
 User=aidevrunner-%i
 Group=aidevrunner-%i
-SupplementaryGroups=docker
 EnvironmentFile=/etc/aidevteam-runner/orgs/%i.env
 Environment=NODE_ENV=production
 WorkingDirectory=/opt/aidevteam-runner/current/app

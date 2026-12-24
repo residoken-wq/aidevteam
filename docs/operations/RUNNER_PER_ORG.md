@@ -320,7 +320,7 @@ sudo apt-get update && sudo apt-get install -y uidmap dbus-user-session docker-c
 
    [Service]
    User=${ORG_USER}
-   Group=${ORG_GROUP}
+   Group=${ORG_USER}
    SupplementaryGroups=docker
    Environment=DOCKER_HOST=
    EOF
