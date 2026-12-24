@@ -16,6 +16,8 @@ import { resetSchema, testPool } from "./helpers";
 // Fake data only (PACE rule 5).
 const ADMIN_GH_ID = 900000201;
 const VIEWER_GH_ID = 900000202;
+const ACTOR = String(ADMIN_GH_ID);
+const NOT_ALLOWLISTED_GH_ID = 900000299;
 
 function secretRefFor(slug: string): string {
   return `env:AIDEV_SECRET_ONB_${slug.toUpperCase().replace(/-/g, "_")}`;
@@ -118,6 +120,7 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
   beforeEach(async () => {
     await resetSchema(pool);
     await migrateUp(pool);
+    await pool.query("INSERT INTO user_allowlist (github_user_id, note) VALUES ($1, 'Test User 01')", [ADMIN_GH_ID]);
   });
 
   afterAll(async () => {
@@ -127,7 +130,7 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
   it("healthy non-default org: every DB item PASS, manual items MANUAL, exit 0, no secret_ref in output", async () => {
     await seedHealthyOrg("alpha");
     await seedHealthyOrg("beta");
-    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(r.isDefaultOrg).toBe(false);
     for (const id of ["org_active_timezone", "roles", "github_installation", "provider_accounts", "budget", "runner", "sdk_agent_flag"]) {
       expect(statusOf(r, id), id).toBe("PASS");
@@ -138,7 +141,7 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     expect(r.summary).toEqual({ pass: 7, fail: 0, warn: 0, manual: 4 });
     expect(r.exitCode).toBe(0);
 
-    const cli = runCli(["beta", "--default-org", "alpha"]);
+    const cli = runCli(["beta", ACTOR, "--default-org", "alpha"]);
     expect(cli.status).toBe(0);
     expect(cli.stdout).toContain("PASS   roles: org_admin=1 viewer=1");
     expect(cli.stdout).toContain("result=OK");
@@ -156,13 +159,13 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     const beta = await seedHealthyOrg("beta");
     await breakEverything(beta.orgId);
 
-    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     for (const id of ["roles", "github_installation", "provider_accounts", "budget", "runner", "sdk_agent_flag"]) {
       expect(statusOf(r, id), id).toBe("FAIL");
     }
     expect(r.exitCode).toBe(1);
 
-    const cli = runCli(["beta", "--default-org=alpha"]);
+    const cli = runCli(["beta", ACTOR, "--default-org=alpha"]);
     expect(cli.status).toBe(1);
     expect(cli.stdout).toContain("FAIL   provider_accounts: non-default org has no own key");
     expect(cli.stdout).toContain("result=FAIL");
@@ -171,10 +174,10 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
   it("unknown default org is treated as non-default (fail closed)", async () => {
     const beta = await seedHealthyOrg("beta");
     await pool.query("UPDATE provider_accounts SET secret_ref = NULL WHERE org_id = $1", [beta.orgId]);
-    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: null });
+    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: null });
     expect(r.defaultOrgKnown).toBe(false);
     expect(statusOf(r, "provider_accounts")).toBe("FAIL");
-    const cli = runCli(["beta"]);
+    const cli = runCli(["beta", ACTOR]);
     expect(cli.status).toBe(1);
     expect(cli.stdout).toContain("default_org=unknown");
   });
@@ -184,14 +187,14 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     await pool.query("UPDATE provider_accounts SET secret_ref = NULL WHERE org_id = $1", [alpha.orgId]);
     await pool.query("DELETE FROM org_budgets WHERE org_id = $1", [alpha.orgId]);
     await pool.query("UPDATE orgs SET sdk_agent_enabled = true WHERE id = $1", [alpha.orgId]);
-    const r = await checkOrgOnboarding(pool, { orgSlug: "alpha", defaultOrg: "alpha" });
+    const r = await checkOrgOnboarding(pool, { orgSlug: "alpha", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(r.isDefaultOrg).toBe(true);
     expect(statusOf(r, "provider_accounts")).toBe("WARN");
     expect(statusOf(r, "budget")).toBe("WARN");
     expect(statusOf(r, "sdk_agent_flag")).toBe("PASS");
     expect(r.exitCode).toBe(0);
     // DEFAULT_BUDGET_ORG env is honoured when no flag is given
-    const cli = runCli(["alpha"], { DEFAULT_BUDGET_ORG: "alpha" });
+    const cli = runCli(["alpha", ACTOR], { DEFAULT_BUDGET_ORG: "alpha" });
     expect(cli.status).toBe(0);
   });
 
@@ -205,7 +208,7 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
       "INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref) VALUES ($1, 'spare', 'Spare Test 01', 'openai', NULL)",
       [beta.orgId],
     );
-    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    const r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(statusOf(r, "budget")).toBe("WARN");
     expect(statusOf(r, "runner")).toBe("WARN");
     expect(statusOf(r, "github_installation")).toBe("WARN");
@@ -215,7 +218,7 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     // heartbeat fresh again → expiring credential is the remaining runner warning
     await pool.query("UPDATE worker_instances SET last_heartbeat_at = now() WHERE org_id = $1", [beta.orgId]);
     await pool.query("UPDATE runner_credentials SET expires_at = now() + interval '2 days' WHERE org_id = $1", [beta.orgId]);
-    const r2 = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    const r2 = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(r2.items.find((x) => x.id === "runner")!.detail).toContain("expires within");
     expect(statusOf(r2, "runner")).toBe("WARN");
   });
@@ -225,25 +228,25 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     const beta = await seedHealthyOrg("beta");
     await pool.query("UPDATE github_repositories SET installation_id = $1 WHERE id = $2", [alpha.installationId, beta.repoId]);
     await pool.query("UPDATE workers SET enabled = false WHERE org_id = $1", [beta.orgId]);
-    let r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    let r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(statusOf(r, "github_installation")).toBe("FAIL");
     expect(r.items.find((x) => x.id === "github_installation")!.data!.mismatched_repo_ids).toEqual([beta.repoId]);
     expect(statusOf(r, "runner")).toBe("FAIL");
 
     await pool.query("UPDATE orgs SET archived_at = now() WHERE id = $1", [beta.orgId]);
-    r = await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
+    r = await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(statusOf(r, "org_active_timezone")).toBe("FAIL");
 
     // A timezone that passes the column CHECK but is not a real IANA zone
     await pool.query("UPDATE orgs SET timezone = 'Mars/Olympus_Mons' WHERE id = $1", [alpha.orgId]);
-    r = await checkOrgOnboarding(pool, { orgSlug: "alpha", defaultOrg: "alpha" });
+    r = await checkOrgOnboarding(pool, { orgSlug: "alpha", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
     expect(statusOf(r, "org_active_timezone")).toBe("FAIL");
   });
 
   it("JSON mode: stable schema, ids/counts only", async () => {
     await seedHealthyOrg("alpha");
     await seedHealthyOrg("beta");
-    const cli = runCli(["beta", "--json", "--default-org", "alpha"]);
+    const cli = runCli(["beta", ACTOR, "--json", "--default-org", "alpha"]);
     expect(cli.status).toBe(0);
     const parsed = JSON.parse(cli.stdout) as Record<string, unknown> & {
       items: Array<{ id: string; status: string; detail: string }>;
@@ -275,12 +278,13 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
     await seedHealthyOrg("alpha");
     const beta = await seedHealthyOrg("beta");
     await breakEverything(beta.orgId);
-    await checkOrgOnboarding(pool, { orgSlug: "beta", defaultOrg: "alpha" });
-    const a = await pool.query<{ action: string; target_id: string; org_id: string; metadata: Record<string, unknown> }>(
-      "SELECT action, target_id, org_id, metadata FROM audit_events WHERE action = 'org.onboard_checked'",
+    await checkOrgOnboarding(pool, { orgSlug: "beta", actorGithubUserId: ADMIN_GH_ID, defaultOrg: "alpha" });
+    const a = await pool.query<{ action: string; target_id: string; org_id: string; actor_github_user_id: string; metadata: Record<string, unknown> }>(
+      "SELECT action, target_id, org_id, actor_github_user_id, metadata FROM audit_events WHERE action = 'org.onboard_checked'",
     );
     expect(a.rows).toHaveLength(1);
     expect(a.rows[0]!.org_id).toBe(beta.orgId);
+    expect(Number(a.rows[0]!.actor_github_user_id)).toBe(ADMIN_GH_ID);
     expect(a.rows[0]!.metadata).toMatchObject({ source: "cli", orgSlug: "beta", fail: 6, manual: 4, isDefaultOrg: false });
     expect(JSON.stringify(a.rows[0]!.metadata)).not.toContain("AIDEV_SECRET");
   });
@@ -288,15 +292,21 @@ describe("org onboard-check (ONB-1)", { timeout: 120_000 }, () => {
   it("bad args and unknown org exit 2 without audit", async () => {
     await seedHealthyOrg("alpha");
     expect(runCli([]).status).toBe(2);
-    expect(runCli(["alpha", "--bogus"]).status).toBe(2);
-    expect(runCli(["Not_A_Slug"]).status).toBe(2);
-    expect(runCli(["alpha", "--default-org"]).status).toBe(2);
-    const missing = runCli(["ghost", "--default-org", "alpha"]);
+    // actor is required, numeric, and must be on the allowlist
+    expect(runCli(["alpha"]).status).toBe(2);
+    expect(runCli(["alpha", "some-login"]).status).toBe(2);
+    const notAllowed = runCli(["alpha", String(NOT_ALLOWLISTED_GH_ID), "--default-org", "alpha"]);
+    expect(notAllowed.status).toBe(2);
+    expect(notAllowed.stderr).toContain("allowlist");
+    expect(runCli(["alpha", ACTOR, "--bogus"]).status).toBe(2);
+    expect(runCli(["Not_A_Slug", ACTOR]).status).toBe(2);
+    expect(runCli(["alpha", ACTOR, "--default-org"]).status).toBe(2);
+    const missing = runCli(["ghost", ACTOR, "--default-org", "alpha"]);
     expect(missing.status).toBe(2);
     expect(missing.stderr).toContain("org not found");
     const a = await pool.query("SELECT 1 FROM audit_events WHERE action = 'org.onboard_checked'");
     expect(a.rowCount).toBe(0);
-    expect(() => parseOnboardCheckArgs(["alpha", "--json", "--json"], {})).toThrow(CliUsageError);
-    expect(parseOnboardCheckArgs(["alpha"], { DEFAULT_BUDGET_ORG: "" }).defaultOrg).toBeNull();
+    expect(() => parseOnboardCheckArgs(["alpha", ACTOR, "--json", "--json"], {})).toThrow(CliUsageError);
+    expect(parseOnboardCheckArgs(["alpha", ACTOR], { DEFAULT_BUDGET_ORG: "" }).defaultOrg).toBeNull();
   });
 });

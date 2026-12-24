@@ -6,6 +6,7 @@
  */
 import type { Pool } from "pg";
 import { audit, CliUsageError } from "./admin";
+import { parseGithubUserId } from "./allowlist";
 
 export type OnboardStatus = "PASS" | "FAIL" | "WARN" | "MANUAL";
 
@@ -28,6 +29,8 @@ export interface OnboardCheckResult {
 
 export interface OnboardCheckArgs {
   orgSlug: string;
+  /** Numeric GitHub id of the operator running the check; must be on the sign-in allowlist. */
+  actorGithubUserId: number;
   json: boolean;
   defaultOrg: string | null;
 }
@@ -39,7 +42,7 @@ export const ONBOARD_HEARTBEAT_MAX_AGE_MINUTES = 10;
 export const ONBOARD_CREDENTIAL_EXPIRY_WARN_DAYS = 7;
 
 const USAGE =
-  "usage: admin-cli.js org onboard-check <org_slug> [--json] [--default-org <slug>]";
+  "usage: admin-cli.js org onboard-check <org_slug> <github_user_id> [--json] [--default-org <slug>]";
 
 export function parseOnboardCheckArgs(
   tokens: readonly string[],
@@ -67,17 +70,25 @@ export function parseOnboardCheckArgs(
       positional.push(tok);
     }
   }
-  if (positional.length !== 1 || !SLUG_RE.test(positional[0]!)) throw new CliUsageError(USAGE);
+  if (positional.length !== 2 || !SLUG_RE.test(positional[0]!)) throw new CliUsageError(USAGE);
+  let actorGithubUserId: number;
+  try {
+    actorGithubUserId = parseGithubUserId(positional[1]);
+  } catch {
+    throw new CliUsageError(USAGE);
+  }
   // DEFAULT_BUDGET_ORG is a slug (not a secret); the explicit flag wins.
   const resolvedDefault = defaultOrg ?? (env.DEFAULT_BUDGET_ORG ? env.DEFAULT_BUDGET_ORG : undefined);
   if (resolvedDefault !== undefined && !SLUG_RE.test(resolvedDefault)) throw new CliUsageError(USAGE);
-  return { orgSlug: positional[0]!, json, defaultOrg: resolvedDefault ?? null };
+  return { orgSlug: positional[0]!, actorGithubUserId, json, defaultOrg: resolvedDefault ?? null };
 }
 
 export async function checkOrgOnboarding(
   pool: Pool,
-  args: { orgSlug: string; defaultOrg: string | null },
+  args: { orgSlug: string; actorGithubUserId: number; defaultOrg: string | null },
 ): Promise<OnboardCheckResult> {
+  const allowed = await pool.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [args.actorGithubUserId]);
+  if (allowed.rowCount === 0) throw new CliUsageError("user is not on the sign-in allowlist; add them first");
   const orgRes = await pool.query<{
     id: string;
     slug: string;
@@ -380,7 +391,7 @@ export async function checkOrgOnboarding(
       failedItems: items.filter((x) => x.status === "FAIL").map((x) => x.id),
       defaultOrgKnown,
       isDefaultOrg,
-    });
+    }, args.actorGithubUserId);
   } finally {
     c.release();
   }

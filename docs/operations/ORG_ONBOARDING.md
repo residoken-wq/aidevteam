@@ -7,13 +7,14 @@
 ## 1. Lệnh
 
 ```bash
-DATABASE_URL=… pnpm --filter @aidevteam/db admin org onboard-check <org_slug> [--json] [--default-org <slug>]
+DATABASE_URL=… pnpm --filter @aidevteam/db admin org onboard-check <org_slug> <github_user_id> [--json] [--default-org <slug>]
 ```
 
+- `<github_user_id>`: id GitHub dạng số của người chạy lệnh, bắt buộc và phải có trong allowlist; được ghi làm actor của audit `org.onboard_checked` (Owner chọn 24/12).
 - `--default-org <slug>`: slug của org mặc định (giá trị `DEFAULT_BUDGET_ORG` của api, không phải secret). Không có cờ thì lệnh đọc biến môi trường `DEFAULT_BUDGET_ORG`. Không biết org mặc định thì lệnh coi org đang kiểm là **org không mặc định** (fail closed).
 - `--json`: in một dòng JSON, `schema: "org-onboard-check/1"`, gồm `org`, `isDefaultOrg`, `defaultOrgKnown`, `items[]` (`id`, `status`, `detail`, `data`), `summary`, `exitCode`.
 
-Mã thoát: `0` không có mục `FAIL` (chỉ PASS/WARN/MANUAL) · `1` có ít nhất một `FAIL` · `2` sai tham số hoặc không thấy org.
+Mã thoát: `0` không có mục `FAIL` (chỉ PASS/WARN/MANUAL) · `1` có ít nhất một `FAIL` · `2` sai tham số, không thấy org, hoặc người chạy không có trong allowlist (không ghi audit).
 
 ## 2. Các mục kiểm
 
