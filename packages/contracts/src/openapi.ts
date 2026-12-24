@@ -81,6 +81,7 @@ import {
 import { DashboardSchema } from "./dashboard";
 import { PortfolioQuerySchema, PortfolioResponseSchema } from "./portfolio";
 import { UsageAnalyticsResponseSchema, UsageQuerySchema } from "./usage-analytics";
+import { OrgBudgetsResponseSchema } from "./budget";
 import {
   ApprovalListQuerySchema,
   ApprovalListResponseSchema,
@@ -279,10 +280,17 @@ export interface OpenApiDocument {
 }
 
 // Schemas for endpoints whose contracts were defined inline in controllers
+export const MeMembershipSchema = z.object({
+  slug: z.string(),
+  name: z.string(),
+  roles: z.array(z.string()),
+});
+
 export const MeResponseSchema = z.object({
   githubUserId: z.number().int(),
   githubLogin: z.string().nullable(),
   orgs: z.array(z.object({ slug: z.string(), roles: z.array(z.string()) })),
+  memberships: z.array(MeMembershipSchema),
   activeOrg: z.object({
     slug: z.string(),
     timezone: OrgTimezoneSchema,
@@ -1734,6 +1742,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     responses: {
       200: UsageAnalyticsResponseSchema,
       400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
+  // BudgetsController (/budgets)
+  {
+    method: "GET",
+    path: "/budgets",
+    summary: "Get monthly budgets and usage for the active organization and its provider accounts",
+    permission: "provider_account:read",
+    responses: {
+      200: OrgBudgetsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },

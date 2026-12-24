@@ -8,6 +8,7 @@ let mockedPathname = "/dashboard";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockedPathname,
+  useRouter: () => ({ refresh: vi.fn() }),
 }));
 
 vi.mock("next/link", () => ({
@@ -97,6 +98,7 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     expect(groups[1]?.items.map((i) => i.href)).toEqual([
       "/runs",
       "/approvals",
+      "/budgets",
       "/support",
     ]);
     expect(groups[2]?.items.map((i) => i.href)).toEqual([

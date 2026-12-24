@@ -133,8 +133,9 @@ export function UsageView({
 
   return (
     <div className="stack">
-      <p>
+      <p className="cluster">
         <Link href="/dashboard">← Tổng quan</Link>
+        <Link href="/budgets">Xem ngân sách theo tổ chức &amp; tài khoản →</Link>
       </p>
 
       <div

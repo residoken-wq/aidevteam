@@ -32,6 +32,9 @@ export function navItems(me: Me | null): NavItem[] {
     if (can(me, "approval:read")) {
       items.push({ href: "/approvals", label: "Duyệt release", section: "main" });
     }
+    if (can(me, "provider_account:read")) {
+      items.push({ href: "/budgets", label: "Ngân sách", section: "main" });
+    }
     if (can(me, "support_product:read")) {
       items.push({ href: "/support", label: "Hỗ trợ khách hàng", section: "main" });
     }

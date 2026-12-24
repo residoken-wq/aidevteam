@@ -779,6 +779,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     path: "/usage",
     query: () => ({ month: currentHcmMonth() }),
   },
+  "GET /budgets": {
+    mode: "list_no_leak",
+    expectedStatus: 200,
+    path: "/budgets",
+  },
   "GET /approvals": {
     mode: "list_no_leak",
     expectedStatus: 200,
