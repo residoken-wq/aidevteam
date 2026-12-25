@@ -195,6 +195,63 @@ if [ "$1" = "start" ] && [[ "$2" == user@*.service ]]; then
   uid="${2#user@}"; uid="${uid%.service}"
   mkdir -p "$RUN_USER_DIR/$uid"
   : > "$RUN_USER_DIR/$uid/docker.sock"
+  exit 0
+fi
+if [ "$1" = "show" ]; then
+  unit="$2"
+  if [ -n "${FAKE_SYSTEMCTL_SHOW_FAIL:-}" ] && [ "$unit" = "$FAKE_SYSTEMCTL_SHOW_FAIL" ]; then
+    exit 1
+  fi
+  if [ -n "${FAKE_SYSTEMCTL_SHOW_UNIT:-}" ] && [ "$unit" = "$FAKE_SYSTEMCTL_SHOW_UNIT" ] && [ -n "${FAKE_SYSTEMCTL_SHOW_OUT:-}" ]; then
+    printf '%b\n' "$FAKE_SYSTEMCTL_SHOW_OUT"
+    exit 0
+  fi
+  mem_max="" mem_high="" swap_max="" cpu_quota="" tasks_max=""
+  if [ -d "$SYSTEMD_DIR/${unit}.d" ]; then
+    for cf in "$SYSTEMD_DIR/${unit}.d/"*.conf; do
+      [ -f "$cf" ] || continue
+      while IFS= read -r ln || [ -n "$ln" ]; do
+        ln="${ln%$'\r'}"
+        case "$ln" in
+          MemoryMax=*) mem_max="${ln#MemoryMax=}" ;;
+          MemoryHigh=*) mem_high="${ln#MemoryHigh=}" ;;
+          MemorySwapMax=*) swap_max="${ln#MemorySwapMax=}" ;;
+          CPUQuota=*) cpu_quota="${ln#CPUQuota=}" ;;
+          TasksMax=*) tasks_max="${ln#TasksMax=}" ;;
+        esac
+      done < "$cf"
+    done
+  fi
+  to_bytes() {
+    local v="$1"
+    if [[ "$v" =~ ^([0-9]+)([KMGT]?)$ ]]; then
+      local n="${BASH_REMATCH[1]}" u="${BASH_REMATCH[2]}"
+      case "$u" in
+        "") echo "$n" ;;
+        K) echo $((n * 1024)) ;;
+        M) echo $((n * 1048576)) ;;
+        G) echo $((n * 1073741824)) ;;
+        T) echo $((n * 1099511627776)) ;;
+      esac
+    else
+      echo "infinity"
+    fi
+  }
+  to_cpu_usec() {
+    local v="$1"
+    if [[ "$v" =~ ^([1-9][0-9]*)%$ ]]; then
+      local pct="${BASH_REMATCH[1]}"
+      awk -v p="$pct" 'BEGIN { printf "%.2fs\n", p / 100.0 }'
+    else
+      echo "infinity"
+    fi
+  }
+  printf 'MemoryMax=%s\n' "$([ -n "$mem_max" ] && to_bytes "$mem_max" || echo "infinity")"
+  printf 'MemoryHigh=%s\n' "$([ -n "$mem_high" ] && to_bytes "$mem_high" || echo "infinity")"
+  printf 'MemorySwapMax=%s\n' "${swap_max:-infinity}"
+  printf 'CPUQuotaPerSecUSec=%s\n' "$([ -n "$cpu_quota" ] && to_cpu_usec "$cpu_quota" || echo "infinity")"
+  printf 'TasksMax=%s\n' "${tasks_max:-infinity}"
+  exit 0
 fi
 exit 0
 EOF
@@ -302,7 +359,7 @@ case "$target" in
     u="$(resolve_user "$slug")"
     mode="640"; user="root"; group="$u"; size="128"
     ;;
-  */user.conf)
+  */user.conf|*/50-aidevteam-limits.conf)
     mode="644"; user="root"; group="root"; size="64"
     ;;
   */orgs|"$RUNNER_DATA"|"$RUNNER_ETC")
@@ -394,8 +451,17 @@ seed_org() {
   mkdir -p "$RUN_USER_DIR/$org_uid" "$USER_HOME_BASE/$org_user/.config/docker" "$USER_HOME_BASE/$org_user/.config/systemd/user"
   : > "$RUN_USER_DIR/$org_uid/docker.sock"
   mkdir -p "$RUNNER_DATA/orgs/$org/repos" "$RUNNER_DATA/orgs/$org/worktrees" "$RUNNER_ETC/orgs" \
-    "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d"
+    "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d" \
+    "$SYSTEMD_DIR/user-${org_uid}.slice.d"
   printf '%s' "$MARKER" > "$RUNNER_ETC/orgs/$org.token"
+  cat > "$SYSTEMD_DIR/user-${org_uid}.slice.d/50-aidevteam-limits.conf" <<EOF
+[Slice]
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=1024
+EOF
   cat > "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d/user.conf" <<EOF
 [Unit]
 After=user@${org_uid}.service
@@ -407,6 +473,11 @@ Group=${org_user}
 Environment=DOCKER_HOST=unix:///run/user/${org_uid}/docker.sock
 BindPaths=/run/user/${org_uid}
 ReadWritePaths=/run/user/${org_uid}
+MemoryHigh=768M
+MemoryMax=1G
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=256
 EOF
   cat > "$RUNNER_ETC/orgs/$org.env" <<EOF
 CONTROL_CENTER_URL=$URL
@@ -510,14 +581,20 @@ if [ "$code" -eq 0 ] \
   && [ ! -e "$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf" ] \
   && ! grep -q "systemctl" "$STUB_LOG" \
   && ! grep -q "aidevrunner-acme-org" "$SUBUID_FILE" \
+  && [ ! -e "$SYSTEMD_DIR/user-<uid>.slice.d/50-aidevteam-limits.conf" ] \
   && grep -qF "DRY-RUN: useradd --system --create-home --home-dir $USER_HOME_BASE/aidevrunner-acme-org --shell /usr/sbin/nologin aidevrunner-acme-org" <<<"$out" \
   && grep -qF "DRY-RUN: append 'aidevrunner-acme-org:200000:65536' to $SUBUID_FILE" <<<"$out" \
   && grep -qF "DRY-RUN: loginctl enable-linger aidevrunner-acme-org" <<<"$out" \
+  && grep -qF "50-aidevteam-limits.conf" <<<"$out" \
+  && grep -qF "MemoryMax=4G" <<<"$out" \
+  && grep -qF "MemorySwapMax=0" <<<"$out" \
+  && grep -qF "CPUQuota=200%" <<<"$out" \
+  && grep -qF "TasksMax=1024" <<<"$out" \
   && grep -qF "DOCKER_HOST=unix:///run/user/<uid>/docker.sock" <<<"$out" \
   && grep -qF "User=aidevrunner-acme-org, Group=aidevrunner-acme-org" <<<"$out" \
   && grep -qF "install -m 0400 -o aidevrunner-acme-org -g aidevrunner-acme-org" <<<"$out" \
   && grep -qF "node packages/db/dist/admin-cli.js runner credential create acme-org runner-acme-org 90 <github_user_id> --max-concurrency 2" <<<"$out"; then
-  ok "--dry-run creates nothing, skips systemctl, and prints rootless plan + MO-04 admin-cli plan"
+  ok "--dry-run creates nothing, skips systemctl, and prints rootless + resource-limits + MO-04 admin-cli plan"
 else
   bad "--dry-run left side effects or wrong output (code=$code)" "$out"
 fi
@@ -564,10 +641,35 @@ if [ "$code" -eq 0 ] \
   && grep -qxF "WORKER_CONCURRENCY=2" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "CODING_RUNNER_REPO_ROOT=$RUNNER_DATA/orgs/acme-org/repos" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "CODING_RUNNER_WORKTREE_ROOT=$RUNNER_DATA/orgs/acme-org/worktrees" "$RUNNER_ETC/orgs/acme-org.env" \
-  && grep -qxF "WORKER_REMOTE_PUBLISH_ENABLED=false" "$RUNNER_ETC/orgs/acme-org.env"; then
-  ok "provisions per-org user, non-overlapping subuid/subgid, linger, rootless daemon+runsc, drop-in DOCKER_HOST, and env"
+  && grep -qxF "WORKER_REMOTE_PUBLISH_ENABLED=false" "$RUNNER_ETC/orgs/acme-org.env" \
+  && [ -f "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" ] \
+  && grep -qxF "[Slice]" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "MemoryHigh=3G" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "MemoryMax=4G" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "MemorySwapMax=0" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "CPUQuota=200%" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "TasksMax=1024" "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf" \
+  && grep -qxF "MemoryHigh=768M" "$dropin_acme" \
+  && grep -qxF "MemoryMax=1G" "$dropin_acme" \
+  && grep -qxF "MemorySwapMax=0" "$dropin_acme" \
+  && grep -qxF "CPUQuota=100%" "$dropin_acme" \
+  && grep -qxF "TasksMax=256" "$dropin_acme"; then
+  ok "provisions per-org user, non-overlapping subuid/subgid, linger, rootless daemon+runsc, slice/worker limits, drop-in DOCKER_HOST, and env"
 else
   bad "provisioning failed (code=$code)" "$out $(cat "$STUB_LOG")"
+fi
+
+# Re-running add-org-runner.sh keeps slice and worker drop-in contents identical (idempotent)
+slice_acme="$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf"
+slice_before="$(cat "$slice_acme")"
+dropin_before="$(cat "$dropin_acme")"
+out="$(bash "$ADD_SCRIPT" --org acme-org --concurrency 2 2>&1)"; code=$?
+if [ "$code" -eq 0 ] \
+  && [ "$(cat "$slice_acme")" = "$slice_before" ] \
+  && [ "$(cat "$dropin_acme")" = "$dropin_before" ]; then
+  ok "re-running add-org-runner.sh keeps slice and worker drop-in contents identical (idempotent)"
+else
+  bad "re-run changed drop-in contents (code=$code)" "$out"
 fi
 
 # Provision second org (beta-org) -> gets next non-overlapping range 331072:65536
@@ -602,6 +704,80 @@ if [ "$code" -eq 0 ] \
 else
   bad "idempotent re-run failed (code=$code)" "$out $(cat "$STUB_LOG")"
 fi
+
+# Custom limits via CLI flags and env vars + VPS_MEMORY_BUDGET enforcement + invalid format rejection
+reset_state
+out="$(ORG_MEMORY_MAX=2G ORG_CPU_QUOTA=150% ORG_TASKS_MAX=512 WORKER_MEMORY_MAX=512M bash "$ADD_SCRIPT" --org acme-org --worker-cpu-quota 75% --worker-tasks-max 128 2>&1)"; code=$?
+acme_uid="$(id -u aidevrunner-acme-org 2>/dev/null || echo '')"
+slice_acme="$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf"
+dropin_acme="$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf"
+if [ "$code" -eq 0 ] \
+  && grep -qxF "MemoryMax=2G" "$slice_acme" \
+  && grep -qxF "MemoryHigh=1536M" "$slice_acme" \
+  && grep -qxF "MemorySwapMax=0" "$slice_acme" \
+  && grep -qxF "CPUQuota=150%" "$slice_acme" \
+  && grep -qxF "TasksMax=512" "$slice_acme" \
+  && grep -qxF "MemoryMax=512M" "$dropin_acme" \
+  && grep -qxF "MemoryHigh=384M" "$dropin_acme" \
+  && grep -qxF "CPUQuota=75%" "$dropin_acme" \
+  && grep -qxF "TasksMax=128" "$dropin_acme"; then
+  ok "applies custom slice and worker limits from env vars and CLI flags"
+else
+  bad "custom resource limits failed (code=$code)" "$out"
+fi
+
+# Re-running existing org against tight VPS_MEMORY_BUDGET=2G succeeds (does not double-count self)
+out="$(VPS_MEMORY_BUDGET=2G ORG_MEMORY_MAX=2G bash "$ADD_SCRIPT" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 0 ]; then
+  ok "re-running existing org within VPS_MEMORY_BUDGET does not double-count itself"
+else
+  bad "re-running existing org should not double-count against VPS_MEMORY_BUDGET (code=$code)" "$out"
+fi
+
+# Adding second org exceeding VPS_MEMORY_BUDGET is rejected without writing files
+out="$(VPS_MEMORY_BUDGET=3G ORG_MEMORY_MAX=2G bash "$ADD_SCRIPT" --org beta-org 2>&1)"; code=$?
+if [ "$code" -ne 0 ] \
+  && grep -qF "exceeds VPS memory budget" <<<"$out" \
+  && [ ! -e "$RUNNER_ETC/orgs/beta-org.env" ] \
+  && ! grep -qxF "aidevrunner-beta-org" "$FAKE_USERS_DB"; then
+  ok "rejects adding org when total MemoryMax exceeds VPS_MEMORY_BUDGET and writes no files"
+else
+  bad "should reject when VPS_MEMORY_BUDGET exceeded (code=$code)" "$out"
+fi
+
+# Raising VPS_MEMORY_BUDGET allows adding beta-org
+out="$(bash "$ADD_SCRIPT" --org beta-org --org-memory-max 2G --vps-memory-budget 4G 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && [ -f "$RUNNER_ETC/orgs/beta-org.env" ]; then
+  ok "allows adding second org when --vps-memory-budget 4G covers combined MemoryMax"
+else
+  bad "--vps-memory-budget 4G should allow second org (code=$code)" "$out"
+fi
+
+# Invalid resource limit formats fail before creating any files
+for bad_case in \
+  "ORG_MEMORY_MAX=2GB" \
+  "ORG_MEMORY_MAX=2g" \
+  "ORG_MEMORY_MAX=0" \
+  "ORG_MEMORY_MAX=infinity" \
+  "ORG_MEMORY_HIGH=5G" \
+  "ORG_CPU_QUOTA=150" \
+  "ORG_CPU_QUOTA=0%" \
+  "ORG_TASKS_MAX=0" \
+  "ORG_TASKS_MAX=abc" \
+  "WORKER_MEMORY_MAX=bad" \
+  "WORKER_MEMORY_HIGH=2G" \
+  "WORKER_CPU_QUOTA=abc%" \
+  "WORKER_TASKS_MAX=0" \
+  "VPS_MEMORY_BUDGET=0"; do
+  k="${bad_case%%=*}"
+  v="${bad_case#*=}"
+  out="$(env "$k=$v" bash "$ADD_SCRIPT" --org badlim-org 2>&1)"; code=$?
+  if [ "$code" -eq 2 ] && [ ! -e "$RUNNER_ETC/orgs/badlim-org.env" ] && ! grep -qxF "aidevrunner-badlim-org" "$FAKE_USERS_DB"; then
+    ok "rejects invalid $bad_case without writing files"
+  else
+    bad "should reject invalid $bad_case (code=$code)" "$out"
+  fi
+done
 
 # Long org slug (>20 chars) gets <=32-char user + matching drop-in
 reset_state
@@ -676,8 +852,11 @@ if [ "$code" -eq 0 ] \
   && grep -qF "rootless docker (aidevrunner-acme-org) has the runsc runtime" <<<"$out" \
   && grep -qF "DOCKER_HOST=unix://$RUN_USER_DIR/${acme_uid}/docker.sock" "$STUB_LOG" \
   && grep -qF "systemd drop-in sets User=aidevrunner-acme-org Group=aidevrunner-acme-org" <<<"$out" \
+  && grep -qF "PASS  slice user-${acme_uid}.slice drop-in sets MemoryHigh/MemoryMax/MemorySwapMax=0/CPUQuota/TasksMax" <<<"$out" \
+  && grep -qF "PASS  systemctl show user-${acme_uid}.slice enforces non-infinity limits" <<<"$out" \
+  && grep -qF "PASS  systemctl show aidevteam-remote-worker@acme-org.service enforces non-infinity limits" <<<"$out" \
   && ! grep -qF "$MARKER" <<<"$out"; then
-  ok "preflight --org passes for rootless isolated orgs (including 63-char org) and queries org DOCKER_HOST"
+  ok "preflight --org passes for rootless isolated orgs + resource limits (including 63-char org) and queries org DOCKER_HOST"
 else
   bad "preflight --org happy path failed (code=$code)" "$out"
 fi
@@ -687,6 +866,61 @@ if [ "$code" -eq 0 ] && grep -qF "per-org Linux user '$u_long1' exists" <<<"$out
   ok "preflight --org verifies shortened Linux user for 63-char org slug"
 else
   bad "preflight --org failed on 63-char org slug (code=$code)" "$out"
+fi
+
+# MO-10e preflight resource limit negative checks
+# a) Missing slice drop-in 50-aidevteam-limits.conf
+reset_state; seed_org acme-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+rm -f "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  slice limits drop-in missing" <<<"$out"; then
+  ok "preflight fails when slice limits drop-in is missing"
+else
+  bad "preflight should fail when slice limits drop-in is missing (code=$code)" "$out"
+fi
+
+# b) MemoryMax removed from slice drop-in -> drop-in check & systemctl show both fail
+reset_state; seed_org acme-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+sed -i '/^MemoryMax=/d' "$SYSTEMD_DIR/user-${acme_uid}.slice.d/50-aidevteam-limits.conf"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] \
+  && grep -qF "FAIL  slice user-${acme_uid}.slice drop-in missing or infinity resource limit(s): MemoryMax" <<<"$out" \
+  && grep -qF "FAIL  systemctl show user-${acme_uid}.slice has unset/infinity resource limits: MemoryMax=infinity" <<<"$out"; then
+  ok "preflight fails when MemoryMax is removed from slice drop-in"
+else
+  bad "preflight should fail when MemoryMax removed from slice drop-in (code=$code)" "$out"
+fi
+
+# c) MemoryMax removed from worker user.conf -> worker drop-in & systemctl show fail
+reset_state; seed_org acme-org 1
+sed -i '/^MemoryMax=/d' "$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] \
+  && grep -qF "FAIL  worker aidevteam-remote-worker@acme-org.service drop-in missing or infinity resource limit(s): MemoryMax" <<<"$out" \
+  && grep -qF "FAIL  systemctl show aidevteam-remote-worker@acme-org.service has unset/infinity resource limits: MemoryMax=infinity" <<<"$out"; then
+  ok "preflight fails when MemoryMax is removed from worker drop-in"
+else
+  bad "preflight should fail when MemoryMax removed from worker drop-in (code=$code)" "$out"
+fi
+
+# d) systemctl show reports infinity even if drop-in exists on disk (e.g. daemon-reload not run)
+reset_state; seed_org acme-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+out="$(FAKE_SYSTEMCTL_SHOW_UNIT="user-${acme_uid}.slice" FAKE_SYSTEMCTL_SHOW_OUT="MemoryMax=infinity\nMemoryHigh=3221225472\nMemorySwapMax=0\nCPUQuotaPerSecUSec=infinity\nTasksMax=infinity" bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  systemctl show user-${acme_uid}.slice has unset/infinity resource limits" <<<"$out"; then
+  ok "preflight fails when systemctl show reports infinity for slice limits"
+else
+  bad "preflight should fail when systemctl show reports infinity (code=$code)" "$out"
+fi
+
+# e) MemorySwapMax != 0 (e.g. infinity) -> FAIL
+out="$(FAKE_SYSTEMCTL_SHOW_UNIT="user-${acme_uid}.slice" FAKE_SYSTEMCTL_SHOW_OUT="MemoryMax=4294967296\nMemoryHigh=3221225472\nMemorySwapMax=infinity\nCPUQuotaPerSecUSec=2.00s\nTasksMax=1024" bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "MemorySwapMax=infinity" <<<"$out"; then
+  ok "preflight fails when systemctl show reports MemorySwapMax=infinity"
+else
+  bad "preflight should fail when MemorySwapMax=infinity (code=$code)" "$out"
 fi
 
 # Invalid --org slug
