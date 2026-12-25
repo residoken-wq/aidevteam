@@ -8,6 +8,8 @@ import { buildAuthorizeUrl, GithubOAuthError, type GithubOAuthClient } from "./g
 
 /** GitHub authorization codes expire after 10 minutes; our login attempt must not outlive that. */
 export const LOGIN_STATE_TTL_MS = 10 * 60 * 1000;
+/** SEC-2 (D-2026-12-25-04): WebAuthn step-up is bound to the active session for 5 minutes. */
+export const STEP_UP_TTL_SECONDS = 5 * 60;
 
 export type LoginFailure = "state" | "denied" | "failed";
 
@@ -160,5 +162,26 @@ export class AuthService {
   async revokeIfPresent(sessionToken: string | undefined): Promise<void> {
     if (!sessionToken) return;
     await this.pool.query("UPDATE sessions SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", [sha256(sessionToken)]);
+  }
+
+  /**
+   * SEC-2: verify the current session completed WebAuthn step-up within the last 5 minutes
+   * using an unrevoked credential owned by the session's user.
+   */
+  async hasRecentStepUp(sessionId: string): Promise<boolean> {
+    const r = await this.pool.query(
+      `SELECT 1
+         FROM sessions s
+         JOIN webauthn_credentials wc ON wc.id = s.step_up_credential_id
+        WHERE s.id = $1
+          AND s.revoked_at IS NULL
+          AND s.expires_at > now()
+          AND s.step_up_at IS NOT NULL
+          AND s.step_up_at > now() - make_interval(secs => $2)
+          AND wc.user_id = s.user_id
+          AND wc.revoked_at IS NULL`,
+      [sessionId, STEP_UP_TTL_SECONDS],
+    );
+    return (r.rowCount ?? 0) > 0;
   }
 }

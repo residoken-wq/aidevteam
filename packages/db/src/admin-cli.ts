@@ -37,6 +37,8 @@
  *   node dist/admin-cli.js provider secret-ref set    <org_slug> <account_slug> <ref> <github_user_id>
  *   node dist/admin-cli.js provider secret-ref clear  <org_slug> <account_slug> <github_user_id>
  *   node dist/admin-cli.js provider secret rewrap     --to-kek <N> <actor_github_user_id> [--batch <n>] [--dry-run]
+ *   node dist/admin-cli.js passkey list    <github_user_id>
+ *   node dist/admin-cli.js passkey revoke  <github_user_id> <credential_id|all> <actor_github_user_id>
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -66,6 +68,7 @@ import {
   listReleaseManifests,
   listReleaseTrains,
   listRunnerCredentials,
+  listUserPasskeys,
   openHotfix,
   openReleaseTrain,
   parseProviderSecretRewrapArgs,
@@ -74,6 +77,7 @@ import {
   revokeRole,
   revokeRunnerCredential,
   rewrapProviderSecrets,
+  revokeUserPasskey,
   setOrgBudget,
   setOrgTimezone,
   setProviderAccountSecretRef,
@@ -714,6 +718,30 @@ async function main(): Promise<number> {
       const res = await rewrapProviderSecrets(pool, args);
       process.stdout.write(
         `provider_secret_rewrap dry_run=${res.dryRun} to_kek=${res.toVersion} rewrapped=${res.rewrappedCount} remaining=${res.remainingCount} by_version=${formatKekVersionCounts(res.countsByVersion)} remaining_by_version=${formatKekVersionCounts(res.remainingByVersion)}\n`,
+      );
+    } else if (area === "passkey" && cmd === "list") {
+      if (rest.length !== 1) {
+        throw new CliUsageError("usage: admin-cli.js passkey list <github_user_id>");
+      }
+      const items = await listUserPasskeys(pool, parseGithubUserId(rest[0]));
+      for (const item of items) {
+        process.stdout.write(
+          `id=${item.id} label=${item.label ?? "-"} sign_count=${item.signCount} created_at=${item.createdAt.toISOString()} last_used_at=${item.lastUsedAt?.toISOString() ?? "null"} revoked_at=${item.revokedAt?.toISOString() ?? "null"}\n`,
+        );
+      }
+    } else if (area === "passkey" && cmd === "revoke") {
+      if (rest.length !== 3) {
+        throw new CliUsageError(
+          "usage: admin-cli.js passkey revoke <github_user_id> <credential_id|all> <actor_github_user_id>",
+        );
+      }
+      const res = await revokeUserPasskey(pool, {
+        githubUserId: parseGithubUserId(rest[0]),
+        target: rest[1]!,
+        actorGithubUserId: parseGithubUserId(rest[2]),
+      });
+      process.stdout.write(
+        `github_user_id=${res.githubUserId} revoked_count=${res.revokedCount} ids=${res.revokedIds.join(",") || "none"}\n`,
       );
     } else {
       throw new Error(

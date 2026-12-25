@@ -4094,3 +4094,170 @@ export async function rewrapProviderSecrets(
     }
   }
 }
+
+const PASSKEY_CREDENTIAL_ID_RE = /^[A-Za-z0-9_-]{16,1024}$/;
+
+export interface UserPasskeySummary {
+  id: string;
+  label: string | null;
+  transports: string[];
+  signCount: number;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+  revokedAt: Date | null;
+}
+
+export interface RevokeUserPasskeyInput {
+  githubUserId: number;
+  target: string;
+  actorGithubUserId: number;
+}
+
+export interface RevokeUserPasskeyResult {
+  githubUserId: number;
+  revokedCount: number;
+  revokedIds: string[];
+}
+
+/**
+ * List WebAuthn passkeys registered for a user (Platform Operator CLI, SEC-2).
+ * Never returns public_key.
+ */
+export async function listUserPasskeys(pool: Pool, githubUserId: number): Promise<UserPasskeySummary[]> {
+  assertPositiveSafeInt(githubUserId, "github_user_id");
+  const user = await pool.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = $1", [githubUserId]);
+  if (!user.rows[0]) {
+    throw new Error("user not found");
+  }
+  const r = await pool.query<{
+    id: string;
+    label: string | null;
+    transports: string[];
+    sign_count: string;
+    created_at: Date;
+    last_used_at: Date | null;
+    revoked_at: Date | null;
+  }>(
+    `SELECT id, label, transports, sign_count::text, created_at, last_used_at, revoked_at
+       FROM webauthn_credentials
+      WHERE user_id = $1
+      ORDER BY created_at DESC, id DESC`,
+    [user.rows[0].id],
+  );
+  return r.rows.map((row) => ({
+    id: row.id,
+    label: row.label,
+    transports: row.transports,
+    signCount: Number(row.sign_count),
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+  }));
+}
+
+/**
+ * Revoke one or all WebAuthn passkeys of a user (Platform Operator CLI, SEC-2, D-2026-12-25-04).
+ * Actor must be in user_allowlist. Clears session step-up bound to revoked credential(s) and writes audit.
+ */
+export async function revokeUserPasskey(pool: Pool, input: RevokeUserPasskeyInput): Promise<RevokeUserPasskeyResult> {
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+  assertPositiveSafeInt(input.actorGithubUserId, "actor_github_user_id");
+  const isAll = input.target === "all";
+  const isUuid = UUID_RE.test(input.target);
+  const isCredId = PASSKEY_CREDENTIAL_ID_RE.test(input.target);
+  if (!isAll && !isUuid && !isCredId) {
+    throw new CliUsageError("target must be 'all', a credential UUID, or a base64url credential_id");
+  }
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.actorGithubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("actor is not on the sign-in allowlist; add them first");
+    }
+
+    const user = await c.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = $1", [input.githubUserId]);
+    if (!user.rows[0]) {
+      throw new Error("user not found");
+    }
+    const userId = user.rows[0].id;
+
+    if (isAll) {
+      const updated = await c.query<{ id: string }>(
+        `UPDATE webauthn_credentials
+            SET revoked_at = now()
+          WHERE user_id = $1 AND revoked_at IS NULL
+          RETURNING id`,
+        [userId],
+      );
+      await c.query(
+        `UPDATE sessions
+            SET step_up_at = NULL,
+                step_up_credential_id = NULL
+          WHERE user_id = $1 AND step_up_credential_id IS NOT NULL`,
+        [userId],
+      );
+      for (const row of updated.rows) {
+        await c.query(
+          `INSERT INTO audit_events (actor_github_user_id, action, target_type, target_id, metadata)
+           VALUES ($1, 'auth.passkey_revoked', 'webauthn_credential', $2, $3)`,
+          [
+            input.actorGithubUserId,
+            row.id,
+            JSON.stringify({ source: "cli", credential_id: row.id, scope: "admin_all" }),
+          ],
+        );
+      }
+      return {
+        githubUserId: input.githubUserId,
+        revokedCount: updated.rows.length,
+        revokedIds: updated.rows.map((r) => r.id),
+      };
+    }
+
+    const matchCol = isUuid ? "id = $2::uuid" : "credential_id = $2";
+    const updated = await c.query<{ id: string }>(
+      `UPDATE webauthn_credentials
+          SET revoked_at = now()
+        WHERE user_id = $1 AND ${matchCol} AND revoked_at IS NULL
+        RETURNING id`,
+      [userId, input.target],
+    );
+    if (updated.rows[0]) {
+      const credId = updated.rows[0].id;
+      await c.query(
+        `UPDATE sessions
+            SET step_up_at = NULL,
+                step_up_credential_id = NULL
+          WHERE step_up_credential_id = $1`,
+        [credId],
+      );
+      await c.query(
+        `INSERT INTO audit_events (actor_github_user_id, action, target_type, target_id, metadata)
+         VALUES ($1, 'auth.passkey_revoked', 'webauthn_credential', $2, $3)`,
+        [
+          input.actorGithubUserId,
+          credId,
+          JSON.stringify({ source: "cli", credential_id: credId, scope: "admin" }),
+        ],
+      );
+      return {
+        githubUserId: input.githubUserId,
+        revokedCount: 1,
+        revokedIds: [credId],
+      };
+    }
+
+    const existing = await c.query<{ id: string }>(
+      `SELECT id FROM webauthn_credentials WHERE user_id = $1 AND ${matchCol}`,
+      [userId, input.target],
+    );
+    if (!existing.rows[0]) {
+      throw new Error("passkey not found for user");
+    }
+    return {
+      githubUserId: input.githubUserId,
+      revokedCount: 0,
+      revokedIds: [],
+    };
+  });
+}

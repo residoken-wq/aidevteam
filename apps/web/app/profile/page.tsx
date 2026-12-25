@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { roleLabel } from "../../lib/roles";
 import { currentUser } from "../../lib/server-api";
 import { TableWrap } from "../components/ui";
+import { PasskeysSection } from "./passkeys-section";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,11 @@ export default async function ProfilePage() {
           )}
         </dd>
       </dl>
+
+      <section className="card stack" aria-labelledby="account-security-heading">
+        <h2 id="account-security-heading">Bảo mật tài khoản</h2>
+        <PasskeysSection />
+      </section>
     </div>
   );
 }

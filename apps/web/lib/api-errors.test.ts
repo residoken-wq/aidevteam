@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { apiErrorMessage } from "./api-errors";
 
 describe("apiErrorMessage", () => {
+  it("maps SEC-2 passkey gates", () => {
+    expect(apiErrorMessage(403, { message: "fresh_login_required" })).toMatch(/đăng nhập lại/);
+    expect(apiErrorMessage(403, { message: "step_up_required" })).toMatch(/xác thực lại bằng passkey/);
+  });
+
   it("lists validation issues by field", () => {
     expect(apiErrorMessage(422, { issues: [{ path: "slug", message: "bad" }, { path: "name", message: "required" }] })).toBe("slug: bad; name: required");
   });
