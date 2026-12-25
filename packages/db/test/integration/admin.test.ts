@@ -15,6 +15,7 @@ import {
   setOrgBudget,
   setOrgTimezone,
   setProviderAccountSecretRef,
+  setProviderAccountUsageMode,
   showOrgTimezone,
   unlinkProjectRepo,
 } from "../../src/admin";
@@ -446,5 +447,67 @@ describe("org timezone admin commands (MO-09)", () => {
         newTimezone: "UTC",
       },
     });
+  });
+});
+
+describe("provider usage-mode admin command (GEM-2)", () => {
+  it("switches usage_mode with allowlist, org scoping and audit; rejects unknown modes and archived accounts", async () => {
+    const gammaId = await createOrg(pool, "gamma-test", "Gamma Test");
+    const deltaId = await createOrg(pool, "delta-test", "Delta Test");
+    const googleId = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, usage_mode)
+         VALUES ($1, 'gemini-gamma', 'Gemini Gamma', 'google', 'assisted') RETURNING id`,
+        [gammaId],
+      )
+    ).rows[0]!.id;
+    await pool.query(
+      `INSERT INTO provider_accounts (org_id, slug, name, provider, usage_mode, archived_at)
+       VALUES ($1, 'gemini-archived', 'Gemini Archived', 'google', 'assisted', now())`,
+      [gammaId],
+    );
+    await pool.query(
+      `INSERT INTO provider_accounts (org_id, slug, name, provider, usage_mode)
+       VALUES ($1, 'gemini-delta', 'Gemini Delta', 'google', 'assisted')`,
+      [deltaId],
+    );
+
+    const base = { orgSlug: "gamma-test", accountSlug: "gemini-gamma", githubUserId: 900000020 };
+    await expect(setProviderAccountUsageMode(pool, { ...base, usageMode: "subscription" })).rejects.toThrow(/usage mode must be one of/);
+    await expect(setProviderAccountUsageMode(pool, { ...base, usageMode: "api", githubUserId: 900000099 })).rejects.toThrow(/allowlist/);
+    // Another org's account slug is not visible from this org.
+    await expect(
+      setProviderAccountUsageMode(pool, { ...base, accountSlug: "gemini-delta", usageMode: "api" }),
+    ).rejects.toThrow(/not found in org/);
+    await expect(
+      setProviderAccountUsageMode(pool, { ...base, accountSlug: "gemini-archived", usageMode: "api" }),
+    ).rejects.toThrow(/archived/);
+
+    expect(await setProviderAccountUsageMode(pool, { ...base, usageMode: "api" })).toEqual({
+      accountId: googleId,
+      orgId: gammaId,
+      orgSlug: "gamma-test",
+      accountSlug: "gemini-gamma",
+      provider: "google",
+      usageMode: "api",
+      previousUsageMode: "assisted",
+    });
+    const modes = await pool.query<{ slug: string; usage_mode: string }>(
+      "SELECT slug, usage_mode FROM provider_accounts WHERE slug LIKE 'gemini-%' ORDER BY slug",
+    );
+    expect(modes.rows).toEqual([
+      { slug: "gemini-archived", usage_mode: "assisted" },
+      { slug: "gemini-delta", usage_mode: "assisted" },
+      { slug: "gemini-gamma", usage_mode: "api" },
+    ]);
+    const audit = await pool.query<{ metadata: unknown; actor_github_user_id: string }>(
+      "SELECT metadata, actor_github_user_id::text FROM audit_events WHERE action = 'provider.usage_mode_set'",
+    );
+    expect(audit.rows).toEqual([
+      {
+        metadata: { account_id: googleId, provider: "google", from: "assisted", to: "api" },
+        actor_github_user_id: "900000020",
+      },
+    ]);
   });
 });
