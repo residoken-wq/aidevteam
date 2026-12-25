@@ -2270,7 +2270,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "notes": "ADR-015 PROPOSED; dependency WebAuthn mới cần đối chiếu tài liệu + license; Owner review: auth, migration · agy1 đang làm (25/12)",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "ADR-015",
@@ -2283,7 +2283,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": "Cần SEC-1 + SEC-2; nhãn 'Không cần' cho provider không dùng key; Owner review: secret_ref, RBAC",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "SEC-1, SEC-2",
@@ -2296,7 +2296,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
+      "status": "MERGED",
       "notes": "Cần SEC-1; Owner review",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "SEC-1",
@@ -2309,7 +2309,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
+      "status": "MERGED",
       "notes": "residoken-wq/aidevteam#388; nền cho GEM-1 (ADR-016 §3.4)",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "—",
@@ -2335,7 +2335,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
+      "status": "MERGED",
       "notes": "ADR-016 §3.1; Owner review: providers, dependency",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "AGT-1",
@@ -2348,7 +2348,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": "ADR-016 §3.2–3.4; Owner review: migration, secret_ref, config",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "SEC-1, GEM-1",

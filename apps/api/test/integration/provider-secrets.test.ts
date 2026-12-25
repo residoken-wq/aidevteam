@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Logger } from "@nestjs/common";
-import { createPool, migrateUp, seed, setOrgBudget, type Pool } from "@aidevteam/db";
+import { createPool, migrateUp, rewrapProviderSecrets, seed, setOrgBudget, type Pool } from "@aidevteam/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/bootstrap";
 import type { ClaudeClientInterface } from "../../src/manager/claude-client";
@@ -501,6 +501,67 @@ describe("Provider secrets envelope store & db: resolver (SEC-1)", { timeout: 60
       );
       expect(proposal.summary).toBe("Updated utils");
       expect(usedKeys).toEqual([dbKey]);
+    } finally {
+      fs.rmSync(kekDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps db: resolver working with KEK v2 after rewrapping 3 v1 records and removing KEK v1 (SEC-4)", async () => {
+    const kek2Hex = randomBytes(32).toString("hex");
+    fs.writeFileSync(path.join(kekDir, "aidev-kek-v2"), `${kek2Hex}\n`, { mode: 0o400 });
+    const envV1 = { PROVIDER_SECRET_KEK_DIR: kekDir, PROVIDER_SECRET_KEK_CURRENT: "1" };
+
+    try {
+      const a1 = await insertAccount(orgAId, "acct-rewrap-1");
+      const a2 = await insertAccount(orgAId, "acct-rewrap-2");
+      const a3 = await insertAccount(orgBId, "acct-rewrap-3");
+      const k1 = makeTestKey("rewrap-1");
+      const k2 = makeTestKey("rewrap-2");
+      const k3 = makeTestKey("rewrap-3");
+
+      await setProviderSecret(
+        pool,
+        { orgId: orgAId, providerAccountId: a1, apiKey: k1, actorGithubUserId: actorGithubId },
+        { env: envV1 },
+      );
+      await setProviderSecret(
+        pool,
+        { orgId: orgAId, providerAccountId: a2, apiKey: k2, actorGithubUserId: actorGithubId },
+        { env: envV1 },
+      );
+      await setProviderSecret(
+        pool,
+        { orgId: orgBId, providerAccountId: a3, apiKey: k3, actorGithubUserId: actorGithubId },
+        { env: envV1 },
+      );
+
+      const envV2 = { PROVIDER_SECRET_KEK_DIR: kekDir, PROVIDER_SECRET_KEK_CURRENT: "2" };
+      const res = await rewrapProviderSecrets(
+        pool,
+        { toKekVersion: 2, actorGithubUserId: actorGithubId },
+        { env: envV2 },
+      );
+      expect(res.rewrappedCount).toBe(3);
+      expect(res.remainingCount).toBe(0);
+      expect(res.countsByVersion).toEqual({ 2: 3 });
+
+      // Remove old KEK v1 from disk; resolver must still resolve all 3 accounts using KEK v2
+      fs.rmSync(path.join(kekDir, "aidev-kek-v1"));
+      await expect(resolveProviderAccountSecret(pool, orgAId, a1, { env: envV2 })).resolves.toEqual({
+        ok: true,
+        apiKey: k1,
+        providerAccountId: a1,
+      });
+      await expect(resolveProviderAccountSecret(pool, orgAId, a2, { env: envV2 })).resolves.toEqual({
+        ok: true,
+        apiKey: k2,
+        providerAccountId: a2,
+      });
+      await expect(resolveProviderAccountSecret(pool, orgBId, a3, { env: envV2 })).resolves.toEqual({
+        ok: true,
+        apiKey: k3,
+        providerAccountId: a3,
+      });
     } finally {
       fs.rmSync(kekDir, { recursive: true, force: true });
     }

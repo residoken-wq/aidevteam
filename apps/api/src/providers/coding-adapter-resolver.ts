@@ -15,6 +15,23 @@ export interface CodingAdapter {
  */
 export type CodingAdapterRegistry = Readonly<Partial<Record<string, CodingAdapter>>>;
 
+export interface CodingAdapterRegistryInput {
+  /** Always present: agents without a bound account and `anthropic` accounts use it. */
+  anthropic: CodingAdapter;
+  /** GEM-1: registered under `google` only when passed (GEM-2 passes it behind GEMINI_CODING_ENABLED). */
+  gemini?: CodingAdapter | null;
+}
+
+/**
+ * GEM-1: builds the provider registry. Without `gemini` the registry holds only `anthropic`, so a `google`
+ * account still fails closed with `provider_adapter_unavailable` (production behaviour unchanged).
+ */
+export function buildCodingAdapterRegistry(input: CodingAdapterRegistryInput): CodingAdapterRegistry {
+  const registry: Record<string, CodingAdapter> = { anthropic: input.anthropic };
+  if (input.gemini) registry.google = input.gemini;
+  return Object.freeze(registry);
+}
+
 export interface CodingAdapterResolverOptions {
   adapters: CodingAdapterRegistry;
   /** Provider used when the agent has no provider account bound (today: anthropic, the default key). */

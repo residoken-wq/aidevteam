@@ -13,6 +13,7 @@ import {
   kekConfigFromEnv,
   loadKekStore,
   parseKekHexContent,
+  rewrapProviderSecret,
 } from "../../src/provider-secret-envelope";
 
 const ORG_A = "11111111-1111-4111-8111-111111111111";
@@ -262,5 +263,159 @@ describe("provider-secret-envelope", () => {
     expect(mem.getCurrent()?.kek.equals(valid)).toBe(true);
     mem.destroy();
     expect(mem.getCurrent()).toBeNull();
+  });
+
+  it("rewraps a secret to a new KEK version with new AAD, allows decrypt with new KEK, and rejects old KEK", () => {
+    const kek1 = randomBytes(32);
+    const kek2 = randomBytes(32);
+    const wrongOldKek = randomBytes(32);
+    const apiKey = makeTestApiKey("rewrap");
+
+    const v1 = encryptProviderSecret({
+      plaintext: apiKey,
+      orgId: ORG_A,
+      providerAccountId: ACCT_A,
+      kekVersion: 1,
+      kek: kek1,
+    });
+
+    const v2 = rewrapProviderSecret(
+      {
+        orgId: ORG_A,
+        providerAccountId: ACCT_A,
+        kekVersion: 1,
+        ciphertext: v1.ciphertext,
+        nonce: v1.nonce,
+        authTag: v1.authTag,
+        wrappedDek: v1.wrappedDek,
+      },
+      kek1,
+      2,
+      kek2,
+    );
+
+    expect(v2.kekVersion).toBe(2);
+    expect(v2.nonce.length).toBe(12);
+    expect(v2.authTag.length).toBe(16);
+    expect(v2.wrappedDek.length).toBe(WRAPPED_DEK_TOTAL_BYTES);
+    expect(v2.nonce.equals(v1.nonce)).toBe(false);
+    expect(v2.ciphertext.equals(v1.ciphertext)).toBe(false);
+    expect(v2.wrappedDek.equals(v1.wrappedDek)).toBe(false);
+
+    // New KEK decrypts the rewrapped record to the original API key
+    expect(
+      decryptProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: v2.kekVersion,
+          ciphertext: v2.ciphertext,
+          nonce: v2.nonce,
+          authTag: v2.authTag,
+          wrappedDek: v2.wrappedDek,
+        },
+        kek2,
+      ),
+    ).toBe(apiKey);
+
+    // Old KEK cannot decrypt the rewrapped record (neither at v2 nor at v1)
+    expect(() =>
+      decryptProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 2,
+          ciphertext: v2.ciphertext,
+          nonce: v2.nonce,
+          authTag: v2.authTag,
+          wrappedDek: v2.wrappedDek,
+        },
+        kek1,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "secret_decrypt_failed" }));
+
+    expect(() =>
+      decryptProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 1,
+          ciphertext: v2.ciphertext,
+          nonce: v2.nonce,
+          authTag: v2.authTag,
+          wrappedDek: v2.wrappedDek,
+        },
+        kek1,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "secret_decrypt_failed" }));
+
+    // New KEK with old kekVersion fails AAD check
+    expect(() =>
+      decryptProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 1,
+          ciphertext: v2.ciphertext,
+          nonce: v2.nonce,
+          authTag: v2.authTag,
+          wrappedDek: v2.wrappedDek,
+        },
+        kek2,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "secret_decrypt_failed" }));
+
+    // Wrong old KEK fails rewrap
+    expect(() =>
+      rewrapProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 1,
+          ciphertext: v1.ciphertext,
+          nonce: v1.nonce,
+          authTag: v1.authTag,
+          wrappedDek: v1.wrappedDek,
+        },
+        wrongOldKek,
+        2,
+        kek2,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "secret_decrypt_failed" }));
+
+    // Invalid KEK length or target version fails closed
+    expect(() =>
+      rewrapProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 1,
+          ciphertext: v1.ciphertext,
+          nonce: v1.nonce,
+          authTag: v1.authTag,
+          wrappedDek: v1.wrappedDek,
+        },
+        kek1,
+        0,
+        kek2,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "invalid_aad_input" }));
+
+    expect(() =>
+      rewrapProviderSecret(
+        {
+          orgId: ORG_A,
+          providerAccountId: ACCT_A,
+          kekVersion: 1,
+          ciphertext: v1.ciphertext,
+          nonce: v1.nonce,
+          authTag: v1.authTag,
+          wrappedDek: v1.wrappedDek,
+        },
+        kek1,
+        2,
+        randomBytes(16),
+      ),
+    ).toThrowError(expect.objectContaining({ code: "invalid_kek" }));
   });
 });
