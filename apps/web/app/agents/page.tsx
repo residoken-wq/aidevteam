@@ -1,11 +1,11 @@
-import type { Agent, ProviderAccount } from "@aidevteam/contracts";
+import type { Agent, AgentModelsResponse, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
 import { GuidedEmptyState } from "../../lib/empty-state";
 import { TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
-import { AgentRowActions, CreateAgentForm } from "./forms";
+import { AgentModelCell, AgentRowActions, CreateAgentForm } from "./forms";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +14,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   const me = await apiGet<Me>("/auth/me");
   const data = await apiGet<{ items: Agent[] }>(`/agents?archived=${showArchived ? "true" : "false"}&limit=100`);
   const canWrite = can(me, "agent:write");
+  const models = data !== null ? await apiGet<AgentModelsResponse>("/agent-models") : null;
   const accounts = canWrite
     ? ((await apiGet<{ items: ProviderAccount[] }>("/provider-accounts?limit=100"))?.items ?? [])
         .filter((a) => a.licenseStatus === "approved" && !a.archivedAt)
@@ -29,7 +30,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
       createForm={
         data !== null && canWrite ? (
           <div id="create-agent-form">
-            <CreateAgentForm accounts={accounts} managers={activeAgents} />
+            <CreateAgentForm accounts={accounts} managers={activeAgents} models={models} />
           </div>
         ) : undefined
       }
@@ -93,7 +94,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                         <td data-label="Mã">{a.slug}</td>
                         <td data-label="Tên">{a.name}</td>
                         <td data-label="Chức danh">{a.title ?? "—"}</td>
-                        <td data-label="Model" className="col-secondary">{a.model ? <code>{a.model}</code> : "—"}</td>
+                        <td data-label="Model" className="col-secondary"><AgentModelCell model={a.model} models={models} /></td>
                         <td data-label="Tài khoản provider">{a.providerAccountSlug ?? "—"}</td>
                         <td data-label="Báo cáo cho" className="col-secondary">{a.reportsToSlug ?? "—"}</td>
                         <td data-label="Đang làm" className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
@@ -102,7 +103,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                         {canWrite ? (
                           <td data-label="Thao tác">
                             {a.archivedAt ? null : (
-                              <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} />
+                              <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} model={a.model} models={models} />
                             )}
                           </td>
                         ) : null}

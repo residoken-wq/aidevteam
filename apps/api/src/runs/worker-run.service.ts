@@ -25,6 +25,7 @@ import {
 import { legacyInstallationFallbackFromConfig } from "../github/org-installation";
 import { ManagerError } from "../manager/errors";
 import { ClaudeCodingAdapter } from "../providers/claude-coding-adapter";
+import { CodingAdapterResolver } from "../providers/coding-adapter-resolver";
 import { APP_CONFIG, DB_POOL, WORKER_RUN_DEPS } from "../tokens";
 import { approvedContract, describeTask, loadCodingRunContext, runBranchName, type CodingRunContext } from "./coding-runner";
 
@@ -35,7 +36,7 @@ interface CodingProposer {
   proposePatch(
     orgId: string,
     input: CodingPatchInput,
-    options?: { providerAccountId?: string | null },
+    options?: { providerAccountId?: string | null; model?: string | null },
   ): Promise<CodingPatchProposal>;
 }
 
@@ -146,7 +147,7 @@ export class WorkerRunService {
           taskDescription: describeTask(ctx, contract),
           files,
         },
-        { providerAccountId: ctx.providerAccountId ?? null },
+        { providerAccountId: ctx.providerAccountId ?? null, model: ctx.agentModel ?? null },
       );
     } catch (err) {
       fail(502, err instanceof ManagerError ? `adapter_${err.code}` : "adapter_error");
@@ -265,7 +266,11 @@ export class WorkerRunService {
   private proposerInstance: CodingProposer | null = null;
 
   private proposer(deps: WorkerRunDeps): CodingProposer {
-    this.proposerInstance ??= deps.proposer ?? new ClaudeCodingAdapter(this.pool, this.config);
+    this.proposerInstance ??=
+      deps.proposer ??
+      new CodingAdapterResolver(this.pool, {
+        adapters: { anthropic: new ClaudeCodingAdapter(this.pool, this.config) },
+      });
     return this.proposerInstance;
   }
 

@@ -578,6 +578,12 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
   },
 
   // Agents & Agent Monitor
+  // AGT-1: instance-wide model allowlist (config only, no org rows); must not leak org B data.
+  "GET /agent-models": {
+    mode: "list_no_leak",
+    expectedStatus: 200,
+    path: "/agent-models",
+  },
   "GET /agents/monitor": {
     mode: "list_no_leak",
     expectedStatus: 200,

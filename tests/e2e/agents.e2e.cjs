@@ -30,7 +30,7 @@ async function contextFor(browser, token) {
     await f.getByLabel("Mã (slug)").fill(slug);
     await f.getByLabel("Tên", { exact: true }).fill(`Agent ${slug}`);
     if (extra.title) await f.getByLabel("Chức danh").fill(extra.title);
-    if (extra.model) await f.getByLabel("Model").fill(extra.model);
+    if (extra.model) await f.locator('select[name="model"]').selectOption(extra.model);
     if (extra.pa) await f.locator('select[name="providerAccountSlug"]').selectOption(extra.pa);
     if (extra.mgr) await f.locator('select[name="reportsToSlug"]').selectOption(extra.mgr);
     await f.getByRole("button", { name: "Tạo agent" }).click();
@@ -55,7 +55,7 @@ async function contextFor(browser, token) {
         await apage.close();
       }
       await page.goto(`${BASE}/agents`);
-      await create(page, "lead-e2e", { title: "Tech Lead", model: "claude-sonnet-x.y", pa: "agent-e2e-pa" });
+      await create(page, "lead-e2e", { title: "Tech Lead", model: "claude-opus-5-5", pa: "agent-e2e-pa" });
       await page.getByTestId("agent-lead-e2e").filter({ hasText: "agent-e2e-pa" }).filter({ hasText: "Tech Lead" }).waitFor();
       await create(page, "dev-e2e", { mgr: "lead-e2e" });
       await page.getByTestId("agent-dev-e2e").filter({ hasText: "lead-e2e" }).waitFor();
