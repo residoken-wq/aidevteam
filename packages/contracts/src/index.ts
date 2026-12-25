@@ -6,6 +6,7 @@ export * from "./github-project";
 export * from "./github-issue";
 export * from "./project";
 export * from "./provider-account";
+export * from "./passkey";
 export * from "./rbac";
 export * from "./redact";
 export * from "./secret-ref";

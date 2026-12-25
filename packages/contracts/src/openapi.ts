@@ -14,6 +14,15 @@ import {
   ProjectUpdateSchema,
 } from "./project";
 import {
+  PasskeyDeleteResponseSchema,
+  PasskeyItemSchema,
+  PasskeyListResponseSchema,
+  PasskeyRegistrationVerifyRequestSchema,
+  PasskeyStepUpVerifyRequestSchema,
+  PasskeyStepUpVerifyResponseSchema,
+  WebAuthnOptionsResponseSchema,
+} from "./passkey";
+import {
   ProviderAccountCreateSchema,
   ProviderAccountLicenseChangeSchema,
   ProviderAccountListQuerySchema,
@@ -423,6 +432,86 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     responses: {
       303: null,
       403: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/auth/passkeys",
+    summary: "List active WebAuthn passkeys of the current authenticated user",
+    permission: "authenticated",
+    responses: {
+      200: PasskeyListResponseSchema,
+      401: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/auth/passkeys/registration/options",
+    summary: "Generate WebAuthn passkey registration options for the current user session",
+    permission: "authenticated",
+    responses: {
+      200: WebAuthnOptionsResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/auth/passkeys/registration/verify",
+    summary: "Verify WebAuthn registration attestation and save passkey",
+    permission: "authenticated",
+    request: PasskeyRegistrationVerifyRequestSchema,
+    responses: {
+      201: PasskeyItemSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/auth/passkeys/{id}",
+    summary: "Revoke one of the current user's passkeys",
+    permission: "authenticated",
+    responses: {
+      200: PasskeyDeleteResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/auth/step-up/options",
+    summary: "Generate WebAuthn step-up authentication options for the current session",
+    permission: "authenticated",
+    responses: {
+      200: WebAuthnOptionsResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/auth/step-up/verify",
+    summary: "Verify WebAuthn step-up assertion and mark current session as recently stepped up",
+    permission: "authenticated",
+    request: PasskeyStepUpVerifyRequestSchema,
+    responses: {
+      200: PasskeyStepUpVerifyResponseSchema,
+      400: ErrorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      503: ErrorResponseSchema,
     },
   },
 
