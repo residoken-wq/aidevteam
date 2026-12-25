@@ -40,6 +40,14 @@ import { readFileSync, statSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
 import { parseGithubUserId } from "./allowlist";
 import { loadReleasePolicy } from "./policy-loader";
+import {
+  kekConfigFromEnv,
+  loadKekStore,
+  rewrapProviderSecret,
+  type KekLoaderFs,
+  type KekStore,
+  type KekStoreConfig,
+} from "./provider-secret-envelope";
 
 /**
  * Operator-only administration (Release 0.1 has no role editor UI — P2-04).
@@ -3764,6 +3772,327 @@ export async function clearProviderAccountSecretRef(
       status: "missing",
     };
   });
+}
+
+export const DEFAULT_SECRET_REWRAP_BATCH_SIZE = 100;
+export const MAX_SECRET_REWRAP_BATCH_SIZE = 10_000;
+const MAX_SECRET_REWRAP_BATCHES = 1000;
+const PROVIDER_SECRET_REWRAP_USAGE =
+  "usage: admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id> [--batch <n>] [--dry-run]";
+
+export interface ParseProviderSecretRewrapArgsResult {
+  toKekVersion: number;
+  actorGithubUserId: number;
+  batchSize: number;
+  dryRun: boolean;
+}
+
+export interface RewrapProviderSecretsInput {
+  toKekVersion: number;
+  actorGithubUserId: number;
+  batchSize?: number;
+  dryRun?: boolean;
+}
+
+export interface RewrapProviderSecretsDeps {
+  kekStore?: KekStore;
+  kekConfig?: KekStoreConfig;
+  env?: NodeJS.ProcessEnv;
+  kekFs?: KekLoaderFs;
+  platform?: NodeJS.Platform;
+}
+
+export interface RewrapProviderSecretsResult {
+  dryRun: boolean;
+  toVersion: number;
+  rewrappedCount: number;
+  batches: number;
+  countsByVersion: Record<number, number>;
+  remainingByVersion: Record<number, number>;
+  remainingCount: number;
+}
+
+export function parseProviderSecretRewrapArgs(
+  args: readonly string[],
+): ParseProviderSecretRewrapArgsResult {
+  const positional: string[] = [];
+  let toKekRaw: string | undefined;
+  let batchRaw: string | undefined;
+  let dryRun = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (tok === "--to-kek") {
+      const next = args[i + 1];
+      if (next === undefined || toKekRaw !== undefined) {
+        throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+      }
+      toKekRaw = next;
+      i += 1;
+    } else if (tok.startsWith("--to-kek=")) {
+      if (toKekRaw !== undefined) {
+        throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+      }
+      toKekRaw = tok.slice("--to-kek=".length);
+    } else if (tok === "--batch") {
+      const next = args[i + 1];
+      if (next === undefined || batchRaw !== undefined) {
+        throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+      }
+      batchRaw = next;
+      i += 1;
+    } else if (tok.startsWith("--batch=")) {
+      if (batchRaw !== undefined) {
+        throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+      }
+      batchRaw = tok.slice("--batch=".length);
+    } else if (tok === "--dry-run") {
+      if (dryRun) {
+        throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+      }
+      dryRun = true;
+    } else if (tok.startsWith("-")) {
+      throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+    } else {
+      positional.push(tok);
+    }
+  }
+
+  if (toKekRaw === undefined || positional.length !== 1) {
+    throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+  }
+  if (!/^[1-9]\d{0,9}$/.test(toKekRaw)) {
+    throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+  }
+  const toKekVersion = Number(toKekRaw);
+  if (!Number.isSafeInteger(toKekVersion) || toKekVersion <= 0) {
+    throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+  }
+
+  let batchSize = DEFAULT_SECRET_REWRAP_BATCH_SIZE;
+  if (batchRaw !== undefined) {
+    if (!/^[1-9]\d{0,4}$/.test(batchRaw)) {
+      throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+    }
+    batchSize = Number(batchRaw);
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > MAX_SECRET_REWRAP_BATCH_SIZE) {
+      throw new CliUsageError(PROVIDER_SECRET_REWRAP_USAGE);
+    }
+  }
+
+  const actorGithubUserId = parseGithubUserId(positional[0]);
+  return { toKekVersion, actorGithubUserId, batchSize, dryRun };
+}
+
+export function formatKekVersionCounts(counts: Record<number, number>): string {
+  const entries = Object.entries(counts).sort((a, b) => Number(a[0]) - Number(b[0]));
+  if (entries.length === 0) return "none";
+  return entries.map(([v, n]) => `v${v}:${n}`).join(",");
+}
+
+async function queryProviderSecretVersionCounts(
+  pool: Pool,
+  toKekVersion: number,
+): Promise<{
+  countsByVersion: Record<number, number>;
+  remainingByVersion: Record<number, number>;
+  remainingCount: number;
+}> {
+  const res = await pool.query<{ kek_version: number; n: string }>(
+    "SELECT kek_version, count(*)::text AS n FROM provider_secrets GROUP BY kek_version ORDER BY kek_version",
+  );
+  const countsByVersion: Record<number, number> = {};
+  const remainingByVersion: Record<number, number> = {};
+  let remainingCount = 0;
+  for (const row of res.rows) {
+    const count = Number(row.n);
+    countsByVersion[row.kek_version] = count;
+    if (row.kek_version !== toKekVersion) {
+      remainingByVersion[row.kek_version] = count;
+      remainingCount += count;
+    }
+  }
+  return { countsByVersion, remainingByVersion, remainingCount };
+}
+
+/**
+ * Re-wrap all `provider_secrets` rows whose `kek_version <> toKekVersion` onto KEK `toKekVersion` (SEC-4, ADR-015 §2.5).
+ * Validates actor allowlist, target KEK, and all old KEKs present in DB before writing anything.
+ * Processes rows in bounded transactions (`SELECT ... FOR UPDATE`), writing one `provider.secret_rewrapped` audit per batch.
+ */
+export async function rewrapProviderSecrets(
+  pool: Pool,
+  input: RewrapProviderSecretsInput,
+  deps?: RewrapProviderSecretsDeps,
+): Promise<RewrapProviderSecretsResult> {
+  assertPositiveSafeInt(input.toKekVersion, "to_kek_version");
+  assertPositiveSafeInt(input.actorGithubUserId, "actor_github_user_id");
+  const batchSize = input.batchSize ?? DEFAULT_SECRET_REWRAP_BATCH_SIZE;
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > MAX_SECRET_REWRAP_BATCH_SIZE) {
+    throw new CliUsageError(`batch size must be an integer between 1 and ${MAX_SECRET_REWRAP_BATCH_SIZE}`);
+  }
+  const dryRun = input.dryRun ?? false;
+
+  const allowed = await pool.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
+    input.actorGithubUserId,
+  ]);
+  if (allowed.rowCount === 0) {
+    throw new Error("user is not on the sign-in allowlist; add them first");
+  }
+
+  if (dryRun) {
+    const summary = await queryProviderSecretVersionCounts(pool, input.toKekVersion);
+    return {
+      dryRun: true,
+      toVersion: input.toKekVersion,
+      rewrappedCount: 0,
+      batches: 0,
+      ...summary,
+    };
+  }
+
+  const env = deps?.env ?? process.env;
+  const parsedConfig = deps?.kekConfig ?? kekConfigFromEnv(env);
+  const ownsStore = deps?.kekStore === undefined;
+  const kekStore =
+    deps?.kekStore ??
+    loadKekStore(
+      {
+        dir: parsedConfig.dir,
+        currentVersion: parsedConfig.currentVersion ?? input.toKekVersion,
+      },
+      { fs: deps?.kekFs, platform: deps?.platform },
+    );
+
+  try {
+    const targetKek = kekStore.getKey(input.toKekVersion);
+    if (!targetKek) {
+      throw new Error(`target KEK version ${input.toKekVersion} is not available in PROVIDER_SECRET_KEK_DIR`);
+    }
+
+    const existingVersionsRes = await pool.query<{ kek_version: number }>(
+      "SELECT DISTINCT kek_version FROM provider_secrets WHERE kek_version <> $1 ORDER BY kek_version",
+      [input.toKekVersion],
+    );
+    const missingVersions: number[] = [];
+    for (const row of existingVersionsRes.rows) {
+      if (!kekStore.getKey(row.kek_version)) {
+        missingVersions.push(row.kek_version);
+      }
+    }
+    if (missingVersions.length > 0) {
+      throw new Error(`missing KEK file(s) for existing kek_version(s): ${missingVersions.join(", ")}`);
+    }
+
+    let rewrappedCount = 0;
+    let batches = 0;
+
+    for (let i = 0; i < MAX_SECRET_REWRAP_BATCHES; i++) {
+      const batchResult = await tx(pool, async (c) => {
+        const rowsRes = await c.query<{
+          id: string;
+          org_id: string;
+          provider_account_id: string;
+          ciphertext: Buffer;
+          nonce: Buffer;
+          auth_tag: Buffer;
+          wrapped_dek: Buffer;
+          kek_version: number;
+        }>(
+          `SELECT id, org_id, provider_account_id, ciphertext, nonce, auth_tag, wrapped_dek, kek_version
+             FROM provider_secrets
+            WHERE kek_version <> $1
+            ORDER BY created_at, id
+            LIMIT $2
+            FOR UPDATE`,
+          [input.toKekVersion, batchSize],
+        );
+
+        if (rowsRes.rows.length === 0) {
+          return { count: 0 };
+        }
+
+        const fromVersionsSet = new Set<number>();
+        for (const row of rowsRes.rows) {
+          const oldKek = kekStore.getKey(row.kek_version);
+          if (!oldKek) {
+            throw new Error(`missing KEK file for kek_version ${row.kek_version}`);
+          }
+          const rewrapped = rewrapProviderSecret(
+            {
+              orgId: row.org_id,
+              providerAccountId: row.provider_account_id,
+              kekVersion: row.kek_version,
+              ciphertext: row.ciphertext,
+              nonce: row.nonce,
+              authTag: row.auth_tag,
+              wrappedDek: row.wrapped_dek,
+            },
+            oldKek,
+            input.toKekVersion,
+            targetKek,
+          );
+          await c.query(
+            `UPDATE provider_secrets
+                SET ciphertext = $2,
+                    nonce = $3,
+                    auth_tag = $4,
+                    wrapped_dek = $5,
+                    kek_version = $6,
+                    rotated_at = now()
+              WHERE id = $1`,
+            [
+              row.id,
+              rewrapped.ciphertext,
+              rewrapped.nonce,
+              rewrapped.authTag,
+              rewrapped.wrappedDek,
+              rewrapped.kekVersion,
+            ],
+          );
+          fromVersionsSet.add(row.kek_version);
+        }
+
+        const fromVersions = Array.from(fromVersionsSet).sort((a, b) => a - b);
+        await audit(
+          c,
+          "provider.secret_rewrapped",
+          null,
+          "provider_secrets",
+          `kek_v${input.toKekVersion}`,
+          {
+            from_versions: fromVersions,
+            to_version: input.toKekVersion,
+            count: rowsRes.rows.length,
+          },
+          input.actorGithubUserId,
+        );
+
+        return { count: rowsRes.rows.length };
+      });
+
+      if (batchResult.count === 0) break;
+      rewrappedCount += batchResult.count;
+      batches += 1;
+      if (batchResult.count < batchSize) break;
+      if (batches >= MAX_SECRET_REWRAP_BATCHES) {
+        throw new Error(`rewrap exceeded maximum batch limit (${MAX_SECRET_REWRAP_BATCHES})`);
+      }
+    }
+
+    const summary = await queryProviderSecretVersionCounts(pool, input.toKekVersion);
+    return {
+      dryRun: false,
+      toVersion: input.toKekVersion,
+      rewrappedCount,
+      batches,
+      ...summary,
+    };
+  } finally {
+    if (ownsStore) {
+      kekStore.destroy();
+    }
+  }
 }
 
 const PASSKEY_CREDENTIAL_ID_RE = /^[A-Za-z0-9_-]{16,1024}$/;

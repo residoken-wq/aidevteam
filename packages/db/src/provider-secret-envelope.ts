@@ -87,60 +87,34 @@ export interface EncryptedProviderSecret {
   readonly kekVersion: number;
 }
 
-export function encryptProviderSecret(input: EncryptProviderSecretInput): EncryptedProviderSecret {
-  assertValidKek(input.kek);
-  if (typeof input.plaintext !== "string" || input.plaintext.length === 0) {
-    throw new ProviderSecretCryptoError("invalid_aad_input", "plaintext must be a non-empty string");
-  }
-  const aad = buildProviderSecretAad(input.orgId, input.providerAccountId, input.kekVersion);
-  const dek = randomBytes(DEK_BYTES);
-  const plaintextBuf = Buffer.from(input.plaintext, "utf8");
-  try {
-    const nonce = randomBytes(NONCE_BYTES);
-    const cipher = createCipheriv(AES_256_GCM_ALGO, dek, nonce, { authTagLength: AUTH_TAG_BYTES });
-    cipher.setAAD(aad);
-    const ciphertext = Buffer.concat([cipher.update(plaintextBuf), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-
-    const wrapNonce = randomBytes(NONCE_BYTES);
-    const wrapCipher = createCipheriv(AES_256_GCM_ALGO, input.kek, wrapNonce, { authTagLength: AUTH_TAG_BYTES });
-    wrapCipher.setAAD(aad);
-    const wrappedCiphertext = Buffer.concat([wrapCipher.update(dek), wrapCipher.final()]);
-    const wrapTag = wrapCipher.getAuthTag();
-    const wrappedDek = Buffer.concat([
-      Buffer.from([WRAPPED_DEK_FORMAT_VERSION]),
-      wrapNonce,
-      wrapTag,
-      wrappedCiphertext,
-    ]);
-
-    return {
-      ciphertext,
-      nonce,
-      authTag,
-      wrappedDek,
-      kekVersion: input.kekVersion,
-    };
-  } finally {
-    dek.fill(0);
-    plaintextBuf.fill(0);
-  }
+function encryptPayloadWithDek(
+  plaintextBuf: Buffer,
+  dek: Buffer,
+  aad: Buffer,
+): { ciphertext: Buffer; nonce: Buffer; authTag: Buffer } {
+  const nonce = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv(AES_256_GCM_ALGO, dek, nonce, { authTagLength: AUTH_TAG_BYTES });
+  cipher.setAAD(aad);
+  const ciphertext = Buffer.concat([cipher.update(plaintextBuf), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return { ciphertext, nonce, authTag };
 }
 
-export interface DecryptProviderSecretInput {
-  readonly orgId: string;
-  readonly providerAccountId: string;
-  readonly kekVersion: number;
-  readonly ciphertext: Buffer;
-  readonly nonce: Buffer;
-  readonly authTag: Buffer;
-  readonly wrappedDek: Buffer;
+function wrapDekWithKek(dek: Buffer, kek: Buffer, aad: Buffer): Buffer {
+  const wrapNonce = randomBytes(NONCE_BYTES);
+  const wrapCipher = createCipheriv(AES_256_GCM_ALGO, kek, wrapNonce, { authTagLength: AUTH_TAG_BYTES });
+  wrapCipher.setAAD(aad);
+  const wrappedCiphertext = Buffer.concat([wrapCipher.update(dek), wrapCipher.final()]);
+  const wrapTag = wrapCipher.getAuthTag();
+  return Buffer.concat([
+    Buffer.from([WRAPPED_DEK_FORMAT_VERSION]),
+    wrapNonce,
+    wrapTag,
+    wrappedCiphertext,
+  ]);
 }
 
-export function decryptProviderSecret(input: DecryptProviderSecretInput, kek: Buffer): string {
-  assertValidKek(kek);
-  const aad = buildProviderSecretAad(input.orgId, input.providerAccountId, input.kekVersion);
-
+function unwrapDekWithKek(input: DecryptProviderSecretInput, kek: Buffer, aad: Buffer): Buffer {
   if (!Buffer.isBuffer(input.nonce) || input.nonce.length !== NONCE_BYTES) {
     throw new ProviderSecretCryptoError("secret_decrypt_failed", "invalid nonce length");
   }
@@ -176,21 +150,107 @@ export function decryptProviderSecret(input: DecryptProviderSecretInput, kek: Bu
     dek.fill(0);
     throw new ProviderSecretCryptoError("invalid_wrapped_dek", "unwrapped DEK has invalid length");
   }
+  return dek;
+}
 
+function decryptPayloadWithDek(input: DecryptProviderSecretInput, dek: Buffer, aad: Buffer): Buffer {
   try {
     const decipher = createDecipheriv(AES_256_GCM_ALGO, dek, input.nonce, { authTagLength: AUTH_TAG_BYTES });
     decipher.setAAD(aad);
     decipher.setAuthTag(input.authTag);
-    const plainBuf = Buffer.concat([decipher.update(input.ciphertext), decipher.final()]);
+    return Buffer.concat([decipher.update(input.ciphertext), decipher.final()]);
+  } catch {
+    throw new ProviderSecretCryptoError("secret_decrypt_failed", "failed to decrypt provider secret");
+  }
+}
+
+export function encryptProviderSecret(input: EncryptProviderSecretInput): EncryptedProviderSecret {
+  assertValidKek(input.kek);
+  if (typeof input.plaintext !== "string" || input.plaintext.length === 0) {
+    throw new ProviderSecretCryptoError("invalid_aad_input", "plaintext must be a non-empty string");
+  }
+  const aad = buildProviderSecretAad(input.orgId, input.providerAccountId, input.kekVersion);
+  const dek = randomBytes(DEK_BYTES);
+  const plaintextBuf = Buffer.from(input.plaintext, "utf8");
+  try {
+    const { ciphertext, nonce, authTag } = encryptPayloadWithDek(plaintextBuf, dek, aad);
+    const wrappedDek = wrapDekWithKek(dek, input.kek, aad);
+
+    return {
+      ciphertext,
+      nonce,
+      authTag,
+      wrappedDek,
+      kekVersion: input.kekVersion,
+    };
+  } finally {
+    dek.fill(0);
+    plaintextBuf.fill(0);
+  }
+}
+
+export interface DecryptProviderSecretInput {
+  readonly orgId: string;
+  readonly providerAccountId: string;
+  readonly kekVersion: number;
+  readonly ciphertext: Buffer;
+  readonly nonce: Buffer;
+  readonly authTag: Buffer;
+  readonly wrappedDek: Buffer;
+}
+
+export function decryptProviderSecret(input: DecryptProviderSecretInput, kek: Buffer): string {
+  assertValidKek(kek);
+  const aad = buildProviderSecretAad(input.orgId, input.providerAccountId, input.kekVersion);
+  const dek = unwrapDekWithKek(input, kek, aad);
+  try {
+    const plainBuf = decryptPayloadWithDek(input, dek, aad);
     try {
       return plainBuf.toString("utf8");
     } finally {
       plainBuf.fill(0);
     }
-  } catch {
-    throw new ProviderSecretCryptoError("secret_decrypt_failed", "failed to decrypt provider secret");
   } finally {
     dek.fill(0);
+  }
+}
+
+/**
+ * Re-wrap a provider secret record from `input.kekVersion` (`oldKek`) to `newKekVersion` (`newKek`).
+ * Because AAD binds `orgId`, `providerAccountId`, and `kekVersion`, the payload is decrypted with the
+ * existing DEK and old AAD and re-encrypted with a fresh nonce and the new AAD, then the DEK is
+ * wrapped with `newKek` and the new AAD. Plaintext and DEK buffers are zeroed immediately.
+ */
+export function rewrapProviderSecret(
+  input: DecryptProviderSecretInput,
+  oldKek: Buffer,
+  newKekVersion: number,
+  newKek: Buffer,
+): EncryptedProviderSecret {
+  assertValidKek(oldKek);
+  assertValidKek(newKek);
+  const oldAad = buildProviderSecretAad(input.orgId, input.providerAccountId, input.kekVersion);
+  const newAad = buildProviderSecretAad(input.orgId, input.providerAccountId, newKekVersion);
+
+  const dek = unwrapDekWithKek(input, oldKek, oldAad);
+  let plainBuf: Buffer | null = null;
+  try {
+    plainBuf = decryptPayloadWithDek(input, dek, oldAad);
+    if (plainBuf.length === 0) {
+      throw new ProviderSecretCryptoError("secret_decrypt_failed", "decrypted provider secret is empty");
+    }
+    const { ciphertext, nonce, authTag } = encryptPayloadWithDek(plainBuf, dek, newAad);
+    const wrappedDek = wrapDekWithKek(dek, newKek, newAad);
+    return {
+      ciphertext,
+      nonce,
+      authTag,
+      wrappedDek,
+      kekVersion: newKekVersion,
+    };
+  } finally {
+    dek.fill(0);
+    plainBuf?.fill(0);
   }
 }
 
