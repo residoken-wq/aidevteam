@@ -15,6 +15,9 @@ import {
   safeGit,
   syncRepoMirror,
   type PushRunBranchOptions,
+  type SandboxExec,
+  type SdkAgentSandboxConfig,
+  type SdkAgentSpawnChild,
   type SyncRepoMirrorOptions,
 } from "@aidevteam/worker-runtime";
 import {
@@ -334,10 +337,14 @@ export function createRemoteCodingRunner(
 export interface RemoteSdkAgentRunnerOptions extends RemoteCodingRunnerOptions {
   proxyBaseUrl: string;
   sdkQuery: SdkQueryFn;
+  sandbox: SdkAgentSandboxConfig;
   model?: string | null;
   maxTurns?: number;
   maxBudgetUsd?: number | null;
   approvalWaitSeconds?: number;
+  hostEnv?: Record<string, string | undefined>;
+  spawnChild?: SdkAgentSpawnChild;
+  sandboxExec?: SandboxExec;
 }
 
 /**
@@ -354,10 +361,14 @@ export function createRemoteSdkAgentRunner(
     worktreeRoot: options.worktreeRoot,
     baseRef: "main",
     proxyBaseUrl: options.proxyBaseUrl,
+    sandbox: options.sandbox,
     model: options.model,
     maxTurns: options.maxTurns,
     maxBudgetUsd: options.maxBudgetUsd,
     approvalWaitSeconds: options.approvalWaitSeconds,
+    hostEnv: options.hostEnv,
+    spawnChild: options.spawnChild,
+    sandboxExec: options.sandboxExec,
     loadContext: async (runId) => queue.sdkContext(runId),
     runTests: options.runTests,
     onWorkspaceCleanup: (evidence) => queue.recordCleanupEvidence(evidence),

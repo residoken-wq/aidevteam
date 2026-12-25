@@ -7,6 +7,7 @@ import { type TaskContract } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
 import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "../../src/remote-worker-config";
 import { createRemoteCodingRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
+import { createConfiguredSdkRunner, loadSdkQuery } from "../../src/runs/remote/sdk-loader";
 import { parseControlCenterUrl, WorkerApiClient, WorkerApiError } from "../../src/runs/remote/worker-api-client";
 
 /** D-6 slice D6-4c: Worker API client, remote queue and remote worker config. Fake values only. */
@@ -338,16 +339,21 @@ describe("remote worker config (D6-4c)", () => {
         model: null,
         maxTurns: 40,
         maxBudgetUsd: null,
+        sdkPath: null,
+        sandbox: null,
       },
     });
     expect(loadRemoteWorkerConfig({ ...env, WORKER_REMOTE_PUBLISH_ENABLED: "true" }).publishEnabled).toBe(true);
   });
 
-  it("SDK-2b: parses SDK_AGENT_* config (disabled by default) and computes proxy base URL", () => {
+  it("SDK-2b/2c: parses SDK_AGENT_* config (disabled by default), requires digest image + safe network when enabled, and computes proxy base URL", () => {
     expect(loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "TRUE" }).sdkAgent.enabled).toBe(false);
+    const sdkImage = `ghcr.io/example-org/aidevteam-runner@sha256:${"c".repeat(64)}`;
     const enabled = loadRemoteWorkerConfig({
       ...env,
       SDK_AGENT_ENABLED: "true",
+      SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_NETWORK: "sdk_agent_egress",
       SDK_AGENT_MODEL: "claude-sonnet-4-5-20250929",
       SDK_AGENT_MAX_TURNS: "25",
       SDK_AGENT_MAX_BUDGET_USD: "3.5",
@@ -357,12 +363,81 @@ describe("remote worker config (D6-4c)", () => {
       model: "claude-sonnet-4-5-20250929",
       maxTurns: 25,
       maxBudgetUsd: 3.5,
+      sdkPath: null,
+      sandbox: {
+        image: sdkImage,
+        network: "sdk_agent_egress",
+        timeoutMs: 600_000,
+        memory: "2g",
+        cpus: "2",
+        pidsLimit: 256,
+        usernsUidBase: null,
+        claudeExecutablePath: "/usr/local/bin/claude",
+      },
     });
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true" })).toThrow(/digest/);
+    expect(() =>
+      loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: "ghcr.io/example-org/aidevteam-runner:latest" }),
+    ).toThrow(/digest/);
+    for (const badNet of ["none", "host", "bridge", "default"]) {
+      expect(() =>
+        loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: sdkImage, SDK_AGENT_NETWORK: badNet }),
+      ).toThrow(/network/);
+    }
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_USERNS_UID_BASE: "100000" })).toThrow(/SDK_AGENT_USERNS_UID_BASE/);
     expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MODEL: "Bad Model!" })).toThrow(/SDK_AGENT_MODEL/);
     expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MAX_TURNS: "0" })).toThrow(/SDK_AGENT_MAX_TURNS/);
     expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MAX_BUDGET_USD: "-1" })).toThrow(/SDK_AGENT_MAX_BUDGET_USD/);
     expect(sdkProxyBaseUrl("https://cc.example.com/api")).toBe("https://cc.example.com/api/llm-proxy");
     expect(sdkProxyBaseUrl("http://127.0.0.1:3001")).toBe("http://127.0.0.1:3001/llm-proxy");
+  });
+
+  it("SDK-2c: boots normally when SDK_AGENT_ENABLED=false even if @anthropic-ai/claude-agent-sdk is absent, and dynamically imports when enabled", async () => {
+    const missingErr = Object.assign(new Error("Cannot find package '@anthropic-ai/claude-agent-sdk'"), {
+      code: "ERR_MODULE_NOT_FOUND",
+    });
+    let importCalls = 0;
+    const absentImporter = async () => {
+      importCalls += 1;
+      throw missingErr;
+    };
+
+    const disabledCfg = loadRemoteWorkerConfig(env);
+    const dummyClient = new WorkerApiClient({ baseUrl: "https://cc.example.com", token: TOKEN });
+    const disabledQueue = new RemoteRunQueue(dummyClient, { instanceId: INSTANCE, sdkAgentEnabled: disabledCfg.sdkAgent.enabled });
+    expect(
+      await createConfiguredSdkRunner({
+        config: disabledCfg,
+        queue: disabledQueue,
+        client: dummyClient,
+        importer: absentImporter,
+      }),
+    ).toBeNull();
+    expect(importCalls).toBe(0);
+
+    const sdkImage = `ghcr.io/example-org/aidevteam-runner@sha256:${"d".repeat(64)}`;
+    const enabledCfg = loadRemoteWorkerConfig({
+      ...env,
+      SDK_AGENT_ENABLED: "true",
+      SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_SDK_PATH: "/opt/aidevteam-runner/sdk/sdk.mjs",
+    });
+    const enabledQueue = new RemoteRunQueue(dummyClient, { instanceId: INSTANCE, sdkAgentEnabled: true });
+    const runner = await createConfiguredSdkRunner({
+      config: enabledCfg,
+      queue: enabledQueue,
+      client: dummyClient,
+      importer: async (spec) => {
+        expect(spec).toMatch(/^file:\/\/.*sdk\.mjs$/);
+        return {
+          query: () => {
+            throw new Error("stub");
+          },
+        };
+      },
+    });
+    expect(runner).not.toBeNull();
+    await expect(loadSdkQuery({ importer: absentImporter })).rejects.toThrow(/Cannot find package/);
   });
 
   it("rejects plain http, relative or nested paths and short timeouts", () => {

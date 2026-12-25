@@ -1,11 +1,10 @@
 import { Logger } from "@nestjs/common";
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import { redact } from "@aidevteam/contracts";
 import { runTestCommands } from "@aidevteam/worker-runtime";
-import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "./remote-worker-config";
+import { loadRemoteWorkerConfig, readWorkerToken } from "./remote-worker-config";
 import type { MockRunner } from "./runs/mock-runner";
-import { createRemoteCodingRunner, createRemoteSdkAgentRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
-import type { SdkQueryFn } from "./runs/remote/sdk-agent-runner";
+import { createRemoteCodingRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
+import { createConfiguredSdkRunner } from "./runs/remote/sdk-loader";
 import { WorkerApiClient } from "./runs/remote/worker-api-client";
 import { WorkerProcess } from "./runs/worker-process";
 
@@ -34,19 +33,7 @@ async function main(): Promise<void> {
     publish: config.publishEnabled,
     runTests,
   });
-  const sdkRunner = config.sdkAgent.enabled
-    ? createRemoteSdkAgentRunner(queue, client, {
-        repoRoot: config.repoRoot,
-        worktreeRoot: config.worktreeRoot,
-        publish: config.publishEnabled,
-        runTests,
-        proxyBaseUrl: sdkProxyBaseUrl(config.controlCenterUrl),
-        sdkQuery: ((params) => query(params as Parameters<typeof query>[0])) as SdkQueryFn,
-        model: config.sdkAgent.model,
-        maxTurns: config.sdkAgent.maxTurns,
-        maxBudgetUsd: config.sdkAgent.maxBudgetUsd,
-      })
-    : null;
+  const sdkRunner = await createConfiguredSdkRunner({ config, queue, client, runTests });
   const runner: MockRunner = {
     run: (input) => {
       if (queue.workerType(input.runId) === "sdk_agent") {

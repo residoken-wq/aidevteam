@@ -14,17 +14,26 @@ import {
   buildAgentEnv,
   buildQueryOptions,
   checkInitTools,
+  createSdkAgentContainerSpawner,
   createTempHomeDir,
   decideToolUse,
+  DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
   finishTaskWorkspace,
   fitEventPayload,
+  prepareSdkAgentWorktreeAccess,
   prepareTaskWorkspace,
   safeGit,
+  SDK_AGENT_CONTAINER_WORKSPACE,
   SdkAgentEnvError,
   TaskWorkspaceVerificationError,
   toRunEvents,
+  validateSdkAgentSandboxConfig,
   verifyWorktreeDiff,
   WorktreeManager,
+  type SandboxExec,
+  type SdkAgentContainerSpawner,
+  type SdkAgentSandboxConfig,
+  type SdkAgentSpawnChild,
   type SdkQueryOptions,
   type TestRunResult,
 } from "@aidevteam/worker-runtime";
@@ -69,6 +78,7 @@ export interface SdkAgentRunnerOptions {
   worktreeRoot: string;
   baseRef: string;
   proxyBaseUrl: string;
+  sandbox: SdkAgentSandboxConfig;
   model?: string | null;
   maxTurns?: number;
   maxBudgetUsd?: number | null;
@@ -76,6 +86,8 @@ export interface SdkAgentRunnerOptions {
   /** Tests may override or omit `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to verify fail-closed refusal. */
   disableNonessentialTraffic?: string | undefined;
   hostEnv?: Record<string, string | undefined>;
+  spawnChild?: SdkAgentSpawnChild;
+  sandboxExec?: SandboxExec;
   loadContext: (runId: string) => Promise<SdkAgentRunContext | null>;
   syncRepo?: CodingRunnerOptions["syncRepo"];
   publish?: CodingRunnerOptions["publish"];
@@ -120,6 +132,7 @@ export class SdkAgentRunner implements MockRunner {
     if (!BASE_REF_RE.test(options.baseRef) || options.baseRef.includes("..")) {
       throw new Error("SdkAgentRunner baseRef is invalid");
     }
+    validateSdkAgentSandboxConfig(options.sandbox);
   }
 
   async run(input: MockRunnerInput): Promise<CodingRunOutput> {
@@ -165,10 +178,12 @@ export class SdkAgentRunner implements MockRunner {
     let workspacePath: string | null = null;
     const abortController = new AbortController();
     let activeQuery: SdkQueryHandle | null = null;
+    let spawner: SdkAgentContainerSpawner | null = null;
 
     const onAbort = () => {
       abortController.abort();
       void activeQuery?.interrupt().catch(() => undefined);
+      void spawner?.killActiveContainers().catch(() => undefined);
     };
     if (signal) {
       if (signal.aborted) {
@@ -200,6 +215,18 @@ export class SdkAgentRunner implements MockRunner {
         manager,
       });
       workspacePath = workspace.path;
+
+      if (this.options.sandbox.usernsUidBase !== undefined && this.options.sandbox.usernsUidBase !== null) {
+        const acl = await prepareSdkAgentWorktreeAccess({
+          config: this.options.sandbox,
+          workspacePath: workspace.path,
+          exec: this.options.sandboxExec,
+          env: this.options.hostEnv,
+        });
+        if (!acl.ok) {
+          throw new SdkAgentRunFailure("sdk_sandbox_acl_failed", acl.reason);
+        }
+      }
 
       let env: Record<string, string>;
       try {
@@ -250,6 +277,7 @@ export class SdkAgentRunner implements MockRunner {
           worktreePath: workspace.path,
           contract,
           decisionReason: toolOptions.decisionReason,
+          containerWorkspacePath: SDK_AGENT_CONTAINER_WORKSPACE,
         });
         if (decision.action === "allow") {
           return { behavior: "allow", updatedInput: toolInput };
@@ -325,6 +353,15 @@ export class SdkAgentRunner implements MockRunner {
         { number: ctx.taskNumber, title: ctx.title, description: ctx.description },
         contract,
       );
+      spawner = createSdkAgentContainerSpawner({
+        config: this.options.sandbox,
+        runId,
+        workspacePath: workspace.path,
+        hostEnv: this.options.hostEnv,
+        abortSignal: abortController.signal,
+        spawnChild: this.options.spawnChild,
+        exec: this.options.sandboxExec,
+      });
       const queryOptions = buildQueryOptions({
         worktreePath: workspace.path,
         env,
@@ -333,6 +370,8 @@ export class SdkAgentRunner implements MockRunner {
         maxBudgetUsd: this.options.maxBudgetUsd,
         model: this.options.model,
         abortController,
+        pathToClaudeCodeExecutable: this.options.sandbox.claudeExecutablePath ?? DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
+        spawnClaudeCodeProcess: spawner.spawnClaudeCodeProcess,
       });
 
       let policyViolation: string[] | null = null;
@@ -481,6 +520,9 @@ export class SdkAgentRunner implements MockRunner {
     } finally {
       if (signal) {
         signal.removeEventListener("abort", onAbort);
+      }
+      if (spawner) {
+        await spawner.killActiveContainers().catch(() => undefined);
       }
       if (workspacePath) {
         const recordCleanup = this.options.onWorkspaceCleanup;

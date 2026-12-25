@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type TaskContract, type WorkerApiClaimedRun } from "@aidevteam/contracts";
-import type { SdkQueryOptions } from "@aidevteam/worker-runtime";
+import type { SdkAgentSandboxConfig, SdkQueryOptions } from "@aidevteam/worker-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRemoteSdkAgentRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
 import { SdkAgentRunner, type SdkQueryFn, type SdkQueryHandle } from "../../src/runs/remote/sdk-agent-runner";
@@ -66,6 +66,15 @@ const baseContract: TaskContract = {
   testCommands: [["pnpm", "test"]],
   outOfScope: [],
   notes: null,
+};
+
+const baseSandbox: SdkAgentSandboxConfig = {
+  image: `ghcr.io/example-org/aidevteam-runner@sha256:${"a".repeat(64)}`,
+  network: "sdk_agent_egress",
+  timeoutMs: 600_000,
+  memory: "2g",
+  cpus: "2",
+  pidsLimit: 256,
 };
 
 function makeFakeQuery(
@@ -199,6 +208,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
       publish: true,
       testRemoteUrl: pathToFileURL(origin).href,
       proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
       sdkQuery,
       model: "claude-sonnet-4-5-20250929",
       maxTurns: 40,
@@ -216,12 +226,14 @@ describe("SdkAgentRunner (SDK-2b)", () => {
     expect(prCalls).toHaveLength(1);
     expect(fs.existsSync(path.join(worktreeRoot, RUN_ID))).toBe(false);
 
-    // Check query options
+    // Check query options (including container spawn + executable path)
     const opts = getCapturedOptions()!;
     expect(opts.settingSources).toEqual([]);
     expect(opts.permissionMode).toBe("default");
     expect(opts.persistSession).toBe(false);
     expect(opts.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
+    expect(opts.pathToClaudeCodeExecutable).toBe("/usr/local/bin/claude");
+    expect(typeof opts.spawnClaudeCodeProcess).toBe("function");
 
     // Check events & redaction & monotonic seq
     expect(postedEvents.map((e) => e.seq)).toEqual(postedEvents.map((_, i) => i + 1));
@@ -294,6 +306,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
       publish: false,
       testRemoteUrl: pathToFileURL(origin).href,
       proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
       sdkQuery,
     });
 
@@ -382,6 +395,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
       publish: false,
       testRemoteUrl: pathToFileURL(origin).href,
       proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
       sdkQuery,
     });
 
@@ -463,6 +477,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
       publish: false,
       testRemoteUrl: pathToFileURL(origin).href,
       proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
       sdkQuery,
     });
 
@@ -548,6 +563,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
       worktreeRoot: path.join(root, "worktrees"),
       baseRef: "main",
       proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
       disableNonessentialTraffic: undefined,
       loadContext: async (id) => queue.sdkContext(id),
       onErrorCode: (id, code) => queue.recordErrorCode(id, code),
@@ -567,5 +583,98 @@ describe("SdkAgentRunner (SDK-2b)", () => {
     expect(queryCalled).toBe(false);
     await queue.complete(RUN_ID, CLAIM_TOKEN, { status: "FAILED", summary: out.summary, log: "", errorCode: "run_failed" });
     expect(completed[0]!.errorCode).toBe("missing_disable_nonessential_traffic");
+  });
+
+  it("SDK-2c: refuses tag-only image and maps /workspace container paths inside canUseTool", async () => {
+    const root = createSampleOrigin();
+    const origin = path.join(root, "origin");
+    const { sdkQuery } = makeFakeQuery(async function* ({ options }) {
+      yield { type: "system", subtype: "init", tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"] };
+      // Paths inside the gVisor container start with /workspace
+      const allowContainerRead = await options.canUseTool(
+        "Read",
+        { file_path: "/workspace/src/allowed.ts" },
+        { signal: AbortSignal.timeout(5000) },
+      );
+      expect(allowContainerRead.behavior).toBe("allow");
+      const denyHostEtc = await options.canUseTool(
+        "Read",
+        { file_path: "/etc/passwd" },
+        { signal: AbortSignal.timeout(5000) },
+      );
+      expect(denyHostEtc.behavior).toBe("deny");
+      fs.writeFileSync(path.join(options.cwd, "src", "allowed.ts"), "export const a = 3;\n");
+      yield { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0.01, result: "ok" };
+    });
+
+    expect(
+      () =>
+        new SdkAgentRunner(sdkQuery, {
+          repoRoot: path.join(root, "repos"),
+          worktreeRoot: path.join(root, "worktrees"),
+          baseRef: "main",
+          proxyBaseUrl: "https://cc.example.com/llm-proxy",
+          sandbox: { ...baseSandbox, image: "ghcr.io/example-org/aidevteam-runner:latest" },
+          loadContext: async () => null,
+          requestApproval: async () => {
+            throw new Error("not used");
+          },
+          waitApproval: async () => {
+            throw new Error("not used");
+          },
+          appendEvents: async () => undefined,
+        }),
+    ).toThrow(/digest/);
+
+    const client = {
+      register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+      stop: async () => undefined,
+      claim: async (_id: string, workerType?: string) =>
+        workerType === "sdk_agent"
+          ? {
+              runId: RUN_ID,
+              claimToken: CLAIM_TOKEN,
+              attempt: 1,
+              leaseExpiresAt: null,
+              orgSlug: "alpha",
+              projectSlug: "beta",
+              taskNumber: 5,
+              title: "Container path test",
+              description: null,
+              contract: baseContract,
+              runToken: "t".repeat(43),
+            }
+          : null,
+      heartbeat: async () => ({ renewed: [RUN_ID], lost: [] }),
+      complete: async () => true,
+      repoToken: async () => ({ token: ["gh", "s_"].join("") + "y".repeat(24), fullName: "example-org/beta", defaultBranch: "main" }),
+      proposePatch: async () => {
+        throw new Error("not used");
+      },
+      pullRequest: async () => {
+        throw new Error("not used");
+      },
+      createToolApproval: async () => {
+        throw new Error("not used");
+      },
+      waitToolApproval: async () => {
+        throw new Error("not used");
+      },
+      appendRunEvents: async () => ({ accepted: 0, duplicates: 0, truncated: 0 }),
+    };
+
+    const queue = new RemoteRunQueue(client, { instanceId: INSTANCE, sdkAgentEnabled: true });
+    await queue.claim(INSTANCE);
+    const runner = createRemoteSdkAgentRunner(queue, client, {
+      repoRoot: path.join(root, "repos"),
+      worktreeRoot: path.join(root, "worktrees"),
+      publish: false,
+      testRemoteUrl: pathToFileURL(origin).href,
+      proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
+      sdkQuery,
+    });
+    const out = await runner.run({ runId: RUN_ID, attempt: 1 });
+    expect(out.status).toBe("SUCCESS");
   });
 });
