@@ -15,6 +15,16 @@ export {
   type SupportRetentionOptions,
   type SupportRetentionResult,
 } from "./support-retention";
+export {
+  DEFAULT_RUN_EVENTS_RETENTION_DAYS,
+  MAX_RUN_EVENTS_RETENTION_DAYS,
+  MIN_RUN_EVENTS_RETENTION_DAYS,
+  parseRunEventsRetentionArgs,
+  purgeExpiredRunEvents,
+  validateRunEventsRetentionDays,
+  type RunEventsRetentionOptions,
+  type RunEventsRetentionResult,
+} from "./run-events-retention";
 export type { Pool, PoolClient } from "pg";
 export {
   DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,
@@ -115,3 +125,15 @@ export {
   type HotfixSummary,
   type ShowHotfixResult,
 } from "./admin";
+export {
+  checkOrgOnboarding,
+  formatOnboardCheck,
+  parseOnboardCheckArgs,
+  runOrgOnboardCheck,
+  ONBOARD_CREDENTIAL_EXPIRY_WARN_DAYS,
+  ONBOARD_HEARTBEAT_MAX_AGE_MINUTES,
+  type OnboardCheckArgs,
+  type OnboardCheckResult,
+  type OnboardItem,
+  type OnboardStatus,
+} from "./org-onboard-check";

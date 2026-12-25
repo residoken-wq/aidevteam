@@ -72,7 +72,7 @@ async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> 
   }
 }
 
-async function audit(
+export async function audit(
   c: PoolClient,
   action: string,
   orgId: string | null,

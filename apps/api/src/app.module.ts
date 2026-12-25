@@ -26,6 +26,7 @@ import { ProjectContractsController } from "./tasks/project-contracts.controller
 import { TaskActivityController } from "./tasks/task-activity.controller";
 import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
 import { TaskPrReviewsController } from "./tasks/task-pr-reviews.controller";
+import { RunAgentController } from "./runs/run-agent.controller";
 import { RunsController } from "./runs/runs.controller";
 import { RunDispatchService } from "./runs/run-dispatch.service";
 import { FixLoopService } from "./runs/fix-loop.service";
@@ -42,6 +43,8 @@ import { RunMetricsController } from "./run-metrics/run-metrics.controller";
 import { RunMetricsService } from "./run-metrics/run-metrics.service";
 import { UsageAnalyticsController } from "./usage-analytics/usage-analytics.controller";
 import { UsageAnalyticsService } from "./usage-analytics/usage-analytics.service";
+import { BudgetsController } from "./budgets/budgets.controller";
+import { BudgetsService } from "./budgets/budgets.service";
 import { ApprovalsController } from "./approvals/approvals.controller";
 import { ApprovalQueuesService } from "./approvals/approval-queues.service";
 import { PendingReleasesService } from "./approvals/pending-releases.service";
@@ -113,12 +116,14 @@ export const APP_CONTROLLERS: Type[] = [
   TaskPullRequestsController,
   TaskPrReviewsController,
   RunsController,
+  RunAgentController,
   WorkerApiController,
   PlatformOrgsController,
   DashboardController,
   PortfolioController,
   RunMetricsController,
   UsageAnalyticsController,
+  BudgetsController,
   ApprovalsController,
   ApprovalReceiptsExportController,
   ReleaseCalendarController,
@@ -247,6 +252,7 @@ export class AppModule {
         PortfolioService,
         RunMetricsService,
         UsageAnalyticsService,
+        BudgetsService,
         SupportEmbedService,
         KbRetrievalService,
         SupportKbProposalsService,

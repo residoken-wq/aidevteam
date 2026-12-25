@@ -130,6 +130,9 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /worker-api/v1/runs/{runId}/repo-token",
       "POST /worker-api/v1/runs/{runId}/propose-patch",
       "POST /worker-api/v1/runs/{runId}/pull-request",
+      "POST /worker-api/v1/runs/{runId}/tool-approvals",
+      "POST /worker-api/v1/runs/{runId}/events",
+      "POST /runs/{id}/tool-approvals/{approvalId}/decision",
     ]);
 
     for (const [pathKey, pathItem] of Object.entries(doc.paths)) {

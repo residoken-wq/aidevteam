@@ -19,6 +19,7 @@ export interface MeResponse {
   githubUserId: number;
   githubLogin: string | null;
   orgs: Array<{ slug: string; roles: string[] }>;
+  memberships: Array<{ slug: string; name: string; roles: string[] }>;
   activeOrg: { slug: string; timezone: string; roles: string[]; permissions: string[] } | null;
   /** Platform permissions (P2-03); empty unless an operator granted platform admin. */
   platformPermissions: string[];
@@ -92,6 +93,11 @@ export class AuthController {
       githubUserId: a.githubUserId,
       githubLogin: a.githubLogin,
       orgs: a.memberships.map((m) => ({ slug: m.orgSlug, roles: m.roles })),
+      memberships: a.memberships.map((m) => ({
+        slug: m.orgSlug,
+        name: m.orgName ?? m.orgSlug,
+        roles: m.roles,
+      })),
       activeOrg: a.org
         ? {
             slug: a.org.orgSlug,

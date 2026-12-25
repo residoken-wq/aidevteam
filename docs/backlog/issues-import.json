@@ -2141,6 +2141,28 @@
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
+      "id": "SDK-1",
+      "title": "[SDK-1] Proxy LLM + run token + ngân sách từng request (ADR-013 §2.2)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "ADR-013; sau G1 · SDK-1 MERGED residoken-wq/aidevteam#371 (Owner duyệt 23/12/2026, D-2026-12-23-06): migration 0057, proxy /llm-proxy/v1/messages mặc định tắt, chỉ org mặc định; chưa release",
+      "source": "docs/architecture/ADR-013-agent-sdk-worker.md"
+    },
+    {
+      "id": "SDK-2",
+      "title": "[SDK-2] Mode sdk_agent trên runner, chính sách tool, run_events + UI dòng thời gian (ADR-013 §2.3–2.7)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có",
+      "source": "docs/architecture/ADR-013-agent-sdk-worker.md"
+    },
+    {
       "id": "MO-11",
       "title": "[MO-11] E2E thật: bounded patch → draft PR cho org pilot trên repo thử",
       "labels": [

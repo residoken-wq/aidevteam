@@ -6,6 +6,7 @@ import { DB_POOL } from "../tokens";
 export interface OrgMembership {
   orgId: string;
   orgSlug: string;
+  orgName?: string;
   timezone: string;
   roles: string[];
 }
@@ -24,17 +25,23 @@ export class RbacService {
 
   /** All non-archived orgs where the user holds at least one role, re-read on every request. */
   async memberships(userId: string): Promise<OrgMembership[]> {
-    const r = await this.pool.query<{ org_id: string; slug: string; timezone: string; roles: string[] }>(
-      `SELECT o.id AS org_id, o.slug, o.timezone, array_agg(r.key ORDER BY r.key) AS roles
+    const r = await this.pool.query<{ org_id: string; slug: string; name: string; timezone: string; roles: string[] }>(
+      `SELECT o.id AS org_id, o.slug, o.name, o.timezone, array_agg(r.key ORDER BY r.key) AS roles
          FROM role_bindings rb
          JOIN roles r ON r.id = rb.role_id AND r.org_id = rb.org_id
          JOIN orgs o ON o.id = rb.org_id AND o.archived_at IS NULL
         WHERE rb.user_id = $1
-        GROUP BY o.id, o.slug, o.timezone
+        GROUP BY o.id, o.slug, o.name, o.timezone
         ORDER BY o.slug`,
       [userId],
     );
-    return r.rows.map((x) => ({ orgId: x.org_id, orgSlug: x.slug, timezone: x.timezone, roles: x.roles }));
+    return r.rows.map((x) => ({
+      orgId: x.org_id,
+      orgSlug: x.slug,
+      orgName: x.name,
+      timezone: x.timezone,
+      roles: x.roles,
+    }));
   }
 
   /** Platform admin flag, re-read on every request so a CLI revoke takes effect immediately. */

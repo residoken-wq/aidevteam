@@ -1849,3 +1849,62 @@ dialog {
 .collapsible-create-panel {
   border-left: 3px solid var(--link-color);
 }
+
+/* MO-15: Header Org Switcher & Budget Progress */
+.header-org-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.select-sm {
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+  min-height: 2.125rem;
+}
+
+.budget-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 9rem;
+}
+
+.budget-progress {
+  width: 6.5rem;
+  height: 0.625rem;
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background-color: var(--bg-subtle);
+}
+
+.budget-progress::-webkit-progress-bar {
+  background-color: var(--bg-subtle);
+}
+
+.budget-progress-ok::-webkit-progress-value {
+  background-color: var(--accent-color);
+}
+
+.budget-progress-warning::-webkit-progress-value {
+  background-color: var(--status-warning-border);
+}
+
+.budget-progress-danger::-webkit-progress-value {
+  background-color: var(--btn-danger-bg);
+}
+
+.budget-progress-ok::-moz-progress-bar {
+  background-color: var(--accent-color);
+}
+
+.budget-progress-warning::-moz-progress-bar {
+  background-color: var(--status-warning-border);
+}
+
+.budget-progress-danger::-moz-progress-bar {
+  background-color: var(--btn-danger-bg);
+}

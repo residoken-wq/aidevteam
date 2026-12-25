@@ -9,6 +9,7 @@ import { isEmbedPath } from "../lib/security-headers";
 import type { Me } from "../lib/server-api";
 import { IconMenu, IconPanelLeft, IconUser, IconX, NavIcon } from "./components/icons";
 import { NavLink } from "./nav-link";
+import { OrgSwitcher } from "./org-switcher";
 
 export interface NavGroup {
   title: string;
@@ -17,7 +18,7 @@ export interface NavGroup {
 
 const MAIN_NAV_GROUPS: Array<{ title: string; hrefs: string[] }> = [
   { title: "Làm việc", hrefs: ["/dashboard", "/inbox", "/projects", "/tasks"] },
-  { title: "Theo dõi", hrefs: ["/runs", "/approvals", "/support"] },
+  { title: "Theo dõi", hrefs: ["/runs", "/tool-approvals", "/approvals", "/budgets", "/support"] },
   { title: "Cấu hình", hrefs: ["/agents", "/workers", "/provider-accounts", "/members"] },
 ];
 
@@ -27,7 +28,9 @@ const NAV_TOOLTIPS: Record<string, string> = {
   "/projects": "Quản lý danh sách dự án, kho mã nguồn và bảng Kanban của từng dự án.",
   "/tasks": "Tìm kiếm, lọc và theo dõi toàn bộ task trong các dự án.",
   "/runs": "Theo dõi lịch sử và trạng thái các lượt chạy của agent và worker.",
+  "/tool-approvals": "Xem và quyết định các yêu cầu dùng tool đang chờ người duyệt của agent.",
   "/approvals": "Xem và duyệt các yêu cầu phát hành (release) lên UAT và Production.",
+  "/budgets": "Theo dõi hạn mức ngân sách tháng, chi phí đã dùng và đang giữ chỗ theo tổ chức và tài khoản provider.",
   "/support": "Quản lý sản phẩm hỗ trợ khách hàng, cơ sở tri thức và ticket.",
   "/agents": "Cấu hình vai trò AI (dev, reviewer…), năng lực và tài khoản provider sử dụng.",
   "/workers": "Quản lý nơi chạy việc (mock thử nghiệm hoặc remote_coding trên VPS) và gắn vào dự án.",
@@ -191,6 +194,13 @@ export function ShellClient({
     return <>{children}</>;
   }
 
+  const memberships =
+    me.memberships ??
+    me.orgs.map((o) => ({
+      slug: o.slug,
+      name: o.slug,
+      roles: o.roles,
+    }));
   const mainGroups = groupMainNavItems(main);
   const bottomItems = getBottomNavItems(main);
   const sidebarClassName = [
@@ -229,6 +239,10 @@ export function ShellClient({
           <Link href="/" className="app-brand">
             AI Dev Team Control Center
           </Link>
+          <OrgSwitcher
+            memberships={memberships}
+            activeOrgSlug={me.activeOrg?.slug ?? null}
+          />
           {me.activeOrg ? (
             <span className="app-org-info" data-testid="header-active-org">
               {me.activeOrg.slug} ({me.activeOrg.roles.map(roleLabel).join(", ")})

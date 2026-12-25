@@ -21,6 +21,7 @@ export const PERMISSIONS = [
   "task:write",
   "dispatch:execute",
   "run:read",
+  "run_tool_approval:decide",
   "approval:read",
   "audit:read",
   "member:read",
@@ -64,6 +65,9 @@ const MAINTAINER: Permission[] = [
   // D-2026-12-20-16: maintainer and org_admin may read/create KB edit proposals; viewer/project_member may not.
   "support_kb_proposal:read",
   "support_kb_proposal:create",
+  // SDK-2a (ADR-013 §2.5): allow/deny a tool call of a running sdk_agent run. Maintainer (and org_admin via
+  // inheritance) only; viewer and project_member may not.
+  "run_tool_approval:decide",
 ];
 
 const PROJECT_MEMBER: Permission[] = [

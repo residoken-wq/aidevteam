@@ -8,6 +8,7 @@ let mockedPathname = "/dashboard";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockedPathname,
+  useRouter: () => ({ refresh: vi.fn() }),
 }));
 
 vi.mock("next/link", () => ({
@@ -97,6 +98,7 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     expect(groups[1]?.items.map((i) => i.href)).toEqual([
       "/runs",
       "/approvals",
+      "/budgets",
       "/support",
     ]);
     expect(groups[2]?.items.map((i) => i.href)).toEqual([
@@ -129,5 +131,29 @@ describe("ShellClient & Mobile Bottom Nav (UX-02)", () => {
     expect(html).not.toMatch(/href="\/dashboard"[^>]*aria-current="page"/);
     // Sidebar items include explanatory title tooltips
     expect(html).toMatch(/href="\/runs"[^>]*title="Theo dõi[^"]+"/);
+  });
+});
+
+describe("main nav grouping covers every nav item (SDK-2a regression)", () => {
+  it("with every permission, groups are exactly Làm việc / Theo dõi / Cấu hình and no item is left out", () => {
+    const allMe = makeMe([
+      "agent:read",
+      "approval:read",
+      "dashboard:read",
+      "member:read",
+      "project:read",
+      "provider_account:read",
+      "run:read",
+      "run_tool_approval:decide",
+      "support_product:read",
+      "task:read",
+      "worker:read",
+    ]);
+    const main = navSections(allMe).main;
+    const groups = groupMainNavItems(main);
+    expect(groups.map((g) => g.title)).toEqual(["Làm việc", "Theo dõi", "Cấu hình"]);
+    const grouped = groups.flatMap((g) => g.items.map((i) => i.href)).sort();
+    expect(grouped).toEqual(main.map((i) => i.href).sort());
+    expect(groups[1]!.items.map((i) => i.href)).toContain("/tool-approvals");
   });
 });

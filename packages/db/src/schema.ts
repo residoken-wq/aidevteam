@@ -507,6 +507,8 @@ export const agentRuns = pgTable(
     deadLetteredAt: ts("dead_lettered_at"),
     deadLetterReason: text("dead_letter_reason", { enum: ["max_retries", "circuit_open"] }),
     fixReviewId: uuid("fix_review_id"),
+    // SDK-2a (migration 0058, ADR-013 §2.5): set while a tool approval is pending; the run stays RUNNING.
+    awaitingApprovalSince: ts("awaiting_approval_since"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
@@ -567,6 +569,60 @@ export const runLlmTokens = pgTable(
       foreignColumns: [workerInstances.id, workerInstances.orgId],
     }),
     uniqueIndex("run_llm_tokens_one_active_per_run").on(t.runId).where(sql`${t.revokedAt} IS NULL`),
+  ],
+);
+
+/**
+ * SDK-2a (migration 0058, ADR-013 §2.5): tool approvals requested by an sdk_agent run. Decided by a person
+ * (maintainer of the run's project); pending rows expire after 30 minutes or when the run leaves RUNNING.
+ */
+export const runToolApprovals = pgTable(
+  "run_tool_approvals",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    runId: uuid("run_id").notNull(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    tool: text("tool").notNull(),
+    inputSummary: text("input_summary").notNull(),
+    status: text("status", { enum: ["pending", "allowed", "denied", "expired"] }).notNull().default("pending"),
+    requestedAt: ts("requested_at").notNull().defaultNow(),
+    decidedByGithubUserId: bigint("decided_by_github_user_id", { mode: "number" }),
+    decidedAt: ts("decided_at"),
+    note: text("note"),
+  },
+  (t) => [
+    foreignKey({ name: "run_tool_approvals_run_same_org_fk", columns: [t.runId, t.orgId], foreignColumns: [agentRuns.id, agentRuns.orgId] }),
+    index("run_tool_approvals_pending_run_idx").on(t.runId, t.requestedAt).where(sql`${t.status} = 'pending'`),
+    index("run_tool_approvals_pending_org_idx").on(t.orgId, t.requestedAt).where(sql`${t.status} = 'pending'`),
+    index("run_tool_approvals_run_idx").on(t.runId, t.requestedAt),
+  ],
+);
+
+/**
+ * SDK-2a (migration 0058, ADR-013 §2.6): redacted events of an sdk_agent run. Append-only (trigger), except the
+ * retention job; (run_id, seq) is the primary key so a resent event is ignored.
+ */
+export const runEvents = pgTable(
+  "run_events",
+  {
+    runId: uuid("run_id").notNull(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    seq: integer("seq").notNull(),
+    kind: text("kind", {
+      enum: ["assistant_text", "tool_call", "tool_result", "approval_requested", "approval_decided", "cost", "turn", "finished"],
+    }).notNull(),
+    payloadRedacted: jsonb("payload_redacted").$type<Record<string, unknown>>().notNull(),
+    truncated: boolean("truncated").notNull().default(false),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ name: "run_events_pkey", columns: [t.runId, t.seq] }),
+    foreignKey({ name: "run_events_run_same_org_fk", columns: [t.runId, t.orgId], foreignColumns: [agentRuns.id, agentRuns.orgId] }),
+    index("run_events_org_created_idx").on(t.orgId, t.createdAt),
   ],
 );
 
@@ -1892,8 +1948,10 @@ export const allTables = {
   release_trains: releaseTrains,
   role_bindings: roleBindings,
   roles,
+  run_events: runEvents,
   run_llm_tokens: runLlmTokens,
   run_patch_proposals: runPatchProposals,
+  run_tool_approvals: runToolApprovals,
   runner_credentials: runnerCredentials,
   sessions,
   sprints,

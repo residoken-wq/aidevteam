@@ -1,5 +1,6 @@
 /** Turn an api error body into a short Vietnamese message. Never renders HTML; values are not echoed by the api. */
 const CONFLICTS: Record<string, string> = {
+  approval_not_pending: "Yêu cầu duyệt tool này đã được quyết định hoặc đã hết hạn.",
   project_slug_or_name_taken: "Mã hoặc tên dự án đã tồn tại trong tổ chức.",
   project_archived: "Dự án đã lưu trữ, không sửa được.",
   project_already_archived: "Dự án đã được lưu trữ trước đó.",
