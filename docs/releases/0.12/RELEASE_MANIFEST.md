@@ -103,7 +103,7 @@ SELECT count(*) FROM workers WHERE type NOT IN ('mock', 'remote_coding');
 | Tham số | Giá trị |
 |---|---|
 | `--manifest-path` | `docs/releases/0.12/manifest.json` |
-| `--manifest-sha256` | `__MANIFEST_SHA256__` (blob trong git, LF) |
+| `--manifest-sha256` | `9d63b874c21a9ea778fbe75eef91314aa125b88d5265ba2ac6f8ede3f42523b8` (blob trong git, LF) |
 | `--release-sh-sha256` | `5a149ee0541f37da373e20d37aa1410428602c8adb39f8153ec99c2d4f4c2dfb` (không đổi so với 0.11.0) |
 | `--manifest-digest` | `sha256:00dd4dd7214d43a8c8d41f344966f4e5cf29251346cda242ea9f1e9445c2570e` |
 | `--expected-flags` | `CLAUDE_MANAGER_ENABLED,WORKER_API_CODING_ENABLED,WORKER_API_ENABLED` (như 0.11.0) |
