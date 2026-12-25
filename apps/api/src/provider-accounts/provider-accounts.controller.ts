@@ -2,6 +2,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
@@ -9,6 +10,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UnprocessableEntityException,
@@ -18,19 +20,23 @@ import {
   ProviderAccountCreateSchema,
   ProviderAccountLicenseChangeSchema,
   ProviderAccountListQuerySchema,
+  ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
   SECRET_REF_OPERATOR_ONLY_MESSAGE,
   SlugSchema,
   type ProviderAccount,
+  type ProviderAccountSecretClearResponse,
+  type ProviderAccountSecretSetResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request } from "express";
 import type { z } from "zod";
 import { writeAudit } from "../audit";
 import { getAuth, getOrg } from "../rbac/auth-context";
-import { RequirePermission } from "../rbac/decorators";
+import { RequirePermission, RequireRecentStepUp } from "../rbac/decorators";
 import { DB_POOL } from "../tokens";
 import { parseOr422, rethrowConflict } from "../validation";
+import { ProviderAccountSecretService } from "./provider-account-secret.service";
 
 interface Row {
   id: string;
@@ -38,6 +44,7 @@ interface Row {
   name: string;
   provider: ProviderAccount["provider"];
   has_secret_ref: boolean;
+  key_hint: string | null;
   description: string | null;
   license_status: ProviderAccount["licenseStatus"];
   created_at: Date;
@@ -46,13 +53,14 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, slug, name, provider, (secret_ref IS NOT NULL) AS has_secret_ref, description, license_status, created_at, updated_at, archived_at";
+  "id, slug, name, provider, (secret_ref IS NOT NULL) AS has_secret_ref, (SELECT ps.key_hint FROM provider_secrets ps WHERE ps.provider_account_id = provider_accounts.id AND ps.org_id = provider_accounts.org_id) AS key_hint, description, license_status, created_at, updated_at, archived_at";
 
 const toDto = (r: Row): ProviderAccount => ({
   slug: r.slug,
   name: r.name,
   provider: r.provider,
   secretRefStatus: r.has_secret_ref ? "configured" : "missing",
+  keyHint: r.key_hint ?? null,
   description: r.description,
   licenseStatus: r.license_status,
   createdAt: r.created_at.toISOString(),
@@ -67,7 +75,10 @@ const toDto = (r: Row): ProviderAccount => ({
  */
 @Controller("provider-accounts")
 export class ProviderAccountsController {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    private readonly providerAccountSecrets: ProviderAccountSecretService,
+  ) {}
 
   @RequirePermission("provider_account:read")
   @Get()
@@ -203,6 +214,42 @@ export class ProviderAccountsController {
     if (!row) throw new ConflictException({ statusCode: 409, message: "provider_account_already_archived" });
     await this.audit(req, "provider_account.archived", row, {});
     return toDto(row);
+  }
+
+  /** Write-only endpoint to set or rotate an encrypted Anthropic API key (SEC-3, requires passkey step-up). */
+  @RequirePermission("provider_secret:write")
+  @RequireRecentStepUp()
+  @Put(":id/secret")
+  @HttpCode(200)
+  async setSecret(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<ProviderAccountSecretSetResponse> {
+    const input = parseOr422(ProviderAccountSecretSetSchema, body);
+    const org = getOrg(req);
+    return this.providerAccountSecrets.setSecret({
+      orgId: org.orgId,
+      orgSlug: org.orgSlug,
+      accountIdOrSlug: id,
+      apiKey: input.apiKey,
+      actorGithubUserId: getAuth(req).githubUserId,
+    });
+  }
+
+  /** Clear an encrypted Anthropic API key (SEC-3, requires passkey step-up). */
+  @RequirePermission("provider_secret:write")
+  @RequireRecentStepUp()
+  @Delete(":id/secret")
+  @HttpCode(200)
+  async clearSecret(@Req() req: Request, @Param("id") id: string): Promise<ProviderAccountSecretClearResponse> {
+    const org = getOrg(req);
+    return this.providerAccountSecrets.clearSecret({
+      orgId: org.orgId,
+      orgSlug: org.orgSlug,
+      accountIdOrSlug: id,
+      actorGithubUserId: getAuth(req).githubUserId,
+    });
   }
 
   /** Reject secretRef in org API (operator-only via admin CLI); audit if a credential-like value was pasted. */

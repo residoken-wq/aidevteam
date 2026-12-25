@@ -231,6 +231,14 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
     category: "platform",
     reason: "Platform-admin-only org restore; org_admin gets 403.",
   },
+  "PUT /platform/orgs/{orgSlug}/provider-accounts/{id}/secret": {
+    category: "platform",
+    reason: "Platform-admin-only provider secret write (SEC-3); org_admin gets 403.",
+  },
+  "DELETE /platform/orgs/{orgSlug}/provider-accounts/{id}/secret": {
+    category: "platform",
+    reason: "Platform-admin-only provider secret delete (SEC-3); org_admin gets 403.",
+  },
 };
 
 export interface CrossOrgDirectCase {
@@ -538,6 +546,17 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/provider-accounts/${b.providerAccountSlug}/license`,
     body: () => ({ licenseStatus: "prohibited" }),
+  },
+  "PUT /provider-accounts/{id}/secret": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/provider-accounts/${b.providerAccountId}/secret`,
+    body: () => ({ apiKey: ["sk", "ant", "iso", "test", "0123456789abcdef"].join("-") }),
+  },
+  "DELETE /provider-accounts/{id}/secret": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/provider-accounts/${b.providerAccountId}/secret`,
   },
 
   // Workers

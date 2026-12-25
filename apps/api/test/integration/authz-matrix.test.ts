@@ -54,12 +54,24 @@ let matrixPassCount = 0;
 let crossTenantPassCount = 0;
 let bodyRejectionPassCount = 0;
 
-async function sessionFor(githubUserId: number): Promise<string> {
+async function sessionFor(githubUserId: number, withStepUp = false): Promise<string> {
   const token = randomBytes(32).toString("base64url");
+  let stepUpCredId: string | null = null;
+  if (withStepUp) {
+    const cred = await pool.query<{ id: string }>(
+      `INSERT INTO webauthn_credentials (user_id, credential_id, label, public_key, sign_count)
+       SELECT id, $2, 'authz-test-passkey', '\\x01020304'::bytea, 1
+         FROM users WHERE github_user_id = $1
+       RETURNING id`,
+      [githubUserId, `authz-cred-${githubUserId}-${randomBytes(8).toString("hex")}`],
+    );
+    stepUpCredId = cred.rows[0]!.id;
+  }
   await pool.query(
-    `INSERT INTO sessions (user_id, token_hash, expires_at)
-     SELECT id, $2, now() + interval '1 hour' FROM users WHERE github_user_id = $1`,
-    [githubUserId, createHash("sha256").update(token).digest()],
+    `INSERT INTO sessions (user_id, token_hash, expires_at, step_up_at, step_up_credential_id)
+     SELECT id, $2, now() + interval '1 hour', CASE WHEN $3::uuid IS NOT NULL THEN now() ELSE NULL END, $3
+       FROM users WHERE github_user_id = $1`,
+    [githubUserId, createHash("sha256").update(token).digest(), stepUpCredId],
   );
   return token;
 }
@@ -69,6 +81,7 @@ const api = () => request(app.getHttpServer());
 
 function resolvePath(pathTemplate: string): string {
   return pathTemplate
+    .replace(/\{orgSlug\}/g, "does-not-exist")
     .replace(/\{projectSlug\}/g, "does-not-exist")
     .replace(/\{slug\}/g, "does-not-exist")
     .replace(/\{owner\}/g, "does-not-exist")
@@ -209,12 +222,12 @@ beforeAll(async () => {
     )
   ).rows[0]!.id;
 
-  tokens.admin_a = await sessionFor(900000001);
+  tokens.admin_a = await sessionFor(900000001, true);
   tokens.viewer_a = await sessionFor(900000002);
   tokens.maintainer_a = await sessionFor(900000003);
   tokens.norole = await sessionFor(900000004);
-  tokens.admin_b = await sessionFor(900000005);
-  tokens.platform = await sessionFor(900000006);
+  tokens.admin_b = await sessionFor(900000005, true);
+  tokens.platform = await sessionFor(900000006, true);
   tokens.pm_a = await sessionFor(900000007);
 
   app = await createApp({
@@ -699,6 +712,13 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       validBody: { licenseStatus: "approved" },
     },
     {
+      name: "PUT /provider-accounts/{id}/secret",
+      method: "put",
+      path: "/provider-accounts/00000000-0000-0000-0000-000000000000/secret",
+      actor: "admin_a",
+      validBody: { apiKey: ["sk", "ant", "strict", "test", "0123456789abcdef"].join("-") },
+    },
+    {
       name: "POST /workers",
       method: "post",
       path: "/workers",
@@ -772,6 +792,13 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       path: "/platform/orgs/does-not-exist",
       actor: "platform",
       validBody: { name: "Renamed Org" },
+    },
+    {
+      name: "PUT /platform/orgs/{orgSlug}/provider-accounts/{id}/secret",
+      method: "put",
+      path: "/platform/orgs/does-not-exist/provider-accounts/00000000-0000-0000-0000-000000000000/secret",
+      actor: "platform",
+      validBody: { apiKey: ["sk", "ant", "strict", "test", "0123456789abcdef"].join("-") },
     },
     {
       name: "POST /projects/{slug}/support-product",
