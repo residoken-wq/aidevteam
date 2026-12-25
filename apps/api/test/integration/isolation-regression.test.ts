@@ -137,6 +137,8 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "github_webhook_deliveries", orgCol: "org_id", hasUpdatedAt: false },
   { table: "worker_instances", orgCol: "org_id", hasUpdatedAt: false },
   { table: "run_llm_tokens", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "run_tool_approvals", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "run_events", orgCol: "org_id", hasUpdatedAt: false },
   { table: "audit_events", orgCol: "org_id", hasUpdatedAt: false },
 ];
 

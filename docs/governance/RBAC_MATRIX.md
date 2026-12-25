@@ -31,6 +31,7 @@
 | `task:write` | ✅ | ✅ | ❌ | ✅ | P2-13: project_member cần assignment write |
 | `dispatch:execute` | ✅ | ✅ | ❌ | ✅ | P4 — chỉ mock worker; P2-13 cần assignment write |
 | `run:read` | ✅ | ✅ | ✅ | ✅ | Log đã redact; P2-13: project_member lọc theo assignment |
+| `run_tool_approval:decide` | ✅ | ✅ | ❌ | ❌ | SDK-2a (ADR-013 §2.5): cho phép/từ chối một lệnh tool của run `sdk_agent` đang chạy. Quyết định vận hành của người, không phải duyệt merge/release |
 | `approval:read` | ✅ | ✅ | ✅ | ❌ | Approval Center chỉ đọc (O-07); **không có permission ghi approval** |
 | `audit:read` | ✅ | ❌ | ❌ | ❌ | Audit log của org |
 | `member:read` | ✅ | ❌ | ❌ | ❌ | P2-04 (REQUIRES_OWNER_APPROVAL) |

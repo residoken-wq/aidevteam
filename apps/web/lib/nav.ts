@@ -29,6 +29,10 @@ export function navItems(me: Me | null): NavItem[] {
     if (can(me, "run:read")) {
       items.push({ href: "/runs", label: "Lượt chạy", section: "main" });
     }
+    // SDK-2a: GET /tool-approvals requires run_tool_approval:decide (maintainer, org_admin).
+    if (can(me, "run_tool_approval:decide")) {
+      items.push({ href: "/tool-approvals", label: "Duyệt tool agent", section: "main" });
+    }
     if (can(me, "approval:read")) {
       items.push({ href: "/approvals", label: "Duyệt release", section: "main" });
     }

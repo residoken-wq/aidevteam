@@ -140,6 +140,21 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
     reason:
       "Remote runner Worker API (D6-4b): bearer worker token plus lease_owner + claim_token of a RUNNING run; org and repo come from the run, never from the request. Disabled (404) unless WORKER_API_CODING_ENABLED.",
   },
+  "POST /worker-api/v1/runs/{runId}/tool-approvals": {
+    category: "worker_api",
+    reason:
+      "SDK-2a Worker API: bearer worker token (org from the credential), instance of the same org, lease_owner + claim_token of a RUNNING sdk_agent run; cross-org run or instance → 404 + worker_api.cross_org_denied (run-agent.test.ts). Disabled (404) unless SDK_AGENT_ENABLED.",
+  },
+  "GET /worker-api/v1/runs/{runId}/tool-approvals/{approvalId}": {
+    category: "worker_api",
+    reason:
+      "SDK-2a Worker API long-poll: same checks as the create route (instance id and claim token in headers); the approval is read with run_id + org_id. Disabled (404) unless SDK_AGENT_ENABLED.",
+  },
+  "POST /worker-api/v1/runs/{runId}/events": {
+    category: "worker_api",
+    reason:
+      "SDK-2a Worker API: same checks as the tool-approval route; rows are written with the run's org. Disabled (404) unless SDK_AGENT_ENABLED.",
+  },
   "POST /webhooks/github": {
     category: "webhook",
     reason: "Public GitHub App webhook authenticated via HMAC signature; no user session or org path param.",
@@ -754,6 +769,32 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/runs/${b.runId}/cancel`,
   },
+  "GET /runs/{id}/tool-approvals": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/tool-approvals`,
+  },
+  "POST /runs/{id}/tool-approvals/{approvalId}/decision": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/tool-approvals/00000000-0000-4000-8000-000000000000/decision`,
+    body: () => ({ decision: "deny" }),
+  },
+  "GET /tool-approvals": {
+    mode: "list_no_leak",
+    expectedStatus: 200,
+    path: "/tool-approvals",
+  },
+  "GET /runs/{id}/events": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/events`,
+  },
+  "GET /runs/{id}/events/stream": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/events/stream`,
+  },
 
   // Dashboard, Portfolio, Run Metrics, Usage Analytics, Approvals, Calendar, Owner Inbox
   "GET /dashboard": {
@@ -1362,6 +1403,27 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
     resolvePath: (x) => `/runs/${x.runId}/cancel`,
   },
+  "GET /runs/{id}/tool-approvals": {
+    expectedStatus: 404,
+    reason: "SDK-2a: verifyProjectScope returns 404 for run belonging to unassigned project",
+    resolvePath: (x) => `/runs/${x.runId}/tool-approvals`,
+  },
+  "POST /runs/{id}/tool-approvals/{approvalId}/decision": {
+    expectedStatus: 403,
+    reason: "SDK-2a: project_member lacks run_tool_approval:decide at RBAC guard",
+    resolvePath: (x) => `/runs/${x.runId}/tool-approvals/00000000-0000-4000-8000-000000000000/decision`,
+    body: () => ({ decision: "deny" }),
+  },
+  "GET /runs/{id}/events": {
+    expectedStatus: 404,
+    reason: "SDK-2a: verifyProjectScope returns 404 for run belonging to unassigned project",
+    resolvePath: (x) => `/runs/${x.runId}/events`,
+  },
+  "GET /runs/{id}/events/stream": {
+    expectedStatus: 404,
+    reason: "SDK-2a: verifyProjectScope returns 404 before any stream header is sent",
+    resolvePath: (x) => `/runs/${x.runId}/events/stream`,
+  },
   "GET /projects/{slug}/support-product": {
     expectedStatus: 403,
     reason: "project_member lacks support_product:read at RBAC guard",
@@ -1440,7 +1502,9 @@ export function isProjectScopedPath(path: string): boolean {
     path.startsWith("/projects/{projectSlug}") ||
     path === "/runs/{id}" ||
     path === "/runs/{id}/patch-proposals" ||
-    path === "/runs/{id}/cancel"
+    path === "/runs/{id}/cancel" ||
+    path.startsWith("/runs/{id}/tool-approvals") ||
+    path.startsWith("/runs/{id}/events")
   );
 }
 

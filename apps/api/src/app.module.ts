@@ -26,6 +26,7 @@ import { ProjectContractsController } from "./tasks/project-contracts.controller
 import { TaskActivityController } from "./tasks/task-activity.controller";
 import { TaskPullRequestsController } from "./tasks/task-pull-requests.controller";
 import { TaskPrReviewsController } from "./tasks/task-pr-reviews.controller";
+import { RunAgentController } from "./runs/run-agent.controller";
 import { RunsController } from "./runs/runs.controller";
 import { RunDispatchService } from "./runs/run-dispatch.service";
 import { FixLoopService } from "./runs/fix-loop.service";
@@ -115,6 +116,7 @@ export const APP_CONTROLLERS: Type[] = [
   TaskPullRequestsController,
   TaskPrReviewsController,
   RunsController,
+  RunAgentController,
   WorkerApiController,
   PlatformOrgsController,
   DashboardController,

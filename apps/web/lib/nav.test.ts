@@ -26,7 +26,7 @@ function fakeMe(opts: {
 }
 
 describe("navItems (AC-1)", () => {
-  it("returns all 12 main nav links in Làm việc · Theo dõi · Cấu hình order for org_admin", () => {
+  it("returns all 13 main nav links in Làm việc · Theo dõi · Cấu hình order for org_admin", () => {
     const perms = Array.from(ROLE_PERMISSIONS.org_admin);
     const me = fakeMe({ roles: ["org_admin"], permissions: perms });
     const items = navItems(me);
@@ -37,6 +37,7 @@ describe("navItems (AC-1)", () => {
       "Dự án",
       "Tìm task",
       "Lượt chạy",
+      "Duyệt tool agent",
       "Duyệt release",
       "Ngân sách",
       "Hỗ trợ khách hàng",
@@ -48,7 +49,7 @@ describe("navItems (AC-1)", () => {
     expect(items.every((i) => i.section === "main")).toBe(true);
   });
 
-  it("returns 11 main links for maintainer (excludes Thành viên)", () => {
+  it("returns 12 main links for maintainer (excludes Thành viên)", () => {
     const perms = Array.from(ROLE_PERMISSIONS.maintainer);
     const me = fakeMe({ roles: ["maintainer"], permissions: perms });
     const items = navItems(me);
@@ -59,6 +60,7 @@ describe("navItems (AC-1)", () => {
       "Dự án",
       "Tìm task",
       "Lượt chạy",
+      "Duyệt tool agent",
       "Duyệt release",
       "Ngân sách",
       "Hỗ trợ khách hàng",
@@ -199,6 +201,7 @@ describe("navSections", () => {
       "Dự án",
       "Tìm task",
       "Lượt chạy",
+      "Duyệt tool agent",
       "Duyệt release",
       "Ngân sách",
       "Hỗ trợ khách hàng",

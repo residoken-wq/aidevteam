@@ -5,6 +5,7 @@ import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseApprovedContract } from "./coding-runner";
+import { expireStaleToolApprovals } from "./run-agent.service";
 import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 import { computeRetryDecision, isBreakerOpen, isRetryableErrorCode } from "./retry-policy";
 
@@ -370,6 +371,13 @@ export class RunQueue {
    * Runs with lease_expires_at IS NULL (in-process old path) are ignored.
    */
   async reapExpiredRuns(): Promise<ReapedRun[]> {
+    const reaped = await this.reapExpiredLeases();
+    // SDK-2a (ADR-013 §2.5): tool approvals left pending for 30 minutes expire even when nobody polls them.
+    await expireStaleToolApprovals(this.pool);
+    return reaped;
+  }
+
+  private async reapExpiredLeases(): Promise<ReapedRun[]> {
     // The transitions and their audits commit together: an audit failure rolls the transitions back.
     return this.inTransaction(async (client) => {
       const res = await client.query<{

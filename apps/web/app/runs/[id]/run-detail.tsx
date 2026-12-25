@@ -1,5 +1,6 @@
 import type { Run, RunPatchProposal } from "@aidevteam/contracts";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { getRunErrorMeta, getRunStatusMeta, runStatusBadgeClass } from "../../../lib/run-status";
 import { CancelRunButton } from "./cancel-button";
 import { PatchActions } from "./patch-actions";
@@ -10,10 +11,13 @@ export function RunDetail({
   run,
   canCancel,
   patchProposals = [],
+  agent = null,
 }: {
   run: Run;
   canCancel: boolean;
   patchProposals?: RunPatchProposal[];
+  /** SDK-2a: live agent panel (timeline + approval queue), only for sdk_agent runs. */
+  agent?: ReactNode;
 }) {
   const statusMeta = getRunStatusMeta(run.status);
   const errorMeta = run.errorCode ? getRunErrorMeta(run.errorCode) : null;
@@ -157,6 +161,8 @@ export function RunDetail({
       </section>
 
       {canCancel ? <CancelRunButton runId={run.id} /> : null}
+
+      {agent}
 
       <section aria-label="Kết quả tóm tắt">
         <h2>Kết quả tóm tắt</h2>

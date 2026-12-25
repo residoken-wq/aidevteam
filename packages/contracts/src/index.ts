@@ -21,6 +21,7 @@ export * from "./pr-review";
 export * from "./fix-loop";
 export * from "./task-prompt";
 export * from "./run";
+export * from "./run-agent";
 export * from "./run-metrics";
 export * from "./dashboard";
 export * from "./portfolio";
