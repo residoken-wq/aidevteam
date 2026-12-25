@@ -1,12 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import { TestSandboxConfigError, validateTestSandboxConfig, type TestSandboxConfig } from "@aidevteam/worker-runtime";
+import {
+  DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
+  TestSandboxConfigError,
+  validateSdkAgentSandboxConfig,
+  validateTestSandboxConfig,
+  type SdkAgentSandboxConfig,
+  type TestSandboxConfig,
+} from "@aidevteam/worker-runtime";
 import { z } from "zod";
 import { parseControlCenterUrl } from "./runs/remote/worker-api-client";
 
 const MIN_RUNNER_TIMEOUT_MS = 300_000;
 const MAX_RUNNER_TIMEOUT_MS = 3_600_000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const SDK_MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,99}$/;
 
 /**
  * D-6 slice D6-4c: configuration of the worker on the runner VPS. It talks to Control Center only through the
@@ -41,6 +49,41 @@ const RemoteWorkerEnvSchema = z
     CODING_TEST_CPUS: z.string().default("2"),
     CODING_TEST_PIDS_LIMIT: z.coerce.number().int().min(16).max(4096).default(256),
     CODING_TEST_USERNS_UID_BASE: z.string().optional(),
+    // SDK-2b (ADR-013 §2.1, §2.3): sdk_agent worker execution on the runner VPS; defaults to off (false).
+    SDK_AGENT_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    SDK_AGENT_MODEL: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim()))
+      .refine((v) => v === null || SDK_MODEL_RE.test(v), "SDK_AGENT_MODEL must match ^[a-z0-9][a-z0-9.-]{0,99}$"),
+    SDK_AGENT_MAX_TURNS: z.coerce.number().int().min(1).max(500).default(40),
+    SDK_AGENT_MAX_BUDGET_USD: z
+      .string()
+      .optional()
+      .transform((v) => {
+        if (v === undefined || v.trim() === "") return null;
+        if (!/^\d+(?:\.\d+)?$/.test(v.trim())) return NaN;
+        return Number(v.trim());
+      })
+      .refine(
+        (n) => n === null || (Number.isFinite(n) && n > 0 && n <= 1000),
+        "SDK_AGENT_MAX_BUDGET_USD must be a positive number up to 1000",
+      ),
+    SDK_AGENT_IMAGE: z.string().optional(),
+    SDK_AGENT_NETWORK: z.string().default("sdk_agent_egress"),
+    SDK_AGENT_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(600_000),
+    SDK_AGENT_MEMORY: z.string().default("2g"),
+    SDK_AGENT_CPUS: z.string().default("2"),
+    SDK_AGENT_PIDS_LIMIT: z.coerce.number().int().min(16).max(4096).default(256),
+    SDK_AGENT_USERNS_UID_BASE: z.string().optional(),
+    SDK_AGENT_EXECUTABLE_PATH: z.string().default(DEFAULT_SDK_AGENT_EXECUTABLE_PATH),
+    SDK_AGENT_SDK_PATH: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
   })
   .superRefine((data, ctx) => {
     try {
@@ -74,6 +117,34 @@ const RemoteWorkerEnvSchema = z
         message: "CODING_TEST_USERNS_UID_BASE requires CODING_TEST_SANDBOX_ENABLED=true",
       });
     }
+    if (data.SDK_AGENT_ENABLED) {
+      try {
+        validateSdkAgentSandboxConfig(sdkSandboxFromEnv(data));
+      } catch (err) {
+        if (!(err instanceof TestSandboxConfigError)) throw err;
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["SDK_AGENT_ENABLED"], message: err.message });
+      }
+      if (data.RUNNER_TIMEOUT_MS < data.SDK_AGENT_TIMEOUT_MS + MIN_RUNNER_TIMEOUT_MS) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["RUNNER_TIMEOUT_MS"],
+          message: "RUNNER_TIMEOUT_MS must be at least SDK_AGENT_TIMEOUT_MS + 300000",
+        });
+      }
+      if (data.SDK_AGENT_SDK_PATH !== null && !path.isAbsolute(data.SDK_AGENT_SDK_PATH)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["SDK_AGENT_SDK_PATH"],
+          message: "SDK_AGENT_SDK_PATH must be an absolute path",
+        });
+      }
+    } else if (data.SDK_AGENT_USERNS_UID_BASE !== undefined && data.SDK_AGENT_USERNS_UID_BASE !== "") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SDK_AGENT_USERNS_UID_BASE"],
+        message: "SDK_AGENT_USERNS_UID_BASE requires SDK_AGENT_ENABLED=true",
+      });
+    }
     const repo = path.resolve(data.CODING_RUNNER_REPO_ROOT);
     const wt = path.resolve(data.CODING_RUNNER_WORKTREE_ROOT);
     const nested = (a: string, b: string) => a === b || !path.relative(a, b).startsWith("..");
@@ -86,6 +157,15 @@ const RemoteWorkerEnvSchema = z
     }
   });
 
+export interface RemoteSdkAgentConfig {
+  enabled: boolean;
+  model: string | null;
+  maxTurns: number;
+  maxBudgetUsd: number | null;
+  sdkPath: string | null;
+  sandbox: SdkAgentSandboxConfig | null;
+}
+
 export interface RemoteWorkerConfig {
   controlCenterUrl: string;
   tokenFile: string;
@@ -97,6 +177,13 @@ export interface RemoteWorkerConfig {
   publishEnabled: boolean;
   /** D6-5: null when the sandbox is off (test commands are then not run and the run is never published). */
   testSandbox: TestSandboxConfig | null;
+  /** SDK-2b: sdk_agent runner settings; defaults to disabled (`enabled: false`). */
+  sdkAgent: RemoteSdkAgentConfig;
+}
+
+export function sdkProxyBaseUrl(controlCenterUrl: string): string {
+  const base = parseControlCenterUrl(controlCenterUrl);
+  return new URL("llm-proxy", base.href.endsWith("/") ? base : `${base.href}/`).href;
 }
 
 function parseUsernsUidBase(raw: string | undefined): number | null {
@@ -131,6 +218,28 @@ function sandboxFromEnv(e: {
   };
 }
 
+function sdkSandboxFromEnv(e: {
+  SDK_AGENT_IMAGE?: string;
+  SDK_AGENT_NETWORK: string;
+  SDK_AGENT_TIMEOUT_MS: number;
+  SDK_AGENT_MEMORY: string;
+  SDK_AGENT_CPUS: string;
+  SDK_AGENT_PIDS_LIMIT: number;
+  SDK_AGENT_USERNS_UID_BASE?: string;
+  SDK_AGENT_EXECUTABLE_PATH: string;
+}): SdkAgentSandboxConfig {
+  return {
+    image: e.SDK_AGENT_IMAGE ?? "",
+    network: e.SDK_AGENT_NETWORK,
+    timeoutMs: e.SDK_AGENT_TIMEOUT_MS,
+    memory: e.SDK_AGENT_MEMORY,
+    cpus: e.SDK_AGENT_CPUS,
+    pidsLimit: e.SDK_AGENT_PIDS_LIMIT,
+    usernsUidBase: parseUsernsUidBase(e.SDK_AGENT_USERNS_UID_BASE),
+    claudeExecutablePath: e.SDK_AGENT_EXECUTABLE_PATH,
+  };
+}
+
 export function loadRemoteWorkerConfig(env: NodeJS.ProcessEnv): RemoteWorkerConfig {
   const parsed = RemoteWorkerEnvSchema.safeParse(env);
   if (!parsed.success) {
@@ -149,6 +258,14 @@ export function loadRemoteWorkerConfig(env: NodeJS.ProcessEnv): RemoteWorkerConf
     worktreeRoot: e.CODING_RUNNER_WORKTREE_ROOT,
     publishEnabled: e.WORKER_REMOTE_PUBLISH_ENABLED,
     testSandbox: e.CODING_TEST_SANDBOX_ENABLED ? sandboxFromEnv(e) : null,
+    sdkAgent: {
+      enabled: e.SDK_AGENT_ENABLED,
+      model: e.SDK_AGENT_ENABLED ? e.SDK_AGENT_MODEL : null,
+      maxTurns: e.SDK_AGENT_MAX_TURNS,
+      maxBudgetUsd: e.SDK_AGENT_ENABLED ? e.SDK_AGENT_MAX_BUDGET_USD : null,
+      sdkPath: e.SDK_AGENT_ENABLED ? e.SDK_AGENT_SDK_PATH : null,
+      sandbox: e.SDK_AGENT_ENABLED ? sdkSandboxFromEnv(e) : null,
+    },
   };
 }
 

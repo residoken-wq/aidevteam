@@ -25,7 +25,10 @@ expect() { # name, expected_exit, expected_substring, args...
 }
 
 # ---------- install script ----------
+RUNNER_IMG="ghcr.io/example-org/aidevteam-runner@$D1"
 expect "dry-run plan extracts app from the digest-pinned api image" 0 "DRY-RUN: docker create $API" --image "$API" --dry-run
+expect "dry-run with --sdk-image copies JS-only SDK from runner image" 0 "DRY-RUN: docker create $RUNNER_IMG -> docker cp JS-only @anthropic-ai/claude-agent-sdk" --image "$API" --sdk-image "$RUNNER_IMG" --dry-run
+expect "rejects tag-only --sdk-image"             2 "tags refused" --image "$API" --sdk-image "ghcr.io/example-org/aidevteam-runner:latest" --dry-run
 expect "dry-run installs the systemd unit"       0 "$TMP/systemd/aidevteam-remote-worker.service" --image "$API" --dry-run
 expect "dry-run adds the service user to docker" 0 "DRY-RUN: usermod -aG docker aidevrunner" --image "$API" --dry-run
 expect "dry-run points current at the release"   0 "$TMP/opt/releases/aaaaaaaaaaaa" --image "$API" --dry-run
@@ -70,7 +73,7 @@ if grep -qE '^(DATABASE_URL|ANTHROPIC_API_KEY|GITHUB_APP_PRIVATE_KEY_FILE|WORKER
 else
   ok "env template has no Control Center secrets"
 fi
-for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token'; do
+for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token' 'SDK_AGENT_ENABLED=false' 'SDK_AGENT_IMAGE='; do
   grep -qxF "$kv" "$ENV_EXAMPLE" && ok "env template: $kv" || bad "env template: $kv"
 done
 grep -qE '^CONTROL_CENTER_URL=https://[a-z.-]+\.invalid(/api)?$' "$ENV_EXAMPLE" && ok "env template uses a placeholder URL" || bad "env template uses a placeholder URL"
@@ -80,6 +83,8 @@ grep -qE '^ARG NODE_IMAGE=node:[0-9.]+-bookworm-slim@sha256:[0-9a-f]{64}$' "$DOC
 grep -qF 'corepack prepare pnpm@10.34.9 --activate' "$DOCKERFILE" && ok "test image prepares the repo's pnpm" || bad "test image prepares the repo's pnpm"
 pm="$(grep -oE '"packageManager": *"pnpm@[0-9.]+"' "$ROOT/package.json" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
 grep -qF "pnpm@$pm" "$DOCKERFILE" && ok "test image pnpm matches package.json ($pm)" || bad "test image pnpm matches package.json ($pm)"
+grep -qF '@anthropic-ai/claude-agent-sdk@0.3.355' "$DOCKERFILE" && ok "runner image pins @anthropic-ai/claude-agent-sdk@0.3.355" || bad "runner image pins @anthropic-ai/claude-agent-sdk@0.3.355"
+grep -v -E '^\s*#' "$DOCKERFILE" | grep -qF -- '--omit=optional' && { bad "runner image must not pass --omit=optional"; } || ok "runner image does not pass --omit=optional"
 
 echo "---"
 echo "passed=$pass failed=$fail"

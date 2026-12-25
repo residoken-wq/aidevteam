@@ -5,8 +5,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type TaskContract } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
-import { loadRemoteWorkerConfig, readWorkerToken } from "../../src/remote-worker-config";
+import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "../../src/remote-worker-config";
 import { createRemoteCodingRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
+import { createConfiguredSdkRunner, loadSdkQuery } from "../../src/runs/remote/sdk-loader";
 import { parseControlCenterUrl, WorkerApiClient, WorkerApiError } from "../../src/runs/remote/worker-api-client";
 
 /** D-6 slice D6-4c: Worker API client, remote queue and remote worker config. Fake values only. */
@@ -86,6 +87,45 @@ describe("WorkerApiClient (D6-4c)", () => {
     expect(err.code).toBe("network_error");
     expect(err.message).not.toContain(TOKEN);
   });
+
+  it("SDK-2b: supports sdk_agent claim, tool-approval create/long-poll, and run events", async () => {
+    const calls: Call[] = [];
+    const approvalId = "44444444-4444-4444-8444-444444444444";
+    const client = new WorkerApiClient({
+      baseUrl: "https://cc.example.com/api",
+      token: TOKEN,
+      fetchFn: fakeFetch(
+        [
+          { status: 200, body: { run: null } },
+          { status: 201, body: { id: approvalId, status: "pending", expiresAt: "2026-12-25T03:00:00.000Z" } },
+          { status: 200, body: { id: approvalId, status: "allowed", decidedAt: "2026-12-25T02:35:00.000Z", note: null } },
+          { status: 200, body: { accepted: 1, duplicates: 0, truncated: 0 } },
+        ],
+        calls,
+      ),
+    });
+
+    const held = { runId: RUN, instanceId: INSTANCE, claimToken: CLAIM };
+    expect(await client.claim(INSTANCE, "sdk_agent")).toBeNull();
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ workerType: "sdk_agent" });
+
+    const created = await client.createToolApproval(held, { tool: "Bash", inputSummary: "git status" });
+    expect(created.id).toBe(approvalId);
+    expect(calls[1]!.url).toBe(`https://cc.example.com/api/worker-api/v1/runs/${RUN}/tool-approvals`);
+
+    const polled = await client.waitToolApproval(held, approvalId, 25);
+    expect(polled.status).toBe("allowed");
+    expect(calls[2]!.url).toBe(`https://cc.example.com/api/worker-api/v1/runs/${RUN}/tool-approvals/${approvalId}?wait=25`);
+    expect(calls[2]!.init.method).toBe("GET");
+    expect(calls[2]!.init.headers).toMatchObject({
+      "X-Worker-Instance-Id": INSTANCE,
+      "X-Claim-Token": CLAIM,
+    });
+
+    const evRes = await client.appendRunEvents(held, [{ seq: 1, kind: "turn", payload: { turn: 0, maxTurns: 40 } }]);
+    expect(evRes.accepted).toBe(1);
+    expect(calls[3]!.url).toBe(`https://cc.example.com/api/worker-api/v1/runs/${RUN}/events`);
+  });
 });
 
 describe("RemoteRunQueue (D6-4c)", () => {
@@ -147,6 +187,44 @@ describe("RemoteRunQueue (D6-4c)", () => {
     expect(completed).toEqual([{ instanceId: INSTANCE, claimToken: CLAIM, status: "SUCCEEDED", summary: "ok", log: "", errorCode: null }]);
     expect(queue.context(RUN)).toBeNull();
     expect(() => queue.held(RUN)).toThrow("run_not_held");
+  });
+
+  it("SDK-2b: never claims sdk_agent runs when sdkAgentEnabled is false, and claims them when true", async () => {
+    const claimCalls: Array<string | undefined> = [];
+    const client = {
+      register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+      stop: async () => undefined,
+      claim: async (_instanceId: string, workerType?: string) => {
+        claimCalls.push(workerType);
+        if (workerType === "sdk_agent") {
+          return { ...claimed, runToken: "t".repeat(43) };
+        }
+        return null;
+      },
+      heartbeat: async () => ({ renewed: [RUN], lost: [] }),
+      complete: async () => true,
+      repoToken: async () => {
+        throw new Error("not used");
+      },
+      proposePatch: async () => {
+        throw new Error("not used");
+      },
+      pullRequest: async () => {
+        throw new Error("not used");
+      },
+    };
+
+    const disabledQueue = new RemoteRunQueue(client, { instanceId: INSTANCE });
+    expect(await disabledQueue.claim(INSTANCE)).toBeNull();
+    expect(claimCalls).toEqual([undefined]);
+
+    claimCalls.length = 0;
+    const enabledQueue = new RemoteRunQueue(client, { instanceId: INSTANCE, sdkAgentEnabled: true });
+    const job = await enabledQueue.claim(INSTANCE);
+    expect(job?.id).toBe(RUN);
+    expect(claimCalls).toContain("sdk_agent");
+    expect(enabledQueue.workerType(RUN)).toBe("sdk_agent");
+    expect(enabledQueue.sdkContext(RUN)?.runToken).toBe("t".repeat(43));
   });
 
   it("MO-10: records redacted worktree cleanup path and before/after bytes in the completed run log", async () => {
@@ -256,8 +334,110 @@ describe("remote worker config (D6-4c)", () => {
       worktreeRoot: "/srv/runner/worktrees",
       publishEnabled: false,
       testSandbox: null,
+      sdkAgent: {
+        enabled: false,
+        model: null,
+        maxTurns: 40,
+        maxBudgetUsd: null,
+        sdkPath: null,
+        sandbox: null,
+      },
     });
     expect(loadRemoteWorkerConfig({ ...env, WORKER_REMOTE_PUBLISH_ENABLED: "true" }).publishEnabled).toBe(true);
+  });
+
+  it("SDK-2b/2c: parses SDK_AGENT_* config (disabled by default), requires digest image + safe network when enabled, and computes proxy base URL", () => {
+    expect(loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "TRUE" }).sdkAgent.enabled).toBe(false);
+    const sdkImage = `ghcr.io/example-org/aidevteam-runner@sha256:${"c".repeat(64)}`;
+    const enabled = loadRemoteWorkerConfig({
+      ...env,
+      SDK_AGENT_ENABLED: "true",
+      SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_NETWORK: "sdk_agent_egress",
+      SDK_AGENT_MODEL: "claude-sonnet-4-5-20250929",
+      SDK_AGENT_MAX_TURNS: "25",
+      SDK_AGENT_MAX_BUDGET_USD: "3.5",
+    });
+    expect(enabled.sdkAgent).toEqual({
+      enabled: true,
+      model: "claude-sonnet-4-5-20250929",
+      maxTurns: 25,
+      maxBudgetUsd: 3.5,
+      sdkPath: null,
+      sandbox: {
+        image: sdkImage,
+        network: "sdk_agent_egress",
+        timeoutMs: 600_000,
+        memory: "2g",
+        cpus: "2",
+        pidsLimit: 256,
+        usernsUidBase: null,
+        claudeExecutablePath: "/usr/local/bin/claude",
+      },
+    });
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true" })).toThrow(/digest/);
+    expect(() =>
+      loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: "ghcr.io/example-org/aidevteam-runner:latest" }),
+    ).toThrow(/digest/);
+    for (const badNet of ["none", "host", "bridge", "default"]) {
+      expect(() =>
+        loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: sdkImage, SDK_AGENT_NETWORK: badNet }),
+      ).toThrow(/network/);
+    }
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_USERNS_UID_BASE: "100000" })).toThrow(/SDK_AGENT_USERNS_UID_BASE/);
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MODEL: "Bad Model!" })).toThrow(/SDK_AGENT_MODEL/);
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MAX_TURNS: "0" })).toThrow(/SDK_AGENT_MAX_TURNS/);
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_MAX_BUDGET_USD: "-1" })).toThrow(/SDK_AGENT_MAX_BUDGET_USD/);
+    expect(sdkProxyBaseUrl("https://cc.example.com/api")).toBe("https://cc.example.com/api/llm-proxy");
+    expect(sdkProxyBaseUrl("http://127.0.0.1:3001")).toBe("http://127.0.0.1:3001/llm-proxy");
+  });
+
+  it("SDK-2c: boots normally when SDK_AGENT_ENABLED=false even if @anthropic-ai/claude-agent-sdk is absent, and dynamically imports when enabled", async () => {
+    const missingErr = Object.assign(new Error("Cannot find package '@anthropic-ai/claude-agent-sdk'"), {
+      code: "ERR_MODULE_NOT_FOUND",
+    });
+    let importCalls = 0;
+    const absentImporter = async () => {
+      importCalls += 1;
+      throw missingErr;
+    };
+
+    const disabledCfg = loadRemoteWorkerConfig(env);
+    const dummyClient = new WorkerApiClient({ baseUrl: "https://cc.example.com", token: TOKEN });
+    const disabledQueue = new RemoteRunQueue(dummyClient, { instanceId: INSTANCE, sdkAgentEnabled: disabledCfg.sdkAgent.enabled });
+    expect(
+      await createConfiguredSdkRunner({
+        config: disabledCfg,
+        queue: disabledQueue,
+        client: dummyClient,
+        importer: absentImporter,
+      }),
+    ).toBeNull();
+    expect(importCalls).toBe(0);
+
+    const sdkImage = `ghcr.io/example-org/aidevteam-runner@sha256:${"d".repeat(64)}`;
+    const enabledCfg = loadRemoteWorkerConfig({
+      ...env,
+      SDK_AGENT_ENABLED: "true",
+      SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_SDK_PATH: "/opt/aidevteam-runner/sdk/sdk.mjs",
+    });
+    const enabledQueue = new RemoteRunQueue(dummyClient, { instanceId: INSTANCE, sdkAgentEnabled: true });
+    const runner = await createConfiguredSdkRunner({
+      config: enabledCfg,
+      queue: enabledQueue,
+      client: dummyClient,
+      importer: async (spec) => {
+        expect(spec).toMatch(/^file:\/\/.*sdk\.mjs$/);
+        return {
+          query: () => {
+            throw new Error("stub");
+          },
+        };
+      },
+    });
+    expect(runner).not.toBeNull();
+    await expect(loadSdkQuery({ importer: absentImporter })).rejects.toThrow(/Cannot find package/);
   });
 
   it("rejects plain http, relative or nested paths and short timeouts", () => {

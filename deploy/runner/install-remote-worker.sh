@@ -11,7 +11,7 @@
 #      the env file and never touches the worker token file.
 #
 # Usage:
-#   install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<64 hex> [--dry-run]
+#   install-remote-worker.sh --image ghcr.io/<owner>/aidevteam-api@sha256:<64 hex> [--sdk-image ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex>] [--dry-run]
 #
 # Env (defaults in brackets; tests override them):
 #   RUNNER_HOME [/opt/aidevteam-runner]  RUNNER_DATA [/srv/aidevteam-runner]  RUNNER_ETC [/etc/aidevteam-runner]
@@ -32,10 +32,12 @@ RUNNER_USER="${RUNNER_USER:-aidevrunner}"
 UNIT_NAME="aidevteam-remote-worker.service"
 
 IMAGE=""
+SDK_IMAGE=""
 DRY_RUN=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) [ $# -ge 2 ] || { echo "ERROR: --image needs a value" >&2; exit 2; }; IMAGE="$2"; shift 2 ;;
+    --sdk-image) [ $# -ge 2 ] || { echo "ERROR: --sdk-image needs a value" >&2; exit 2; }; SDK_IMAGE="$2"; shift 2 ;;
     --dry-run) DRY_RUN=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -44,11 +46,16 @@ done
 
 # ---------- validation ----------
 IMAGE_RE='^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/aidevteam-api@sha256:[0-9a-f]{64}$'
+SDK_IMAGE_RE='^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/aidevteam-runner@sha256:[0-9a-f]{64}$'
 if [ -z "$IMAGE" ]; then
   echo "ERROR: --image is required (ghcr.io/<owner>/aidevteam-api@sha256:<64 hex>)" >&2; exit 2
 fi
 if ! [[ "$IMAGE" =~ $IMAGE_RE ]]; then
   echo "ERROR: --image must be the api image pinned by digest (ghcr.io/<owner>/aidevteam-api@sha256:<64 hex>); tags refused" >&2
+  exit 2
+fi
+if [ -n "$SDK_IMAGE" ] && ! [[ "$SDK_IMAGE" =~ $SDK_IMAGE_RE ]]; then
+  echo "ERROR: --sdk-image must be the runner image pinned by digest (ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex>); tags refused" >&2
   exit 2
 fi
 for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
@@ -113,8 +120,22 @@ else
   [ -f "$RELEASE.tmp/app/dist/remote-worker-main.js" ] || { echo "ERROR: image has no dist/remote-worker-main.js" >&2; exit 4; }
   chown -R root:root "$RELEASE.tmp"
   chmod -R go-w "$RELEASE.tmp"
+  if [ -n "$SDK_IMAGE" ]; then
+    sdk_cid="$(docker create "$SDK_IMAGE")"
+    trap 'docker rm -f "$sdk_cid" >/dev/null 2>&1 || true' EXIT
+    install -d -m 0755 "$RELEASE.tmp/app/node_modules/@anthropic-ai"
+    # Copy only the JS SDK control package; the native claude binary stays inside the gVisor container image.
+    docker cp "$sdk_cid:/opt/sdk-agent/node_modules/@anthropic-ai/claude-agent-sdk" "$RELEASE.tmp/app/node_modules/@anthropic-ai/claude-agent-sdk"
+    docker rm -f "$sdk_cid" >/dev/null
+    trap - EXIT
+    chown -R root:root "$RELEASE.tmp/app/node_modules/@anthropic-ai"
+    chmod -R go-w "$RELEASE.tmp/app/node_modules/@anthropic-ai"
+  fi
   rm -rf "$RELEASE"
   mv "$RELEASE.tmp" "$RELEASE"
+fi
+if $DRY_RUN && [ -n "$SDK_IMAGE" ]; then
+  echo "DRY-RUN: docker create $SDK_IMAGE -> docker cp JS-only @anthropic-ai/claude-agent-sdk (no native binary) into $RELEASE/app/node_modules/@anthropic-ai"
 fi
 run ln -sfn "$RELEASE" "$RUNNER_HOME/current"
 
