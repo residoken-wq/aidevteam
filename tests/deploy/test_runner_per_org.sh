@@ -23,8 +23,16 @@ export RUNNER_DATA="$TMP/srv"
 export RUNNER_ETC="$TMP/etc"
 export SYSTEMD_DIR="$TMP/systemd"
 export RUNNER_USER="aidevrunner"
+export SUBUID_FILE="$TMP/subuid"
+export SUBGID_FILE="$TMP/subgid"
+export USER_HOME_BASE="$TMP/home"
+export LINGER_DIR="$TMP/linger"
+export RUN_USER_DIR="$TMP/run_user"
+export ROOTLESS_SETUPTOOL="dockerd-rootless-setuptool.sh"
+export RUNSC_PATH="$BIN/runsc"
 export STUB_LOG="$TMP/stubs.log"
 export FAKE_USERS_DB="$TMP/users.db"
+export FAKE_DOCKER_GRP_DB="$TMP/docker_grp.db"
 export FAKE_ORG_USER_LIB="$ORG_USER_LIB"
 
 URL="https://control-center.example.invalid/api"
@@ -68,6 +76,17 @@ if [ "$1" = "-gn" ] && [ $# -eq 2 ]; then
   fi
   exit 1
 fi
+if [ "$1" = "-nG" ] && [ $# -eq 2 ]; then
+  target="$2"
+  groups="$target"
+  if [ -n "${FAKE_DOCKER_GROUP_USERS:-}" ] && [[ " $FAKE_DOCKER_GROUP_USERS " == *" $target "* ]]; then
+    groups="$groups docker"
+  elif [ -f "$FAKE_DOCKER_GRP_DB" ] && grep -qxF "$target" "$FAKE_DOCKER_GRP_DB"; then
+    groups="$groups docker"
+  fi
+  echo "$groups"
+  exit 0
+fi
 echo 0
 EOF
 
@@ -82,10 +101,82 @@ fi
 exit 0
 EOF
 
+cat > "$BIN/usermod" <<'EOF'
+#!/usr/bin/env bash
+echo "usermod $*" >> "$STUB_LOG"
+exit 0
+EOF
+
+cat > "$BIN/gpasswd" <<'EOF'
+#!/usr/bin/env bash
+echo "gpasswd $*" >> "$STUB_LOG"
+if [ "$1" = "-d" ] && [ "$3" = "docker" ] && [ -f "$FAKE_DOCKER_GRP_DB" ]; then
+  grep -vxF "$2" "$FAKE_DOCKER_GRP_DB" > "$FAKE_DOCKER_GRP_DB.tmp" || true
+  mv "$FAKE_DOCKER_GRP_DB.tmp" "$FAKE_DOCKER_GRP_DB"
+fi
+exit 0
+EOF
+
+cat > "$BIN/loginctl" <<'EOF'
+#!/usr/bin/env bash
+echo "loginctl $*" >> "$STUB_LOG"
+if [ "$1" = "enable-linger" ] && [ $# -eq 2 ]; then
+  mkdir -p "$LINGER_DIR"
+  : > "$LINGER_DIR/$2"
+fi
+exit 0
+EOF
+
+cat > "$BIN/runuser" <<'EOF'
+#!/usr/bin/env bash
+echo "runuser $*" >> "$STUB_LOG"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    break
+  fi
+  shift
+done
+if [ "$1" = "env" ]; then
+  shift
+  while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do
+    export "${1?}"
+    shift
+  done
+fi
+"$@"
+EOF
+
+cat > "$BIN/dockerd-rootless-setuptool.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "dockerd-rootless-setuptool.sh $*" >> "$STUB_LOG"
+mkdir -p "$HOME/.config/systemd/user"
+printf '[Service]\nExecStart=/usr/bin/dockerd-rootless.sh\n' > "$HOME/.config/systemd/user/docker.service"
+exit 0
+EOF
+
+cat > "$BIN/newuidmap" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cp "$BIN/newuidmap" "$BIN/newgidmap"
+
+cat > "$BIN/runsc" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+
 cat > "$BIN/getent" <<'EOF'
 #!/usr/bin/env bash
 if [ "$1" = "group" ] && [ $# -eq 2 ]; then
   [ -f "$FAKE_USERS_DB" ] && grep -qxF "$2" "$FAKE_USERS_DB" && exit 0
+  exit 2
+fi
+if [ "$1" = "passwd" ] && [ $# -eq 2 ]; then
+  if [ -f "$FAKE_USERS_DB" ] && grep -qxF "$2" "$FAKE_USERS_DB"; then
+    echo "$2:x:901:901::${USER_HOME_BASE}/$2:/usr/sbin/nologin"
+    exit 0
+  fi
   exit 2
 fi
 exit 2
@@ -100,6 +191,11 @@ EOF
 cat > "$BIN/systemctl" <<'EOF'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_LOG"
+if [ "$1" = "start" ] && [[ "$2" == user@*.service ]]; then
+  uid="${2#user@}"; uid="${uid%.service}"
+  mkdir -p "$RUN_USER_DIR/$uid"
+  : > "$RUN_USER_DIR/$uid/docker.sock"
+fi
 exit 0
 EOF
 
@@ -134,12 +230,25 @@ EOF
 
 cat > "$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
+echo "docker DOCKER_HOST=${DOCKER_HOST:-} $*" >> "$STUB_LOG"
 if [ "$1" = "info" ]; then
   case "$3" in
-    *Runtimes*) echo '{"runc":{},"runsc":{}}' ;;
-    *SecurityOptions*) echo '["name=seccomp,profile=builtin","name=userns"]' ;;
+    *Runtimes*) if [ -n "${FAKE_RUNTIMES+x}" ]; then echo "$FAKE_RUNTIMES"; else echo '{"runc":{},"runsc":{}}'; fi ;;
+    *SecurityOptions*) if [ -n "${FAKE_SECOPTS+x}" ]; then echo "$FAKE_SECOPTS"; else echo '["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]'; fi ;;
   esac
   exit 0
+fi
+if [ "$1" = "run" ]; then
+  ep=""; prev=""
+  for a in "$@"; do [ "$prev" = "--entrypoint" ] && ep="$a"; prev="$a"; done
+  case "$ep" in
+    dmesg) echo "[   0.000000] Starting gVisor..."; exit 0 ;;
+    id)    echo 10001; exit 0 ;;
+    touch) exit 1 ;;
+    test)  exit 1 ;;
+    node)  exit 1 ;;
+  esac
+  exit 125
 fi
 exit 1
 EOF
@@ -232,6 +341,10 @@ if [ "$1" = "-C" ] && [ "$2" = "OUTPUT" ]; then
   exit 1
 fi
 if [ "$1" = "-S" ] && [ "$2" = "AIDEV-RUNNER-HOST-OUT" ]; then
+  echo "-N AIDEV-RUNNER-HOST-OUT"
+  if [ "${FAKE_FW_ALLOW_443:-0}" = "1" ]; then
+    echo "-A AIDEV-RUNNER-HOST-OUT -p tcp -d 192.0.2.10 --dport 443 -m conntrack --ctstate NEW -j ACCEPT"
+  fi
   echo "-A AIDEV-RUNNER-HOST-OUT -j REJECT"
   exit 0
 fi
@@ -247,9 +360,14 @@ ok()  { echo "PASS  $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL  $1"; [ $# -gt 1 ] && echo "$2" | sed 's/^/      /'; fail=$((fail + 1)); }
 
 reset_state() {
-  rm -rf "$RUNNER_HOME" "$RUNNER_DATA" "$RUNNER_ETC" "$SYSTEMD_DIR" "$FAKE_USERS_DB"
-  mkdir -p "$RUNNER_HOME/current/app/dist" "$RUNNER_DATA/orgs" "$RUNNER_ETC/orgs" "$SYSTEMD_DIR"
+  rm -rf "$RUNNER_HOME" "$RUNNER_DATA" "$RUNNER_ETC" "$SYSTEMD_DIR" "$FAKE_USERS_DB" \
+    "$FAKE_DOCKER_GRP_DB" "$SUBUID_FILE" "$SUBGID_FILE" "$USER_HOME_BASE" "$LINGER_DIR" "$RUN_USER_DIR"
+  mkdir -p "$RUNNER_HOME/current/app/dist" "$RUNNER_DATA/orgs" "$RUNNER_ETC/orgs" "$SYSTEMD_DIR" \
+    "$USER_HOME_BASE" "$LINGER_DIR" "$RUN_USER_DIR"
   printf 'aidevrunner\n' > "$FAKE_USERS_DB"
+  : > "$FAKE_DOCKER_GRP_DB"
+  : > "$SUBUID_FILE"
+  : > "$SUBGID_FILE"
   printf '#!/usr/bin/env bash\necho v24.22.3\n' > "$RUNNER_HOME/current/node"
   chmod +x "$RUNNER_HOME/current/node"
   : > "$RUNNER_HOME/current/app/dist/remote-worker-main.js"
@@ -259,16 +377,37 @@ reset_state() {
 
 seed_org() {
   local org="$1" conc="${2:-1}" label="${3:-runner-$1}"
-  local org_user
+  local org_user org_uid sub_start
   org_user="$(org_linux_user "$org")"
   if ! grep -qxF "$org_user" "$FAKE_USERS_DB" 2>/dev/null; then
     printf '%s\n' "$org_user" >> "$FAKE_USERS_DB"
   fi
+  org_uid="$(id -u "$org_user")"
+  if ! grep -q "^${org_user}:" "$SUBUID_FILE" 2>/dev/null; then
+    local existing_cnt
+    existing_cnt="$(wc -l < "$SUBUID_FILE" | tr -d '[:space:]')"
+    sub_start=$((200000 + existing_cnt * 65536))
+    printf '%s:%s:65536\n' "$org_user" "$sub_start" >> "$SUBUID_FILE"
+    printf '%s:%s:65536\n' "$org_user" "$sub_start" >> "$SUBGID_FILE"
+  fi
+  : > "$LINGER_DIR/$org_user"
+  mkdir -p "$RUN_USER_DIR/$org_uid" "$USER_HOME_BASE/$org_user/.config/docker" "$USER_HOME_BASE/$org_user/.config/systemd/user"
+  : > "$RUN_USER_DIR/$org_uid/docker.sock"
   mkdir -p "$RUNNER_DATA/orgs/$org/repos" "$RUNNER_DATA/orgs/$org/worktrees" "$RUNNER_ETC/orgs" \
     "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d"
   printf '%s' "$MARKER" > "$RUNNER_ETC/orgs/$org.token"
-  printf '[Service]\nUser=%s\nGroup=%s\n' "$org_user" "$org_user" \
-    > "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d/user.conf"
+  cat > "$SYSTEMD_DIR/aidevteam-remote-worker@${org}.service.d/user.conf" <<EOF
+[Unit]
+After=user@${org_uid}.service
+Requires=user@${org_uid}.service
+
+[Service]
+User=${org_user}
+Group=${org_user}
+Environment=DOCKER_HOST=unix:///run/user/${org_uid}/docker.sock
+BindPaths=/run/user/${org_uid}
+ReadWritePaths=/run/user/${org_uid}
+EOF
   cat > "$RUNNER_ETC/orgs/$org.env" <<EOF
 CONTROL_CENTER_URL=$URL
 WORKER_API_TOKEN_FILE=$RUNNER_ETC/orgs/$org.token
@@ -293,7 +432,11 @@ lacks "$TEMPLATE_UNIT" '^User=aidevrunner$' "template unit does not run as share
 lacks "$TEMPLATE_UNIT" '^Group=aidevrunner$' "template unit does not use shared aidevrunner group"
 has "$TEMPLATE_UNIT" '^EnvironmentFile=/etc/aidevteam-runner/orgs/%i\.env$' "template unit uses per-org EnvironmentFile"
 has "$TEMPLATE_UNIT" '^ReadWritePaths=/srv/aidevteam-runner/orgs/%i$' "template unit restricts ReadWritePaths to org dir"
-for h in '^SupplementaryGroups=docker$' '^NoNewPrivileges=yes$' '^PrivateTmp=yes$' '^ProtectSystem=strict$' '^ProtectHome=yes$' '^ProtectKernelTunables=yes$' '^ProtectKernelModules=yes$' '^ProtectControlGroups=yes$' '^RestrictSUIDSGID=yes$' '^LockPersonality=yes$' '^UMask=0027$' '^TimeoutStopSec=1000$'; do
+lacks "$TEMPLATE_UNIT" '^SupplementaryGroups=.*\bdocker\b' "template unit has no SupplementaryGroups=docker"
+lacks "$TEMPLATE_UNIT" '^(After|Requires)=.*\bdocker\.service\b' "template unit does not depend on system docker.service"
+has "$TEMPLATE_UNIT" '^ProtectHome=tmpfs$' "template unit sets ProtectHome=tmpfs for drop-in rootless socket bind"
+lacks "$TEMPLATE_UNIT" '^ProtectHome=(yes|true)$' "template unit does not set ProtectHome=yes"
+for h in '^NoNewPrivileges=yes$' '^PrivateTmp=yes$' '^ProtectSystem=strict$' '^ProtectKernelTunables=yes$' '^ProtectKernelModules=yes$' '^ProtectControlGroups=yes$' '^RestrictSUIDSGID=yes$' '^LockPersonality=yes$' '^UMask=0027$' '^TimeoutStopSec=1000$'; do
   has "$TEMPLATE_UNIT" "$h" "template unit hardening: $h"
 done
 lacks "$TEMPLATE_UNIT" '^Environment=.*(TOKEN|KEY|SECRET|PASSWORD|DATABASE_URL)' "template unit has no secrets in Environment="
@@ -366,22 +509,39 @@ if [ "$code" -eq 0 ] \
   && [ ! -e "$SYSTEMD_DIR/aidevteam-remote-worker@.service" ] \
   && [ ! -e "$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf" ] \
   && ! grep -q "systemctl" "$STUB_LOG" \
-  && grep -qF "DRY-RUN: useradd --system --no-create-home --shell /usr/sbin/nologin aidevrunner-acme-org" <<<"$out" \
+  && ! grep -q "aidevrunner-acme-org" "$SUBUID_FILE" \
+  && grep -qF "DRY-RUN: useradd --system --create-home --home-dir $USER_HOME_BASE/aidevrunner-acme-org --shell /usr/sbin/nologin aidevrunner-acme-org" <<<"$out" \
+  && grep -qF "DRY-RUN: append 'aidevrunner-acme-org:200000:65536' to $SUBUID_FILE" <<<"$out" \
+  && grep -qF "DRY-RUN: loginctl enable-linger aidevrunner-acme-org" <<<"$out" \
+  && grep -qF "DOCKER_HOST=unix:///run/user/<uid>/docker.sock" <<<"$out" \
   && grep -qF "User=aidevrunner-acme-org, Group=aidevrunner-acme-org" <<<"$out" \
   && grep -qF "install -m 0400 -o aidevrunner-acme-org -g aidevrunner-acme-org" <<<"$out" \
   && grep -qF "node packages/db/dist/admin-cli.js runner credential create acme-org runner-acme-org 90 <github_user_id> --max-concurrency 2" <<<"$out"; then
-  ok "--dry-run creates nothing, skips systemctl, and prints per-org user + MO-04 admin-cli plan"
+  ok "--dry-run creates nothing, skips systemctl, and prints rootless plan + MO-04 admin-cli plan"
 else
   bad "--dry-run left side effects or wrong output (code=$code)" "$out"
 fi
 
-# ---------- 4. provisioning, per-org user, long slug, idempotency, cap ----------
+# ---------- 4. provisioning, per-org user, rootless daemon, subuid non-overlap, long slug, idempotency, cap ----------
 reset_state
+printf 'dockremap:100000:65536\notheruser:200000:65536\n' > "$SUBUID_FILE"
+printf 'dockremap:100000:65536\notheruser:200000:65536\n' > "$SUBGID_FILE"
 out="$(bash "$ADD_SCRIPT" --org acme-org --concurrency 2 2>&1)"; code=$?
 dropin_acme="$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf"
+acme_uid="$(id -u aidevrunner-acme-org 2>/dev/null || echo '')"
+acme_djson="$USER_HOME_BASE/aidevrunner-acme-org/.config/docker/daemon.json"
 if [ "$code" -eq 0 ] \
   && grep -qxF "aidevrunner-acme-org" "$FAKE_USERS_DB" \
-  && grep -qF "useradd --system --no-create-home --shell /usr/sbin/nologin aidevrunner-acme-org" "$STUB_LOG" \
+  && grep -qF "useradd --system --create-home --home-dir $USER_HOME_BASE/aidevrunner-acme-org --shell /usr/sbin/nologin aidevrunner-acme-org" "$STUB_LOG" \
+  && grep -qxF "aidevrunner-acme-org:265536:65536" "$SUBUID_FILE" \
+  && grep -qxF "aidevrunner-acme-org:265536:65536" "$SUBGID_FILE" \
+  && [ -f "$LINGER_DIR/aidevrunner-acme-org" ] \
+  && grep -qF "loginctl enable-linger aidevrunner-acme-org" "$STUB_LOG" \
+  && grep -qF "dockerd-rootless-setuptool.sh install --force" "$STUB_LOG" \
+  && [ -f "$USER_HOME_BASE/aidevrunner-acme-org/.config/systemd/user/docker.service" ] \
+  && [ -f "$acme_djson" ] \
+  && grep -qF '"runsc"' "$acme_djson" \
+  && grep -qF '"--ignore-cgroups"' "$acme_djson" \
   && grep -qF "install -d -m 0750 -o aidevrunner-acme-org -g aidevrunner-acme-org" "$STUB_LOG" \
   && grep -qF "install -m 0640 -o root -g aidevrunner-acme-org" "$STUB_LOG" \
   && [ -d "$RUNNER_DATA/orgs/acme-org/repos" ] \
@@ -391,31 +551,54 @@ if [ "$code" -eq 0 ] \
   && [ -f "$dropin_acme" ] \
   && grep -qxF "User=aidevrunner-acme-org" "$dropin_acme" \
   && grep -qxF "Group=aidevrunner-acme-org" "$dropin_acme" \
+  && grep -qxF "Environment=DOCKER_HOST=unix:///run/user/${acme_uid}/docker.sock" "$dropin_acme" \
+  && grep -qxF "BindPaths=/run/user/${acme_uid}" "$dropin_acme" \
+  && grep -qxF "ReadWritePaths=/run/user/${acme_uid}" "$dropin_acme" \
+  && grep -qxF "After=user@${acme_uid}.service" "$dropin_acme" \
+  && grep -qxF "Requires=user@${acme_uid}.service" "$dropin_acme" \
+  && ! grep -qF "SupplementaryGroups=docker" "$dropin_acme" \
   && grep -qF "systemctl daemon-reload" "$STUB_LOG" \
-  && ! grep -qF "systemctl enable" "$STUB_LOG" \
+  && ! grep -qF "systemctl enable aidevteam" "$STUB_LOG" \
   && grep -qxF "WORKER_API_TOKEN_FILE=$RUNNER_ETC/orgs/acme-org.token" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "WORKER_LABEL=runner-acme-org" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "WORKER_CONCURRENCY=2" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "CODING_RUNNER_REPO_ROOT=$RUNNER_DATA/orgs/acme-org/repos" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "CODING_RUNNER_WORKTREE_ROOT=$RUNNER_DATA/orgs/acme-org/worktrees" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qxF "WORKER_REMOTE_PUBLISH_ENABLED=false" "$RUNNER_ETC/orgs/acme-org.env"; then
-  ok "provisions per-org user, drop-in user.conf, org dirs, unit template, and env without starting service"
+  ok "provisions per-org user, non-overlapping subuid/subgid, linger, rootless daemon+runsc, drop-in DOCKER_HOST, and env"
 else
-  bad "provisioning failed (code=$code)" "$out"
+  bad "provisioning failed (code=$code)" "$out $(cat "$STUB_LOG")"
 fi
 
-# Idempotency: re-run does not recreate user, does not overwrite env, normalizes existing token/env perms
+# Provision second org (beta-org) -> gets next non-overlapping range 331072:65536
+out="$(bash "$ADD_SCRIPT" --org beta-org --concurrency 1 2>&1)"; code=$?
+if [ "$code" -eq 0 ] \
+  && grep -qxF "aidevrunner-beta-org:331072:65536" "$SUBUID_FILE" \
+  && grep -qxF "aidevrunner-beta-org:331072:65536" "$SUBGID_FILE"; then
+  ok "allocates non-overlapping subuid/subgid ranges across orgs (265536 vs 331072)"
+else
+  bad "second org subuid/subgid allocation failed (code=$code)" "$out $(cat "$SUBUID_FILE")"
+fi
+
+# Idempotency + MO-10b migration: user already exists and is in 'docker' group -> gpasswd -d removes docker group,
+# keeps existing env, keeps subuid/subgid without duplicating lines, skips useradd & setuptool re-run
+printf 'aidevrunner-acme-org\n' >> "$FAKE_DOCKER_GRP_DB"
 printf '# custom kept line\nCONTROL_CENTER_URL=https://kept.example.invalid/api\nWORKER_CONCURRENCY=2\n' > "$RUNNER_ETC/orgs/acme-org.env"
 printf '%s' "$MARKER" > "$RUNNER_ETC/orgs/acme-org.token"
 : > "$STUB_LOG"
 out="$(bash "$ADD_SCRIPT" --org acme-org --concurrency 1 2>&1)"; code=$?
+subuid_matches="$(grep -c '^aidevrunner-acme-org:' "$SUBUID_FILE" || true)"
 if [ "$code" -eq 0 ] \
   && grep -qF "keep existing" <<<"$out" \
   && grep -qF "https://kept.example.invalid/api" "$RUNNER_ETC/orgs/acme-org.env" \
   && ! grep -qF "useradd" "$STUB_LOG" \
+  && ! grep -qF "dockerd-rootless-setuptool.sh" "$STUB_LOG" \
+  && grep -qF "gpasswd -d aidevrunner-acme-org docker" "$STUB_LOG" \
+  && ! grep -qxF "aidevrunner-acme-org" "$FAKE_DOCKER_GRP_DB" \
+  && [ "$subuid_matches" -eq 1 ] \
   && grep -qF "chown root:aidevrunner-acme-org $RUNNER_ETC/orgs/acme-org.env" "$STUB_LOG" \
   && grep -qF "chown aidevrunner-acme-org:aidevrunner-acme-org $RUNNER_ETC/orgs/acme-org.token" "$STUB_LOG"; then
-  ok "re-run is idempotent: skips useradd, keeps env, normalizes env/token ownership, skips cap double-count"
+  ok "re-run is idempotent and migrates MO-10b user: removes docker group, keeps env/subuid/rootless unit"
 else
   bad "idempotent re-run failed (code=$code)" "$out $(cat "$STUB_LOG")"
 fi
@@ -483,13 +666,18 @@ reset_state
 seed_org acme-org 1
 seed_org beta-org 1
 seed_org "$LONG_SLUG" 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+: > "$STUB_LOG"
 out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
 if [ "$code" -eq 0 ] \
   && grep -qF "PREFLIGHT PASS" <<<"$out" \
   && grep -qF "per-org Linux user 'aidevrunner-acme-org' exists" <<<"$out" \
+  && grep -qF "per-org user 'aidevrunner-acme-org' is not in the 'docker' group" <<<"$out" \
+  && grep -qF "rootless docker (aidevrunner-acme-org) has the runsc runtime" <<<"$out" \
+  && grep -qF "DOCKER_HOST=unix://$RUN_USER_DIR/${acme_uid}/docker.sock" "$STUB_LOG" \
   && grep -qF "systemd drop-in sets User=aidevrunner-acme-org Group=aidevrunner-acme-org" <<<"$out" \
   && ! grep -qF "$MARKER" <<<"$out"; then
-  ok "preflight --org passes for isolated orgs (including 63-char org) and never prints token"
+  ok "preflight --org passes for rootless isolated orgs (including 63-char org) and queries org DOCKER_HOST"
 else
   bad "preflight --org happy path failed (code=$code)" "$out"
 fi
@@ -546,6 +734,103 @@ if [ "$code" -eq 1 ] && grep -qF "FAIL  template unit User=aidevrunner" <<<"$out
   ok "preflight fails when template unit uses shared aidevrunner user"
 else
   bad "preflight should fail when template unit uses shared user (code=$code)" "$out"
+fi
+
+# MO-10d rootless negative checks
+# 1. Per-org user still belongs to docker group
+reset_state; seed_org acme-org 1
+out="$(FAKE_DOCKER_GROUP_USERS="aidevrunner-acme-org" bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "must NOT belong to the 'docker' group" <<<"$out"; then
+  ok "preflight fails when per-org user still belongs to docker group"
+else
+  bad "preflight should fail when user is in docker group (code=$code)" "$out"
+fi
+
+# 2. Template unit still has SupplementaryGroups=docker
+reset_state; seed_org acme-org 1
+printf 'SupplementaryGroups=docker\n' >> "$SYSTEMD_DIR/aidevteam-remote-worker@.service"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  template unit must not set SupplementaryGroups=docker" <<<"$out"; then
+  ok "preflight fails when template unit sets SupplementaryGroups=docker"
+else
+  bad "preflight should fail when template sets SupplementaryGroups=docker (code=$code)" "$out"
+fi
+
+# 3. Template unit still uses ProtectHome=yes (blocks /run/user/<uid>/docker.sock)
+reset_state; seed_org acme-org 1
+sed -i 's/ProtectHome=tmpfs/ProtectHome=yes/' "$SYSTEMD_DIR/aidevteam-remote-worker@.service"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "blocks /run/user/<uid>/docker.sock" <<<"$out"; then
+  ok "preflight fails when template unit uses ProtectHome=yes"
+else
+  bad "preflight should fail when template uses ProtectHome=yes (code=$code)" "$out"
+fi
+
+# 4. Drop-in uses %U instead of numeric UID for DOCKER_HOST
+reset_state; seed_org acme-org 1
+sed -i 's|Environment=DOCKER_HOST=.*|Environment=DOCKER_HOST=unix:///run/user/%U/docker.sock|' "$SYSTEMD_DIR/aidevteam-remote-worker@acme-org.service.d/user.conf"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "systemd drop-in missing Environment=DOCKER_HOST=unix:///run/user/" <<<"$out"; then
+  ok "preflight fails when drop-in uses %U or wrong DOCKER_HOST"
+else
+  bad "preflight should fail on %U DOCKER_HOST (code=$code)" "$out"
+fi
+
+# 5. Linger missing
+reset_state; seed_org acme-org 1
+rm -f "$LINGER_DIR/aidevrunner-acme-org"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  systemd lingering missing for aidevrunner-acme-org" <<<"$out"; then
+  ok "preflight fails when systemd lingering is missing"
+else
+  bad "preflight should fail when lingering is missing (code=$code)" "$out"
+fi
+
+# 6. Overlapping subuid ranges
+reset_state; seed_org acme-org 1; seed_org beta-org 1
+sed -i 's/^aidevrunner-beta-org:.*/aidevrunner-beta-org:230000:65536/' "$SUBUID_FILE"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "subuid range for aidevrunner-acme-org overlaps another entry" <<<"$out"; then
+  ok "preflight fails when org subuid ranges overlap"
+else
+  bad "preflight should fail on overlapping subuid ranges (code=$code)" "$out"
+fi
+
+# 7. Rootless docker socket missing or daemon not rootless
+reset_state; seed_org acme-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+rm -f "$RUN_USER_DIR/$acme_uid/docker.sock"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  rootless docker socket missing" <<<"$out"; then
+  ok "preflight fails when rootless docker socket is missing"
+else
+  bad "preflight should fail when rootless socket missing (code=$code)" "$out"
+fi
+
+reset_state; seed_org acme-org 1
+out="$(FAKE_SECOPTS='["name=seccomp,profile=builtin"]' bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "not running in rootless mode" <<<"$out"; then
+  ok "preflight fails when docker daemon is not running in rootless mode"
+else
+  bad "preflight should fail when daemon lacks rootless mode (code=$code)" "$out"
+fi
+
+# 8. Host egress firewall + sandbox checks tcp/443 for rootless image pulls (never prints allowlist IPs)
+reset_state; seed_org acme-org 1
+sed -i 's/CODING_TEST_SANDBOX_ENABLED=false/CODING_TEST_SANDBOX_ENABLED=true/' "$RUNNER_ETC/orgs/acme-org.env"
+sed -i 's/CODING_TEST_USERNS_UID_BASE=/CODING_TEST_USERNS_UID_BASE=199999/' "$RUNNER_ETC/orgs/acme-org.env"
+TEST_IMG="ghcr.io/example-org/aidevteam-runner@sha256:$(printf 'b%.0s' {1..64})"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org --test-image "$TEST_IMG" 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && grep -qF "WARN  host egress IPv4 chain has no tcp/443 rule" <<<"$out"; then
+  ok "preflight --org warns when sandbox enabled and egress chain lacks tcp/443 for rootless pulls"
+else
+  bad "preflight --org should warn when tcp/443 rule missing (code=$code)" "$out"
+fi
+out="$(FAKE_FW_ALLOW_443=1 bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org --test-image "$TEST_IMG" 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && grep -qF "PASS  host egress IPv4 chain includes tcp/443 rule" <<<"$out" && ! grep -qF "192.0.2.10" <<<"$out"; then
+  ok "preflight --org passes tcp/443 egress check without printing allowlist IP"
+else
+  bad "preflight --org tcp/443 egress check failed (code=$code)" "$out"
 fi
 
 # Token readable by group/other (0440 or 0404)

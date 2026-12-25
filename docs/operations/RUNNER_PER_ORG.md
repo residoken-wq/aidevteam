@@ -1,11 +1,22 @@
-# Vận hành runner instance theo org trên VPS runner (MO-10 / MO-10b)
+# Vận hành runner instance theo org trên VPS runner (MO-10 / MO-10b / MO-10d)
 
-> Tài liệu vận hành cho MO-10 (tách runner theo org của ADR-009 §2.3 trên mô hình systemd D6-4d) và MO-10b (mỗi org một user/group Linux riêng).
+> Tài liệu vận hành cho MO-10 (tách runner theo org của ADR-009 §2.3 trên mô hình systemd D6-4d), MO-10b (mỗi org một user/group Linux riêng) và MO-10d (Docker rootless theo user của từng org — quyết định Owner **D-2026-12-23-05**).
 > Không chứa secret, token hay IP VPS thật.
 
-## 1. Bố cục thư mục, quy tắc đặt tên user Linux và unit systemd
+## 1. Bố cục thư mục, quy tắc đặt tên user Linux, Docker rootless và unit systemd
 
-Trên VPS runner dùng chung một bản cài đặt ứng dụng chỉ đọc ở `/opt/aidevteam-runner/current/`, còn mỗi org chạy dưới **một system user/group Linux riêng** (`<org_user>:<org_group>`, không tạo home, shell `/usr/sbin/nologin`) thông qua template `deploy/runner/aidevteam-remote-worker@.service` và drop-in `user.conf`.
+Trên VPS runner dùng chung một bản cài đặt ứng dụng chỉ đọc ở `/opt/aidevteam-runner/current/`, còn mỗi org chạy dưới **một system user/group Linux riêng** (`<org_user>:<org_group>`, có home riêng để chứa cấu hình và dữ liệu Docker rootless, shell `/usr/sbin/nologin`, **không** thuộc nhóm `docker`) thông qua template `deploy/runner/aidevteam-remote-worker@.service` và drop-in `user.conf`.
+
+### Đối chiếu tài liệu chính thức (MO-10d)
+
+| Chủ đề | Tài liệu chính thức | Điểm đã đối chiếu | Trạng thái trên VPS thật |
+|---|---|---|---|
+| **Docker rootless** | https://docs.docker.com/engine/security/rootless/ | Cần gói `uidmap` (`newuidmap`/`newgidmap`), dải `/etc/subuid` và `/etc/subgid` ≥ `65536` ID không chồng lấn cho mỗi user; cài qua `dockerd-rootless-setuptool.sh install --force` (tạo `~/.config/systemd/user/docker.service`, đọc `~/.config/docker/daemon.json`); bắt buộc `loginctl enable-linger <user>` để `user@<uid>.service` và daemon chạy bền không cần phiên đăng nhập; socket ở `/run/user/<uid>/docker.sock`, client dùng `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Trong rootless, UID `0` trong container ánh xạ tới `<org_uid>`, còn UID `n ≥ 1` ánh xạ tới `subuid_start + (n - 1)` (UID `10001` → `subuid_start + 10000`). Giới hạn tài nguyên (`--memory`, `--cpus`, `--pids-limit`) chỉ có hiệu lực trên **cgroup v2** kèm uỷ quyền systemd. Với user không đăng nhập tương tác, `sudo`/`su` không tự khởi tạo `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` nên cần `user@<uid>.service` và truyền rõ hai biến này (hoặc `machinectl shell`). | `UNVERIFIED` |
+| **gVisor (`runsc`) với Docker rootless** | https://gvisor.dev/docs/user_guide/rootless/ · https://gvisor.dev/docs/user_guide/quick_start/docker/ | Tài liệu gVisor xác nhận hỗ trợ thông qua **Method 2 (Caller-Configured Userns)**: Docker rootless (`rootlesskit`/`newuidmap` + `/etc/subuid`) tạo user namespace rồi gọi `runsc` khai báo trong `~/.config/docker/daemon.json`. Cần `runtimeArgs: ["--ignore-cgroups"]` khi user không có quyền ghi trực tiếp host cgroup; `DirectFS` không hỗ trợ ở chế độ rootless. Mạng container rootless đi qua user-mode stack (`slirp4netns`/`pasta`/`gvisor-tap-vsock`), nhưng D6-5 chạy `--network none` nên container test không có egress mạng. | `UNVERIFIED` (cần thử thật `--runtime runsc` kèm `--memory`/`--cpus`/`--pids-limit` trên cgroup v2 của VPS; chưa rõ tương tác với `runsc --ignore-cgroups`) |
+| **Systemd unit specifiers & hardening** | `systemd.unit(5)` · `systemd.exec(5)` (freedesktop.org) | Trong system unit (`/etc/systemd/system/*.service`), specifier **`%U` mở rộng thành UID của system manager (`0`), KHÔNG phải `User=`**. Do đó drop-in `user.conf` phải ghi **UID số tường minh** (`Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`). Ngoài ra `ProtectHome=yes` ẩn hoàn toàn `/run/user` và cấm `BindPaths=`/`ReadWritePaths=` bên dưới, nên template đổi sang **`ProtectHome=tmpfs`** kết hợp `BindPaths=/run/user/<uid>` và `ReadWritePaths=/run/user/<uid>` trong `user.conf`, cùng `[Unit] After=/Requires=user@<uid>.service`. | `UNVERIFIED` (đã đối chiếu tài liệu; chờ kiểm tra chạy thật trên systemd của VPS) |
+
+> **Lưu ý D6-7 (`CODING_TEST_USERNS_UID_BASE`) khi dùng Docker rootless (`UNVERIFIED`):**
+> `packages/worker-runtime/src/test-sandbox.ts` hiện tính UID được ánh xạ là `usernsUidBase + 10001` (theo quy ước `userns-remap` rootful). Vì Docker rootless ánh xạ container UID `10001` thành `subuid_start + 10000`, khi bật `CODING_TEST_SANDBOX_ENABLED=true` trên rootless tạm thời cần đặt `CODING_TEST_USERNS_UID_BASE=$((subuid_start - 1))` (hoặc cập nhật worker code ở task riêng sau khi xác minh trên VPS).
 
 ### Quy tắc tên user Linux per-org (`org_linux_user`)
 
@@ -24,8 +35,11 @@ Vì systemd template `%i` không thể tự cắt chuỗi và băm SHA-256, `add
 
 | Thành phần | Đường dẫn | Quyền / Chủ sở hữu | Ghi chú |
 |---|---|---|---|
-| Unit template theo org | `/etc/systemd/system/aidevteam-remote-worker@.service` | `0644 root:root` | `User=aidevrunner-%i`, `Group=aidevrunner-%i`, `SupplementaryGroups=docker`, `ReadWritePaths=/srv/aidevteam-runner/orgs/%i` |
-| Drop-in user theo org | `/etc/systemd/system/aidevteam-remote-worker@<org_slug>.service.d/user.conf` | `0644 root:root` | Ghi đè `User=<org_user>` và `Group=<org_user>` theo `org_linux_user` (bắt buộc cho slug > 20 ký tự, đồng nhất cho mọi org) |
+| Unit template theo org | `/etc/systemd/system/aidevteam-remote-worker@.service` | `0644 root:root` | `User=aidevrunner-%i`, `Group=aidevrunner-%i`, **không** có `SupplementaryGroups=docker`, **không** phụ thuộc system `docker.service`, `ProtectHome=tmpfs`, `ReadWritePaths=/srv/aidevteam-runner/orgs/%i` |
+| Drop-in user & rootless socket | `/etc/systemd/system/aidevteam-remote-worker@<org_slug>.service.d/user.conf` | `0644 root:root` | Ghi đè `User=<org_user>`, `Group=<org_user>`, `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`, `BindPaths=/run/user/<uid>`, `ReadWritePaths=/run/user/<uid>`, `[Unit] After=/Requires=user@<uid>.service` |
+| Dải subuid / subgid theo org | `/etc/subuid`, `/etc/subgid` | `0644 root:root` | Mỗi `<org_user>` được cấp dải riêng `65536` ID (mặc định bắt đầu từ `200000`), không chồng lấn giữa các org hay `dockremap` |
+| Home & cấu hình Docker rootless | `/home/<org_user>/.config/docker/daemon.json`, `~/.config/systemd/user/docker.service` | `0700` / `0644 <org_user>:<org_user>` | Khai báo runtime `runsc` với `--ignore-cgroups`; worker bị ẩn `/home` qua `ProtectHome=tmpfs` |
+| Socket Docker rootless | `/run/user/<uid>/docker.sock` | `<org_user>:<org_user>` | Quản lý bởi `user@<uid>.service` (`loginctl enable-linger <org_user>`) |
 | Unit mặc định cũ (D6-4d) | `/etc/systemd/system/aidevteam-remote-worker.service` | `0644 root:root` | Giữ nguyên không xoá cho org mặc định (nếu đang chạy bằng `aidevrunner`) |
 | Thư mục cha cho phép traverse | `/srv/aidevteam-runner`, `/srv/aidevteam-runner/orgs`, `/etc/aidevteam-runner`, `/etc/aidevteam-runner/orgs` | `0751` / `0711 root:root` | Bật bit `o+x` (`--x`) để từng `<org_user>` đi qua vào đúng file/thư mục của mình nhưng không liệt kê được org khác (`0711`) |
 | Env của org | `/etc/aidevteam-runner/orgs/<org_slug>.env` | `0640 root:<org_user>` | Chỉ `root` và `<org_user>` đọc được; không ghi đè nếu đã tồn tại |
@@ -49,7 +63,9 @@ Chạy các bước sau bằng quyền `root` trên VPS runner và máy operator
    sudo deploy/runner/add-org-runner.sh --org <org_slug> [--label runner-<org_slug>] [--concurrency 1|2] [--global-cap 3]
    ```
 
-   - Script suy ra `<org_user>` bằng `org_linux_user`, tạo user hệ thống bằng `useradd --system --no-create-home --shell /usr/sbin/nologin` nếu chưa có (idempotent).
+   - Script suy ra `<org_user>` bằng `org_linux_user`, tạo user hệ thống bằng `useradd --system --create-home --home-dir /home/<org_user> --shell /usr/sbin/nologin` nếu chưa có (idempotent), **gỡ** user khỏi nhóm `docker` nếu có mặt (`gpasswd -d <org_user> docker`).
+   - Script cấp dải `/etc/subuid` và `/etc/subgid` riêng (`65536` ID, mặc định từ `200000`, không chồng lấn giữa các org), bật `loginctl enable-linger <org_user>`, khởi chạy `user@<uid>.service`, gọi `dockerd-rootless-setuptool.sh install --force`, ghi `~/.config/docker/daemon.json` với runtime `runsc` (`--ignore-cgroups`) và kích hoạt `docker.service` user unit.
+   - Script ghi drop-in `user.conf` với `User=<org_user>`, `Group=<org_user>`, `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`, `BindPaths=/run/user/<uid>`, `ReadWritePaths=/run/user/<uid>`, và `After=/Requires=user@<uid>.service`.
    - Script từ chối nếu tổng `WORKER_CONCURRENCY` của unit cũ (`/etc/aidevteam-runner/remote-worker.env` nếu có) cộng mọi file `/etc/aidevteam-runner/orgs/*.env` vượt `--global-cap` (mặc định `3`).
    - Nếu `/etc/aidevteam-runner/orgs/<org_slug>.env` đã tồn tại, script giữ nguyên nội dung (không đọc, không ghi đè) và chuẩn hoá quyền `0640 root:<org_user>`.
 
@@ -70,13 +86,24 @@ Chạy các bước sau bằng quyền `root` trên VPS runner và máy operator
    read -rs tok; printf '%s' "$tok" | sudo tee /etc/aidevteam-runner/orgs/<org_slug>.token >/dev/null; unset tok
    ```
 
-5. **Cập nhật `/etc/aidevteam-runner/orgs/<org_slug>.env` và host egress firewall (nếu bật):**
+5. **Cập nhật `/etc/aidevteam-runner/orgs/<org_slug>.env`, pull image cho daemon rootless và host egress firewall (nếu bật):**
 
-   - Điền `CONTROL_CENTER_URL` (HTTPS), `CODING_TEST_IMAGE` (ghim digest `@sha256:...`), `CODING_TEST_USERNS_UID_BASE` nếu bật sandbox theo `docs/operations/D6_ENABLEMENT.md`.
-   - Nếu VPS bật host egress firewall (D6-9), áp dụng rule cho UID của `<org_user>`:
+   - Điền `CONTROL_CENTER_URL` (HTTPS), `CODING_TEST_IMAGE` (ghim digest `@sha256:...`), `CODING_TEST_USERNS_UID_BASE` nếu bật sandbox (xem ghi chú `subuid_start - 1` ở mục 1).
+   - **Ảnh hưởng tới firewall egress (D6-9 / `host-egress-firewall.sh --user`):** Với Docker rootless, tiến trình `dockerd-rootless` và `docker pull` chạy bằng **UID của `<org_user>`** (không còn là `root`/system `dockerd`). Do đó:
+     - Allowlist truyền vào `host-egress-firewall.sh --user <org_user>` **phải mở `ghcr.io` và CDN blob của GitHub Container Registry (`tcp 443`)** cùng DNS (`udp/tcp 53` nếu dùng hostname), hoặc operator phải pre-pull `CODING_TEST_IMAGE` dưới `<org_user>` trước khi khoá allowlist chặt.
+     - Lưu ý hiện tại `host-egress-firewall.sh` dùng chung tên chain `AIDEV-RUNNER-HOST-OUT` cho mọi UID được gắn hook (không chạy `--remove` khi các org khác vẫn đang dùng chain này).
+     - Áp dụng rule cho UID của `<org_user>`:
 
      ```bash
      sudo deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --user <org_user> --apply
+     ```
+
+   - Nếu registry cần đăng nhập hoặc muốn pre-pull image cho daemon rootless của `<org_user>` (vì daemon rootless dùng `~/.local/share/docker`, tách biệt hoàn toàn với `/var/lib/docker`):
+
+     ```bash
+     # Nếu repo image private (PAT read:packages, D-2026-12-12-17):
+     sudo -u <org_user> env HOME=/home/<org_user> DOCKER_HOST=unix:///run/user/<uid>/docker.sock docker login ghcr.io -u <owner> --password-stdin
+     sudo -u <org_user> env HOME=/home/<org_user> DOCKER_HOST=unix:///run/user/<uid>/docker.sock docker pull ghcr.io/<owner>/aidevteam-runner@sha256:<digest>
      ```
 
 6. **Chạy preflight chỉ đọc theo org:**
@@ -86,13 +113,15 @@ Chạy các bước sau bằng quyền `root` trên VPS runner và máy operator
    ```
 
    Preflight xác minh:
-   - user/group Linux `<org_user>` tồn tại, khác `aidevrunner` và `root`, không trùng với org khác;
-   - unit template đặt `User=aidevrunner-%i` / `Group=aidevrunner-%i` và drop-in `user.conf` đặt đúng `User=<org_user>` / `Group=<org_user>` (thuộc `root`, không cho group/other ghi);
+   - user/group Linux `<org_user>` tồn tại, khác `aidevrunner` và `root`, **không thuộc nhóm `docker`** (FAIL ngay nếu còn trong nhóm `docker`), không trùng với org khác;
+   - `loginctl enable-linger` đã bật cho `<org_user>`, dải `/etc/subuid` và `/etc/subgid` hợp lệ (≥ `65536` ID) và không chồng lấn với org/user khác;
+   - socket rootless `/run/user/<uid>/docker.sock` tồn tại và `docker info` qua socket đó xác nhận chế độ `rootless` + runtime `runsc`;
+   - unit template đặt `User=aidevrunner-%i` / `Group=aidevrunner-%i`, **không** có `SupplementaryGroups=docker`, không phụ thuộc `docker.service`, `ProtectHome=tmpfs`; drop-in `user.conf` đặt đúng `User=<org_user>`, `Group=<org_user>`, `DOCKER_HOST=unix:///run/user/<uid>/docker.sock` (UID số, không dùng `%U`), `BindPaths`/`ReadWritePaths=/run/user/<uid>` và `After=/Requires=user@<uid>.service`;
    - thư mục org tồn tại với quyền `0750` (`<org_user>:<org_user>`), thư mục cha cho phép traverse an toàn (không world-writable);
    - file token có quyền `0400`, owner/group `<org_user>:<org_user>`, không phải symlink (chỉ `stat`, không đọc nội dung), không cho group/other đọc;
    - file env có quyền `0640` (`root:<org_user>`), đủ khoá và trỏ đúng `/srv/aidevteam-runner/orgs/<org_slug>/{repos,worktrees}` và `/etc/aidevteam-runner/orgs/<org_slug>.token`;
-   - trên toàn bộ các org đã cấu hình: không có hai org nào dùng chung thư mục `repos`/`worktrees`, file token, `WORKER_LABEL`, hay user/group Linux; mọi token/env của từng org không bị group/other đọc được;
-   - tổng `WORKER_CONCURRENCY` ≤ `--global-cap` (mặc định `3`), và host egress firewall (nếu kiểm) khớp UID của `<org_user>`.
+   - trên toàn bộ các org đã cấu hình: không có hai org nào dùng chung thư mục `repos`/`worktrees`, file token, `WORKER_LABEL`, hay user/group Linux, và không org nào thuộc nhóm `docker`; mọi token/env của từng org không bị group/other đọc được;
+   - tổng `WORKER_CONCURRENCY` ≤ `--global-cap` (mặc định `3`), host egress firewall khớp UID của `<org_user>`, và khi bật sandbox/`--test-image` có cảnh báo nếu chain `AIDEV-RUNNER-HOST-OUT` chưa có rule `tcp/443` cho rootless pull.
 
 7. **Bật service khi preflight PASS:**
 
@@ -200,16 +229,118 @@ Chạy các bước sau bằng quyền `root` trên VPS runner và máy operator
 4. Khởi động lại service:
    `sudo systemctl start "aidevteam-remote-worker@${ORG}"`
 
-## 5. Giới hạn cô lập khi còn `SupplementaryGroups=docker` (Cần Owner chọn)
+## 4b. Chuyển đổi org đang chạy với nhóm `docker` sang Docker rootless per-org (MO-10d)
+
+Áp dụng cho các org đã triển khai từ MO-10b (đang chạy dưới `<org_user>` có `SupplementaryGroups=docker` và `/var/run/docker.sock`):
+
+### Điều kiện chuẩn bị trên VPS runner (làm 1 lần)
+
+```bash
+sudo apt-get update && sudo apt-get install -y uidmap dbus-user-session docker-ce-rootless-extras
+```
+
+### Các bước chuyển đổi cho từng org
+
+1. **Xác định `<org_user>` và UID của org:**
+
+   ```bash
+   ORG=<org_slug>
+   ORG_USER="$(bash -c 'source deploy/runner/org-user-lib.sh && org_linux_user "$1"' _ "$ORG")"
+   ORG_UID="$(id -u "$ORG_USER")"
+   ```
+
+2. **Dừng service của org (drain run đang chạy theo `TimeoutStopSec=1000`):**
+
+   ```bash
+   sudo systemctl stop "aidevteam-remote-worker@${ORG}"
+   ```
+
+3. **Chạy `add-org-runner.sh` để chuyển sang rootless:**
+
+   Script tự giữ nguyên `.env` và `.token`, tạo home `/home/${ORG_USER}` nếu trước đó tạo với `--no-create-home`, **gỡ** `<org_user>` khỏi nhóm `docker`, cấp dải `/etc/subuid`/`/etc/subgid` không chồng lấn, bật linger, cài daemon rootless + `runsc`, cập nhật unit template và drop-in `user.conf`:
+
+   ```bash
+   sudo deploy/runner/add-org-runner.sh --org "$ORG"
+   ```
+
+4. **Pull lại `CODING_TEST_IMAGE` vào daemon rootless mới của `<org_user>`:**
+
+   Daemon rootless dùng `~/.local/share/docker`, **không** dùng chung cache image của `/var/lib/docker`:
+
+   ```bash
+   # Nếu image private trên ghcr.io, login bằng PAT read:packages dưới user org:
+   sudo -u "$ORG_USER" env HOME="/home/$ORG_USER" DOCKER_HOST="unix:///run/user/${ORG_UID}/docker.sock" docker login ghcr.io -u <owner> --password-stdin
+   sudo -u "$ORG_USER" env HOME="/home/$ORG_USER" DOCKER_HOST="unix:///run/user/${ORG_UID}/docker.sock" docker pull "ghcr.io/<owner>/aidevteam-runner@sha256:<digest>"
+   ```
+
+5. **Cập nhật host egress firewall allowlist (D6-9) & `CODING_TEST_USERNS_UID_BASE` (nếu bật sandbox):**
+
+   - Bổ sung IPv4 của `ghcr.io` + CDN (`tcp 443`) và DNS vào `/etc/aidevteam-runner/host-egress.allow`, rồi áp dụng lại:
+
+     ```bash
+     sudo deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --user "$ORG_USER" --apply
+     ```
+
+   - Nếu `CODING_TEST_SANDBOX_ENABLED=true`, kiểm tra `subuid_start` trong `/etc/subuid` (`grep "^${ORG_USER}:" /etc/subuid`) và đặt `CODING_TEST_USERNS_UID_BASE=$((subuid_start - 1))` trong `/etc/aidevteam-runner/orgs/${ORG}.env` (`UNVERIFIED` trên VPS thật).
+
+6. **Kiểm tra preflight và khởi động lại:**
+
+   ```bash
+   sudo deploy/runner/preflight.sh --control-center-url https://<domain>/api --org "$ORG" --test-image "ghcr.io/<owner>/aidevteam-runner@sha256:<digest>"
+   sudo systemctl start "aidevteam-remote-worker@${ORG}"
+   ```
+
+### Ước lượng RAM thêm mỗi daemon & lệnh đo cho operator
+
+- **Ước lượng RAM thêm mỗi daemon rootless (`rootlesskit` + `dockerd` + `containerd`):** `UNVERIFIED` cho tới khi đo trên VPS runner thật (dự kiến mỗi org daemon tiêu tốn thêm bộ nhớ nền riêng thay vì dùng chung 1 daemon trung tâm; cần theo dõi tổng RAM trên VPS 4 vCPU khi chạy 2–3 org đồng thời).
+- **Lệnh đo thực tế trên VPS cho operator:**
+
+  ```bash
+  # RSS/VSZ của tiến trình rootless daemon + worker theo từng org user:
+  ps -u "$ORG_USER" -o pid,ppid,rss:10,vsz:10,cmd
+  # Tổng quan bộ nhớ host & cgroup user slice:
+  free -m
+  systemctl status "user@${ORG_UID}.service"
+  systemd-cgtop -n 1 --depth=3 "user.slice/user-${ORG_UID}.slice"
+  ```
+
+### Rollback từ Docker rootless về nhóm `docker` (nếu rootless/`runsc` lỗi trên VPS)
+
+1. Dừng worker của org:
+   `sudo systemctl stop "aidevteam-remote-worker@${ORG}"`
+2. Đưa `<org_user>` trở lại nhóm `docker`:
+   `sudo usermod -aG docker "$ORG_USER"`
+3. Ghi drop-in rollback để gắn lại `SupplementaryGroups=docker`, bỏ `DOCKER_HOST` rootless và phụ thuộc `docker.service` hệ thống:
+
+   ```bash
+   cat <<EOF | sudo tee "/etc/systemd/system/aidevteam-remote-worker@${ORG}.service.d/user.conf" >/dev/null
+   [Unit]
+   After=docker.service
+   Requires=docker.service
+
+   [Service]
+   User=${ORG_USER}
+   Group=${ORG_USER}
+   SupplementaryGroups=docker
+   Environment=DOCKER_HOST=
+   EOF
+   sudo systemctl daemon-reload
+   ```
+
+4. Nếu đang bật `CODING_TEST_SANDBOX_ENABLED=true`, trả `CODING_TEST_USERNS_UID_BASE` về gốc `dockremap` trong `/etc/subuid` (từ `RUNNER_ISOLATION.md` bước 2).
+5. Khởi động lại worker (dùng lại `/var/run/docker.sock`):
+   `sudo systemctl start "aidevteam-remote-worker@${ORG}"`
+
+## 5. Quyết định cô lập Docker cho worker (Đã chọn Phương án A — D-2026-12-23-05)
 
 Việc tách user Linux per-org (MO-10b) chặn **truy cập trực tiếp qua hệ thống tệp host** và `/proc` giữa các org (worker của org A không mở được `.token`, `.env`, `repos`, `worktrees` của org B, và có rule `iptables -m owner --uid-owner` riêng).
 
-Tuy nhiên, **cô lập chưa hoàn toàn khi worker vẫn còn `SupplementaryGroups=docker`:** trên Linux, quyền truy cập Docker daemon socket (`/var/run/docker.sock`) **tương đương quyền `root` trên host**. Nếu tiến trình worker của một org bị chiếm quyền thực thi mã tuỳ ý, nó vẫn có thể gọi Docker API để tạo container mount `/etc/aidevteam-runner/orgs/<org khác>.token` hoặc ghi lên host. Task MO-10b **giữ nguyên** `SupplementaryGroups=docker` để không tự đổi mô hình Docker đang chạy D6-5/D6-7, và đề xuất 2 phương án để Owner quyết định cho bước tiếp theo:
+Tuy nhiên, ở MO-10b worker vẫn giữ `SupplementaryGroups=docker` (`/var/run/docker.sock` tương đương quyền `root` trên host). Owner đã chọn **Phương án A (D-2026-12-23-05)** và triển khai trong **MO-10d**:
 
-| Phương án | Mô tả | Ưu điểm | Nhược điểm / Việc cần kiểm chứng |
+| Phương án | Mô tả | Trạng thái | Lưu ý / Việc cần kiểm chứng trên VPS |
 |---|---|---|---|
-| **A. Docker rootless theo user** | Chạy `dockerd-rootless.sh` riêng cho từng `<org_user>` với socket riêng (`$XDG_RUNTIME_DIR/docker.sock`); bỏ `SupplementaryGroups=docker` khỏi unit template | Cô lập hoàn toàn daemon Docker, container, image cache và socket giữa các org; loại bỏ quyền tương đương `root` qua `/var/run/docker.sock` | Cần xác minh tương thích giữa `dockerd-rootless` với runtime `runsc` (gVisor), `userns-remap` và `setfacl` (D6-7), cũng như mức tiêu thụ RAM/CPU trên VPS 4 vCPU |
-| **B. Socket proxy chỉ cho phép tạo container gVisor** | Giữ 1 Docker daemon trung tâm, đặt proxy đứng trước `/var/run/docker.sock` (xác thực theo UID/socket per-org) chỉ cho phép `POST /containers/create` với `HostConfig.Runtime="runsc"`, `NetworkMode="none"`, `ReadonlyRootfs=true`, chỉ bind-mount đúng `/srv/aidevteam-runner/orgs/<slug>/worktrees/...`; từ chối bind `/etc/aidevteam-runner`, `--privileged`, `--userns=host` | Nhẹ tài nguyên trên VPS 4 vCPU, giữ nguyên cấu hình `runsc` + `userns-remap` D6-5/D6-7 | Cần triển khai và kiểm định bảo mật cho socket proxy (chặn bypass API Docker như `Binds`, `Mounts`, `Devices`, `CapAdd`) |
+| **A. Docker rootless theo user** | Chạy `dockerd-rootless.sh` riêng cho từng `<org_user>` với socket riêng (`/run/user/<uid>/docker.sock`); **bỏ** `SupplementaryGroups=docker` khỏi unit template | **ĐÃ CHỌN (D-2026-12-23-05, MO-10d)** | Tài liệu gVisor xác nhận hỗ trợ `runsc` dưới rootless (Method 2). Cần xác minh thực tế trên VPS: `runsc --ignore-cgroups` + giới hạn tài nguyên trên cgroup v2, ánh xạ `CODING_TEST_USERNS_UID_BASE=$((subuid_start - 1))` với `setfacl` (D6-7), và mức tiêu thụ RAM thêm cho mỗi daemon |
+| **B. Socket proxy chỉ cho phép tạo container gVisor** | Giữ 1 Docker daemon trung tâm, đặt proxy đứng trước `/var/run/docker.sock` chỉ cho phép `POST /containers/create` với `runsc` | Không chọn (giữ tham khảo) | — |
 
 ## 6. Giới hạn đồng thời (Cap) và đo R-36
 
@@ -238,11 +369,15 @@ ADR-009 §2.3 mô tả bố trí runner theo Compose project (`aidevteam-runner-
    - ADR-009 §2.3 ghi `/srv/runner/<org_slug>/` và `/etc/aidevteam/runner-<org_slug>.token` (`0600`).
    - Thực tế D6-4d đang dùng gốc `/srv/aidevteam-runner/` và `/etc/aidevteam-runner/` với file token quyền `0400` (`<org_user>:<org_user>`), file env quyền `0640` (`root:<org_user>`). MO-10 / MO-10b đặt theo cấu trúc D6-4d: `/srv/aidevteam-runner/orgs/<slug>/{repos,worktrees}`, `/etc/aidevteam-runner/orgs/<slug>.env` (`0640`), `/etc/aidevteam-runner/orgs/<slug>.token` (`0400`).
 3. **Docker socket và host egress firewall:**
-   ADR-009 §2.3 nêu "Docker network riêng" cho mỗi runner container. Trên mô hình systemd host, các instance của từng org đã tách user Linux riêng và có thể gắn `host-egress-firewall.sh --user <org_user>` riêng, nhưng vẫn dùng chung Docker daemon qua `SupplementaryGroups=docker` (xem giới hạn và 2 phương án ở mục 5). Các container chạy test của repo sản phẩm vẫn tách biệt bằng `--runtime runsc --network none --read-only` (D6-5).
+   ADR-009 §2.3 nêu "Docker network riêng" cho mỗi runner container. Trên mô hình systemd host, từ MO-10d mỗi org dùng user Linux riêng, Docker daemon rootless riêng (`/run/user/<uid>/docker.sock`, không còn `SupplementaryGroups=docker`) và gắn `host-egress-firewall.sh --user <org_user>` riêng (bao gồm traffic `docker pull` qua `ghcr.io` do chạy bằng UID của user). Các container chạy test của repo sản phẩm vẫn tách biệt bằng `--runtime runsc --network none --read-only` (D6-5).
 
 ## 8. Owner cần kiểm tra
 
-- Chọn phương án cô lập Docker cho worker (Phương án A: Docker rootless theo user, hoặc Phương án B: socket proxy chỉ cho phép tạo container gVisor) ở mục 5 để bỏ `SupplementaryGroups=docker`.
+- Xác minh thực tế trên VPS runner với Docker rootless + `runsc` (trạng thái hiện tại `UNVERIFIED`):
+  - `preflight.sh --org <slug> --test-image …` PASS trên daemon rootless thật;
+  - kiểm chứng `--memory`/`--cpus`/`--pids-limit` có hiệu lực trên host cgroup v2 khi `daemon.json` đặt `--ignore-cgroups` cho `runsc`;
+  - kiểm chứng D6-7 `setfacl` khi `CODING_TEST_USERNS_UID_BASE=$((subuid_start - 1))` (hoặc quyết định có cần sửa `test-sandbox.ts` hỗ trợ rootless offset riêng ở task sau);
+  - đo mức tiêu thụ RAM thực tế mỗi daemon rootless bằng `ps` / `systemd-cgtop` và cập nhật allowlist `host-egress.allow` với IP của `ghcr.io` + CDN.
 - Xác nhận chấp nhận 3 điểm lệch so với ADR-009 §2.3 ở mục 7 (giữ mô hình systemd `@.service` + drop-in `user.conf`, đường dẫn `/srv/aidevteam-runner/orgs/<slug>` và `/etc/aidevteam-runner/orgs/<slug>.token` mode `0400`).
-- Chạy `deploy/runner/measure-concurrency.sh` trên VPS runner thật khi kích hoạt nhiều org để chốt kết quả đo R-36 (`NOT RUN` ở MO-10 / MO-10b) và xác nhận cap `3` run trên 4 vCPU.
-- Bổ sung `bash tests/deploy/test_runner_per_org.sh` vào `.github/workflows/ci.yml` (nếu chưa có) vì task MO-10b không sửa `.github/`.
+- Chạy `deploy/runner/measure-concurrency.sh` trên VPS runner thật khi kích hoạt nhiều org để chốt kết quả đo R-36 (`NOT RUN` ở MO-10 / MO-10b / MO-10d) và xác nhận cap `3` run trên 4 vCPU.
+- Bổ sung `bash tests/deploy/test_runner_per_org.sh` vào `.github/workflows/ci.yml` (nếu chưa có) vì task MO-10d không sửa `.github/`.

@@ -1,10 +1,12 @@
-# MO-10 / MO-10b (ADR-009 §2.3 on D6-4d systemd model): per-org remote coding worker template on the runner VPS host.
+# MO-10 / MO-10b / MO-10d (ADR-009 §2.3 on D6-4d systemd model): per-org remote coding worker template on the runner VPS host.
 # Instantiated as aidevteam-remote-worker@<org_slug> by deploy/runner/add-org-runner.sh.
 #
 # - Runs under a dedicated Linux user/group per org (aidevrunner-%i by default; for slugs > 20 chars,
 #   add-org-runner.sh writes a drop-in user.conf overriding User=/Group= to fit Linux's 32-char limit).
-# - Keeps SupplementaryGroups=docker while gVisor container execution requires Docker daemon access
-#   (see docs/operations/RUNNER_PER_ORG.md for the docker group isolation caveat and options).
+# - Does NOT join the `docker` group (removed in MO-10d): each org user runs its own rootless Docker daemon,
+#   and add-org-runner.sh sets DOCKER_HOST=unix:///run/user/<uid>/docker.sock, BindPaths=/run/user/<uid>,
+#   ReadWritePaths=/run/user/<uid>, and After=/Requires=user@<uid>.service in drop-in user.conf
+#   (systemd specifier %U expands to the system manager's UID 0, not User=, so numeric UID is written in user.conf).
 # - Talks to Control Center only through the Worker API (D-2026-12-12-14); no DATABASE_URL, no GitHub App key,
 #   no ANTHROPIC_API_KEY on this host.
 # - The per-org worker token is read from WORKER_API_TOKEN_FILE (/etc/aidevteam-runner/orgs/%i.token, 0400),
@@ -14,14 +16,12 @@
 [Unit]
 Description=AI Dev Team remote coding worker for org %i (D-6 / MO-10)
 Wants=network-online.target
-After=network-online.target docker.service
-Requires=docker.service
+After=network-online.target
 
 [Service]
 Type=simple
 User=aidevrunner-%i
 Group=aidevrunner-%i
-SupplementaryGroups=docker
 EnvironmentFile=/etc/aidevteam-runner/orgs/%i.env
 Environment=NODE_ENV=production
 WorkingDirectory=/opt/aidevteam-runner/current/app
@@ -32,11 +32,13 @@ RestartSec=10
 KillSignal=SIGTERM
 TimeoutStopSec=1000
 
-# Hardening (systemd.exec). Writes only under this org's runner data directory.
+# Hardening (systemd.exec). Writes only under this org's runner data directory (and its /run/user/<uid> socket via drop-in).
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=yes
+# ProtectHome=tmpfs hides /home, /root, and /run/user behind empty read-only tmpfs mounts while allowing
+# per-org drop-in user.conf to expose only that org's /run/user/<uid> via BindPaths=/ReadWritePaths=.
+ProtectHome=tmpfs
 ReadWritePaths=/srv/aidevteam-runner/orgs/%i
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
