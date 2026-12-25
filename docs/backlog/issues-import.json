@@ -2136,8 +2136,19 @@
         "post-0.1",
         "phase:10"
       ],
+      "status": "MERGED",
+      "notes": "Giai đoạn MO-2; D-2026-12-23-05; bỏ worker khỏi nhóm docker; kiểm gVisor runsc trên rootless, đo RAM; điều kiện trước khi onboard org thứ hai có run thật; Owner review: Có (deploy) · MERGED residoken-wq/aidevteam#377 (25/12/2026), chưa áp dụng trên VPS; runsc --ignore-cgroups không giới hạn RAM/CPU container → MO-10e",
+      "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "MO-10e",
+      "title": "[MO-10e] Giới hạn RAM/CPU/số tiến trình bằng systemd cho runner rootless theo org",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
       "status": "TODO",
-      "notes": "Giai đoạn MO-2; D-2026-12-23-05; bỏ worker khỏi nhóm docker; kiểm gVisor runsc trên rootless, đo RAM; điều kiện trước khi onboard org thứ hai có run thật; Owner review: Có (deploy)",
+      "notes": "Sau MO-10d (#377): gVisor rootless chạy với --ignore-cgroups nên không giới hạn tài nguyên container; giới hạn ở slice user-<uid>.slice và unit worker (MemoryMax, MemoryHigh, CPUQuota, TasksMax); điều kiện trước khi bật runner rootless trên VPS; Owner review: Có (deploy)",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
@@ -2158,8 +2169,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có",
+      "status": "IN_PROGRESS",
+      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có · SDK-2a MERGED residoken-wq/aidevteam#376 (tool approvals, run_events, UI); SDK-2b (runner sdk_agent) đang làm",
       "source": "docs/architecture/ADR-013-agent-sdk-worker.md"
     },
     {
@@ -2213,8 +2224,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "Giai đoạn MO-3 (P1); ADT-018; sau G1",
+      "status": "MERGED",
+      "notes": "Giai đoạn MO-3 (P1); ADT-018; sau G1 · MERGED residoken-wq/aidevteam#372",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
