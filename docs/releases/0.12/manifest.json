@@ -1,0 +1,52 @@
+{
+  "manifest_version": 1,
+  "project_slug": "aidevteam",
+  "release_version": "0.12.0",
+  "kind": "release_train",
+  "target_sha": "f48d7e076a93fe1bcd3c25892acd2a26e5d7690f",
+  "images": [
+    {
+      "name": "api",
+      "ref": "ghcr.io/residoken-wq/aidevteam-api@sha256:5772dfd98a3c7e42233826ebb7b44837e9b5bd0e6e6f352862542807825c9313"
+    },
+    {
+      "name": "web",
+      "ref": "ghcr.io/residoken-wq/aidevteam-web@sha256:8d5b565c90ee676294aaeb57343ba16d45a08200dc2e8010695001f3b1f14dbf"
+    }
+  ],
+  "pipeline_runs": [
+    {
+      "workflow": "ci",
+      "run_id": "51709187094"
+    },
+    {
+      "workflow": "build-image",
+      "run_id": "51709187116"
+    }
+  ],
+  "pull_requests": [
+    362,
+    363,
+    364,
+    365,
+    366,
+    367,
+    368,
+    369,
+    370,
+    371,
+    372,
+    373,
+    374,
+    375,
+    376,
+    377,
+    378
+  ],
+  "migrations": [
+    "0057_sdk_agent_llm_proxy",
+    "0058_run_tool_approvals_events"
+  ],
+  "rollback_plan": "1. Backup DB trước khi migrate bằng /opt/aidevteam/backup.sh và ghi checksum.\n2. Nếu health check fail khi deploy, deploy.sh tự quay về release.prev.env.\n3. Rollback chủ động về ae2352ce99cf3785d034423a4377f620badfb15e (api: ghcr.io/residoken-wq/aidevteam-api@sha256:5b050d334753ca1ff0deed258a47bb429d7755fa2f31df6f0b21f56d78db3e18; web: ghcr.io/residoken-wq/aidevteam-web@sha256:5b538116b51688afc67cbd1f0b13b37df32062ee62edb6bc3dac715e9f8a3b19): sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/health/ready\n4. Không chạy migrate down trên production; nếu lỗi dữ liệu, khôi phục backup bằng restore.sh vào DB rỗng.",
+  "policy_version": "1.0.3"
+}
