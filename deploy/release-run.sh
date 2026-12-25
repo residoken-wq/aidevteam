@@ -139,7 +139,17 @@ running="$(dc ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
 if [ "$running" = "$want" ]; then ok "D1 running: $running"; else bad "D1 running: '$running' (expected '$want')"; fi
 n="$(sudo grep -cxF -e "IMAGE_API=${S[API_IMAGE]}" -e "IMAGE_WEB=${S[WEB_IMAGE]}" "$DEPLOY_DIR/release.env" 2>/dev/null)"
 if [ "$n" = 2 ]; then ok "D1 images are $VERSION"; else bad "D1 $DEPLOY_DIR/release.env does not point at the $VERSION images"; fi
-policy="$(dc logs --tail=200 api 2>&1 | grep -o 'policy_loaded version=[0-9.]*' | tail -n 1)"
+api_cid="$(dc ps -q api 2>/dev/null | head -n 1)"
+api_started=""
+if [ -n "$api_cid" ]; then
+  api_started="$(sudo docker inspect -f '{{.State.StartedAt}}' "$api_cid" 2>/dev/null | tr -d '[:space:]')"
+fi
+if [ -n "$api_started" ]; then
+  api_logs="$(dc logs --since "$api_started" api 2>&1)"
+else
+  api_logs="$(dc logs api 2>&1)"
+fi
+policy="$(printf '%s\n' "$api_logs" | grep -o 'policy_loaded version=[0-9.]*' | tail -n 1)"
 if [ -n "$policy" ]; then ok "D1 $policy"; else bad "D1 no policy_loaded line in api log"; fi
 if printf '%s\n' $EXPECTED_SERVICES | grep -qxF worker; then
   wlog="$(dc logs --tail=50 worker 2>&1 | grep -E 'worker started|worker failed|invalid worker configuration' | tail -n 3)"

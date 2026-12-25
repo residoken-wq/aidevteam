@@ -70,11 +70,19 @@ case "$sub" in
   run)
     # Detect whether this is deploy gate (admin-cli.js release gate), feature-flag check (node -e), or migrate (cli.js status/up)
     is_flag_check=0
+    flag_script=""
     is_gate_check=0
     migrate_cmd=""
+    expect_flag_script=0
     for arg in "$@"; do
+      if [ "$expect_flag_script" -eq 1 ]; then
+        flag_script="$arg"
+        expect_flag_script=0
+        continue
+      fi
       if [ "$arg" = "-e" ]; then
         is_flag_check=1
+        expect_flag_script=1
       elif [ "$arg" = "gate" ]; then
         is_gate_check=1
       elif [ "$arg" = "status" ] || [ "$arg" = "up" ]; then
@@ -94,7 +102,12 @@ case "$sub" in
 
     if [ "$is_flag_check" -eq 1 ]; then
       if [ -n "${FAKE_ENABLED_FLAGS:-}" ]; then
-        printf '%s\n' "$FAKE_ENABLED_FLAGS"
+        while IFS= read -r fk; do
+          [ -n "$fk" ] || continue
+          case "$flag_script" in
+            *"$fk"*) printf '%s\n' "$fk" ;;
+          esac
+        done <<< "$FAKE_ENABLED_FLAGS"
       fi
       exit 0
     fi
@@ -646,13 +659,15 @@ else
   bad "Test 25: --dry-run created evidence directory (rc=$rc)" "$out"
 fi
 
-# 26. New feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, WORKER_API_ENABLED, WORKER_API_CODING_ENABLED, WORKER_API_PUBLISH_ENABLED, CODING_RUNNER_ENABLED, CODING_RUNNER_REPO_SYNC_ENABLED, CODING_RUNNER_PUBLISH_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) trigger confirmation/non-TTY stop
+# 26. New feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, WORKER_API_ENABLED, WORKER_API_CODING_ENABLED, WORKER_API_PUBLISH_ENABLED, CODING_RUNNER_ENABLED, CODING_RUNNER_REPO_SYNC_ENABLED, CODING_RUNNER_PUBLISH_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED, SDK_AGENT_ENABLED) trigger confirmation/non-TTY stop
 T26_ENV="$TMP/rel26.env"; write_valid_env "$T26_ENV"
 f26=""
-for new_flag in SUPPORT_GATEWAY_ENABLED SUPPORT_RETENTION_ENABLED WORKER_API_ENABLED WORKER_API_CODING_ENABLED WORKER_API_PUBLISH_ENABLED CODING_RUNNER_ENABLED CODING_RUNNER_REPO_SYNC_ENABLED CODING_RUNNER_PUBLISH_ENABLED NOTIFICATION_EMAIL_ENABLED NOTIFICATION_RULES_ENABLED; do
+for new_flag in SUPPORT_GATEWAY_ENABLED SUPPORT_RETENTION_ENABLED WORKER_API_ENABLED WORKER_API_CODING_ENABLED WORKER_API_PUBLISH_ENABLED CODING_RUNNER_ENABLED CODING_RUNNER_REPO_SYNC_ENABLED CODING_RUNNER_PUBLISH_ENABLED NOTIFICATION_EMAIL_ENABLED NOTIFICATION_RULES_ENABLED SDK_AGENT_ENABLED; do
   T26_LOG="$TMP/t26_${new_flag}.log"; T26_MARK="$TMP/t26_${new_flag}.mark"; : > "$T26_LOG"; rm -f "$T26_MARK"
   out26="$(FAKE_ENABLED_FLAGS="$new_flag" run_release "$T26_LOG" "$T26_MARK" --release-env "$T26_ENV" --approval-ref "$APPROVAL")"; rc26=$?
   if [ "$rc26" -ne 2 ] \
+    || ! grep -qF "Feature flags checked: " <<<"$out26" \
+    || ! grep -qF "$new_flag" <<<"$(grep -F "Feature flags checked: " <<<"$out26")" \
     || ! grep -qF "Enabled feature flags: $new_flag" <<<"$out26" \
     || ! grep -qF "stdin is not a TTY" <<<"$out26" \
     || grep -q "^backup.sh" "$T26_LOG" \
@@ -661,7 +676,7 @@ for new_flag in SUPPORT_GATEWAY_ENABLED SUPPORT_RETENTION_ENABLED WORKER_API_ENA
   fi
 done
 if [ -z "$f26" ]; then
-  ok "Test 26: new feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, WORKER_API_ENABLED, WORKER_API_CODING_ENABLED, WORKER_API_PUBLISH_ENABLED, CODING_RUNNER_ENABLED, CODING_RUNNER_REPO_SYNC_ENABLED, CODING_RUNNER_PUBLISH_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED) stop on non-TTY before backup"
+  ok "Test 26: new feature flags (SUPPORT_GATEWAY_ENABLED, SUPPORT_RETENTION_ENABLED, WORKER_API_ENABLED, WORKER_API_CODING_ENABLED, WORKER_API_PUBLISH_ENABLED, CODING_RUNNER_ENABLED, CODING_RUNNER_REPO_SYNC_ENABLED, CODING_RUNNER_PUBLISH_ENABLED, NOTIFICATION_EMAIL_ENABLED, NOTIFICATION_RULES_ENABLED, SDK_AGENT_ENABLED) stop on non-TTY before backup"
 else
   bad "Test 26: new feature flag check failed ($f26)"
 fi
