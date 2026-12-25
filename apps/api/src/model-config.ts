@@ -102,3 +102,63 @@ export function resolveCodingModels(config: CodingModelConfig | undefined | null
 export function isAllowedCodingModel(config: CodingModelConfig | undefined | null, model: string): boolean {
   return resolveCodingModels(config).allowlist.includes(model);
 }
+
+/**
+ * GEM-1 (ADR-016 §3): which Gemini models the Gemini coding adapter may call. Separate from the Anthropic
+ * allowlist above. Empty by default: no Gemini model name is hard-coded, so every Gemini run fails with
+ * `model_not_allowed` until an operator lists a model that also has a price in the pricing table.
+ */
+export interface GeminiModelConfig {
+  provider: "google";
+  /** Exact model ids a google-account agent may be configured with. Empty = no Gemini run may start. */
+  allowlist: string[];
+}
+
+export const DEFAULT_GEMINI_MODEL_CONFIG: Readonly<GeminiModelConfig> = Object.freeze({
+  provider: "google",
+  allowlist: [],
+});
+
+export const geminiModelEnvShape = {
+  GEMINI_MODEL_ALLOWLIST: z
+    .string()
+    .optional()
+    .transform((v) => [...new Set((v ?? "").split(",").map((x) => x.trim()).filter(Boolean))]),
+};
+
+export interface GeminiModelEnvInput {
+  GEMINI_MODEL_ALLOWLIST: string[];
+}
+
+/** Fails startup when a listed Gemini model is malformed or has no price in the pricing table. */
+export function validateGeminiModelEnv(
+  data: GeminiModelEnvInput,
+  ctx: z.RefinementCtx,
+  pricingTable: PricingTable = DEFAULT_PRICING_TABLE,
+): void {
+  if (data.GEMINI_MODEL_ALLOWLIST.some((m) => !CODING_MODEL_RE.test(m))) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["GEMINI_MODEL_ALLOWLIST"],
+      message: "GEMINI_MODEL_ALLOWLIST must be comma-separated model ids (lowercase letters, digits, . and -)",
+    });
+    return;
+  }
+  const unpriced = data.GEMINI_MODEL_ALLOWLIST.filter((m) => !Object.hasOwn(pricingTable, m));
+  if (unpriced.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["GEMINI_MODEL_ALLOWLIST"],
+      message: `GEMINI_MODEL_ALLOWLIST has models without a price in the pricing table: ${unpriced.join(", ")}`,
+    });
+  }
+}
+
+export function buildGeminiModelConfig(data: GeminiModelEnvInput): GeminiModelConfig {
+  return { provider: "google", allowlist: [...data.GEMINI_MODEL_ALLOWLIST] };
+}
+
+/** Configured Gemini models, or the empty built-in default (every run fails closed). */
+export function resolveGeminiModels(config: GeminiModelConfig | undefined | null): GeminiModelConfig {
+  return config ?? { ...DEFAULT_GEMINI_MODEL_CONFIG, allowlist: [] };
+}

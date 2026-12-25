@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { loadConfig } from "../../src/config";
 import { DEFAULT_PRICING_TABLE } from "../../src/manager/pricing";
-import { codingModelEnvShape, isAllowedCodingModel, resolveCodingModels, validateCodingModelEnv } from "../../src/model-config";
+import {
+  codingModelEnvShape,
+  geminiModelEnvShape,
+  isAllowedCodingModel,
+  resolveCodingModels,
+  resolveGeminiModels,
+  validateCodingModelEnv,
+  validateGeminiModelEnv,
+} from "../../src/model-config";
 import { loadWorkerConfig } from "../../src/worker-config";
 
 const apiEnv = {
@@ -76,5 +84,48 @@ describe("AGT-1 coding model config", () => {
     expect(isAllowedCodingModel(undefined, "CLAUDE-OPUS-5-5")).toBe(false);
     expect(isAllowedCodingModel(undefined, "claude-opus-5")).toBe(false);
     expect(resolveCodingModels(null).managerModel).toBe("claude-opus-5-5");
+  });
+});
+
+describe("GEM-1 Gemini model config", () => {
+  function parseGemini(env: Record<string, string>, pricing = DEFAULT_PRICING_TABLE) {
+    return z
+      .object(geminiModelEnvShape)
+      .superRefine((d, ctx) => validateGeminiModelEnv(d, ctx, pricing))
+      .safeParse(env);
+  }
+
+  it("GEMINI_MODEL_ALLOWLIST defaults to empty on api and worker; no Gemini model is hard-coded", () => {
+    for (const c of [loadConfig(apiEnv).geminiModels, loadWorkerConfig(workerEnv).geminiModels]) {
+      expect(c).toEqual({ provider: "google", allowlist: [] });
+    }
+    expect(loadConfig({ ...apiEnv, GEMINI_MODEL_ALLOWLIST: " , " }).geminiModels?.allowlist).toEqual([]);
+    expect(resolveGeminiModels(undefined)).toEqual({ provider: "google", allowlist: [] });
+  });
+
+  it("an allowlisted Gemini model without a price → startup error on api and worker (fail closed)", () => {
+    expect(() => loadConfig({ ...apiEnv, GEMINI_MODEL_ALLOWLIST: "gemini-test-model" })).toThrow(
+      /GEMINI_MODEL_ALLOWLIST: .*without a price.*gemini-test-model/,
+    );
+    expect(() => loadWorkerConfig({ ...workerEnv, GEMINI_MODEL_ALLOWLIST: "gemini-test-model" })).toThrow(
+      /GEMINI_MODEL_ALLOWLIST: .*without a price/,
+    );
+  });
+
+  it("rejects malformed Gemini model ids", () => {
+    expect(() => loadConfig({ ...apiEnv, GEMINI_MODEL_ALLOWLIST: "Gemini Pro" })).toThrow(
+      /GEMINI_MODEL_ALLOWLIST must be comma-separated model ids/,
+    );
+  });
+
+  it("accepts a priced Gemini model (test-only price); trims and dedupes", () => {
+    const pricing = { ...DEFAULT_PRICING_TABLE, "gemini-test-model": { inputPer1M: 1, outputPer1M: 4, cacheReadPer1M: 0.1, cacheWritePer1M: 1 } };
+    const r = parseGemini({ GEMINI_MODEL_ALLOWLIST: " gemini-test-model ,gemini-test-model" }, pricing);
+    expect(r.success).toBe(true);
+    expect(r.data).toEqual({ GEMINI_MODEL_ALLOWLIST: ["gemini-test-model"] });
+  });
+
+  it("the shipped pricing table holds no Gemini price (UNVERIFIED, ADR-016 §3.3)", () => {
+    expect(Object.keys(DEFAULT_PRICING_TABLE).filter((m) => m.startsWith("gemini"))).toEqual([]);
   });
 });

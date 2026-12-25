@@ -2,7 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
-import { buildCodingModelConfig, codingModelEnvShape, type CodingModelConfig, validateCodingModelEnv } from "./model-config";
+import {
+  buildCodingModelConfig,
+  buildGeminiModelConfig,
+  codingModelEnvShape,
+  type CodingModelConfig,
+  geminiModelEnvShape,
+  type GeminiModelConfig,
+  validateCodingModelEnv,
+  validateGeminiModelEnv,
+} from "./model-config";
 
 /** Parse PORT from the environment. Fails closed on invalid values instead of guessing. */
 export function parsePort(raw: string | undefined, fallback = 3001): number {
@@ -1012,6 +1021,7 @@ const EnvSchema = z.object({
   ...workerApiEnvShape,
   ...sdkAgentEnvShape,
   ...codingModelEnvShape,
+  ...geminiModelEnvShape,
   ...providerSecretKekEnvShape,
   ...webAuthnEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
@@ -1170,6 +1180,7 @@ const EnvSchema = z.object({
   validateWorkerApiEnv(data, ctx);
   validateSdkAgentEnv(data, ctx);
   validateCodingModelEnv(data, ctx);
+  validateGeminiModelEnv(data, ctx);
   validateProviderSecretKekEnv(data, ctx);
   validateWebAuthnEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
@@ -1286,6 +1297,8 @@ export interface AppConfig {
   sdkAgent?: SdkAgentConfig;
   /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
   codingModels?: CodingModelConfig;
+  /** GEM-1: allowed Gemini models (empty by default = every Gemini run fails with model_not_allowed). */
+  geminiModels?: GeminiModelConfig;
   providerSecretKek?: ProviderSecretKekConfig;
   webauthn?: WebAuthnConfig;
 }
@@ -1384,6 +1397,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     workerApi: buildWorkerApiConfig(e),
     sdkAgent: buildSdkAgentConfig(e),
     codingModels: buildCodingModelConfig(e),
+    geminiModels: buildGeminiModelConfig(e),
     providerSecretKek: buildProviderSecretKekConfig(e),
     webauthn: buildWebAuthnConfig(e),
   };
