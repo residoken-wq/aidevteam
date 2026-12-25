@@ -123,7 +123,7 @@ export class PlatformOrgsController {
     return toDto(r.rows[0]);
   }
 
-  /** Set or rotate an encrypted Anthropic API key for any org's provider account (platform admin + step-up, SEC-3). */
+  /** Set or rotate an encrypted API key for any org's api-mode Anthropic/Google provider account (platform admin + step-up, SEC-3/GEM-3). */
   @RequirePlatformPermission("platform:org:write")
   @RequireRecentStepUp()
   @Put(":orgSlug/provider-accounts/:id/secret")
@@ -146,7 +146,7 @@ export class PlatformOrgsController {
     });
   }
 
-  /** Clear an encrypted Anthropic API key for any org's provider account (platform admin + step-up, SEC-3). */
+  /** Clear an encrypted API key for any org's Anthropic/Google provider account (platform admin + step-up, SEC-3/GEM-3). */
   @RequirePlatformPermission("platform:org:write")
   @RequireRecentStepUp()
   @Delete(":orgSlug/provider-accounts/:id/secret")
