@@ -14,8 +14,11 @@
 #     systemd lingering is enabled, /etc/subuid & /etc/subgid ranges (>=65536) exist without overlap,
 #     rootless Docker socket /run/user/<uid>/docker.sock is present and `docker info` (over that socket)
 #     confirms `rootless` and the `runsc` runtime, systemd template has no `SupplementaryGroups=docker` or
-#     `docker.service` dependency, and drop-in user.conf sets numeric DOCKER_HOST, BindPaths/ReadWritePaths
-#     for /run/user/<uid>, and After/Requires=user@<uid>.service;
+#     `docker.service` dependency, drop-in user.conf sets numeric DOCKER_HOST, BindPaths/ReadWritePaths
+#     for /run/user/<uid>, After/Requires=user@<uid>.service, and worker resource limits; per-org slice drop-in
+#     /etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf exists and `systemctl show` confirms
+#     non-infinity MemoryMax, MemoryHigh, MemorySwapMax=0, CPUQuotaPerSecUSec, and TasksMax on both
+#     user-<uid>.slice and aidevteam-remote-worker@<slug>.service;
 #   - the installed release (current/node, current/app/dist/remote-worker-main.js) is in place;
 #   - the worker token file: regular file, mode 0400, owner TARGET_USER (RUNNER_USER, or per-org user with --org), 32..256 bytes. Its content is NEVER read;
 #   - the env file: mode 0640, group TARGET_USER. Only the flag keys and CODING_TEST_USERNS_UID_BASE are read; its value is never printed;
@@ -436,6 +439,116 @@ if [ -n "$ORG" ]; then
       fi
     fi
   fi
+
+  # Per-org systemd resource limits drop-ins and active `systemctl show` properties (MO-10e)
+  check_limits_dropin_keys() {
+    local label="$1"; shift
+    local f line key val
+    local v_mem_high="" v_mem_max="" v_swap_max="" v_cpu_quota="" v_tasks_max=""
+    for f in "$@"; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+          MemoryHigh=*) v_mem_high="${line#MemoryHigh=}"; v_mem_high="${v_mem_high//[[:space:]]/}" ;;
+          MemoryMax=*) v_mem_max="${line#MemoryMax=}"; v_mem_max="${v_mem_max//[[:space:]]/}" ;;
+          MemorySwapMax=*) v_swap_max="${line#MemorySwapMax=}"; v_swap_max="${v_swap_max//[[:space:]]/}" ;;
+          CPUQuota=*) v_cpu_quota="${line#CPUQuota=}"; v_cpu_quota="${v_cpu_quota//[[:space:]]/}" ;;
+          TasksMax=*) v_tasks_max="${line#TasksMax=}"; v_tasks_max="${v_tasks_max//[[:space:]]/}" ;;
+        esac
+      done < "$f"
+    done
+    local missing=()
+    for pair in "MemoryHigh:$v_mem_high" "MemoryMax:$v_mem_max" "CPUQuota:$v_cpu_quota" "TasksMax:$v_tasks_max"; do
+      key="${pair%%:*}"; val="${pair#*:}"
+      if [ -z "$val" ] || [ "$val" = "infinity" ]; then
+        missing+=("$key")
+      fi
+    done
+    if [ "$v_swap_max" != "0" ]; then
+      missing+=("MemorySwapMax=0")
+    fi
+    if [ "${#missing[@]}" -eq 0 ]; then
+      ok "$label drop-in sets MemoryHigh/MemoryMax/MemorySwapMax=0/CPUQuota/TasksMax"
+    else
+      bad "$label drop-in missing or infinity resource limit(s): ${missing[*]}"
+    fi
+  }
+
+  check_systemctl_limits() {
+    local unit="$1"
+    if ! command -v systemctl >/dev/null 2>&1; then
+      bad "systemctl not found (cannot check active resource limits for $unit)"
+      return 1
+    fi
+    local show_out
+    if ! show_out="$(systemctl show "$unit" -p MemoryMax -p MemoryHigh -p MemorySwapMax -p CPUQuotaPerSecUSec -p TasksMax 2>/dev/null)"; then
+      bad "systemctl show failed for $unit"
+      return 1
+    fi
+    local s_mem_max="" s_mem_high="" s_swap_max="" s_cpu="" s_tasks="" line
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%$'\r'}"
+      case "$line" in
+        MemoryMax=*) s_mem_max="${line#MemoryMax=}"; s_mem_max="${s_mem_max//[[:space:]]/}" ;;
+        MemoryHigh=*) s_mem_high="${line#MemoryHigh=}"; s_mem_high="${s_mem_high//[[:space:]]/}" ;;
+        MemorySwapMax=*) s_swap_max="${line#MemorySwapMax=}"; s_swap_max="${s_swap_max//[[:space:]]/}" ;;
+        CPUQuotaPerSecUSec=*) s_cpu="${line#CPUQuotaPerSecUSec=}"; s_cpu="${s_cpu//[[:space:]]/}" ;;
+        TasksMax=*) s_tasks="${line#TasksMax=}"; s_tasks="${s_tasks//[[:space:]]/}" ;;
+      esac
+    done <<< "$show_out"
+
+    local bad_props=() pair key val
+    for pair in "MemoryMax:$s_mem_max" "MemoryHigh:$s_mem_high" "CPUQuotaPerSecUSec:$s_cpu" "TasksMax:$s_tasks"; do
+      key="${pair%%:*}"; val="${pair#*:}"
+      if [ -z "$val" ] || [ "$val" = "infinity" ] || [ "$val" = "[notset]" ] || [ "$val" = "18446744073709551615" ] || [ "$val" = "0" ]; then
+        bad_props+=("${key}=${val:-unset}")
+      fi
+    done
+    if [ "$s_swap_max" != "0" ]; then
+      bad_props+=("MemorySwapMax=${s_swap_max:-unset}")
+    fi
+    if [ "${#bad_props[@]}" -eq 0 ]; then
+      ok "systemctl show $unit enforces non-infinity limits (MemoryMax=$s_mem_max, CPUQuotaPerSecUSec=$s_cpu, TasksMax=$s_tasks)"
+    else
+      bad "systemctl show $unit has unset/infinity resource limits: ${bad_props[*]}"
+    fi
+  }
+
+  if [[ "$org_uid" =~ ^[0-9]+$ ]]; then
+    SLICE_DROPIN_FILE="$SYSTEMD_DIR/user-${org_uid}.slice.d/50-aidevteam-limits.conf"
+    if [ -L "$SLICE_DROPIN_FILE" ]; then
+      bad "slice limits drop-in is a symlink: $SLICE_DROPIN_FILE"
+    elif [ ! -f "$SLICE_DROPIN_FILE" ]; then
+      bad "slice limits drop-in missing: $SLICE_DROPIN_FILE (run deploy/runner/add-org-runner.sh --org $ORG)"
+    else
+      read -r sd_mode sd_user <<<"$(stat -c '%a %U' "$SLICE_DROPIN_FILE" 2>/dev/null || echo '? ?')"
+      if [ "$sd_user" = "root" ] && { [ "$sd_mode" = "644" ] || [ "$sd_mode" = "640" ] || [ "$sd_mode" = "600" ] || [ "$sd_mode" = "444" ] || [ "$sd_mode" = "440" ] || [ "$sd_mode" = "400" ]; }; then
+        ok "slice limits drop-in $SLICE_DROPIN_FILE owned by root (mode $sd_mode)"
+      else
+        bad "slice limits drop-in $SLICE_DROPIN_FILE permissions are $sd_mode $sd_user, want root and not group/world writable"
+      fi
+      check_limits_dropin_keys "slice user-${org_uid}.slice" "$SLICE_DROPIN_FILE"
+    fi
+    check_systemctl_limits "user-${org_uid}.slice"
+  fi
+
+  WORKER_DROPIN_DIR="$SYSTEMD_DIR/aidevteam-remote-worker@${ORG}.service.d"
+  if [ -d "$WORKER_DROPIN_DIR" ]; then
+    worker_dropins=()
+    for wd in "$WORKER_DROPIN_DIR/"*.conf; do
+      [ -e "$wd" ] || continue
+      if [ -L "$wd" ]; then
+        bad "worker drop-in is a symlink: $wd"
+      elif [ -f "$wd" ]; then
+        worker_dropins+=("$wd")
+      fi
+    done
+    if [ "${#worker_dropins[@]}" -gt 0 ]; then
+      check_limits_dropin_keys "worker aidevteam-remote-worker@${ORG}.service" "${worker_dropins[@]}"
+    fi
+  fi
+  check_systemctl_limits "aidevteam-remote-worker@${ORG}.service"
 
   for parent_dir in "$RUNNER_DATA" "$RUNNER_DATA/orgs" "$RUNNER_ETC" "$RUNNER_ETC/orgs"; do
     if [ -L "$parent_dir" ]; then
