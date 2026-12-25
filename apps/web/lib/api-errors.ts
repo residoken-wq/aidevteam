@@ -71,6 +71,8 @@ const CONFLICTS: Record<string, string> = {
   kb_document_not_approved: "Chỉ có thể lưu trữ tài liệu KB đang ở trạng thái đã duyệt.",
   kb_document_archive_conflict: "Trạng thái tài liệu KB vừa thay đổi, vui lòng tải lại trang.",
   kb_document_already_reviewed: "Tài liệu KB này vừa được xử lý ở nơi khác, vui lòng tải lại trang.",
+  passkey_already_registered: "Passkey này đã được đăng ký trước đó.",
+  passkey_not_registered: "Bạn chưa đăng ký passkey nào. Vui lòng thêm passkey tại trang Hồ sơ trước khi xác thực lại.",
 };
 
 const UPSTREAM_502: Record<string, string> = {
@@ -119,6 +121,16 @@ export function apiErrorMessage(status: number, body: unknown): string {
   if (status === 502 && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(UPSTREAM_502, b.message)) return UPSTREAM_502[b.message]!;
   if (status === 502) return "Lỗi kết nối tới GitHub API. Vui lòng thử lại sau.";
   if (status === 429) return "Hàng đợi đã đầy hoặc có quá nhiều yêu cầu. Vui lòng thử lại sau.";
+  if (status === 403 && typeof b.message === "string" && b.message === "step_up_required") {
+    return "Cần xác thực lại bằng passkey trước khi thực hiện thao tác này.";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "passkey_unavailable") {
+    return "Xác thực passkey chưa được cấu hình trên máy chủ.";
+  }
+  if (status === 400 && typeof b.message === "string") {
+    if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";
+    if (b.message === "passkey_verification_failed") return "Xác thực passkey không thành công. Vui lòng thử lại.";
+  }
   if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
   if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
   if (status === 404) return "Không tìm thấy.";

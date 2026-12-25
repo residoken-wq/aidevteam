@@ -67,3 +67,7 @@ docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env
 - Tin subnet nội bộ → `req.ip` = IP người dùng do NPM ghi; giá trị giả mà client tự chèn phía trước bị bỏ qua.
 - **Chưa kiểm chứng:** NPM có đặt `X-Forwarded-For` (dạng `$proxy_add_x_forwarded_for`) hay không — kiểm tra ở bước 5 mục 4. Nếu NPM không đặt, mọi người dùng bị đếm chung một IP (của NPM) → giới hạn 5 lần sẽ áp cho cả hệ thống; khi đó báo lại để điều chỉnh.
 - Cổng `3301` chỉ được để NPM truy cập (rule `DOCKER-USER`, CICD.md §3.4); nếu không, máy khác trong LAN có thể tự đặt `X-Forwarded-For` giả.
+
+## 6. Passkey (WebAuthn) và Step-up (SEC-2)
+
+Xem hướng dẫn cấu hình `WEBAUTHN_RP_ID`, `WEBAUTHN_RP_NAME`, `WEBAUTHN_ORIGIN` cho staging/production và quy trình thu hồi passkey bằng admin CLI tại [PASSKEY_SETUP.md](PASSKEY_SETUP.md).
