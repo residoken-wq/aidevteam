@@ -25,7 +25,7 @@ import {
 import { legacyInstallationFallbackFromConfig } from "../github/org-installation";
 import { ManagerError } from "../manager/errors";
 import { ClaudeCodingAdapter } from "../providers/claude-coding-adapter";
-import { CodingAdapterResolver } from "../providers/coding-adapter-resolver";
+import { createCodingAdapterResolver } from "../providers/coding-adapters";
 import { APP_CONFIG, DB_POOL, WORKER_RUN_DEPS } from "../tokens";
 import { approvedContract, describeTask, loadCodingRunContext, runBranchName, type CodingRunContext } from "./coding-runner";
 
@@ -268,9 +268,7 @@ export class WorkerRunService {
   private proposer(deps: WorkerRunDeps): CodingProposer {
     this.proposerInstance ??=
       deps.proposer ??
-      new CodingAdapterResolver(this.pool, {
-        adapters: { anthropic: new ClaudeCodingAdapter(this.pool, this.config) },
-      });
+      createCodingAdapterResolver(this.pool, this.config, new ClaudeCodingAdapter(this.pool, this.config));
     return this.proposerInstance;
   }
 

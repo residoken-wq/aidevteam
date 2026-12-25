@@ -4,13 +4,16 @@ import { z } from "zod";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 import {
   buildCodingModelConfig,
+  buildGeminiCodingConfig,
   buildGeminiModelConfig,
   codingModelEnvShape,
   type CodingModelConfig,
+  geminiCodingEnvShape,
+  type GeminiCodingConfig,
   geminiModelEnvShape,
   type GeminiModelConfig,
   validateCodingModelEnv,
-  validateGeminiModelEnv,
+  validateGeminiCodingEnv,
 } from "./model-config";
 
 /** Parse PORT from the environment. Fails closed on invalid values instead of guessing. */
@@ -1022,6 +1025,7 @@ const EnvSchema = z.object({
   ...sdkAgentEnvShape,
   ...codingModelEnvShape,
   ...geminiModelEnvShape,
+  ...geminiCodingEnvShape,
   ...providerSecretKekEnvShape,
   ...webAuthnEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
@@ -1180,7 +1184,7 @@ const EnvSchema = z.object({
   validateWorkerApiEnv(data, ctx);
   validateSdkAgentEnv(data, ctx);
   validateCodingModelEnv(data, ctx);
-  validateGeminiModelEnv(data, ctx);
+  validateGeminiCodingEnv(data, ctx);
   validateProviderSecretKekEnv(data, ctx);
   validateWebAuthnEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
@@ -1299,6 +1303,8 @@ export interface AppConfig {
   codingModels?: CodingModelConfig;
   /** GEM-1: allowed Gemini models (empty by default = every Gemini run fails with model_not_allowed). */
   geminiModels?: GeminiModelConfig;
+  /** GEM-2: GEMINI_CODING_ENABLED, instance cap and config-driven Gemini prices (all off/empty by default). */
+  geminiCoding?: GeminiCodingConfig;
   providerSecretKek?: ProviderSecretKekConfig;
   webauthn?: WebAuthnConfig;
 }
@@ -1398,6 +1404,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     sdkAgent: buildSdkAgentConfig(e),
     codingModels: buildCodingModelConfig(e),
     geminiModels: buildGeminiModelConfig(e),
+    geminiCoding: buildGeminiCodingConfig(e),
     providerSecretKek: buildProviderSecretKekConfig(e),
     webauthn: buildWebAuthnConfig(e),
   };

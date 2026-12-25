@@ -224,7 +224,7 @@ describe("GEM-1 GeminiCodingAdapter (database)", { timeout: 60_000 }, () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("real budget with an org budget for google: provider_usage still only accepts 'anthropic' (GEM-2 needs a migration), so the run fails before any call", async () => {
+  it("real budget with an org budget for google: GEM-2 migration lets provider_usage record the google row", async () => {
     await pool.query(
       "INSERT INTO org_budgets (org_id, provider, monthly_budget_usd_micros, timezone) VALUES ($1, 'google', 5000000, 'Asia/Ho_Chi_Minh')",
       [orgId],
@@ -238,9 +238,13 @@ describe("GEM-1 GeminiCodingAdapter (database)", { timeout: 60_000 }, () => {
       client,
     });
     const acct = await googleAccount();
-    const err = await gemini.proposePatch(orgId, input, { providerAccountId: acct, model: MODEL }).catch((e: unknown) => e);
-    expect((err as { code?: string }).code).toBe("23514"); // check_violation on provider_usage.provider
-    expect(calls).toHaveLength(0);
-    expect(JSON.stringify(err)).not.toContain(fakeKey);
+    await expect(gemini.proposePatch(orgId, input, { providerAccountId: acct, model: MODEL })).resolves.toEqual(proposal);
+    expect(calls).toHaveLength(1);
+    const usage = await pool.query<{ provider: string; status: string }>(
+      "SELECT provider, status FROM provider_usage WHERE provider_account_id = $1",
+      [acct],
+    );
+    expect(usage.rows).toEqual([{ provider: "google", status: "completed" }]);
+    expect(JSON.stringify(usage.rows)).not.toContain(fakeKey);
   });
 });

@@ -34,6 +34,11 @@ export function buildCodingAdapterRegistry(input: CodingAdapterRegistryInput): C
 
 export interface CodingAdapterResolverOptions {
   adapters: CodingAdapterRegistry;
+  /**
+   * GEM-2: providers whose adapter exists but is switched off by configuration (e.g. `google` while
+   * GEMINI_CODING_ENABLED=false). A bound account of such a provider fails with `provider_adapter_disabled`.
+   */
+  disabledProviders?: readonly string[];
   /** Provider used when the agent has no provider account bound (today: anthropic, the default key). */
   defaultProvider?: string;
 }
@@ -53,6 +58,7 @@ interface RunBinding {
 export class CodingAdapterResolver {
   private readonly adapters: CodingAdapterRegistry;
   private readonly defaultProvider: string;
+  private readonly disabledProviders: ReadonlySet<string>;
 
   constructor(
     private readonly pool: Pool,
@@ -60,6 +66,7 @@ export class CodingAdapterResolver {
   ) {
     this.adapters = options.adapters;
     this.defaultProvider = options.defaultProvider ?? "anthropic";
+    this.disabledProviders = new Set(options.disabledProviders ?? []);
   }
 
   async proposePatch(
@@ -86,19 +93,43 @@ export class CodingAdapterResolver {
     });
   }
 
-  /** The adapter for an agent's provider account; throws `provider_adapter_unavailable` when none is registered. */
+  /**
+   * The adapter for an agent's provider account. Fails closed, before any provider call, with
+   * `provider_usage_mode_assisted` (account is `assisted`), `provider_adapter_disabled` (adapter switched off)
+   * or `provider_adapter_unavailable` (no adapter for the provider).
+   */
   async adapterFor(orgId: string, providerAccountId: string | null): Promise<CodingAdapter> {
     let provider = this.defaultProvider;
     if (providerAccountId !== null) {
-      const r = await this.pool.query<{ provider: string }>(
-        "SELECT provider FROM provider_accounts WHERE id = $1 AND org_id = $2",
+      const r = await this.pool.query<{ provider: string; usage_mode: string }>(
+        "SELECT provider, usage_mode FROM provider_accounts WHERE id = $1 AND org_id = $2",
         [providerAccountId, orgId],
       );
       // An account that is not in this org is left to the adapter's key resolver, which rejects it
       // (provider_key_unavailable); it never selects another org's provider.
-      provider = r.rows[0]?.provider ?? this.defaultProvider;
+      const row = r.rows[0];
+      provider = row?.provider ?? this.defaultProvider;
+      if (row && row.usage_mode !== "api") {
+        await writeAudit(this.pool, {
+          action: "coding.provider_usage_mode_assisted",
+          orgId,
+          metadata: { provider, providerAccountId },
+        });
+        throw new ManagerError(
+          "provider_usage_mode_assisted",
+          "The agent's provider account is in assisted mode; the platform does not call the provider for it",
+        );
+      }
     }
     const adapter = Object.hasOwn(this.adapters, provider) ? this.adapters[provider] : undefined;
+    if (!adapter && this.disabledProviders.has(provider)) {
+      await writeAudit(this.pool, {
+        action: "coding.provider_adapter_disabled",
+        orgId,
+        metadata: { provider, providerAccountId },
+      });
+      throw new ManagerError("provider_adapter_disabled", "The coding adapter for the agent's provider is switched off");
+    }
     if (!adapter) {
       await writeAudit(this.pool, {
         action: "coding.provider_adapter_unavailable",

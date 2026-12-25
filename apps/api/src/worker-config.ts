@@ -32,13 +32,16 @@ import {
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
 import {
   buildCodingModelConfig,
+  buildGeminiCodingConfig,
   buildGeminiModelConfig,
   codingModelEnvShape,
   type CodingModelConfig,
+  geminiCodingEnvShape,
+  type GeminiCodingConfig,
   geminiModelEnvShape,
   type GeminiModelConfig,
   validateCodingModelEnv,
-  validateGeminiModelEnv,
+  validateGeminiCodingEnv,
 } from "./model-config";
 
 const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
@@ -162,6 +165,7 @@ const WorkerEnvSchema = z
     ...workerApiEnvShape,
     ...codingModelEnvShape,
     ...geminiModelEnvShape,
+    ...geminiCodingEnvShape,
     ...providerSecretKekEnvShape,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
@@ -314,7 +318,7 @@ const WorkerEnvSchema = z
     validateNotificationEmailEnv(e, ctx);
     validateWorkerApiEnv(e, ctx);
     validateCodingModelEnv(e, ctx);
-    validateGeminiModelEnv(e, ctx);
+    validateGeminiCodingEnv(e, ctx);
     validateProviderSecretKekEnv(e, ctx);
   });
 
@@ -364,6 +368,8 @@ export interface WorkerConfig {
   codingModels?: CodingModelConfig;
   /** GEM-1: allowed Gemini models (empty by default). */
   geminiModels?: GeminiModelConfig;
+  /** GEM-2: GEMINI_CODING_ENABLED, instance cap and config-driven Gemini prices (all off/empty by default). */
+  geminiCoding?: GeminiCodingConfig;
   providerSecretKek?: ProviderSecretKekConfig;
 }
 
@@ -507,6 +513,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     workerApi: buildWorkerApiConfig(e),
     codingModels: buildCodingModelConfig(e),
     geminiModels: buildGeminiModelConfig(e),
+    geminiCoding: buildGeminiCodingConfig(e),
     providerSecretKek: buildProviderSecretKekConfig(e),
   };
 }
