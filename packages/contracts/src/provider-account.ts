@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DescriptionSchema, ListQuerySchema, NameSchema, SlugSchema } from "./common";
+import { DescriptionSchema, ListQuerySchema, NameSchema, rejectNullBytes, SlugSchema } from "./common";
 
 /**
  * Provider account contracts (P2-07, MO-06b).
@@ -52,6 +52,7 @@ export const ProviderAccountSchema = z
     name: z.string(),
     provider: ProviderSchema,
     secretRefStatus: SecretRefStatusSchema,
+    keyHint: z.string().length(4).nullable(),
     description: z.string().nullable(),
     licenseStatus: LicenseStatusSchema,
     createdAt: z.string(),
@@ -59,6 +60,36 @@ export const ProviderAccountSchema = z
     archivedAt: z.string().nullable(),
   })
   .strict();
+
+export const ProviderAccountSecretSetSchema = z
+  .object({
+    apiKey: rejectNullBytes(
+      z
+        .string()
+        .min(16, "invalid_api_key")
+        .max(512, "invalid_api_key")
+        .regex(/^[\x21-\x7e]+$/, "invalid_api_key"),
+    ),
+  })
+  .strict();
+export type ProviderAccountSecretSet = z.infer<typeof ProviderAccountSecretSetSchema>;
+
+export const ProviderAccountSecretSetResponseSchema = z
+  .object({
+    status: z.literal("configured"),
+    keyHint: z.string().length(4),
+    kekVersion: z.number().int().positive(),
+    updatedAt: z.string(),
+  })
+  .strict();
+export type ProviderAccountSecretSetResponse = z.infer<typeof ProviderAccountSecretSetResponseSchema>;
+
+export const ProviderAccountSecretClearResponseSchema = z
+  .object({
+    status: z.literal("missing"),
+  })
+  .strict();
+export type ProviderAccountSecretClearResponse = z.infer<typeof ProviderAccountSecretClearResponseSchema>;
 
 export const ProviderAccountListQuerySchema = ListQuerySchema;
 

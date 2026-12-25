@@ -4,6 +4,9 @@ import {
   ProviderAccountCreateSchema,
   ProviderAccountLicenseChangeSchema,
   ProviderAccountSchema,
+  ProviderAccountSecretClearResponseSchema,
+  ProviderAccountSecretSetResponseSchema,
+  ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
   SecretRefStatusSchema,
 } from "./provider-account";
@@ -74,10 +77,11 @@ describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-0
     },
   );
 
-  it("ProviderAccountSchema includes secretRefStatus and rejects secretRef", () => {
+  it("ProviderAccountSchema includes secretRefStatus and keyHint and rejects secretRef", () => {
     const full = {
       ...valid,
       secretRefStatus: "missing",
+      keyHint: null,
       description: null,
       licenseStatus: "unverified",
       createdAt: "2026-11-28T00:00:00.000Z",
@@ -85,8 +89,29 @@ describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-0
       archivedAt: null,
     };
     expect(ProviderAccountSchema.parse(full)).toEqual(full);
-    expect(ProviderAccountSchema.safeParse({ ...full, secretRefStatus: "configured" }).success).toBe(true);
+    expect(ProviderAccountSchema.safeParse({ ...full, secretRefStatus: "configured", keyHint: "abcd" }).success).toBe(true);
+    expect(ProviderAccountSchema.safeParse({ ...full, keyHint: "abc" }).success).toBe(false);
     expect(ProviderAccountSchema.safeParse({ ...full, secretRef: "env:AIDEV_SECRET_X" }).success).toBe(false);
     expect(ProviderAccountSchema.safeParse({ ...full, licenseStatus: "unknown" }).success).toBe(false);
+  });
+
+  it("ProviderAccountSecretSetSchema validates apiKey strictly without extra fields", () => {
+    expect(ProviderAccountSecretSetSchema.parse({ apiKey: FAKE_KEY })).toEqual({ apiKey: FAKE_KEY });
+    expect(ProviderAccountSecretSetSchema.safeParse({ apiKey: "short" }).success).toBe(false);
+    expect(ProviderAccountSecretSetSchema.safeParse({ apiKey: `${FAKE_KEY} space` }).success).toBe(false);
+    expect(ProviderAccountSecretSetSchema.safeParse({ apiKey: FAKE_KEY, orgId: "org-1" }).success).toBe(false);
+    expect(ProviderAccountSecretSetSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("ProviderAccountSecretSetResponseSchema and ClearResponseSchema match expected contracts", () => {
+    expect(
+      ProviderAccountSecretSetResponseSchema.parse({
+        status: "configured",
+        keyHint: "fake",
+        kekVersion: 1,
+        updatedAt: "2026-12-25T00:00:00.000Z",
+      }),
+    ).toBeDefined();
+    expect(ProviderAccountSecretClearResponseSchema.parse({ status: "missing" })).toEqual({ status: "missing" });
   });
 });
