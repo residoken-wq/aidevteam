@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
-# add-org-runner.sh — run BY A HUMAN OPERATOR, as root, on the runner VPS (MO-10 / ADR-009 §2.3).
-# Provisions or disables a per-org remote worker systemd instance (aidevteam-remote-worker@<org_slug>).
+# add-org-runner.sh — run BY A HUMAN OPERATOR, as root, on the runner VPS (MO-10 / MO-10b / MO-10d).
+# Provisions or disables a per-org remote worker systemd instance (aidevteam-remote-worker@<org_slug>)
+# with a dedicated per-org Linux user and an isolated per-org rootless Docker daemon (no `docker` group).
 #
 # What it does (add mode, default):
 #   1. Validates --org <slug>, --label, --concurrency (1|2), and total VPS concurrency against --global-cap (default 3).
-#   2. Derives a safe <=32-char per-org Linux user/group (aidevrunner-<slug> or adr-<prefix>-<hash6>) and creates
-#      the system user/group (`useradd --system --no-create-home --shell /usr/sbin/nologin`) if missing.
-#   3. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (0750, owner <user>:<group>), installs the
+#   2. Derives a safe <=32-char per-org Linux user/group (aidevrunner-<slug> or adr-<prefix>-<hash6>), creates
+#      the system user/group with a home directory (`--create-home --shell /usr/sbin/nologin`) if missing,
+#      and removes the user from the `docker` group if present.
+#   3. Allocates non-overlapping /etc/subuid and /etc/subgid ranges (>= 65536 IDs, idempotent), enables
+#      systemd lingering (`loginctl enable-linger`), installs rootless Docker via `dockerd-rootless-setuptool.sh`,
+#      and configures gVisor (`runsc` with `--ignore-cgroups`) in the user's `~/.config/docker/daemon.json`.
+#   4. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (0750, owner <user>:<group>), installs the
 #      template unit aidevteam-remote-worker@.service, and writes drop-in
-#      /etc/systemd/system/aidevteam-remote-worker@<slug>.service.d/user.conf (User=<user>, Group=<group>).
-#   4. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:<group>) from remote-worker.env.example ONLY if
+#      /etc/systemd/system/aidevteam-remote-worker@<slug>.service.d/user.conf with User=<user>, Group=<group>,
+#      DOCKER_HOST=unix:///run/user/<uid>/docker.sock, BindPaths/ReadWritePaths=/run/user/<uid>, and
+#      After=/Requires=user@<uid>.service.
+#   5. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:<group>) from remote-worker.env.example ONLY if
 #      missing (never overwrites an existing env file, never reads or prints any token content). If an existing
 #      env/token file is present, normalizes ownership/mode (env 0640 root:<group>, token 0400 <user>:<group>).
-#   5. Prints next steps: create an org runner credential via Control Center admin CLI, write the token (0400),
-#      run preflight.sh --org <slug>, then `systemctl enable --now aidevteam-remote-worker@<slug>`.
+#   6. Prints next steps: create an org runner credential via Control Center admin CLI, write the token (0400),
+#      update host-egress allowlist (including ghcr.io/CDN for rootless image pulls), run preflight.sh --org <slug>,
+#      then `systemctl enable --now aidevteam-remote-worker@<slug>`.
 #
 # What it does (--remove):
 #   Runs `systemctl disable --now aidevteam-remote-worker@<slug>` and prints credential revocation instructions.
@@ -26,10 +34,14 @@
 # Env (defaults in brackets; tests override them):
 #   RUNNER_DATA [/srv/aidevteam-runner]  RUNNER_ETC [/etc/aidevteam-runner]
 #   SYSTEMD_DIR [/etc/systemd/system]    RUNNER_USER [aidevrunner]
+#   SUBUID_FILE [/etc/subuid]            SUBGID_FILE [/etc/subgid]
+#   USER_HOME_BASE [/home]               SUBID_RANGE_START [200000]
+#   SUBID_COUNT [65536]                  ROOTLESS_SETUPTOOL [dockerd-rootless-setuptool.sh]
+#   RUNSC_PATH [resolved from PATH]
 
 set -euo pipefail
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 die_arg() { echo "ERROR: $1" >&2; exit 2; }
 die_err() { echo "ERROR: $1" >&2; exit 1; }
 
@@ -38,6 +50,13 @@ RUNNER_DATA="${RUNNER_DATA:-/srv/aidevteam-runner}"
 RUNNER_ETC="${RUNNER_ETC:-/etc/aidevteam-runner}"
 SYSTEMD_DIR="${SYSTEMD_DIR:-/etc/systemd/system}"
 RUNNER_USER="${RUNNER_USER:-aidevrunner}"
+SUBUID_FILE="${SUBUID_FILE:-/etc/subuid}"
+SUBGID_FILE="${SUBGID_FILE:-/etc/subgid}"
+USER_HOME_BASE="${USER_HOME_BASE:-/home}"
+SUBID_RANGE_START="${SUBID_RANGE_START:-200000}"
+SUBID_COUNT="${SUBID_COUNT:-65536}"
+ROOTLESS_SETUPTOOL="${ROOTLESS_SETUPTOOL:-dockerd-rootless-setuptool.sh}"
+RUNSC_PATH="${RUNSC_PATH:-}"
 TEMPLATE_UNIT="aidevteam-remote-worker@.service"
 ORG_USER_LIB="$SCRIPT_DIR/org-user-lib.sh"
 
@@ -76,7 +95,7 @@ if ! [[ "$ORG" =~ $ORG_RE ]]; then
   die_arg "--org must match ^[a-z0-9][a-z0-9-]{1,62}$ (2-63 chars, lowercase letters, digits, '-')"
 fi
 
-for var in RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
+for var in RUNNER_DATA RUNNER_ETC SYSTEMD_DIR SUBUID_FILE SUBGID_FILE USER_HOME_BASE; do
   val="${!var}"
   if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then
     die_arg "$var must be a safe absolute path"
@@ -84,6 +103,12 @@ for var in RUNNER_DATA RUNNER_ETC SYSTEMD_DIR; do
 done
 if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
   die_arg "RUNNER_USER is not a valid user name"
+fi
+if ! [[ "$SUBID_RANGE_START" =~ ^[1-9][0-9]*$ ]]; then
+  die_arg "SUBID_RANGE_START must be a positive integer"
+fi
+if ! [[ "$SUBID_COUNT" =~ ^[1-9][0-9]*$ ]] || [ "$SUBID_COUNT" -lt 65536 ]; then
+  die_arg "SUBID_COUNT must be an integer >= 65536"
 fi
 
 if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
@@ -205,19 +230,280 @@ fi
 
 if ! $DRY_RUN; then
   [ "$(id -u)" -eq 0 ] || die_arg "run as root"
-  for cmd in systemctl install id useradd chmod chown; do
+  for cmd in systemctl install id useradd usermod gpasswd loginctl runuser getent chmod chown awk sort newuidmap newgidmap "$ROOTLESS_SETUPTOOL"; do
     command -v "$cmd" >/dev/null 2>&1 || die_err "required command not found: $cmd"
   done
-fi
-
-# ---------- per-org Linux user/group, directories, systemd unit and drop-in ----------
-if $DRY_RUN || ! id -u "$ORG_USER" >/dev/null 2>&1; then
-  if ! $DRY_RUN && command -v getent >/dev/null 2>&1 && getent group "$ORG_GROUP" >/dev/null 2>&1; then
-    run useradd --system --no-create-home --shell /usr/sbin/nologin -g "$ORG_GROUP" "$ORG_USER"
-  else
-    run useradd --system --no-create-home --shell /usr/sbin/nologin "$ORG_USER"
+  if [ -z "$RUNSC_PATH" ]; then
+    RUNSC_PATH="$(command -v runsc 2>/dev/null || true)"
+  fi
+  if [ -z "$RUNSC_PATH" ] || [ ! -x "$RUNSC_PATH" ]; then
+    die_err "runsc binary not found (install gVisor per RUNNER_ISOLATION.md step 1 or set RUNSC_PATH)"
+  fi
+else
+  if [ -z "$RUNSC_PATH" ]; then
+    RUNSC_PATH="$(command -v runsc 2>/dev/null || echo "/usr/bin/runsc")"
   fi
 fi
+if [[ "$RUNSC_PATH" == *\"* ]] || [[ "$RUNSC_PATH" == *\\* ]] || [[ "$RUNSC_PATH" != /* ]] || [[ "$RUNSC_PATH" == *..* ]]; then
+  die_arg "RUNSC_PATH must be a safe absolute path without quotes or backslashes"
+fi
+
+# ---------- per-org Linux user/group, home, docker group removal, subuid/subgid, rootless daemon ----------
+if $DRY_RUN || ! id -u "$ORG_USER" >/dev/null 2>&1; then
+  if ! $DRY_RUN && command -v getent >/dev/null 2>&1 && getent group "$ORG_GROUP" >/dev/null 2>&1; then
+    run useradd --system --create-home --home-dir "$USER_HOME_BASE/$ORG_USER" --shell /usr/sbin/nologin -g "$ORG_GROUP" "$ORG_USER"
+  else
+    run useradd --system --create-home --home-dir "$USER_HOME_BASE/$ORG_USER" --shell /usr/sbin/nologin "$ORG_USER"
+  fi
+fi
+
+ORG_HOME=""
+if id -u "$ORG_USER" >/dev/null 2>&1; then
+  ORG_HOME="$(getent passwd "$ORG_USER" 2>/dev/null | cut -d: -f6 || true)"
+fi
+if [ -z "$ORG_HOME" ] || [ "$ORG_HOME" = "/nonexistent" ] || [ "$ORG_HOME" = "/" ]; then
+  ORG_HOME="$USER_HOME_BASE/$ORG_USER"
+  if id -u "$ORG_USER" >/dev/null 2>&1; then
+    run usermod -d "$ORG_HOME" "$ORG_USER"
+  fi
+fi
+if ! [[ "$ORG_HOME" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$ORG_HOME" == *..* ]] || [ "$ORG_HOME" = "/" ]; then
+  die_err "unsafe home directory for $ORG_USER: $ORG_HOME"
+fi
+run install -d -m 0700 -o "$ORG_USER" -g "$ORG_GROUP" "$ORG_HOME"
+
+# Remove per-org user from the root-equivalent 'docker' group if present (MO-10d).
+in_docker_group=false
+if id -u "$ORG_USER" >/dev/null 2>&1; then
+  for g in $(id -nG "$ORG_USER" 2>/dev/null || true); do
+    if [ "$g" = "docker" ]; then
+      in_docker_group=true
+      break
+    fi
+  done
+fi
+if $in_docker_group; then
+  run gpasswd -d "$ORG_USER" docker
+elif $DRY_RUN; then
+  echo "DRY-RUN: remove $ORG_USER from 'docker' group if member (gpasswd -d $ORG_USER docker)"
+fi
+
+# Non-overlapping /etc/subuid and /etc/subgid allocation (idempotent, >= 65536 IDs per org).
+[ -L "$SUBUID_FILE" ] && die_err "$SUBUID_FILE must not be a symlink"
+[ -L "$SUBGID_FILE" ] && die_err "$SUBGID_FILE must not be a symlink"
+
+validate_subid_entry_for_user() {
+  local file="$1" target_user="$2"
+  [ -f "$file" ] || return 1
+  awk -F: -v u="$target_user" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      if (NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[1-9][0-9]*$/) {
+        exit 3
+      }
+      s = $2 + 0; c = $3 + 0; e = s + c - 1
+      if ($1 == u) {
+        if (found) exit 4
+        found = 1; us = s; uc = c; ue = e
+      } else {
+        os[++n] = s; oe[n] = e
+      }
+    }
+    END {
+      if (!found) exit 1
+      if (uc < 65536) exit 5
+      for (i = 1; i <= n; i++) {
+        if (us <= oe[i] && os[i] <= ue) exit 6
+      }
+      printf "%s:%s\n", us, uc
+      exit 0
+    }
+  ' "$file"
+}
+
+find_free_subid_start() {
+  local min_start="$1" need="$2" f1="$3" f2="$4"
+  {
+    [ -f "$f1" ] && cat "$f1"
+    [ -f "$f2" ] && cat "$f2"
+  } | awk -F: '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      if (NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[1-9][0-9]*$/) exit 3
+      printf "%s %s\n", $2, ($2 + $3 - 1)
+    }
+  ' | sort -n -k1,1 -k2,2 | awk -v cand="$min_start" -v need="$need" '
+    {
+      s = $1 + 0; e = $2 + 0
+      if (cand + need - 1 < s) {
+        print cand
+        done = 1
+        exit 0
+      }
+      if (cand <= e) cand = e + 1
+    }
+    END {
+      if (!done) {
+        if (cand + need - 1 > 4294967294) exit 7
+        print cand
+      }
+    }
+  '
+}
+
+range_is_free_in_file() {
+  local file="$1" r_start="$2" r_count="$3"
+  [ -f "$file" ] || return 0
+  awk -F: -v us="$r_start" -v ue="$((r_start + r_count - 1))" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      if (NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[1-9][0-9]*$/) exit 3
+      s = $2 + 0; e = s + $3 - 1
+      if (us <= e && s <= ue) exit 1
+    }
+  ' "$file"
+}
+
+append_subid_line() {
+  local file="$1" user="$2" start="$3" count="$4"
+  if $DRY_RUN; then
+    echo "DRY-RUN: append '${user}:${start}:${count}' to ${file}"
+    return 0
+  fi
+  local tmp_sub
+  tmp_sub="$(mktemp "${TMPDIR:-/tmp}/org-subid.XXXXXX")"
+  if [ -f "$file" ]; then
+    cat "$file" > "$tmp_sub"
+  fi
+  printf '%s:%s:%s\n' "$user" "$start" "$count" >> "$tmp_sub"
+  install -m 0644 -o root -g root "$tmp_sub" "$file"
+  rm -f "$tmp_sub"
+}
+
+uid_existing=""
+gid_existing=""
+uid_rc=0; gid_rc=0
+if [ -f "$SUBUID_FILE" ]; then
+  uid_existing="$(validate_subid_entry_for_user "$SUBUID_FILE" "$ORG_USER")" || uid_rc=$?
+  case "$uid_rc" in
+    0|1) ;;
+    3) die_err "malformed line in $SUBUID_FILE" ;;
+    4) die_err "duplicate $ORG_USER entries in $SUBUID_FILE" ;;
+    5) die_err "$ORG_USER subuid count in $SUBUID_FILE is < 65536" ;;
+    6) die_err "$ORG_USER subuid range in $SUBUID_FILE overlaps another entry" ;;
+    *) die_err "failed to validate $SUBUID_FILE (code=$uid_rc)" ;;
+  esac
+fi
+if [ -f "$SUBGID_FILE" ]; then
+  gid_existing="$(validate_subid_entry_for_user "$SUBGID_FILE" "$ORG_USER")" || gid_rc=$?
+  case "$gid_rc" in
+    0|1) ;;
+    3) die_err "malformed line in $SUBGID_FILE" ;;
+    4) die_err "duplicate $ORG_USER entries in $SUBGID_FILE" ;;
+    5) die_err "$ORG_USER subgid count in $SUBGID_FILE is < 65536" ;;
+    6) die_err "$ORG_USER subgid range in $SUBGID_FILE overlaps another entry" ;;
+    *) die_err "failed to validate $SUBGID_FILE (code=$gid_rc)" ;;
+  esac
+fi
+
+if [ -n "$uid_existing" ] && [ -n "$gid_existing" ]; then
+  ORG_SUBUID_START="${uid_existing%%:*}"
+elif [ -n "$uid_existing" ]; then
+  u_s="${uid_existing%%:*}"; u_c="${uid_existing##*:}"
+  ORG_SUBUID_START="$u_s"
+  if range_is_free_in_file "$SUBGID_FILE" "$u_s" "$u_c"; then
+    append_subid_line "$SUBGID_FILE" "$ORG_USER" "$u_s" "$u_c"
+  else
+    alloc_start="$(find_free_subid_start "$SUBID_RANGE_START" "$SUBID_COUNT" "$SUBUID_FILE" "$SUBGID_FILE")" \
+      || die_err "failed to find free subgid range"
+    append_subid_line "$SUBGID_FILE" "$ORG_USER" "$alloc_start" "$SUBID_COUNT"
+  fi
+elif [ -n "$gid_existing" ]; then
+  g_s="${gid_existing%%:*}"; g_c="${gid_existing##*:}"
+  if range_is_free_in_file "$SUBUID_FILE" "$g_s" "$g_c"; then
+    ORG_SUBUID_START="$g_s"
+    append_subid_line "$SUBUID_FILE" "$ORG_USER" "$g_s" "$g_c"
+  else
+    alloc_start="$(find_free_subid_start "$SUBID_RANGE_START" "$SUBID_COUNT" "$SUBUID_FILE" "$SUBGID_FILE")" \
+      || die_err "failed to find free subuid range"
+    ORG_SUBUID_START="$alloc_start"
+    append_subid_line "$SUBUID_FILE" "$ORG_USER" "$alloc_start" "$SUBID_COUNT"
+  fi
+else
+  alloc_start="$(find_free_subid_start "$SUBID_RANGE_START" "$SUBID_COUNT" "$SUBUID_FILE" "$SUBGID_FILE")" \
+    || die_err "failed to find free subuid/subgid range"
+  ORG_SUBUID_START="$alloc_start"
+  append_subid_line "$SUBUID_FILE" "$ORG_USER" "$alloc_start" "$SUBID_COUNT"
+  append_subid_line "$SUBGID_FILE" "$ORG_USER" "$alloc_start" "$SUBID_COUNT"
+fi
+
+if $DRY_RUN; then
+  ORG_UID="$(id -u "$ORG_USER" 2>/dev/null || echo "<uid>")"
+else
+  ORG_UID="$(id -u "$ORG_USER")" || die_err "failed to resolve UID for $ORG_USER"
+  [[ "$ORG_UID" =~ ^[0-9]+$ ]] || die_err "resolved UID for $ORG_USER is not numeric: $ORG_UID"
+fi
+
+# Enable linger and ensure user systemd manager is running for rootless Docker.
+run loginctl enable-linger "$ORG_USER"
+run systemctl start "user@${ORG_UID}.service"
+
+# Install rootless Docker daemon via official setup tool (idempotent).
+ROOTLESS_UNIT="$ORG_HOME/.config/systemd/user/docker.service"
+if [ -f "$ROOTLESS_UNIT" ]; then
+  echo "keep existing rootless Docker unit ($ROOTLESS_UNIT)"
+else
+  run runuser -u "$ORG_USER" -- env \
+    "HOME=$ORG_HOME" \
+    "XDG_RUNTIME_DIR=/run/user/$ORG_UID" \
+    "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ORG_UID/bus" \
+    "PATH=${PATH}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    "$ROOTLESS_SETUPTOOL" install --force
+fi
+
+# Configure runsc runtime in the org user's rootless daemon.json.
+ORG_DOCKER_CFG_DIR="$ORG_HOME/.config/docker"
+ORG_DAEMON_JSON="$ORG_DOCKER_CFG_DIR/daemon.json"
+[ -L "$ORG_DAEMON_JSON" ] && die_err "$ORG_DAEMON_JSON must not be a symlink"
+run install -d -m 0700 -o "$ORG_USER" -g "$ORG_GROUP" "$ORG_HOME/.config" "$ORG_DOCKER_CFG_DIR"
+if [ -f "$ORG_DAEMON_JSON" ]; then
+  if grep -q '"runsc"' "$ORG_DAEMON_JSON"; then
+    echo "keep existing $ORG_DAEMON_JSON (runsc already configured)"
+  else
+    die_err "$ORG_DAEMON_JSON already exists without 'runsc'; configure runtimes.runsc manually before re-running"
+  fi
+elif $DRY_RUN; then
+  echo "DRY-RUN: write $ORG_DAEMON_JSON (runtimes.runsc path=$RUNSC_PATH, runtimeArgs=[--ignore-cgroups])"
+else
+  tmp_djson="$(mktemp "${TMPDIR:-/tmp}/org-daemon-json.XXXXXX")"
+  trap 'rm -f "$tmp_djson"' EXIT
+  cat > "$tmp_djson" <<JSON_EOF
+{
+  "runtimes": {
+    "runsc": {
+      "path": "${RUNSC_PATH}",
+      "runtimeArgs": [
+        "--ignore-cgroups"
+      ]
+    }
+  }
+}
+JSON_EOF
+  install -m 0644 -o "$ORG_USER" -g "$ORG_GROUP" "$tmp_djson" "$ORG_DAEMON_JSON"
+  rm -f "$tmp_djson"
+  trap - EXIT
+fi
+
+run runuser -u "$ORG_USER" -- env \
+  "HOME=$ORG_HOME" \
+  "XDG_RUNTIME_DIR=/run/user/$ORG_UID" \
+  "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ORG_UID/bus" \
+  systemctl --user enable docker.service
+run runuser -u "$ORG_USER" -- env \
+  "HOME=$ORG_HOME" \
+  "XDG_RUNTIME_DIR=/run/user/$ORG_UID" \
+  "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$ORG_UID/bus" \
+  systemctl --user restart docker.service
 
 # Parent directories allow traversal (--x) for per-org users without exposing directory listings.
 if [ -d "$RUNNER_DATA" ]; then
@@ -242,11 +528,22 @@ run install -m 0644 -o root -g root "$SCRIPT_DIR/$TEMPLATE_UNIT" "$SYSTEMD_DIR/$
 
 [ -L "$DROPIN_FILE" ] && die_err "$DROPIN_FILE must not be a symlink"
 if $DRY_RUN; then
-  echo "DRY-RUN: write $DROPIN_FILE (User=$ORG_USER, Group=$ORG_GROUP, mode 0644, owner root:root)"
+  echo "DRY-RUN: write $DROPIN_FILE (User=$ORG_USER, Group=$ORG_GROUP, DOCKER_HOST=unix:///run/user/${ORG_UID}/docker.sock, BindPaths=/run/user/${ORG_UID}, After=/Requires=user@${ORG_UID}.service, mode 0644, owner root:root)"
 else
   tmp_dropin="$(mktemp "${TMPDIR:-/tmp}/org-runner-user-conf.XXXXXX")"
   trap 'rm -f "$tmp_dropin"' EXIT
-  printf '[Service]\nUser=%s\nGroup=%s\n' "$ORG_USER" "$ORG_GROUP" > "$tmp_dropin"
+  cat > "$tmp_dropin" <<DROPIN_EOF
+[Unit]
+After=user@${ORG_UID}.service
+Requires=user@${ORG_UID}.service
+
+[Service]
+User=${ORG_USER}
+Group=${ORG_GROUP}
+Environment=DOCKER_HOST=unix:///run/user/${ORG_UID}/docker.sock
+BindPaths=/run/user/${ORG_UID}
+ReadWritePaths=/run/user/${ORG_UID}
+DROPIN_EOF
   install -m 0644 -o root -g root "$tmp_dropin" "$DROPIN_FILE"
   rm -f "$tmp_dropin"
   trap - EXIT
@@ -300,7 +597,7 @@ elif [ -f "$ORG_TOKEN_PATH" ]; then
 fi
 
 cat <<EOF
-Org runner provisioned (service NOT started; user ${ORG_USER}:${ORG_GROUP}; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
+Org runner provisioned (service NOT started; user ${ORG_USER}:${ORG_GROUP}, uid=${ORG_UID}, subuid_start=${ORG_SUBUID_START}; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
 Next steps for the operator:
   1. Create an org runner credential on Control Center (prints token once):
        node packages/db/dist/admin-cli.js runner credential create ${ORG} ${LABEL} 90 <github_user_id> --max-concurrency ${CONCURRENCY}
@@ -308,7 +605,8 @@ Next steps for the operator:
        sudo install -m 0400 -o ${ORG_USER} -g ${ORG_GROUP} /dev/null ${ORG_TOKEN_PATH}
        # paste token safely without shell history (e.g. read -rs tok; printf '%s' "\$tok" | sudo tee ${ORG_TOKEN_PATH} >/dev/null)
   3. Review and edit ${ORG_ENV} (CONTROL_CENTER_URL, CODING_TEST_IMAGE, flags).
-  4. Apply host egress firewall for ${ORG_USER} if enabled:
+     Note (D6-7 with rootless Docker): rootless maps container UID 10001 to subuid_start+10000 (UNVERIFIED on VPS; worker computes base+10001 -> $((ORG_SUBUID_START - 1)) when CODING_TEST_SANDBOX_ENABLED=true).
+  4. Apply host egress firewall for ${ORG_USER} if enabled (allowlist must include ghcr.io + registry CDN tcp/443 because rootless Docker pulls images as ${ORG_USER}, or pre-pull as ${ORG_USER}):
        sudo deploy/runner/host-egress-firewall.sh --allow-file /etc/aidevteam-runner/host-egress.allow --user ${ORG_USER} --apply
   5. Verify with preflight:
        sudo deploy/runner/preflight.sh --control-center-url https://<domain>/api --org ${ORG}
