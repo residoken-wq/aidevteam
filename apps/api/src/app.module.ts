@@ -18,6 +18,7 @@ import { WorkersController } from "./workers/workers.controller";
 import { AgentMonitorController } from "./agent-monitor/agent-monitor.controller";
 import { AgentMonitorService } from "./agent-monitor/agent-monitor.service";
 import { AgentsController } from "./agents/agents.controller";
+import { AgentModelsController } from "./agents/agent-models.controller";
 import { TaskSearchController } from "./tasks/task-search.controller";
 import { TasksController } from "./tasks/tasks.controller";
 import { ProjectTaskDependenciesController, TaskDependenciesController } from "./tasks/task-dependencies.controller";
@@ -106,6 +107,7 @@ export const APP_CONTROLLERS: Type[] = [
   WorkersController,
   AgentMonitorController,
   AgentsController,
+  AgentModelsController,
   TaskSearchController,
   TasksController,
   TaskDependenciesController,

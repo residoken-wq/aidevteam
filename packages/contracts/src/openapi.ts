@@ -29,6 +29,7 @@ import {
 import {
   AgentCreateSchema,
   AgentListQuerySchema,
+  AgentModelsResponseSchema,
   AgentSchema,
   AgentUpdateSchema,
 } from "./agent";
@@ -1102,6 +1103,19 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "agent:read",
     responses: {
       200: AgentMonitorResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+    },
+  },
+
+  // AgentModelsController (/agent-models), AGT-1
+  {
+    method: "GET",
+    path: "/agent-models",
+    summary: "List models an agent may be configured with (CODING_MODEL_ALLOWLIST) and the default model",
+    permission: "agent:read",
+    responses: {
+      200: AgentModelsResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
     },

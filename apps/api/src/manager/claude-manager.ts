@@ -15,6 +15,7 @@ import type { Pool } from "@aidevteam/db";
 import type { z } from "zod";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
+import { resolveCodingModels } from "../model-config";
 import {
   completeProviderUsage,
   estimateReserveUsdMicros,
@@ -265,7 +266,8 @@ export class ClaudeManager {
       params.input,
       params.maxUntrustedChars,
     );
-    const initialModel = "claude-opus-5-5";
+    // AGT-1: CLAUDE_MANAGER_MODEL (validated against CODING_MODEL_ALLOWLIST and the pricing table at startup).
+    const initialModel = resolveCodingModels(this.config.codingModels).managerModel;
     const maxTokens = 8000;
 
     // Estimate reserve: prompt total chars / 3 rounded up

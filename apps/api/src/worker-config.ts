@@ -30,6 +30,7 @@ import {
   workerApiEnvShape,
 } from "./config";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
+import { buildCodingModelConfig, codingModelEnvShape, type CodingModelConfig, validateCodingModelEnv } from "./model-config";
 
 const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
 /** D-3: how often the worker runs the support retention purge (default hourly). */
@@ -150,6 +151,7 @@ const WorkerEnvSchema = z
     FIX_LOOP_MAX_ATTEMPTS: FixLoopMaxAttemptsSchema,
     ...notificationEmailEnvShape,
     ...workerApiEnvShape,
+    ...codingModelEnvShape,
     ...providerSecretKekEnvShape,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
@@ -301,6 +303,7 @@ const WorkerEnvSchema = z
     validateReleaseApprovalVerifyEnv(e, ctx);
     validateNotificationEmailEnv(e, ctx);
     validateWorkerApiEnv(e, ctx);
+    validateCodingModelEnv(e, ctx);
     validateProviderSecretKekEnv(e, ctx);
   });
 
@@ -346,6 +349,8 @@ export interface WorkerConfig {
   fixLoopMaxAttempts?: number;
   codingRunner?: CodingRunnerConfig;
   workerApi?: WorkerApiConfig;
+  /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
+  codingModels?: CodingModelConfig;
   providerSecretKek?: ProviderSecretKekConfig;
 }
 
@@ -487,6 +492,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     notificationEmail: buildNotificationEmailConfig(e),
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
     workerApi: buildWorkerApiConfig(e),
+    codingModels: buildCodingModelConfig(e),
     providerSecretKek: buildProviderSecretKekConfig(e),
   };
 }
