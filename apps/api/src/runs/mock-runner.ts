@@ -1,6 +1,7 @@
 export interface MockRunnerInput {
   runId: string;
   attempt: number;
+  signal?: AbortSignal;
 }
 
 export interface MockRunner {
