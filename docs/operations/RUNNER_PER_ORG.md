@@ -436,6 +436,44 @@ Thực hiện trên VPS thử nghiệm có tối thiểu 2 org (`org-a` và `org
 
 2. Xác nhận `systemctl show "user-${ORG_UID}.slice" -p MemoryMax -p CPUQuotaPerSecUSec` quay về `infinity` (hoặc giá trị mặc định của hệ thống).
 
+## 4d. Mạng riêng cho container `sdk_agent` (SDK-2d)
+
+> **Trạng thái trên VPS thật:** `UNVERIFIED` (đã đối chiếu tài liệu chính thức; chờ kiểm chứng thực tế trên VPS trước khi bật `SDK_AGENT_ENABLED=true`).
+
+### Vì sao container `sdk_agent` không dùng chung allowlist `AIDEV-RUNNER-HOST-OUT`
+
+Trên Docker rootless (MO-10d), traffic ra ngoài của container đi qua `slirp4netns`/`pasta` (RootlessKit) dưới UID `<org_user>` và không đi qua chain `DOCKER-USER` của Docker rootful. Vì `<org_user>` dùng chung `AIDEV-RUNNER-HOST-OUT` cho worker `git` (tới `github.com`), `docker pull` (`ghcr.io`) và Control Center, nếu container `sdk_agent` gắn bất kỳ mạng Docker nào có egress (ví dụ `sdk_agent_egress` hay `bridge`), code hoặc prompt injection bên trong container `sdk_agent` sẽ chạm được tới các đích trong allowlist chung của `<org_user>` (như `github.com` hay `ghcr.io`).
+
+### Đối chiếu tài liệu chính thức & chọn phương án (SDK-2d)
+
+| Chủ đề | Tài liệu chính thức | Điểm đã đối chiếu | Trạng thái trên VPS thật |
+|---|---|---|---|
+| **Docker rootless & RootlessKit networking** | https://docs.docker.com/engine/security/rootless/ · https://docs.docker.com/engine/security/rootless/troubleshooting/ · https://github.com/rootless-containers/rootlesskit | Docker rootless dùng user-mode network driver (`slirp4netns`/`pasta`) trong RootlessKit; traffic ra ngoài xuất phát từ tiến trình của user host nên firewall `iptables -m owner --uid-owner` không phân biệt được container `sdk_agent` với worker `git`/`docker pull` cùng UID. | `UNVERIFIED` |
+| **gVisor networking (`--network=none`)** | https://gvisor.dev/docs/user_guide/networking/ | gVisor dùng userspace `netstack` hoàn toàn trong Sentry. Khi cấu hình `--network=none`, sandbox bị cắt hoàn toàn khỏi mạng ngoài nhưng vẫn giữ giao diện loopback nội bộ (`127.0.0.1`) trong `netstack` (tách biệt với loopback của host). | `UNVERIFIED` |
+| **gVisor host Unix-domain sockets (`--host-uds=open`)** | https://gvisor.dev/docs/user_guide/filesystem/ · `runsc/config/config.go` (`github.com/google/gvisor`) | Mặc định `--host-uds=none` chặn truy cập UDS của host. `--host-uds=open` là mức tối thiểu cho phép mở/kết nối tới socket UDS **đã tồn tại** được bind-mount từ host (không cấp quyền tạo socket mới trên host như `create`/`all`). Trên Linux (`unix(7)`), `sun_path` tối đa 108 byte (107 ký tự + NUL). | `UNVERIFIED` |
+
+Đánh giá 3 phương án:
+
+| Phương án | Mô tả | Kết quả |
+|---|---|---|
+| **a. `--network none` + relay loopback HTTP → UDS + forwarder trên host** | Container `sdk_agent` chạy `--network none`. Entrypoint `sdk-relay` trong `aidevteam-runner` lắng nghe `127.0.0.1:<port>` và chuyển tiếp qua UDS mount tại `/run/sdk-relay/p.sock` tới forwarder trên host trong tiến trình worker; forwarder chỉ cho phép `POST /llm-proxy/v1/messages` (query rỗng hoặc `beta=true`) tới đúng `CONTROL_CENTER_URL/llm-proxy`. | **ĐÃ CHỌN (SDK-2d, lượt 2)** |
+| **b. User Linux thứ hai cho mỗi org (`adra-<slug>`)** | Chạy thêm daemon rootless riêng cho `sdk_agent` để tách UID firewall. | Không chọn (nhân đôi số daemon rootless, RAM nền và unit/subuid trên VPS 4 vCPU) |
+| **c. Lọc egress trong network namespace của RootlessKit** | Chèn rule lọc trong user-mode netns của `slirp4netns`/`pasta`. | `UNVERIFIED` độ bền qua restart `docker.service`; phức tạp và kém an toàn hơn `--network none` |
+
+### Cấu trúc triển khai phương án (a)
+
+1. **Image `aidevteam-runner` (`deploy/runner/Dockerfile`, `deploy/runner/sdk-relay-entrypoint.mjs`):**
+   - Cài `/usr/local/bin/sdk-relay` (trỏ tới `/opt/sdk-agent/relay-entrypoint.mjs`) và thư mục `/run/sdk-relay` (owner `10001:10001`).
+   - Khi khởi chạy container với `--network none`, `sdk-relay` mở HTTP loopback `127.0.0.1:18080` trong `netstack`, chỉ nhận `POST` tới `/v1/messages` hoặc `/llm-proxy/v1/messages` (query rỗng hoặc `beta=true`), ánh xạ sang `/llm-proxy/v1/messages` qua `/run/sdk-relay/p.sock`, rồi spawn `/usr/local/bin/claude` với `ANTHROPIC_BASE_URL=http://127.0.0.1:18080`.
+2. **Host forwarder trong tiến trình worker (`packages/worker-runtime/src/sdk-agent/relay.ts`, `apps/api/src/runs/remote/sdk-agent-runner.ts`):**
+   - Mỗi run tạo thư mục gốc socket `/run/user/<uid>/sdk-relay` (`0700` thuộc `<org_user>`) và socket riêng `<run16>/p.sock` (tổng độ dài ≤ 107 byte theo giới hạn `sun_path`; file socket `0666` trong thư mục cha `0700` để UID `10001` bên trong gVisor Sentry mở được mà user khác trên host không truy cập được — `UNVERIFIED` trên VPS).
+   - Forwarder chỉ chấp nhận `POST /llm-proxy/v1/messages` (query rỗng hoặc `beta=true`), chặn mọi đường dẫn/method/query khác (`404`/`400`), và chuyển tiếp bằng `fetch(..., { redirect: "error" })` tới đúng `proxyBaseUrl` đã cấu hình. Kết thúc/huỷ run → kill container trước rồi đóng và xoá ngay thư mục socket của run.
+3. **Cấu hình daemon rootless và env per-org (`deploy/runner/add-org-runner.sh`, `deploy/runner/preflight.sh`):**
+   - `~/.config/docker/daemon.json` của `<org_user>` khai báo `"runtimeArgs": ["--ignore-cgroups", "--host-uds=open"]`.
+   - `/etc/aidevteam-runner/orgs/<slug>.env` đặt `SDK_AGENT_NETWORK=none`, `SDK_AGENT_RELAY_SOCKET_DIR=/run/user/<uid>/sdk-relay`, `SDK_AGENT_RELAY_PORT=18080`.
+   - `sandbox.ts` và `remote-worker-config.ts` **từ chối khởi động (fail closed)** nếu `SDK_AGENT_NETWORK=none` mà thiếu cấu hình relay UDS, hoặc nếu `SDK_AGENT_NETWORK` là `host`/`bridge`/`default`.
+   - `preflight.sh --org` khi `SDK_AGENT_ENABLED=true` **FAIL** nếu `SDK_AGENT_NETWORK != none`, thiếu `SDK_AGENT_RELAY_SOCKET_DIR`, thiếu `--host-uds=open` trong `daemon.json`, hoặc hai org trùng thư mục socket.
+
 ## 5. Quyết định cô lập Docker cho worker (Đã chọn Phương án A — D-2026-12-23-05)
 
 Việc tách user Linux per-org (MO-10b) chặn **truy cập trực tiếp qua hệ thống tệp host** và `/proc` giữa các org (worker của org A không mở được `.token`, `.env`, `repos`, `worktrees` của org B, và có rule `iptables -m owner --uid-owner` riêng).
@@ -510,8 +548,14 @@ ADR-009 §2.3 mô tả bố trí runner theo Compose project (`aidevteam-runner-
    - **Cách ly gVisor và mạng trên runner (`packages/worker-runtime/src/sdk-agent/sandbox.ts`):**
      - `SdkAgentRunner` bắt buộc truyền `pathToClaudeCodeExecutable` + `spawnClaudeCodeProcess` qua `buildQueryOptions()` (không có đường gọi `claude` trực tiếp trên host).
      - Tiến trình `claude` chạy qua Docker rootless của org (`DOCKER_HOST` từ MO-10d) với `--runtime=runsc`, `--user 10001:10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit`, `--memory`, `--cpus`, `--tmpfs` cho `/tmp`, `HOME` (`/tmp/sdk-home`) và `CLAUDE_CONFIG_DIR` (`/tmp/sdk-config`), chỉ mount worktree của run vào `/workspace`, và env chỉ gồm allowlist `SDK_AGENT_ENV_ALLOWLIST` (`ANTHROPIC_API_KEY` truyền qua env của CLI `docker`, không lộ trên argv). Huỷ run / timeout → gọi `docker kill <container>`.
-     - `--network` bắt buộc là tên network riêng (`SDK_AGENT_NETWORK`, mặc định `sdk_agent_egress`; từ chối `none`, `host`, `bridge`, `default`). **Lưu ý mạng trên Docker rootless (`UNVERIFIED`):** theo `RUNNER_ISOLATION.md`, traffic container rootless đi qua `slirp4netns`/`pasta` dưới UID `<org_user>` (bỏ qua chain `DOCKER-USER` của rootful `deploy/runner-firewall.sh`), nên bị lọc bởi `host-egress-firewall.sh --user <org_user>` (`AIDEV-RUNNER-HOST-OUT`, mặc định `REJECT`, drop `169.254.0.0/16`). Vì `AIDEV-RUNNER-HOST-OUT` dùng chung UID `<org_user>` với worker `git` và `docker pull` (`ghcr.io`), việc tách riêng để container `sdk_agent` chỉ chạm được đúng IP proxy LLM và kiểm chứng `runsc` + `setfacl` + `slirp4netns` trên VPS thật vẫn là `UNVERIFIED`.
+     - `--network` bắt buộc là `none` kèm relay UDS cục bộ cho mỗi org trên VPS rootless (`SDK_AGENT_NETWORK=none`, `SDK_AGENT_RELAY_SOCKET_DIR=/run/user/<uid>/sdk-relay`, `SDK_AGENT_RELAY_PORT=18080`; `sandbox.ts` từ chối `none` nếu thiếu cấu hình relay UDS và luôn từ chối `host`, `bridge`, `default`). `~/.config/docker/daemon.json` của org phải cấu hình `--host-uds=open` cho `runsc` (xem mục 4d). Trên container, `sdk-relay` mở loopback `127.0.0.1:18080` chuyển qua `/run/sdk-relay/p.sock` tới forwarder của worker; forwarder chỉ cho phép `POST /llm-proxy/v1/messages` (query rỗng hoặc `beta=true`) tới đúng URL proxy LLM. Hành vi thật trên VPS (`runsc --host-uds=open`, `setfacl`, socket UDS rootless) hiện là `UNVERIFIED`.
    - **Image runner và image `api`:**
      - Gói `@anthropic-ai/claude-agent-sdk` được pin chính xác `0.3.355` trong `deploy/runner/Dockerfile` (`aidevteam-runner`, không `--omit=optional`, cài binary `claude` tại `/usr/local/bin/claude`), và worker chỉ nhận `SDK_AGENT_IMAGE` có digest `@sha256:...` (từ chối tag).
      - Trong `apps/api/package.json`, `@anthropic-ai/claude-agent-sdk` chuyển từ `dependencies` sang `devDependencies` (và `remote-worker-main.ts` nạp động qua `sdk-loader.ts` chỉ khi `SDK_AGENT_ENABLED=true`), nên `pnpm --filter @aidevteam/api deploy --legacy --prod` không kéo binary `claude` (~300 MB) vào image `api` production; worker khởi động bình thường khi gói SDK không có mặt và cờ tắt. Khi bật cờ trên runner VPS, operator truyền `--sdk-image` cho `deploy/runner/install-remote-worker.sh` (chỉ copy phần JS điều khiển từ `aidevteam-runner`, không copy binary lên host) hoặc đặt `SDK_AGENT_SDK_PATH`.
    - **License:** độc quyền của Anthropic (`SEE LICENSE IN README.md` — `© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance`); không sửa binary, không vô hiệu hóa cơ chế xác thực, giữ nguyên `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` và firewall egress.
+6. **Kiểm tra egress thủ công cho container `sdk_agent` trên VPS trước khi bật (`UNVERIFIED`):**
+   - Trước khi bật `SDK_AGENT_ENABLED=true`, operator phải chạy `preflight.sh --control-center-url https://<domain>/api --org <org_slug>` (xác nhận PASS) và kiểm tra thực tế từ bên trong container `sdk_agent` của `<org_user>` (`--runtime=runsc --network=none --read-only --user=10001:10001`, mount thư mục socket của forwarder thử nghiệm vào `/run/sdk-relay`, chạy dưới `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`):
+     1. **Tới proxy LLM qua relay được:** gọi `http://127.0.0.1:18080/v1/messages` (không kèm hoặc kèm token giả) từ trong container nhận phản hồi HTTP `401` từ proxy LLM Control Center (chứng minh relay UDS + `--host-uds=open` hoạt động thông suốt).
+     2. **Chặn đường dẫn khác trên relay:** gọi `http://127.0.0.1:18080/v1/messages/count_tokens` hoặc `GET http://127.0.0.1:18080/api/health` từ trong container nhận `404` ngay từ relay/forwarder (không chuyển tiếp lên Control Center).
+     3. **Chặn egress trực tiếp (`github.com`, `ghcr.io`, `api.anthropic.com`, IP metadata `169.254.169.254`):** thử kết nối TCP/HTTPS từ trong container tới từng đích trên (`github.com:443`, `ghcr.io:443`, `api.anthropic.com:443`, `169.254.169.254:80` và IP RFC 5737 `192.0.2.1:443`) đều phải thất bại ngay (`ENETUNREACH` / lỗi kết nối do `--network=none`).
+     4. **Dọn socket sau khi dừng:** kiểm tra trên host không còn file `.sock` của phiên thử trong `/run/user/<uid>/sdk-relay/`.
