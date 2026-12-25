@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { Readable, Writable } from "node:stream";
 import {
   isDenylistedPath,
   isProtectedDiffPath,
@@ -57,6 +58,35 @@ export type SdkCanUseTool = (
   options: { signal: AbortSignal; decisionReason?: string },
 ) => Promise<SdkPermissionResult>;
 
+export const DEFAULT_SDK_AGENT_EXECUTABLE_PATH = "/usr/local/bin/claude";
+
+export interface SdkSpawnOptions {
+  command: string;
+  args: string[];
+  cwd?: string;
+  env: {
+    [envVar: string]: string | undefined;
+  };
+  signal: AbortSignal;
+}
+
+export interface SdkSpawnedProcess {
+  stdin: Writable;
+  stdout: Readable;
+  readonly killed: boolean;
+  readonly exitCode: number | null;
+  readonly signalCode?: NodeJS.Signals | null;
+  kill(signal: NodeJS.Signals): boolean;
+  on(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  on(event: "error", listener: (error: Error) => void): void;
+  once(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  once(event: "error", listener: (error: Error) => void): void;
+  off(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  off(event: "error", listener: (error: Error) => void): void;
+}
+
+export type SdkSpawnClaudeCodeProcess = (options: SdkSpawnOptions) => SdkSpawnedProcess;
+
 export interface SdkQueryOptions {
   cwd: string;
   settingSources: [];
@@ -71,6 +101,8 @@ export interface SdkQueryOptions {
   model?: string;
   abortController?: AbortController;
   stderr?: (data: string) => void;
+  pathToClaudeCodeExecutable: string;
+  spawnClaudeCodeProcess: SdkSpawnClaudeCodeProcess;
 }
 
 export interface BuildQueryOptionsInput {
@@ -82,11 +114,20 @@ export interface BuildQueryOptionsInput {
   model?: string | null;
   abortController?: AbortController;
   stderr?: (data: string) => void;
+  pathToClaudeCodeExecutable?: string;
+  spawnClaudeCodeProcess: SdkSpawnClaudeCodeProcess;
 }
 
 export function buildQueryOptions(input: BuildQueryOptionsInput): SdkQueryOptions {
   if (!input.worktreePath || !path.isAbsolute(input.worktreePath)) {
     throw new Error("buildQueryOptions requires an absolute worktreePath");
+  }
+  if (typeof input.spawnClaudeCodeProcess !== "function") {
+    throw new Error("buildQueryOptions requires spawnClaudeCodeProcess (direct host spawn is forbidden)");
+  }
+  const executablePath = input.pathToClaudeCodeExecutable ?? DEFAULT_SDK_AGENT_EXECUTABLE_PATH;
+  if (!executablePath.startsWith("/") || executablePath.includes("\0") || executablePath.split("/").includes("..")) {
+    throw new Error("buildQueryOptions requires an absolute POSIX pathToClaudeCodeExecutable");
   }
   const validatedEnv = assertAgentEnv(input.env);
   const rawMaxTurns = input.maxTurns ?? DEFAULT_SDK_AGENT_MAX_TURNS;
@@ -104,6 +145,8 @@ export function buildQueryOptions(input: BuildQueryOptionsInput): SdkQueryOption
     canUseTool: input.canUseTool,
     maxTurns: rawMaxTurns,
     persistSession: false,
+    pathToClaudeCodeExecutable: executablePath,
+    spawnClaudeCodeProcess: input.spawnClaudeCodeProcess,
   };
 
   if (input.maxBudgetUsd !== undefined && input.maxBudgetUsd !== null) {
@@ -175,13 +218,23 @@ function isRelativeInside(root: string, target: string): { inside: boolean; rel:
 export function resolveWorktreePath(
   worktreePath: string,
   rawTarget: string,
-  options: { allowRoot?: boolean } = {},
+  options: { allowRoot?: boolean; containerWorkspacePath?: string } = {},
 ): ResolvedWorktreePath {
   if (typeof rawTarget !== "string" || rawTarget.trim() === "" || rawTarget.includes("\0")) {
     return { ok: false, reason: "invalid_path" };
   }
   if (rawTarget.split(/[/\\]/).includes("..")) {
     return { ok: false, reason: "path_traversal" };
+  }
+
+  let effectiveTarget = rawTarget;
+  if (options.containerWorkspacePath) {
+    const containerRoot = options.containerWorkspacePath.replace(/\/+$/, "");
+    if (rawTarget === containerRoot || rawTarget === `${containerRoot}/`) {
+      effectiveTarget = ".";
+    } else if (rawTarget.startsWith(`${containerRoot}/`)) {
+      effectiveTarget = rawTarget.slice(containerRoot.length + 1);
+    }
   }
 
   let realRoot: string;
@@ -192,7 +245,7 @@ export function resolveWorktreePath(
   }
 
   const absRoot = path.resolve(worktreePath);
-  const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(absRoot, rawTarget);
+  const absTarget = path.isAbsolute(effectiveTarget) ? path.resolve(effectiveTarget) : path.resolve(absRoot, effectiveTarget);
   const lexical = isRelativeInside(absRoot, absTarget);
   if (!lexical.inside) {
     // Also check against realRoot in case rawTarget used realRoot directly (e.g. macOS /private/tmp vs /tmp).
@@ -324,6 +377,7 @@ export interface DecideToolUseInput {
   worktreePath: string;
   contract: Pick<TaskContract, "allowedPaths" | "forbiddenPaths" | "testCommands">;
   decisionReason?: string;
+  containerWorkspacePath?: string;
 }
 
 function validateGlobPattern(pattern: unknown): boolean {
@@ -337,12 +391,12 @@ function validateGlobPattern(pattern: unknown): boolean {
  * ADR-013 §2.4 tool permission policy.
  */
 export function decideToolUse(params: DecideToolUseInput): ToolPolicyDecision {
-  const { toolName, input, worktreePath, contract } = params;
+  const { toolName, input, worktreePath, contract, containerWorkspacePath } = params;
 
   if (toolName === "Read") {
     const filePath = input.file_path;
     if (typeof filePath !== "string") return { action: "deny", message: "Read requires file_path" };
-    const resolved = resolveWorktreePath(worktreePath, filePath, { allowRoot: false });
+    const resolved = resolveWorktreePath(worktreePath, filePath, { allowRoot: false, containerWorkspacePath });
     if (!resolved.ok) return { action: "deny", message: `Read denied: ${resolved.reason}` };
     return { action: "allow" };
   }
@@ -353,7 +407,7 @@ export function decideToolUse(params: DecideToolUseInput): ToolPolicyDecision {
     }
     if (input.path !== undefined) {
       if (typeof input.path !== "string") return { action: "deny", message: "Glob denied: invalid path" };
-      const resolved = resolveWorktreePath(worktreePath, input.path, { allowRoot: true });
+      const resolved = resolveWorktreePath(worktreePath, input.path, { allowRoot: true, containerWorkspacePath });
       if (!resolved.ok) return { action: "deny", message: `Glob denied: ${resolved.reason}` };
     }
     return { action: "allow" };
@@ -362,7 +416,7 @@ export function decideToolUse(params: DecideToolUseInput): ToolPolicyDecision {
   if (toolName === "Grep") {
     if (input.path !== undefined) {
       if (typeof input.path !== "string") return { action: "deny", message: "Grep denied: invalid path" };
-      const resolved = resolveWorktreePath(worktreePath, input.path, { allowRoot: true });
+      const resolved = resolveWorktreePath(worktreePath, input.path, { allowRoot: true, containerWorkspacePath });
       if (!resolved.ok) return { action: "deny", message: `Grep denied: ${resolved.reason}` };
     }
     return { action: "allow" };
@@ -371,7 +425,7 @@ export function decideToolUse(params: DecideToolUseInput): ToolPolicyDecision {
   if (toolName === "Edit" || toolName === "Write") {
     const filePath = input.file_path;
     if (typeof filePath !== "string") return { action: "deny", message: `${toolName} requires file_path` };
-    const resolved = resolveWorktreePath(worktreePath, filePath, { allowRoot: false });
+    const resolved = resolveWorktreePath(worktreePath, filePath, { allowRoot: false, containerWorkspacePath });
     if (!resolved.ok) return { action: "deny", message: `${toolName} denied: ${resolved.reason}` };
 
     const rel = resolved.relativePath;

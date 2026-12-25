@@ -65,28 +65,32 @@ export class TestSandboxConfigError extends Error {
   }
 }
 
-const IMAGE_RE = /^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[0-9a-f]{64}$/;
-const NETWORK_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
-const FORBIDDEN_NETWORKS = new Set(["host", "bridge", "default"]);
-const MEMORY_RE = /^[1-9][0-9]{0,5}[mg]$/;
-const CPUS_RE = /^(?:[1-9][0-9]?(?:\.[0-9])?|0\.[1-9])$/;
-const WORKSPACE_RE = /^\/[A-Za-z0-9._/-]{1,500}$/;
-const RUN_ID_RE = /^[0-9a-f-]{36}$/;
-const MAX_OUTPUT_BYTES = 64 * 1024;
+export const IMAGE_RE = /^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[0-9a-f]{64}$/;
+export const NETWORK_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
+export const FORBIDDEN_NETWORKS = new Set(["host", "bridge", "default"]);
+export const MEMORY_RE = /^[1-9][0-9]{0,5}[mg]$/;
+export const CPUS_RE = /^(?:[1-9][0-9]?(?:\.[0-9])?|0\.[1-9])$/;
+export const WORKSPACE_RE = /^\/[A-Za-z0-9._/-]{1,500}$/;
+export const RUN_ID_RE = /^[0-9a-f-]{36}$/;
+export const MAX_OUTPUT_BYTES = 64 * 1024;
 const OUTPUT_TAIL_CHARS = 2_000;
 const DOCKER_ENV_ALLOWLIST = ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"] as const;
 const ACL_ENV_ALLOWLIST = ["PATH"] as const;
-const CONTAINER_UID_NUM = 10001;
-const CONTAINER_UID = `${CONTAINER_UID_NUM}:${CONTAINER_UID_NUM}`;
-const MAX_HOST_UID = 4_294_967_294;
+export const CONTAINER_UID_NUM = 10001;
+export const CONTAINER_UID = `${CONTAINER_UID_NUM}:${CONTAINER_UID_NUM}`;
+export const MAX_HOST_UID = 4_294_967_294;
 const ACL_TIMEOUT_MS = 60_000;
 const ACL_DIR_BATCH_SIZE = 200;
 
-export function validateTestSandboxConfig(config: TestSandboxConfig): void {
+export function validateSandboxResourceLimits(config: {
+  image: string;
+  timeoutMs: number;
+  memory: string;
+  cpus: string;
+  pidsLimit: number;
+  usernsUidBase?: number | null;
+}): void {
   if (!IMAGE_RE.test(config.image)) throw new TestSandboxConfigError("test image must be pinned by digest (@sha256:...)");
-  if (config.network !== "none" && (!NETWORK_RE.test(config.network) || FORBIDDEN_NETWORKS.has(config.network))) {
-    throw new TestSandboxConfigError("test network must be 'none' or a named firewalled network");
-  }
   if (!MEMORY_RE.test(config.memory)) throw new TestSandboxConfigError("test memory must look like 2g or 512m");
   if (!CPUS_RE.test(config.cpus)) throw new TestSandboxConfigError("test cpus must look like 2 or 1.5");
   if (!Number.isInteger(config.pidsLimit) || config.pidsLimit < 16 || config.pidsLimit > 4096) {
@@ -106,7 +110,14 @@ export function validateTestSandboxConfig(config: TestSandboxConfig): void {
   }
 }
 
-function validateWorkspacePath(workspacePath: string): void {
+export function validateTestSandboxConfig(config: TestSandboxConfig): void {
+  validateSandboxResourceLimits(config);
+  if (config.network !== "none" && (!NETWORK_RE.test(config.network) || FORBIDDEN_NETWORKS.has(config.network))) {
+    throw new TestSandboxConfigError("test network must be 'none' or a named firewalled network");
+  }
+}
+
+export function validateWorkspacePath(workspacePath: string): void {
   if (!WORKSPACE_RE.test(workspacePath) || workspacePath.includes("..")) {
     throw new TestSandboxConfigError("workspace path is not a safe absolute path");
   }
@@ -360,14 +371,14 @@ function formatAclFailure(exitCode: number | null, output: string, workspacePath
   return tail ? `${base} — ${tail}` : base;
 }
 
-function outputTail(output: string): string {
+export function outputTail(output: string): string {
   // eslint-disable-next-line no-control-regex -- strip terminal escapes and control characters from untrusted output
   const clean = output.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
   return clean.slice(-OUTPUT_TAIL_CHARS);
 }
 
 /** Default exec: spawn without a shell, keep the last 64 KiB of output, kill on timeout. */
-const spawnExec: SandboxExec = (argv, { env, timeoutMs, onTimeout }) =>
+export const spawnExec: SandboxExec = (argv, { env, timeoutMs, onTimeout }) =>
   new Promise<ExecResult>((resolve, reject) => {
     const [file, ...args] = argv;
     if (!file) {

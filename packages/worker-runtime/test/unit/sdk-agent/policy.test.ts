@@ -50,6 +50,9 @@ describe("buildQueryOptions (ADR-013 §2.3)", () => {
       canUseTool: async () => ({ behavior: "deny", message: "test" }),
       maxBudgetUsd: 2.5,
       model: "claude-sonnet-4-5-20250929",
+      spawnClaudeCodeProcess: () => {
+        throw new Error("stub");
+      },
     });
 
     expect(opts.cwd).toBe(worktreePath);
@@ -67,6 +70,26 @@ describe("buildQueryOptions (ADR-013 §2.3)", () => {
     expect(opts.maxBudgetUsd).toBe(2.5);
     expect(opts.persistSession).toBe(false);
     expect(opts.model).toBe("claude-sonnet-4-5-20250929");
+    expect(opts.pathToClaudeCodeExecutable).toBe("/usr/local/bin/claude");
+    expect(typeof opts.spawnClaudeCodeProcess).toBe("function");
+  });
+
+  it("refuses to build options without spawnClaudeCodeProcess (no direct host claude spawn)", () => {
+    const worktreePath = makeTempDir("sdk-opts-no-spawn-");
+    const env = buildAgentEnv({
+      path: "/usr/bin",
+      homeDir: path.join(worktreePath, ".tmp-home"),
+      configDir: path.join(worktreePath, ".tmp-cfg"),
+      anthropicBaseUrl: "https://cc.example.com/llm-proxy",
+      runToken: "t".repeat(43),
+    });
+    expect(() =>
+      buildQueryOptions({
+        worktreePath,
+        env,
+        canUseTool: async () => ({ behavior: "deny", message: "test" }),
+      } as unknown as Parameters<typeof buildQueryOptions>[0]),
+    ).toThrow(/spawnClaudeCodeProcess/);
   });
 
   it("refuses to build options when env lacks CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", () => {
@@ -83,6 +106,9 @@ describe("buildQueryOptions (ADR-013 §2.3)", () => {
           ANTHROPIC_API_KEY: "t".repeat(43),
         },
         canUseTool: async () => ({ behavior: "deny", message: "test" }),
+        spawnClaudeCodeProcess: () => {
+          throw new Error("stub");
+        },
       }),
     ).toThrow(/CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1/);
   });
@@ -137,6 +163,35 @@ describe("decideToolUse (ADR-013 §2.4)", () => {
     expect(decideToolUse({ toolName: "Read", input: { file_path: path.join(linkDir, "secret.txt") }, worktreePath: worktree, contract: baseContract }).action).toBe("deny");
     expect(decideToolUse({ toolName: "Glob", input: { pattern: "../../**/*.ts" }, worktreePath: worktree, contract: baseContract }).action).toBe("deny");
     expect(decideToolUse({ toolName: "Grep", input: { pattern: "secret", path: linkDir }, worktreePath: worktree, contract: baseContract }).action).toBe("deny");
+
+    // Container /workspace mount mapping resolves inside worktree while blocking escapes
+    expect(
+      decideToolUse({
+        toolName: "Read",
+        input: { file_path: "/workspace/src/index.ts" },
+        worktreePath: worktree,
+        contract: baseContract,
+        containerWorkspacePath: "/workspace",
+      }),
+    ).toEqual({ action: "allow" });
+    expect(
+      decideToolUse({
+        toolName: "Read",
+        input: { file_path: "/workspace/src/escape_dir/secret.txt" },
+        worktreePath: worktree,
+        contract: baseContract,
+        containerWorkspacePath: "/workspace",
+      }).action,
+    ).toBe("deny");
+    expect(
+      decideToolUse({
+        toolName: "Read",
+        input: { file_path: "/etc/passwd" },
+        worktreePath: worktree,
+        contract: baseContract,
+        containerWorkspacePath: "/workspace",
+      }).action,
+    ).toBe("deny");
   });
 
   it("allows Edit/Write only within allowedPaths and denies out-of-scope, protected, traversal, and symlink paths", () => {
