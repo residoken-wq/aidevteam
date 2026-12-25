@@ -100,6 +100,30 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
     category: "auth",
     reason: "Revokes only the caller's own session cookie; no org resource.",
   },
+  "GET /auth/passkeys": {
+    category: "auth",
+    reason: "User-scoped passkey list (ADR-015 §2.3); queries only the caller's user_id, never org-scoped.",
+  },
+  "POST /auth/passkeys/registration/options": {
+    category: "auth",
+    reason: "User-scoped passkey registration options; bound to caller's user_id and session_id.",
+  },
+  "POST /auth/passkeys/registration/verify": {
+    category: "auth",
+    reason: "User-scoped passkey registration verification; bound to caller's user_id and session_id.",
+  },
+  "DELETE /auth/passkeys/{id}": {
+    category: "auth",
+    reason: "User-scoped passkey revocation; SQL filters by id AND user_id from session.",
+  },
+  "POST /auth/step-up/options": {
+    category: "auth",
+    reason: "User-scoped step-up options; bound to caller's user_id and session_id.",
+  },
+  "POST /auth/step-up/verify": {
+    category: "auth",
+    reason: "User-scoped step-up verification; writes step_up_at only to caller's active session_id.",
+  },
   "POST /worker-api/v1/instances": {
     category: "worker_api",
     reason:
