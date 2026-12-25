@@ -117,8 +117,9 @@ export async function resolveProviderAccountSecret(
     secret_ref: string | null;
     license_status: string;
     archived_at: Date | null;
+    usage_mode: string;
   }>(
-    `SELECT id, provider, secret_ref, license_status, archived_at
+    `SELECT id, provider, secret_ref, license_status, archived_at, usage_mode
        FROM provider_accounts
       WHERE id = $1 AND org_id = $2`,
     [providerAccountId, orgId],
@@ -130,6 +131,10 @@ export async function resolveProviderAccountSecret(
   }
   if (acct.provider !== "anthropic") {
     return { ok: false, code: "provider_key_unavailable", reason: "provider_mismatch" };
+  }
+  // GEM-2: an `assisted` account is run by a person on their own machine; the platform never uses its key.
+  if (acct.usage_mode !== "api") {
+    return { ok: false, code: "provider_key_unavailable", reason: "usage_mode_assisted" };
   }
   if (acct.license_status !== "approved") {
     return { ok: false, code: "provider_key_unavailable", reason: "license_not_approved" };
@@ -154,6 +159,52 @@ export async function resolveProviderAccountSecret(
   }
 
   return { ok: true, apiKey, providerAccountId: acct.id };
+}
+
+const DB_SECRET_REF_RE = /^db:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/**
+ * GEM-2 (ADR-016 §3.2): resolves the org's own Gemini API key for a `google` provider account.
+ *
+ * Same conditions as the Anthropic resolver (same org, licence `approved`, not archived, fail closed on any
+ * error), plus `usage_mode = 'api'`. Only `db:<uuid>` references (ADR-015 envelope encryption) are accepted:
+ * there is no `env:`/`file:` path and no instance default key for `google`, so there is nothing to fall back to.
+ * The result carries only a reason code; the key, `secret_ref` and decrypt errors are never echoed.
+ */
+export async function resolveGeminiProviderAccountSecret(
+  pool: Pool,
+  orgId: string,
+  providerAccountId: string,
+  deps?: ProviderSecretResolverDeps,
+): Promise<ProviderAccountSecretResult> {
+  if (!UUID_RE.test(orgId) || !UUID_RE.test(providerAccountId)) {
+    return { ok: false, code: "provider_key_unavailable", reason: "invalid_identifier" };
+  }
+  const acctRes = await pool.query<{
+    id: string;
+    provider: string;
+    secret_ref: string | null;
+    license_status: string;
+    archived_at: Date | null;
+    usage_mode: string;
+  }>(
+    `SELECT id, provider, secret_ref, license_status, archived_at, usage_mode
+       FROM provider_accounts
+      WHERE id = $1 AND org_id = $2`,
+    [providerAccountId, orgId],
+  );
+  const acct = acctRes.rows[0];
+  if (!acct) return { ok: false, code: "provider_key_unavailable", reason: "account_not_found" };
+  if (acct.provider !== "google") return { ok: false, code: "provider_key_unavailable", reason: "provider_mismatch" };
+  if (acct.usage_mode !== "api") return { ok: false, code: "provider_key_unavailable", reason: "usage_mode_assisted" };
+  if (acct.license_status !== "approved") {
+    return { ok: false, code: "provider_key_unavailable", reason: "license_not_approved" };
+  }
+  if (acct.archived_at !== null) return { ok: false, code: "provider_key_unavailable", reason: "account_archived" };
+  if (acct.secret_ref === null) return { ok: false, code: "provider_key_unavailable", reason: "secret_missing" };
+  const m = DB_SECRET_REF_RE.exec(acct.secret_ref);
+  if (!m) return { ok: false, code: "provider_key_unavailable", reason: "secret_ref_disallowed" };
+  return resolveDbProviderAccountSecret(pool, orgId, acct.id, m[1]!, deps);
 }
 
 async function resolveDbProviderAccountSecret(
