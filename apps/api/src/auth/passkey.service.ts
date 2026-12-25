@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -29,6 +30,11 @@ import { STEP_UP_TTL_SECONDS } from "./auth.service";
 import type { WebAuthnVerifier } from "./webauthn-verifier";
 
 export const WEBAUTHN_CHALLENGE_TTL_SECONDS = 5 * 60;
+/**
+ * The first passkey of a user may only be registered from a fresh GitHub sign-in, so a stolen long-lived
+ * session cannot bootstrap an attacker-controlled passkey. Later passkeys need a recent step-up with an existing one.
+ */
+export const FIRST_PASSKEY_FRESH_LOGIN_SECONDS = 15 * 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{16,256}$/;
 
@@ -102,6 +108,46 @@ export class PasskeyService {
     }
   }
 
+  /**
+   * Registration gate: with no active passkey, the session must come from a sign-in at most
+   * FIRST_PASSKEY_FRESH_LOGIN_SECONDS old; with one or more, the session needs a recent step-up.
+   */
+  private async assertMayRegister(auth: AuthContext): Promise<void> {
+    const r = await this.pool.query<{ active: string; fresh: boolean }>(
+      `SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1 AND revoked_at IS NULL) AS active,
+              EXISTS (SELECT 1 FROM sessions
+                       WHERE id = $2 AND user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+                         AND created_at > now() - make_interval(secs => $3)) AS fresh`,
+      [auth.userId, auth.sessionId, FIRST_PASSKEY_FRESH_LOGIN_SECONDS],
+    );
+    const row = r.rows[0];
+    if (row && Number(row.active) > 0) {
+      if (!(await this.sessionHasRecentStepUp(auth.sessionId))) {
+        throw new ForbiddenException({ statusCode: 403, message: "step_up_required" });
+      }
+      return;
+    }
+    if (!row?.fresh) {
+      throw new ForbiddenException({ statusCode: 403, message: "fresh_login_required" });
+    }
+  }
+
+  private async sessionHasRecentStepUp(sessionId: string): Promise<boolean> {
+    const r = await this.pool.query(
+      `SELECT 1
+         FROM sessions s
+         JOIN webauthn_credentials wc ON wc.id = s.step_up_credential_id
+        WHERE s.id = $1
+          AND s.revoked_at IS NULL
+          AND s.expires_at > now()
+          AND s.step_up_at > now() - make_interval(secs => $2)
+          AND wc.user_id = s.user_id
+          AND wc.revoked_at IS NULL`,
+      [sessionId, STEP_UP_TTL_SECONDS],
+    );
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async listPasskeys(userId: string): Promise<PasskeyItem[]> {
     this.requireWebAuthnConfig();
     const r = await this.pool.query<CredentialRow>(
@@ -116,6 +162,7 @@ export class PasskeyService {
 
   async startRegistration(auth: AuthContext): Promise<PublicKeyCredentialCreationOptionsJSON> {
     const cfg = this.requireWebAuthnConfig();
+    await this.assertMayRegister(auth);
     const existing = await this.pool.query<{ credential_id: string; transports: string[] }>(
       `SELECT credential_id, transports
          FROM webauthn_credentials
@@ -164,6 +211,7 @@ export class PasskeyService {
     requestId: string,
   ): Promise<PasskeyItem> {
     const cfg = this.requireWebAuthnConfig();
+    await this.assertMayRegister(auth);
     const challenge = extractChallengeFromClientData(input.response.response.clientDataJSON);
     if (!challenge) {
       throw new BadRequestException({ statusCode: 400, message: "passkey_verification_failed" });
@@ -248,6 +296,11 @@ export class PasskeyService {
 
   async revokeOwnPasskey(auth: AuthContext, id: string, requestId: string): Promise<PasskeyDeleteResponse> {
     this.requireWebAuthnConfig();
+    // Removing a passkey needs a recent step-up, so a stolen session cannot strip the owner's passkeys.
+    // A user who lost every passkey asks a platform admin to revoke it (admin passkey revoke).
+    if (!(await this.sessionHasRecentStepUp(auth.sessionId))) {
+      throw new ForbiddenException({ statusCode: 403, message: "step_up_required" });
+    }
     if (!UUID_RE.test(id)) {
       throw new NotFoundException({ statusCode: 404, message: "passkey_not_found" });
     }

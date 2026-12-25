@@ -121,6 +121,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   if (status === 502 && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(UPSTREAM_502, b.message)) return UPSTREAM_502[b.message]!;
   if (status === 502) return "Lỗi kết nối tới GitHub API. Vui lòng thử lại sau.";
   if (status === 429) return "Hàng đợi đã đầy hoặc có quá nhiều yêu cầu. Vui lòng thử lại sau.";
+  if (status === 403 && typeof b.message === "string" && b.message === "fresh_login_required") {
+    return "Để thêm passkey đầu tiên, vui lòng đăng xuất rồi đăng nhập lại (phiên đăng nhập phải mới trong vòng 15 phút).";
+  }
   if (status === 403 && typeof b.message === "string" && b.message === "step_up_required") {
     return "Cần xác thực lại bằng passkey trước khi thực hiện thao tác này.";
   }

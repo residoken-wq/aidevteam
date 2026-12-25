@@ -291,13 +291,15 @@ describe("WebAuthn passkeys & step-up integration (SEC-2)", () => {
     expect("public_key" in regRes.body).toBe(false);
     const passkeyId = regRes.body.id as string;
 
-    // Challenge is single-use: replaying same attestation must fail
-    await request(app.getHttpServer())
+    // Replaying the same attestation is rejected. The user now has a passkey, so the registration gate
+    // (step-up required for any further passkey) refuses it before the single-use challenge check.
+    const replay = await request(app.getHttpServer())
       .post("/auth/passkeys/registration/verify")
       .set("Origin", ORIGIN)
       .set("Cookie", `${SESSION_COOKIE}=${userA.token}`)
       .send({ response: regPayload })
-      .expect(400);
+      .expect(403);
+    expect(replay.body.message).toBe("step_up_required");
 
     // List returns passkey without public key
     const listRes = await request(app.getHttpServer())
@@ -308,12 +310,21 @@ describe("WebAuthn passkeys & step-up integration (SEC-2)", () => {
     expect(listRes.body.items[0].id).toBe(passkeyId);
     expect("publicKey" in listRes.body.items[0]).toBe(false);
 
-    // User B cannot delete User A's passkey
+    // User B (no step-up) cannot delete User A's passkey
     await request(app.getHttpServer())
       .delete(`/auth/passkeys/${passkeyId}`)
       .set("Origin", ORIGIN)
       .set("Cookie", `${SESSION_COOKIE}=${userB.token}`)
-      .expect(404);
+      .expect(403);
+    // User A without a recent step-up cannot delete their own passkey either
+    const noStepDelete = await request(app.getHttpServer())
+      .delete(`/auth/passkeys/${passkeyId}`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${userA.token}`)
+      .expect(403);
+    expect(noStepDelete.body.message).toBe("step_up_required");
+    const stillThere = await pool.query("SELECT 1 FROM webauthn_credentials WHERE id = $1 AND revoked_at IS NULL", [passkeyId]);
+    expect(stillThere.rowCount).toBe(1);
 
     // Audit recorded only id, no challenge/publicKey
     const audits = await pool.query<{ action: string; target_id: string; metadata: Record<string, unknown> }>(
@@ -327,6 +338,64 @@ describe("WebAuthn passkeys & step-up integration (SEC-2)", () => {
       metadata: { credential_id: passkeyId },
     });
     expect(JSON.stringify(audits.rows)).not.toContain(challenge);
+  });
+
+  it("gates registration: first passkey needs a fresh sign-in, later passkeys need a recent step-up", async () => {
+    const stale = await createSessionFor(900000011);
+    await pool.query("UPDATE sessions SET created_at = now() - interval '20 minutes' WHERE id = $1", [stale.sessionId]);
+    const staleRes = await request(app.getHttpServer())
+      .post("/auth/passkeys/registration/options")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${stale.token}`)
+      .send({})
+      .expect(403);
+    expect(staleRes.body.message).toBe("fresh_login_required");
+
+    // Fresh session registers the first passkey.
+    const fresh = await createSessionFor(900000012);
+    const auth = createVirtualAuthenticator();
+    const opt = await request(app.getHttpServer())
+      .post("/auth/passkeys/registration/options")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${fresh.token}`)
+      .send({})
+      .expect(200);
+    await request(app.getHttpServer())
+      .post("/auth/passkeys/registration/verify")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${fresh.token}`)
+      .send({ response: buildRegistrationResponse(auth, { challenge: opt.body.challenge }) })
+      .expect(201);
+
+    // A second (e.g. stolen) session of the same user cannot add another passkey without step-up.
+    const other = await createSessionFor(900000012);
+    const second = await request(app.getHttpServer())
+      .post("/auth/passkeys/registration/options")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${other.token}`)
+      .send({})
+      .expect(403);
+    expect(second.body.message).toBe("step_up_required");
+
+    // After a step-up with the existing passkey, the session may register another one.
+    const stepOpt = await request(app.getHttpServer())
+      .post("/auth/step-up/options")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${fresh.token}`)
+      .send({})
+      .expect(200);
+    await request(app.getHttpServer())
+      .post("/auth/step-up/verify")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${fresh.token}`)
+      .send({ response: buildAuthenticationResponse(auth, { challenge: stepOpt.body.challenge, counter: 1 }) })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post("/auth/passkeys/registration/options")
+      .set("Origin", ORIGIN)
+      .set("Cookie", `${SESSION_COOKIE}=${fresh.token}`)
+      .send({})
+      .expect(200);
   });
 
   it("rejects wrong origin, wrong RP ID, expired challenge, and missing userVerification on registration and step-up", async () => {

@@ -4,7 +4,7 @@ import type { PasskeyItem } from "@aidevteam/contracts";
 import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "../../lib/confirm-dialog";
 import { formatDateTime } from "../../lib/datetime";
-import { deletePasskey, listPasskeys, registerPasskey } from "../../lib/passkeys";
+import { deletePasskey, listPasskeys, performStepUp, registerPasskey } from "../../lib/passkeys";
 import { TableWrap } from "../components/ui";
 
 export function PasskeysSection() {
@@ -44,6 +44,15 @@ export function PasskeysSection() {
     setError(null);
     setNotice(null);
     setRegistering(true);
+    // SEC-2: adding a further passkey needs a recent step-up with an existing one.
+    if (items.length > 0) {
+      const step = await performStepUp();
+      if (!step.ok) {
+        setRegistering(false);
+        setError(step.error);
+        return;
+      }
+    }
     const res = await registerPasskey(label);
     setRegistering(false);
     if (!res.ok) {
@@ -60,6 +69,14 @@ export function PasskeysSection() {
     setError(null);
     setNotice(null);
     setDeleting(true);
+    // SEC-2: removing a passkey needs a recent step-up.
+    const step = await performStepUp();
+    if (!step.ok) {
+      setDeleting(false);
+      setError(step.error);
+      setPendingDelete(null);
+      return;
+    }
     const res = await deletePasskey(pendingDelete.id);
     setDeleting(false);
     if (!res.ok) {

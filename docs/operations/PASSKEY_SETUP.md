@@ -43,3 +43,10 @@ docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env
 
 - `@simplewebauthn/server` `14.2.1` (MIT) trong `apps/api`: dùng `generateRegistrationOptions`, `verifyRegistrationResponse`, `generateAuthenticationOptions`, `verifyAuthenticationResponse` (chọn vì chuẩn WebAuthn L3 đầy đủ, hỗ trợ TypeScript `.d.ts` rõ ràng, không tự cài đặt cryptography WebAuthn/CBOR/COSE thủ công).
 - `@simplewebauthn/browser` `14.2.0` (MIT) trong `apps/web`: dùng `browserSupportsWebAuthn`, `startRegistration`, `startAuthentication`, `WebAuthnError`.
+
+## Chặn đăng ký passkey khi session bị đánh cắp
+
+- **Passkey đầu tiên:** chỉ đăng ký được từ một phiên đăng nhập GitHub mới, tạo không quá 15 phút trước (`FIRST_PASSKEY_FRESH_LOGIN_SECONDS`). Phiên cũ hơn nhận `403 fresh_login_required`; người dùng phải đăng xuất rồi đăng nhập lại.
+- **Passkey thứ hai trở đi:** phải xác thực lại (step-up) bằng một passkey đang có, trong vòng 5 phút. Thiếu bước này thì nhận `403 step_up_required`.
+- **Xoá passkey:** cũng phải step-up. Người dùng mất hết passkey thì nhờ platform admin thu hồi bằng `admin passkey revoke`, rồi đăng nhập lại để đăng ký passkey mới.
+- **Rủi ro còn lại:** kẻ có được một phiên đăng nhập mới (dưới 15 phút) của người dùng chưa có passkey nào vẫn đăng ký được passkey. Audit `auth.passkey_registered` ghi lại sự việc. Khi đã cấu hình `notification_channels`, mỗi lần đăng ký passkey nên gửi thông báo.
