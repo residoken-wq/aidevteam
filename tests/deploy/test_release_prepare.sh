@@ -152,4 +152,17 @@ for p in docs/releases/9.9.1.1/manifest.json docs/releases/9/manifest.json docs/
   expect "bad manifest path $p rejected" 2 "$rc" "$out" "invalid argument"
 done
 
+# 15. OPS-16: SDK_AGENT_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m15_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+printf '%s\nSDK_AGENT_ENABLED=true\n' "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m15_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected SDK_AGENT_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,SDK_AGENT_ENABLED,WORKER_API_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m15_sha" FLAGS=SDK_AGENT_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts SDK_AGENT_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,SDK_AGENT_ENABLED,WORKER_API_ENABLED"
+printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
 finish
