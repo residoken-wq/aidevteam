@@ -60,6 +60,8 @@
 | Backup DB | `deploy/backup.sh` qua `/etc/cron.d/aidevteam-backup`, **19:30 UTC hằng ngày (02:30 giờ Việt Nam)**, VPS chạy `Etc/UTC`; lưu `/var/backups/aidevteam` (quyền 600, giữ 14 bản), log `/var/log/aidevteam-backup.log`; mật khẩu qua `/root/.pgpass` | Chạy tay OK 2026-12-04T01:56:01Z; restore thử OK 04/12 (`schema_version=0025`). Lần chạy tự động đầu tiên: **chưa xác minh**. Bản sao ngoài VPS: `CHƯA CẤU HÌNH` — thiết kế đã duyệt (D-2026-12-04-04: mã hoá `age` → máy 1 → Google Drive), chờ Owner cài theo `docs/operations/BACKUP_OFFSITE.md` (R-33). RPO ≤ 24h; RTO: `CHƯA ĐO` |
 | Token pull ghcr.io | Classic PAT `residoken-wq`, chỉ `read:packages`, có hạn (D-2026-12-02-04) | `CHƯA CẤU HÌNH` |
 | `/etc/aidevteam/app.env`, `/opt/aidevteam/host.env` | Mẫu: `.env.example`, `deploy/host.env.example` | `CHƯA CẤU HÌNH` |
+| `PROVIDER_SECRET_KEK_DIR` | `CHƯA CẤU HÌNH` | `CHƯA CẤU HÌNH` (ADR-015, đường dẫn thư mục chứa file `aidev-kek-v<N>` mount `:ro`; xem `docs/operations/KEK_ROTATION.md`) |
+| `PROVIDER_SECRET_KEK_CURRENT` | `CHƯA CẤU HÌNH` | `CHƯA CẤU HÌNH` (ADR-015, số phiên bản KEK hiện tại dùng để mã hoá key mới) |
 
 ## 5. Tham số policy (CLAUDE.md §4)
 
