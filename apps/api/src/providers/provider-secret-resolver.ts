@@ -1,6 +1,14 @@
 import { readFileSync } from "node:fs";
 import { isAnthropicSecretRefAllowed } from "@aidevteam/contracts";
-import type { Pool } from "@aidevteam/db";
+import {
+  decryptProviderSecret,
+  kekConfigFromEnv,
+  loadKekStore,
+  type KekLoaderFs,
+  type KekStore,
+  type KekStoreConfig,
+  type Pool,
+} from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { ManagerError } from "../manager/errors";
 
@@ -13,6 +21,7 @@ export { isAnthropicSecretRefAllowed };
  * - Allowlist strictly enforced via shared `isAnthropicSecretRefAllowed` from `@aidevteam/contracts`:
  *   - `env:AIDEV_SECRET_ANTHROPIC_<NAME>` (`<NAME>`: `[A-Z0-9_]+`)
  *   - `file:/run/secrets/anthropic-<name>` (`<name>`: `[a-z0-9-]+`, no `..`, no extra `/`)
+ *   - `db:<uuid>` (envelope-encrypted row in `provider_secrets`, decrypted in memory using host KEK)
  * - Queries `provider_accounts` with `WHERE id = $1 AND org_id = $2` and requires
  *   `provider = 'anthropic'`, `license_status = 'approved'`, `archived_at IS NULL`.
  * - Never caches secret values across calls.
@@ -27,6 +36,10 @@ export type ProviderKeySource = "account" | "default" | "default_fallback";
 export interface ProviderSecretResolverDeps {
   readonly env?: NodeJS.ProcessEnv;
   readonly readFile?: (filePath: string, encoding: "utf8") => string;
+  readonly kekStore?: KekStore;
+  readonly kekConfig?: KekStoreConfig;
+  readonly kekFs?: KekLoaderFs;
+  readonly platform?: NodeJS.Platform;
 }
 
 export interface ResolvedProviderKey {
@@ -131,12 +144,90 @@ export async function resolveProviderAccountSecret(
     return { ok: false, code: "provider_key_unavailable", reason: "secret_ref_disallowed" };
   }
 
+  if (acct.secret_ref.startsWith("db:")) {
+    return resolveDbProviderAccountSecret(pool, orgId, acct.id, acct.secret_ref.slice("db:".length), deps);
+  }
+
   const apiKey = readAnthropicSecretRef(acct.secret_ref, deps);
   if (!apiKey) {
     return { ok: false, code: "provider_key_unavailable", reason: "secret_missing" };
   }
 
   return { ok: true, apiKey, providerAccountId: acct.id };
+}
+
+async function resolveDbProviderAccountSecret(
+  pool: Pool,
+  orgId: string,
+  providerAccountId: string,
+  secretId: string,
+  deps?: ProviderSecretResolverDeps,
+): Promise<ProviderAccountSecretResult> {
+  if (!UUID_RE.test(secretId)) {
+    return { ok: false, code: "provider_key_unavailable", reason: "secret_ref_disallowed" };
+  }
+
+  const ownsStore = deps?.kekStore === undefined;
+  const kekStore =
+    deps?.kekStore ??
+    loadKekStore(deps?.kekConfig ?? kekConfigFromEnv(deps?.env ?? process.env), {
+      fs: deps?.kekFs,
+      platform: deps?.platform,
+    });
+
+  try {
+    if (!kekStore.enabled) {
+      return { ok: false, code: "provider_key_unavailable", reason: "secret_store_unavailable" };
+    }
+
+    const secretRes = await pool.query<{
+      id: string;
+      ciphertext: Buffer;
+      nonce: Buffer;
+      auth_tag: Buffer;
+      wrapped_dek: Buffer;
+      kek_version: number;
+    }>(
+      `SELECT id, ciphertext, nonce, auth_tag, wrapped_dek, kek_version
+         FROM provider_secrets
+        WHERE id = $1 AND org_id = $2 AND provider_account_id = $3`,
+      [secretId, orgId, providerAccountId],
+    );
+    const row = secretRes.rows[0];
+    if (!row) {
+      return { ok: false, code: "provider_key_unavailable", reason: "secret_missing" };
+    }
+
+    const kek = kekStore.getKey(row.kek_version);
+    if (!kek) {
+      return { ok: false, code: "provider_key_unavailable", reason: "secret_store_unavailable" };
+    }
+
+    try {
+      const apiKey = decryptProviderSecret(
+        {
+          orgId,
+          providerAccountId,
+          kekVersion: row.kek_version,
+          ciphertext: row.ciphertext,
+          nonce: row.nonce,
+          authTag: row.auth_tag,
+          wrappedDek: row.wrapped_dek,
+        },
+        kek,
+      );
+      if (apiKey.trim().length === 0) {
+        return { ok: false, code: "provider_key_unavailable", reason: "secret_decrypt_failed" };
+      }
+      return { ok: true, apiKey, providerAccountId };
+    } catch {
+      return { ok: false, code: "provider_key_unavailable", reason: "secret_decrypt_failed" };
+    }
+  } finally {
+    if (ownsStore) {
+      kekStore.destroy();
+    }
+  }
 }
 
 export interface ResolveCodingProviderKeyParams {

@@ -194,7 +194,7 @@ export const providerAccounts = pgTable(
     slug: text("slug").notNull(),
     name: text("name").notNull(),
     provider: text("provider", { enum: ["anthropic", "openai", "google", "github", "other"] }).notNull(),
-    /** Pointer only (env:AIDEV_SECRET_… or file:/run/secrets/…), never the credential; NULL until set by Platform Operator. */
+    /** Pointer only (env:AIDEV_SECRET_…, file:/run/secrets/…, or db:<uuid>), never the credential; NULL until set. */
     secretRef: text("secret_ref"),
     description: text("description"),
     licenseStatus: text("license_status", { enum: ["approved", "unverified", "prohibited"] })
@@ -1914,6 +1914,36 @@ export const runPatchProposals = pgTable(
   ],
 );
 
+export const providerSecrets = pgTable(
+  "provider_secrets",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    providerAccountId: uuid("provider_account_id").notNull(),
+    ciphertext: bytea("ciphertext").notNull(),
+    nonce: bytea("nonce").notNull(),
+    authTag: bytea("auth_tag").notNull(),
+    wrappedDek: bytea("wrapped_dek").notNull(),
+    kekVersion: integer("kek_version").notNull(),
+    keyHint: text("key_hint").notNull(),
+    createdByGithubUserId: bigint("created_by_github_user_id", { mode: "number" }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    rotatedAt: ts("rotated_at"),
+  },
+  (t) => [
+    unique("provider_secrets_account_unique").on(t.providerAccountId),
+    unique("provider_secrets_id_org_unique").on(t.id, t.orgId),
+    foreignKey({
+      name: "provider_secrets_account_same_org_fk",
+      columns: [t.providerAccountId, t.orgId],
+      foreignColumns: [providerAccounts.id, providerAccounts.orgId],
+    }),
+    index("provider_secrets_org_kek_idx").on(t.orgId, t.kekVersion),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
@@ -1940,6 +1970,7 @@ export const allTables = {
   project_repositories: projectRepositories,
   projects,
   provider_accounts: providerAccounts,
+  provider_secrets: providerSecrets,
   provider_usage: providerUsage,
   rate_limit_hits: rateLimitHits,
   release_approval_verifications: releaseApprovalVerifications,

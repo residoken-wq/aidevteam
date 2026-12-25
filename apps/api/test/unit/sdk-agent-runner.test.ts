@@ -677,4 +677,109 @@ describe("SdkAgentRunner (SDK-2b)", () => {
     const out = await runner.run({ runId: RUN_ID, attempt: 1 });
     expect(out.status).toBe("SUCCESS");
   });
+
+  it("SDK-2d: starts per-run UDS relay forwarder for --network none, sets loopback ANTHROPIC_BASE_URL, and closes socket on cleanup", async () => {
+    const root = createSampleOrigin();
+    const origin = path.join(root, "origin");
+    const socketBaseDir = process.platform === "win32" ? "/run/user/1001/sdk-relay" : path.join(root, "sock");
+    let closedCalled = false;
+    let capturedHostSocketDir = "";
+    let capturedBaseUrl = "";
+
+    const { sdkQuery } = makeFakeQuery(async function* ({ options }) {
+      capturedBaseUrl = options.env.ANTHROPIC_BASE_URL ?? "";
+      yield { type: "system", subtype: "init", tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"] };
+      fs.writeFileSync(path.join(options.cwd, "src", "allowed.ts"), "export const a = 4;\n");
+      yield { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0.01, result: "ok" };
+    });
+
+    const client = {
+      register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+      stop: async () => undefined,
+      claim: async (_id: string, workerType?: string) =>
+        workerType === "sdk_agent"
+          ? {
+              runId: RUN_ID,
+              claimToken: CLAIM_TOKEN,
+              attempt: 1,
+              leaseExpiresAt: null,
+              orgSlug: "alpha",
+              projectSlug: "beta",
+              taskNumber: 6,
+              title: "UDS relay test",
+              description: null,
+              contract: baseContract,
+              runToken: "t".repeat(43),
+            }
+          : null,
+      heartbeat: async () => ({ renewed: [RUN_ID], lost: [] }),
+      complete: async () => true,
+      repoToken: async () => ({
+        token: ["gh", "s_"].join("") + "y".repeat(24),
+        fullName: "example-org/beta",
+        defaultBranch: "main",
+      }),
+      proposePatch: async () => {
+        throw new Error("not used");
+      },
+      pullRequest: async () => {
+        throw new Error("not used");
+      },
+      createToolApproval: async () => {
+        throw new Error("not used");
+      },
+      waitToolApproval: async () => {
+        throw new Error("not used");
+      },
+      appendRunEvents: async () => ({ accepted: 0, duplicates: 0, truncated: 0 }),
+    };
+
+    const queue = new RemoteRunQueue(client, { instanceId: INSTANCE, sdkAgentEnabled: true });
+    await queue.claim(INSTANCE);
+    const runner = new SdkAgentRunner(sdkQuery, {
+      repoRoot: path.join(root, "repos"),
+      worktreeRoot: path.join(root, "worktrees"),
+      baseRef: "main",
+      proxyBaseUrl: "https://cc.example.com/api/llm-proxy",
+      sandbox: {
+        ...baseSandbox,
+        network: "none",
+        relay: { socketDir: socketBaseDir, port: 18080 },
+      },
+      startRelayForwarder: async (opts) => {
+        const { startSdkAgentRelayForwarder } = await import("@aidevteam/worker-runtime");
+        const fw = await startSdkAgentRelayForwarder(opts);
+        capturedHostSocketDir = fw.hostSocketDir;
+        return {
+          ...fw,
+          close: async () => {
+            closedCalled = true;
+            await fw.close();
+          },
+        };
+      },
+      loadContext: async (id) => queue.sdkContext(id),
+      syncRepo: async () => ({ baseRef: "main" }),
+      requestApproval: async () => {
+        throw new Error("not used");
+      },
+      waitApproval: async () => {
+        throw new Error("not used");
+      },
+      appendEvents: async () => undefined,
+    });
+
+    // Fix testRemoteUrl by using local origin mirror
+    fs.mkdirSync(path.join(root, "repos", "alpha"), { recursive: true });
+    fs.cpSync(origin, path.join(root, "repos", "alpha", "beta"), { recursive: true });
+
+    const out = await runner.run({ runId: RUN_ID, attempt: 1 });
+    expect(out.status).toBe("SUCCESS");
+    expect(capturedBaseUrl).toBe("http://127.0.0.1:18080");
+    expect(capturedHostSocketDir).toContain(socketBaseDir);
+    expect(closedCalled).toBe(true);
+    if (process.platform !== "win32") {
+      expect(fs.existsSync(capturedHostSocketDir)).toBe(false);
+    }
+  });
 });

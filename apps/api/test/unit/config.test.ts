@@ -819,3 +819,40 @@ describe("loadConfig GITHUB_APP_INSTALLATION_ORG (MO-07)", () => {
     }
   });
 });
+
+describe("loadConfig PROVIDER_SECRET_KEK_* (SEC-1)", () => {
+  const validEnv = {
+    DATABASE_URL: "postgres://app:pass@localhost:5432/aidevteam_dev",
+    PUBLIC_BASE_URL: "https://cc.example.com",
+    GITHUB_OAUTH_CLIENT_ID: "Iv1.exampleclientid",
+    GITHUB_OAUTH_CLIENT_SECRET: "fake-oauth-client-secret-value-1234",
+  };
+
+  it("defaults to null when unset or blank so app starts with db: disabled", () => {
+    expect(loadConfig(validEnv).providerSecretKek).toEqual({ dir: null, currentVersion: null });
+    expect(
+      loadConfig({ ...validEnv, PROVIDER_SECRET_KEK_DIR: "  ", PROVIDER_SECRET_KEK_CURRENT: " " }).providerSecretKek,
+    ).toEqual({ dir: null, currentVersion: null });
+  });
+
+  it("accepts an absolute directory and positive integer version", () => {
+    expect(
+      loadConfig({
+        ...validEnv,
+        PROVIDER_SECRET_KEK_DIR: "/run/secrets",
+        PROVIDER_SECRET_KEK_CURRENT: "2",
+      }).providerSecretKek,
+    ).toEqual({ dir: "/run/secrets", currentVersion: 2 });
+  });
+
+  it("rejects relative directories or invalid KEK version numbers without echoing values", () => {
+    expect(() =>
+      loadConfig({ ...validEnv, PROVIDER_SECRET_KEK_DIR: "relative/secrets" }),
+    ).toThrow(/PROVIDER_SECRET_KEK_DIR/);
+    for (const badVer of ["0", "-1", "abc", "1.5"]) {
+      expect(() =>
+        loadConfig({ ...validEnv, PROVIDER_SECRET_KEK_CURRENT: badVer }),
+      ).toThrow(/PROVIDER_SECRET_KEK_CURRENT/);
+    }
+  });
+});

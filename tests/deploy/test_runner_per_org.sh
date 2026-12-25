@@ -619,6 +619,10 @@ if [ "$code" -eq 0 ] \
   && [ -f "$acme_djson" ] \
   && grep -qF '"runsc"' "$acme_djson" \
   && grep -qF '"--ignore-cgroups"' "$acme_djson" \
+  && grep -qF '"--host-uds=open"' "$acme_djson" \
+  && grep -qxF "SDK_AGENT_NETWORK=none" "$RUNNER_ETC/orgs/acme-org.env" \
+  && grep -qxF "SDK_AGENT_RELAY_SOCKET_DIR=/run/user/${acme_uid}/sdk-relay" "$RUNNER_ETC/orgs/acme-org.env" \
+  && grep -qxF "SDK_AGENT_RELAY_PORT=18080" "$RUNNER_ETC/orgs/acme-org.env" \
   && grep -qF "install -d -m 0750 -o aidevrunner-acme-org -g aidevrunner-acme-org" "$STUB_LOG" \
   && grep -qF "install -m 0640 -o root -g aidevrunner-acme-org" "$STUB_LOG" \
   && [ -d "$RUNNER_DATA/orgs/acme-org/repos" ] \
@@ -1205,6 +1209,132 @@ if [ "$code" -eq 1 ] && grep -qF "FAIL  host egress IPv4 firewall hook missing" 
   ok "preflight --org checks host egress firewall using per-org user UID"
 else
   bad "preflight --org firewall UID check failed (code=$code)" "$out $(cat "$STUB_LOG")"
+fi
+
+# ---------- 6b. SDK-2d private network (--network none + UDS relay + --host-uds=open) ----------
+# add-org-runner.sh upgrades an existing MO-10d daemon.json lacking --host-uds=open idempotently
+reset_state; seed_org acme-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+acme_djson="$USER_HOME_BASE/aidevrunner-acme-org/.config/docker/daemon.json"
+cat > "$acme_djson" <<'EOF'
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/bin/runsc",
+      "runtimeArgs": [
+        "--ignore-cgroups"
+      ]
+    }
+  }
+}
+EOF
+out="$(bash "$ADD_SCRIPT" --org acme-org --dry-run 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && grep -qF "DRY-RUN: update $acme_djson to add --host-uds=open" <<<"$out" && ! grep -qF -- "--host-uds=open" "$acme_djson"; then
+  ok "add-org-runner.sh --dry-run previews adding --host-uds=open without modifying daemon.json"
+else
+  bad "add-org-runner.sh --dry-run daemon.json upgrade failed (code=$code)" "$out"
+fi
+out="$(bash "$ADD_SCRIPT" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 0 ] && grep -qF '"--host-uds=open"' "$acme_djson"; then
+  djson_before="$(cat "$acme_djson")"
+  out2="$(bash "$ADD_SCRIPT" --org acme-org 2>&1)"; code2=$?
+  if [ "$code2" -eq 0 ] && [ "$(cat "$acme_djson")" = "$djson_before" ] && grep -qF "already configured" <<<"$out2"; then
+    ok "add-org-runner.sh upgrades MO-10d daemon.json with --host-uds=open idempotently"
+  else
+    bad "add-org-runner.sh daemon.json re-run not idempotent (code=$code2)" "$out2"
+  fi
+else
+  bad "add-org-runner.sh failed to add --host-uds=open (code=$code)" "$out"
+fi
+
+# preflight.sh --org with SDK_AGENT_ENABLED=true: passes with valid private UDS relay config, fails closed on gaps
+SDK_IMG="ghcr.io/example-org/aidevteam-runner@sha256:$(printf 'c%.0s' {1..64})"
+seed_sdk_org_ok() {
+  reset_state; seed_org acme-org 1
+  local uid
+  uid="$(id -u aidevrunner-acme-org)"
+  cat > "$USER_HOME_BASE/aidevrunner-acme-org/.config/docker/daemon.json" <<'EOF'
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/bin/runsc",
+      "runtimeArgs": [
+        "--ignore-cgroups",
+        "--host-uds=open"
+      ]
+    }
+  }
+}
+EOF
+  cat >> "$RUNNER_ETC/orgs/acme-org.env" <<EOF
+SDK_AGENT_ENABLED=true
+SDK_AGENT_IMAGE=$SDK_IMG
+SDK_AGENT_NETWORK=none
+SDK_AGENT_RELAY_SOCKET_DIR=/run/user/${uid}/sdk-relay
+SDK_AGENT_RELAY_PORT=18080
+EOF
+}
+
+seed_sdk_org_ok
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 0 ] \
+  && grep -qF "PASS  sdk_agent uses --network none" <<<"$out" \
+  && grep -qF "PASS  rootless daemon.json configures runsc with minimal --host-uds=open" <<<"$out" \
+  && grep -qF "sdk_agent=true" <<<"$out"; then
+  ok "preflight --org passes when SDK_AGENT_ENABLED=true with --network none, UDS relay dir, and --host-uds=open"
+else
+  bad "preflight --org with valid SDK_AGENT_ENABLED=true failed (code=$code)" "$out"
+fi
+
+# Mutation/negative: SDK_AGENT_NETWORK=sdk_agent_egress (allows shared org allowlist) -> FAIL
+seed_sdk_org_ok
+sed -i 's/^SDK_AGENT_NETWORK=.*/SDK_AGENT_NETWORK=sdk_agent_egress/' "$RUNNER_ETC/orgs/acme-org.env"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "allows shared org egress allowlist under rootless Docker" <<<"$out"; then
+  ok "preflight --org FAILS when SDK_AGENT_ENABLED=true uses non-none network (shared org allowlist risk)"
+else
+  bad "preflight --org must fail when SDK_AGENT_NETWORK != none (code=$code)" "$out"
+fi
+
+# Negative: missing SDK_AGENT_RELAY_SOCKET_DIR -> FAIL
+seed_sdk_org_ok
+sed -i 's/^SDK_AGENT_RELAY_SOCKET_DIR=.*/SDK_AGENT_RELAY_SOCKET_DIR=/' "$RUNNER_ETC/orgs/acme-org.env"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "FAIL  SDK_AGENT_RELAY_SOCKET_DIR is missing" <<<"$out"; then
+  ok "preflight --org FAILS when SDK_AGENT_RELAY_SOCKET_DIR is missing"
+else
+  bad "preflight --org must fail when SDK_AGENT_RELAY_SOCKET_DIR missing (code=$code)" "$out"
+fi
+
+# Negative: daemon.json missing --host-uds=open (or using --host-uds=all) -> FAIL
+seed_sdk_org_ok
+sed -i '/"--host-uds=open"/d' "$USER_HOME_BASE/aidevrunner-acme-org/.config/docker/daemon.json"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "must configure --host-uds=open" <<<"$out"; then
+  ok "preflight --org FAILS when daemon.json lacks --host-uds=open"
+else
+  bad "preflight --org must fail without --host-uds=open (code=$code)" "$out"
+fi
+
+seed_sdk_org_ok
+sed -i 's/--host-uds=open/--host-uds=all/' "$USER_HOME_BASE/aidevrunner-acme-org/.config/docker/daemon.json"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "must configure --host-uds=open" <<<"$out"; then
+  ok "preflight --org FAILS when daemon.json widens --host-uds=open to all"
+else
+  bad "preflight --org must fail on --host-uds=all (code=$code)" "$out"
+fi
+
+# Cross-org: two orgs sharing SDK_AGENT_RELAY_SOCKET_DIR -> FAIL
+seed_sdk_org_ok
+seed_org beta-org 1
+acme_uid="$(id -u aidevrunner-acme-org)"
+printf 'SDK_AGENT_RELAY_SOCKET_DIR=/run/user/%s/sdk-relay\n' "$acme_uid" >> "$RUNNER_ETC/orgs/beta-org.env"
+out="$(bash "$PREFLIGHT" --control-center-url "$URL" --org acme-org 2>&1)"; code=$?
+if [ "$code" -eq 1 ] && grep -qF "share or overlap SDK_AGENT_RELAY_SOCKET_DIR" <<<"$out"; then
+  ok "preflight --org FAILS when two orgs share SDK_AGENT_RELAY_SOCKET_DIR"
+else
+  bad "preflight --org must catch shared SDK_AGENT_RELAY_SOCKET_DIR (code=$code)" "$out"
 fi
 
 # ---------- 7. measure-concurrency.sh (synthetic fixture only; VPS R-36 is NOT RUN) ----------

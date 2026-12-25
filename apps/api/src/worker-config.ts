@@ -10,6 +10,7 @@ import {
 import {
   boundedIntEnvSchema,
   buildNotificationEmailConfig,
+  buildProviderSecretKekConfig,
   buildWorkerApiConfig,
   DefaultBudgetOrgSchema,
   GithubAppInstallationOrgSchema,
@@ -19,7 +20,10 @@ import {
   type NotificationEmailConfig,
   notificationEmailEnvShape,
   parseApproverGithubIds,
+  type ProviderSecretKekConfig,
+  providerSecretKekEnvShape,
   validateNotificationEmailEnv,
+  validateProviderSecretKekEnv,
   validateReleaseApprovalVerifyEnv,
   validateWorkerApiEnv,
   type WorkerApiConfig,
@@ -148,6 +152,7 @@ const WorkerEnvSchema = z
     ...notificationEmailEnvShape,
     ...workerApiEnvShape,
     ...codingModelEnvShape,
+    ...providerSecretKekEnvShape,
   })
   .refine((e) => e.WORKER_HEARTBEAT_MS * 2 <= e.WORKER_LEASE_MS, {
     // At least two heartbeats per lease, so one slow heartbeat does not let a live run's lease expire.
@@ -299,6 +304,7 @@ const WorkerEnvSchema = z
     validateNotificationEmailEnv(e, ctx);
     validateWorkerApiEnv(e, ctx);
     validateCodingModelEnv(e, ctx);
+    validateProviderSecretKekEnv(e, ctx);
   });
 
 export interface GithubReconcileConfig {
@@ -345,6 +351,7 @@ export interface WorkerConfig {
   workerApi?: WorkerApiConfig;
   /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
   codingModels?: CodingModelConfig;
+  providerSecretKek?: ProviderSecretKekConfig;
 }
 
 export interface CodingRunnerConfig {
@@ -486,6 +493,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     fixLoopMaxAttempts: e.FIX_LOOP_MAX_ATTEMPTS,
     workerApi: buildWorkerApiConfig(e),
     codingModels: buildCodingModelConfig(e),
+    providerSecretKek: buildProviderSecretKekConfig(e),
   };
 }
 

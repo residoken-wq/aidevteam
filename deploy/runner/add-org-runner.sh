@@ -624,19 +624,48 @@ else
     "$ROOTLESS_SETUPTOOL" install --force
 fi
 
-# Configure runsc runtime in the org user's rootless daemon.json.
+# Configure runsc runtime in the org user's rootless daemon.json (--ignore-cgroups for rootless, --host-uds=open for SDK-2d UDS relay).
 ORG_DOCKER_CFG_DIR="$ORG_HOME/.config/docker"
 ORG_DAEMON_JSON="$ORG_DOCKER_CFG_DIR/daemon.json"
 [ -L "$ORG_DAEMON_JSON" ] && die_err "$ORG_DAEMON_JSON must not be a symlink"
 run install -d -m 0700 -o "$ORG_USER" -g "$ORG_GROUP" "$ORG_HOME/.config" "$ORG_DOCKER_CFG_DIR"
 if [ -f "$ORG_DAEMON_JSON" ]; then
-  if grep -q '"runsc"' "$ORG_DAEMON_JSON"; then
-    echo "keep existing $ORG_DAEMON_JSON (runsc already configured)"
-  else
+  if ! grep -q '"runsc"' "$ORG_DAEMON_JSON"; then
     die_err "$ORG_DAEMON_JSON already exists without 'runsc'; configure runtimes.runsc manually before re-running"
   fi
+  if grep -q '"--host-uds=open"' "$ORG_DAEMON_JSON"; then
+    echo "keep existing $ORG_DAEMON_JSON (runsc and --host-uds=open already configured)"
+  elif grep -q '"--host-uds=' "$ORG_DAEMON_JSON"; then
+    die_err "$ORG_DAEMON_JSON already sets a non-open --host-uds flag; set --host-uds=open manually before re-running"
+  elif grep -q '"--ignore-cgroups"' "$ORG_DAEMON_JSON"; then
+    if $DRY_RUN; then
+      echo "DRY-RUN: update $ORG_DAEMON_JSON to add --host-uds=open to runsc.runtimeArgs"
+    else
+      tmp_djson="$(mktemp "${TMPDIR:-/tmp}/org-daemon-json.XXXXXX")"
+      trap 'rm -f "$tmp_djson"' EXIT
+      awk '
+        {
+          if (!done && index($0, "\"--ignore-cgroups\"") > 0) {
+            sub(/"--ignore-cgroups"[[:space:]]*,?[[:space:]]*$/, "\"--ignore-cgroups\",")
+            print $0
+            match($0, /^[[:space:]]*/)
+            indent = substr($0, RSTART, RLENGTH)
+            printf "%s\"--host-uds=open\"\n", indent
+            done = 1
+            next
+          }
+          print $0
+        }
+      ' "$ORG_DAEMON_JSON" > "$tmp_djson"
+      install -m 0644 -o "$ORG_USER" -g "$ORG_GROUP" "$tmp_djson" "$ORG_DAEMON_JSON"
+      rm -f "$tmp_djson"
+      trap - EXIT
+    fi
+  else
+    die_err "$ORG_DAEMON_JSON already exists without '--host-uds=open'; add \"--host-uds=open\" to runtimes.runsc.runtimeArgs manually"
+  fi
 elif $DRY_RUN; then
-  echo "DRY-RUN: write $ORG_DAEMON_JSON (runtimes.runsc path=$RUNSC_PATH, runtimeArgs=[--ignore-cgroups])"
+  echo "DRY-RUN: write $ORG_DAEMON_JSON (runtimes.runsc path=$RUNSC_PATH, runtimeArgs=[--ignore-cgroups, --host-uds=open])"
 else
   tmp_djson="$(mktemp "${TMPDIR:-/tmp}/org-daemon-json.XXXXXX")"
   trap 'rm -f "$tmp_djson"' EXIT
@@ -646,7 +675,8 @@ else
     "runsc": {
       "path": "${RUNSC_PATH}",
       "runtimeArgs": [
-        "--ignore-cgroups"
+        "--ignore-cgroups",
+        "--host-uds=open"
       ]
     }
   }
@@ -727,7 +757,9 @@ run systemctl daemon-reload
 render_org_env() {
   local src="$1"
   local tok_key="WORKER_API_TOKEN""_FILE"
+  local relay_sock_dir="/run/user/${ORG_UID}/sdk-relay"
   local seen_tok=false seen_lbl=false seen_conc=false seen_repo=false seen_wt=false
+  local seen_sdk_net=false seen_sdk_sock=false seen_sdk_port=false
   local line
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
@@ -737,6 +769,9 @@ render_org_env() {
       WORKER_CONCURRENCY=*) printf 'WORKER_CONCURRENCY=%s\n' "$CONCURRENCY"; seen_conc=true ;;
       CODING_RUNNER_REPO_ROOT=*) printf 'CODING_RUNNER_REPO_ROOT=%s\n' "$ORG_REPOS_DIR"; seen_repo=true ;;
       CODING_RUNNER_WORKTREE_ROOT=*) printf 'CODING_RUNNER_WORKTREE_ROOT=%s\n' "$ORG_WORKTREES_DIR"; seen_wt=true ;;
+      SDK_AGENT_NETWORK=*) printf 'SDK_AGENT_NETWORK=none\n'; seen_sdk_net=true ;;
+      SDK_AGENT_RELAY_SOCKET_DIR=*) printf 'SDK_AGENT_RELAY_SOCKET_DIR=%s\n' "$relay_sock_dir"; seen_sdk_sock=true ;;
+      SDK_AGENT_RELAY_PORT=*) printf 'SDK_AGENT_RELAY_PORT=18080\n'; seen_sdk_port=true ;;
       *) printf '%s\n' "$line" ;;
     esac
   done < "$src"
@@ -745,6 +780,9 @@ render_org_env() {
   $seen_conc || printf 'WORKER_CONCURRENCY=%s\n' "$CONCURRENCY"
   $seen_repo || printf 'CODING_RUNNER_REPO_ROOT=%s\n' "$ORG_REPOS_DIR"
   $seen_wt || printf 'CODING_RUNNER_WORKTREE_ROOT=%s\n' "$ORG_WORKTREES_DIR"
+  $seen_sdk_net || printf 'SDK_AGENT_NETWORK=none\n'
+  $seen_sdk_sock || printf 'SDK_AGENT_RELAY_SOCKET_DIR=%s\n' "$relay_sock_dir"
+  $seen_sdk_port || printf 'SDK_AGENT_RELAY_PORT=18080\n'
 }
 
 if [ -e "$ORG_ENV" ]; then

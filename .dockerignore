@@ -11,6 +11,7 @@
 *.pem
 *.key
 deploy
+!deploy/runner/sdk-relay-entrypoint.mjs
 docs
 tests
 .github

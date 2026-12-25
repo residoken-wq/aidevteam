@@ -96,6 +96,7 @@ async function main(): Promise<void> {
           claudeManager: config.claudeManager,
           defaultBudgetOrg: config.defaultBudgetOrg ?? null,
           codingModels: config.codingModels,
+          providerSecretKek: config.providerSecretKek,
         }),
       },
     });

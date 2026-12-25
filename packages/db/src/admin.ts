@@ -3595,6 +3595,12 @@ export async function setProviderAccountSecretRef(
   }
   assertPositiveSafeInt(input.githubUserId, "github_user_id");
 
+  if (/^db:/i.test(input.secretRef)) {
+    throw new CliUsageError(
+      "db: secret_ref is managed by the encrypted secret store and cannot be set via provider secret-ref set",
+    );
+  }
+
   const refCheck = SecretRefSchema.safeParse(input.secretRef);
   if (!refCheck.success) {
     const isSecretLike = refCheck.error.issues.some(

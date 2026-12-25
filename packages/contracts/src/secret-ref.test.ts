@@ -44,12 +44,13 @@ describe("looksLikeSecret", () => {
   });
 });
 
-describe("isAnthropicSecretRefAllowed (MO-06b)", () => {
+describe("isAnthropicSecretRefAllowed (MO-06b, SEC-1)", () => {
   it.each([
     "env:AIDEV_SECRET_ANTHROPIC_ALPHA_TEST",
     "env:AIDEV_SECRET_ANTHROPIC_KEY_2",
     "file:/run/secrets/anthropic-alpha-test",
     "file:/run/secrets/anthropic-01",
+    "db:11111111-2222-4333-8444-555555555555",
   ])("accepts %s", (ref) => {
     expect(isAnthropicSecretRefAllowed(ref)).toBe(true);
   });
@@ -63,6 +64,10 @@ describe("isAnthropicSecretRefAllowed (MO-06b)", () => {
     "file:/run/secrets/anthropic-../x",
     "file:/run/secrets/anthropic-key.txt",
     "file:/run/secrets/anthropic-UPPER",
+    "db:",
+    "db:not-a-uuid",
+    "db:11111111-2222-4333-8444-555555555555/extra",
+    "db:11111111-2222-4333-8444-55555555555G",
     "",
   ])("rejects %j", (ref) => {
     expect(isAnthropicSecretRefAllowed(ref)).toBe(false);

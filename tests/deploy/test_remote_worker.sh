@@ -73,7 +73,7 @@ if grep -qE '^(DATABASE_URL|ANTHROPIC_API_KEY|GITHUB_APP_PRIVATE_KEY_FILE|WORKER
 else
   ok "env template has no Control Center secrets"
 fi
-for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token' 'SDK_AGENT_ENABLED=false' 'SDK_AGENT_IMAGE='; do
+for kv in 'WORKER_REMOTE_PUBLISH_ENABLED=false' 'CODING_TEST_SANDBOX_ENABLED=false' 'CODING_TEST_NETWORK=none' 'CODING_TEST_USERNS_UID_BASE=' 'WORKER_API_TOKEN_FILE=/etc/aidevteam-runner/worker-token' 'SDK_AGENT_ENABLED=false' 'SDK_AGENT_IMAGE=' 'SDK_AGENT_NETWORK=none' 'SDK_AGENT_RELAY_SOCKET_DIR=' 'SDK_AGENT_RELAY_PORT=18080'; do
   grep -qxF "$kv" "$ENV_EXAMPLE" && ok "env template: $kv" || bad "env template: $kv"
 done
 grep -qE '^CONTROL_CENTER_URL=https://[a-z.-]+\.invalid(/api)?$' "$ENV_EXAMPLE" && ok "env template uses a placeholder URL" || bad "env template uses a placeholder URL"
@@ -85,6 +85,7 @@ pm="$(grep -oE '"packageManager": *"pnpm@[0-9.]+"' "$ROOT/package.json" | grep -
 grep -qF "pnpm@$pm" "$DOCKERFILE" && ok "test image pnpm matches package.json ($pm)" || bad "test image pnpm matches package.json ($pm)"
 grep -qF '@anthropic-ai/claude-agent-sdk@0.3.355' "$DOCKERFILE" && ok "runner image pins @anthropic-ai/claude-agent-sdk@0.3.355" || bad "runner image pins @anthropic-ai/claude-agent-sdk@0.3.355"
 grep -v -E '^\s*#' "$DOCKERFILE" | grep -qF -- '--omit=optional' && { bad "runner image must not pass --omit=optional"; } || ok "runner image does not pass --omit=optional"
+grep -qF 'sdk-relay-entrypoint.mjs' "$DOCKERFILE" && grep -qF '/usr/local/bin/sdk-relay' "$DOCKERFILE" && grep -qF '/run/sdk-relay' "$DOCKERFILE" && ok "runner image installs sdk-relay entrypoint and /run/sdk-relay" || bad "runner image missing sdk-relay entrypoint"
 
 echo "---"
 echo "passed=$pass failed=$fail"

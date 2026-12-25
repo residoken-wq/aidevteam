@@ -29,6 +29,10 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       monthlyBudgetUsd: null,
     },
     defaultBudgetOrg: null,
+    providerSecretKek: {
+      dir: null,
+      currentVersion: null,
+    },
     githubWebhook: {
       enabled: false,
       secret: null,
