@@ -1,9 +1,77 @@
 "use client";
 
-import { PROVIDERS } from "@aidevteam/contracts";
+import {
+  PROVIDERS,
+  type ProviderAccountSecretClearResponse,
+  type ProviderAccountSecretSetResponse,
+  type SecretRefStatus,
+} from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 import { sendJson } from "../../lib/api-errors";
+import { ConfirmDialog } from "../../lib/confirm-dialog";
+import { performStepUp, type StepUpResult } from "../../lib/passkeys";
+
+export interface SecretActionDeps {
+  performStepUpFn?: () => Promise<StepUpResult>;
+  sendJsonFn?: typeof sendJson;
+}
+
+/**
+ * Submit a write-only provider API key after WebAuthn passkey step-up.
+ * Always clears the key state via `clearInput()` immediately upon submission,
+ * whether step-up or the API request succeeds or fails.
+ */
+export async function submitProviderSecret(params: {
+  slug: string;
+  apiKey: string;
+  clearInput: () => void;
+  deps?: SecretActionDeps;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const value = params.apiKey;
+  params.clearInput();
+  if (!value) {
+    return { ok: false, error: "Vui lòng nhập API key." };
+  }
+  const stepUp = params.deps?.performStepUpFn ?? performStepUp;
+  const step = await stepUp();
+  if (!step.ok) {
+    return { ok: false, error: step.error };
+  }
+  const send = params.deps?.sendJsonFn ?? sendJson;
+  const res = await send<ProviderAccountSecretSetResponse>(
+    "PUT",
+    `/api/provider-accounts/${encodeURIComponent(params.slug)}/secret`,
+    { apiKey: value },
+  );
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  return { ok: true };
+}
+
+/**
+ * Clear a provider API key after user confirmation and WebAuthn passkey step-up.
+ */
+export async function deleteProviderSecretAction(params: {
+  slug: string;
+  deps?: SecretActionDeps;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const stepUp = params.deps?.performStepUpFn ?? performStepUp;
+  const step = await stepUp();
+  if (!step.ok) {
+    return { ok: false, error: step.error };
+  }
+  const send = params.deps?.sendJsonFn ?? sendJson;
+  const res = await send<ProviderAccountSecretClearResponse>(
+    "DELETE",
+    `/api/provider-accounts/${encodeURIComponent(params.slug)}/secret`,
+  );
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  return { ok: true };
+}
 
 export function CreateProviderAccountForm() {
   const router = useRouter();
@@ -56,7 +124,8 @@ export function CreateProviderAccountForm() {
         <button type="submit" className="btn-primary">Tạo tài khoản</button>
       </div>
       <p id={hintId} className="field-hint">
-        Tài khoản mới có trạng thái secret <strong>Chưa có</strong>. Platform Operator đặt bằng admin CLI.
+        Tài khoản Anthropic mới có trạng thái secret <strong>Chưa có</strong>; sau khi duyệt giấy phép,{" "}
+        <code>org_admin</code> tự đặt API key trên UI (cần passkey — thiết lập tại mục Bảo mật tài khoản trong Hồ sơ).
       </p>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
       {success ? <p role="status" className="alert-success">{success}</p> : null}
@@ -127,6 +196,171 @@ export function ProviderAccountRowActions({
       )}
       {error ? <span id={errorId} role="alert" className="alert-error"> {error}</span> : null}
     </span>
+  );
+}
+
+export function ProviderSecretActions({
+  slug,
+  secretRefStatus,
+  defaultFormOpen = false,
+}: {
+  slug: string;
+  secretRefStatus: SecretRefStatus;
+  defaultFormOpen?: boolean;
+}) {
+  const router = useRouter();
+  const errorId = useId();
+  const inputId = useId();
+  const [formOpen, setFormOpen] = useState(defaultFormOpen);
+  const [apiKey, setApiKey] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const isConfigured = secretRefStatus === "configured";
+
+  async function onSubmitSecret(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const result = await submitProviderSecret({
+        slug,
+        apiKey,
+        clearInput: () => setApiKey(""),
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setFormOpen(false);
+      setNotice(isConfigured ? "Đã thay API key." : "Đã đặt API key.");
+      router.refresh();
+    } finally {
+      setApiKey("");
+      setSubmitting(false);
+    }
+  }
+
+  async function onConfirmDelete() {
+    if (deleting) return;
+    setError(null);
+    setNotice(null);
+    setDeleting(true);
+    try {
+      const result = await deleteProviderSecretAction({ slug });
+      if (!result.ok) {
+        setError(result.error);
+        setConfirmDeleteOpen(false);
+        return;
+      }
+      setConfirmDeleteOpen(false);
+      setFormOpen(false);
+      setNotice("Đã xoá API key.");
+      router.refresh();
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="stack-xs" data-testid={`secret-actions-${slug}`}>
+      <div className="cluster-sm">
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          data-testid={isConfigured ? `rotate-secret-${slug}` : `set-secret-${slug}`}
+          onClick={() => {
+            setError(null);
+            setNotice(null);
+            setApiKey("");
+            setFormOpen((prev) => !prev);
+          }}
+        >
+          {isConfigured ? "Thay key" : "Đặt key"}
+        </button>
+        {isConfigured ? (
+          <button
+            type="button"
+            className="btn-danger btn-sm"
+            data-testid={`delete-secret-${slug}`}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setConfirmDeleteOpen(true);
+            }}
+          >
+            Xoá key
+          </button>
+        ) : null}
+      </div>
+
+      {formOpen ? (
+        <form
+          onSubmit={onSubmitSecret}
+          aria-label={`${isConfigured ? "Thay" : "Đặt"} API key cho ${slug}`}
+          className="form-inline-compact"
+        >
+          <label htmlFor={inputId} className="sr-only">
+            API key Anthropic
+          </label>
+          <input
+            id={inputId}
+            name="apiKey"
+            type="password"
+            autoComplete="off"
+            required
+            minLength={16}
+            maxLength={512}
+            placeholder="Nhập API key Anthropic..."
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            disabled={submitting}
+            aria-describedby={error ? errorId : undefined}
+          />
+          <button type="submit" className="btn-primary btn-sm" disabled={submitting}>
+            {submitting ? "Đang xác thực..." : isConfigured ? "Lưu key mới" : "Lưu key"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={submitting}
+            onClick={() => {
+              setApiKey("");
+              setFormOpen(false);
+            }}
+          >
+            Hủy
+          </button>
+        </form>
+      ) : null}
+
+      {error ? (
+        <span id={errorId} role="alert" className="alert-error">
+          {error}
+        </span>
+      ) : null}
+      {notice ? (
+        <span role="status" className="alert-success">
+          {notice}
+        </span>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Xoá API key?"
+        message={`Sau khi xoá, tài khoản provider "${slug}" sẽ không còn API key được mã hoá. Cần xác thực lại bằng passkey để hoàn tất.`}
+        confirmLabel="Xoá key"
+        cancelLabel="Không"
+        loading={deleting}
+        onConfirm={onConfirmDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+    </div>
   );
 }
 

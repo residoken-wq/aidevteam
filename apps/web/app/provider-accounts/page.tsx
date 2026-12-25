@@ -1,11 +1,17 @@
 import type { ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
-import { homeCrumb } from "../../lib/nav";
+import { resolveOrgTimezone } from "../../lib/datetime";
 import { GuidedEmptyState } from "../../lib/empty-state";
-import { TableWrap } from "../components/ui";
+import { homeCrumb } from "../../lib/nav";
+import { apiGet, can, type Me } from "../../lib/server-api";
 import { PageWithCreate } from "../components/collapsible-create";
-import { ChangeLicenseForm, CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
+import { TableWrap } from "../components/ui";
+import {
+  ChangeLicenseForm,
+  CreateProviderAccountForm,
+  ProviderAccountRowActions,
+  ProviderSecretActions,
+} from "./forms";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +21,53 @@ const LICENSE_LABELS: Record<string, string> = {
   prohibited: "Cấm",
 };
 
-export default async function ProviderAccountsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+function formatSecretDate(iso: string, timezone?: string | null): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("vi-VN", { timeZone: resolveOrgTimezone(timezone) });
+}
+
+function renderSecretStatus(a: ProviderAccount, timezone?: string | null) {
+  if (a.provider !== "anthropic") {
+    return (
+      <span data-testid="secret-ref-status" className="badge">
+        Không cần
+      </span>
+    );
+  }
+  if (a.secretRefStatus === "configured") {
+    const dateLabel = formatSecretDate(a.updatedAt, timezone);
+    const label = a.keyHint
+      ? `Đã cấu hình · …${a.keyHint} · ${dateLabel}`
+      : `Đã cấu hình · ${dateLabel}`;
+    return (
+      <span data-testid="secret-ref-status" className="badge badge-success">
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span data-testid="secret-ref-status" className="badge badge-warning">
+      Chưa có
+    </span>
+  );
+}
+
+export default async function ProviderAccountsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const showArchived = (await searchParams).archived === "true";
   const me = await apiGet<Me>("/auth/me");
-  const data = await apiGet<{ items: ProviderAccount[] }>(`/provider-accounts?archived=${showArchived ? "true" : "false"}`);
+  const data = await apiGet<{ items: ProviderAccount[] }>(
+    `/provider-accounts?archived=${showArchived ? "true" : "false"}`,
+  );
   const canWrite = can(me, "provider_account:write");
   const canLicense = can(me, "provider_account:license");
+  const canSecretWrite = can(me, "provider_secret:write");
+  const showActionsColumn = canWrite || canSecretWrite;
+  const orgTimezone = me?.activeOrg?.timezone;
 
   return (
     <PageWithCreate
@@ -47,7 +94,10 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
       }
     >
       <p className="muted">
-        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng. Tham chiếu secret do Platform Operator đặt bằng admin CLI; hệ thống chỉ hiển thị trạng thái cấu hình.
+        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng. Với tài khoản Anthropic,{" "}
+        <code>org_admin</code> tự đặt, thay hoặc xoá API key trực tiếp trên giao diện này (yêu cầu xác thực lại
+        bằng passkey); hệ thống mã hoá key và không bao giờ hiển thị lại. Nếu chưa có passkey, hãy thiết lập tại mục{" "}
+        <Link href="/profile#account-security-heading">Bảo mật tài khoản</Link> trong Hồ sơ.
       </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
@@ -57,7 +107,7 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
             <GuidedEmptyState
               testId="empty-provider-accounts"
               title="Chưa có tài khoản provider nào."
-              description="Thêm tài khoản provider ở biểu mẫu phía trên để gắn cho agent; Platform Operator đặt bằng admin CLI."
+              description="Thêm tài khoản provider ở biểu mẫu phía trên để gắn cho agent; với tài khoản Anthropic, org_admin tự đặt API key trực tiếp trên UI (cần passkey)."
               readonlyDescription="Chưa có tài khoản provider nào trong tổ chức này."
               actionHref="#create-provider-account-form"
               actionLabel="Thêm tài khoản provider"
@@ -66,7 +116,9 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
           ) : (
             <>
               <p className="field-hint">
-                <strong>Giấy phép:</strong> <code>Đã duyệt</code> mới gắn được vào agent; <code>Chưa xác minh</code> hoặc <code>Cấm</code> thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền (thứ tự: tạo tài khoản provider → duyệt giấy phép → gắn vào agent).
+                <strong>Giấy phép:</strong> <code>Đã duyệt</code> mới gắn được vào agent và đặt API key;{" "}
+                <code>Chưa xác minh</code> hoặc <code>Cấm</code> thì agent không dùng được. Việc duyệt là quyết định
+                của người có thẩm quyền (thứ tự: tạo tài khoản provider → duyệt giấy phép → đặt key / gắn vào agent).
               </p>
               <TableWrap label="Danh sách tài khoản provider" responsive>
                 <table>
@@ -76,9 +128,11 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                       <th>Tên</th>
                       <th>Provider</th>
                       <th className="col-secondary">Cấu hình secret</th>
-                      <th title="Đã duyệt mới gắn được vào agent; Chưa xác minh hoặc Cấm thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền.">Giấy phép</th>
+                      <th title="Đã duyệt mới gắn được vào agent; Chưa xác minh hoặc Cấm thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền.">
+                        Giấy phép
+                      </th>
                       <th>Trạng thái</th>
-                      {canWrite ? <th>Thao tác</th> : null}
+                      {showActionsColumn ? <th>Thao tác</th> : null}
                     </tr>
                   </thead>
                   <tbody>
@@ -89,28 +143,38 @@ export default async function ProviderAccountsPage({ searchParams }: { searchPar
                         <td data-label="Provider">{a.provider}</td>
                         <td data-label="Cấu hình secret" className="col-secondary">
                           <div className="stack-xs">
-                            <span
-                              data-testid="secret-ref-status"
-                              className={a.secretRefStatus === "configured" ? "badge badge-success" : "badge badge-warning"}
-                            >
-                              {a.secretRefStatus === "configured" ? "Đã cấu hình" : "Chưa có"}
-                            </span>
-                            <span className="field-hint">Platform Operator đặt bằng admin CLI</span>
+                            {renderSecretStatus(a, orgTimezone)}
                           </div>
                         </td>
                         <td data-label="Giấy phép">
                           <div className="cluster-sm">
-                            <span data-testid="license-status">{LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}</span>
+                            <span data-testid="license-status">
+                              {LICENSE_LABELS[a.licenseStatus] ?? a.licenseStatus}
+                            </span>
                             {canLicense && !a.archivedAt ? (
                               <ChangeLicenseForm slug={a.slug} currentStatus={a.licenseStatus} />
                             ) : null}
                           </div>
                         </td>
                         <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : "Đang dùng"}</td>
-                        {canWrite ? (
+                        {showActionsColumn ? (
                           <td data-label="Thao tác">
                             {a.archivedAt ? null : (
-                              <ProviderAccountRowActions slug={a.slug} name={a.name} description={a.description} />
+                              <div className="stack-xs">
+                                {canWrite ? (
+                                  <ProviderAccountRowActions
+                                    slug={a.slug}
+                                    name={a.name}
+                                    description={a.description}
+                                  />
+                                ) : null}
+                                {canSecretWrite && a.provider === "anthropic" ? (
+                                  <ProviderSecretActions
+                                    slug={a.slug}
+                                    secretRefStatus={a.secretRefStatus}
+                                  />
+                                ) : null}
+                              </div>
                             )}
                           </td>
                         ) : null}

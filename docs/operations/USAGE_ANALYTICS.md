@@ -68,9 +68,15 @@
   - **Agent có tài khoản nhưng không đọc được key:** **chỉ org mặc định** (`DEFAULT_BUDGET_ORG`) được fallback sang `ANTHROPIC_API_KEY` (`keySource=default_fallback`), ghi audit `provider.key_fallback_used` (`key_source=default_fallback`, không ghi giá trị key hay đường dẫn), và tính chi phí vào ngân sách org/key mặc định (`provider_account_id = NULL`). Mọi org khác fail closed (`provider_key_unavailable`).
   - **Agent không có tài khoản:** org mặc định dùng `ANTHROPIC_API_KEY` (`keySource=default`); mọi org khác fail closed (`provider_key_unavailable`).
   - **Claude Manager và PR review (`ClaudeManager`):** giữ key mặc định và chỉ phục vụ org trùng `DEFAULT_BUDGET_ORG`; org khác bị từ chối (`provider_key_unavailable`).
-- **Đặt và xoá `secret_ref` (Platform Operator only — MO-06b, ADR-010 §2.2):**
-  - `org_admin` / org API (`POST`/`PATCH /provider-accounts`) **không** nhận `secretRef` (gửi lên trả `422`) và response chỉ trả `secretRefStatus` (`"configured"` | `"missing"`), không bao giờ trả chuỗi ref.
-  - Tài khoản mới tạo qua API/UI có `secret_ref = NULL` (`missing`). Chỉ Platform Operator đặt hoặc xoá qua admin CLI (user thực hiện phải có trong `user_allowlist`; ghi audit `provider.secret_ref_set` / `provider.secret_ref_cleared` với metadata `account_id`, `provider`, `status` — không ghi ref):
+- **Đặt và xoá API key trên UI / API (cách chính — SEC-3, ADR-015 §2.2, §2.4):**
+  - `org_admin` (quyền `provider_secret:write`) tự đặt, thay hoặc xoá API key của tài khoản `anthropic` trên trang `/provider-accounts` (hoặc qua `PUT`/`DELETE /provider-accounts/:id/secret`). Platform admin (quyền `platform:org:write`) đặt/thay/xoá cho mọi org qua `PUT`/`DELETE /platform/orgs/:orgSlug/provider-accounts/:id/secret`.
+  - Mọi thao tác đặt/thay/xoá key trên UI/API **bắt buộc xác thực lại bằng passkey** (`@RequireRecentStepUp()`, hiệu lực 5 phút). Người dùng chưa có passkey vào mục **Bảo mật tài khoản** trong `/profile` để đăng ký.
+  - Tài khoản phải là `provider = 'anthropic'`, `license_status = 'approved'`, chưa lưu trữ, và máy chủ phải cấu hình KEK (`PROVIDER_SECRET_KEK_DIR` + `PROVIDER_SECRET_KEK_CURRENT`); thiếu KEK trả `503 secret_store_unavailable`.
+  - Key được mã hoá envelope lưu trong `provider_secrets` và gắn `secret_ref = db:<uuid>`. API/UI chỉ trả `secretRefStatus` (`"configured"` | `"missing"`) và `keyHint` (4 ký tự cuối, nullable), không bao giờ trả, log hay audit giá trị plaintext.
+  - Tài khoản không phải `anthropic` (ví dụ `google` / agy ở chế độ `assisted`) không dùng API key và hiển thị **"Không cần"** trên UI.
+- **Phương án dự phòng — đặt và xoá `secret_ref` qua admin CLI (`env:`/`file:` — MO-06b, ADR-010 §2.2):**
+  - `org_admin` / org API (`POST`/`PATCH /provider-accounts`) vẫn **không** nhận `secretRef` (gửi lên trả `422`) và response chỉ trả `secretRefStatus` (`"configured"` | `"missing"`) cùng `keyHint`, không bao giờ trả chuỗi ref.
+  - Tài khoản mới tạo qua API/UI có `secret_ref = NULL` (`missing`). Khi cần dùng biến môi trường hoặc file secret trên host thay cho `db:`, Platform Operator đặt hoặc xoá qua admin CLI (user thực hiện phải có trong `user_allowlist`; ghi audit `provider.secret_ref_set` / `provider.secret_ref_cleared` với metadata `account_id`, `provider`, `status` — không ghi ref):
     - Nguồn (dev):
       - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
       - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
