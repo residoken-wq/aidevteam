@@ -78,6 +78,28 @@ export const roleBindings = pgTable(
   ],
 );
 
+export const webauthnCredentials = pgTable(
+  "webauthn_credentials",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialId: text("credential_id").notNull().unique(),
+    label: text("label"),
+    publicKey: bytea("public_key").notNull(),
+    signCount: bigint("sign_count", { mode: "number" }).notNull().default(0),
+    transports: text("transports")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [index("webauthn_credentials_user_idx").on(t.userId)],
+);
+
 export const sessions = pgTable("sessions", {
   id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: uuid("user_id")
@@ -90,7 +112,26 @@ export const sessions = pgTable("sessions", {
   revokedAt: ts("revoked_at"),
   /** Org the user is currently working in (P1-06). Tenant scope comes only from here. */
   activeOrgId: uuid("active_org_id").references(() => orgs.id),
+  /** SEC-2: latest WebAuthn step-up verification timestamp and credential id for this session (5 min TTL). */
+  stepUpAt: ts("step_up_at"),
+  stepUpCredentialId: uuid("step_up_credential_id").references(() => webauthnCredentials.id, { onDelete: "set null" }),
 });
+
+export const webauthnChallenges = pgTable(
+  "webauthn_challenges",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => sessions.id, { onDelete: "cascade" }),
+    purpose: text("purpose", { enum: ["registration", "step_up"] }).notNull(),
+    challenge: text("challenge").notNull().unique(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    expiresAt: ts("expires_at").notNull(),
+    usedAt: ts("used_at"),
+  },
+  (t) => [index("webauthn_challenges_session_purpose_idx").on(t.sessionId, t.purpose, t.createdAt)],
+);
 
 export const auditEvents = pgTable("audit_events", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
@@ -2005,6 +2046,8 @@ export const allTables = {
   tasks,
   user_allowlist: userAllowlist,
   users,
+  webauthn_challenges: webauthnChallenges,
+  webauthn_credentials: webauthnCredentials,
   workers,
   worker_instances: workerInstances,
   worktree_leases: worktreeLeases,

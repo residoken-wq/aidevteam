@@ -45,5 +45,7 @@ describe("ProfilePage capture mask (P9-03C)", () => {
     expect(html).toMatch(/<dd[^>]*data-testid="profile-github-id"[^>]*data-capture-mask=""/);
     expect(html).toMatch(/<dd[^>]*data-testid="profile-github-login"[^>]*data-capture-mask=""/);
     expect(html).toMatch(/<dd[^>]*data-testid="profile-active-org"[^>]*data-capture-mask=""/);
+    expect(html).toContain("Bảo mật tài khoản");
+    expect(html).toContain("Thêm passkey");
   });
 });

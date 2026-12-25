@@ -718,6 +718,119 @@ export interface ProviderSecretKekConfig {
   currentVersion: number | null;
 }
 
+export interface WebAuthnConfig {
+  enabled: boolean;
+  rpId: string | null;
+  rpName: string | null;
+  origins: string[];
+}
+
+const WEBAUTHN_RP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+export function isAllowedWebAuthnOrigin(origin: string, isProduction: boolean): boolean {
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (u.origin !== origin || u.pathname !== "/" || u.search !== "" || u.hash !== "" || u.username !== "" || u.password !== "") {
+    return false;
+  }
+  if (u.protocol === "https:") {
+    return true;
+  }
+  if (!isProduction && u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+    return true;
+  }
+  return false;
+}
+
+export const webAuthnEnvShape = {
+  NODE_ENV: z.string().optional(),
+  WEBAUTHN_RP_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  WEBAUTHN_RP_NAME: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  WEBAUTHN_ORIGIN: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)),
+};
+
+export function validateWebAuthnEnv(
+  data: {
+    NODE_ENV?: string;
+    WEBAUTHN_RP_ID: string | null;
+    WEBAUTHN_RP_NAME: string | null;
+    WEBAUTHN_ORIGIN: string[];
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const isProduction = data.NODE_ENV === "production";
+  if (
+    data.WEBAUTHN_RP_ID !== null &&
+    (data.WEBAUTHN_RP_ID.length > 253 || !WEBAUTHN_RP_ID_RE.test(data.WEBAUTHN_RP_ID))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WEBAUTHN_RP_ID"],
+      message: "WEBAUTHN_RP_ID must be a valid lowercase domain hostname (e.g. cc.example.com)",
+    });
+  }
+  if (
+    data.WEBAUTHN_RP_NAME !== null &&
+    (data.WEBAUTHN_RP_NAME.length > 120 || /[\r\n\0]/.test(data.WEBAUTHN_RP_NAME))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["WEBAUTHN_RP_NAME"],
+      message: "WEBAUTHN_RP_NAME must be 1..120 single-line characters",
+    });
+  }
+  for (const origin of data.WEBAUTHN_ORIGIN) {
+    if (!isAllowedWebAuthnOrigin(origin, isProduction)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["WEBAUTHN_ORIGIN"],
+        message: isProduction
+          ? "WEBAUTHN_ORIGIN must contain only https origins without path"
+          : "WEBAUTHN_ORIGIN must contain only https origins (or http://localhost / http://127.0.0.1 outside production)",
+      });
+      break;
+    }
+    if (data.WEBAUTHN_RP_ID !== null && WEBAUTHN_RP_ID_RE.test(data.WEBAUTHN_RP_ID)) {
+      const host = new URL(origin).hostname;
+      if (host !== data.WEBAUTHN_RP_ID && !host.endsWith(`.${data.WEBAUTHN_RP_ID}`)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["WEBAUTHN_ORIGIN"],
+          message: "WEBAUTHN_ORIGIN host must match or be a subdomain of WEBAUTHN_RP_ID",
+        });
+        break;
+      }
+    }
+  }
+}
+
+export function buildWebAuthnConfig(data: {
+  WEBAUTHN_RP_ID: string | null;
+  WEBAUTHN_RP_NAME: string | null;
+  WEBAUTHN_ORIGIN: string[];
+}): WebAuthnConfig {
+  const enabled = data.WEBAUTHN_RP_ID !== null && data.WEBAUTHN_RP_NAME !== null && data.WEBAUTHN_ORIGIN.length > 0;
+  return {
+    enabled,
+    rpId: data.WEBAUTHN_RP_ID,
+    rpName: data.WEBAUTHN_RP_NAME,
+    origins: data.WEBAUTHN_ORIGIN,
+  };
+}
+
 export const providerSecretKekEnvShape = {
   PROVIDER_SECRET_KEK_DIR: z
     .string()
@@ -900,6 +1013,7 @@ const EnvSchema = z.object({
   ...sdkAgentEnvShape,
   ...codingModelEnvShape,
   ...providerSecretKekEnvShape,
+  ...webAuthnEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -1057,6 +1171,7 @@ const EnvSchema = z.object({
   validateSdkAgentEnv(data, ctx);
   validateCodingModelEnv(data, ctx);
   validateProviderSecretKekEnv(data, ctx);
+  validateWebAuthnEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -1172,6 +1287,7 @@ export interface AppConfig {
   /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
   codingModels?: CodingModelConfig;
   providerSecretKek?: ProviderSecretKekConfig;
+  webauthn?: WebAuthnConfig;
 }
 
 /**
@@ -1269,6 +1385,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     sdkAgent: buildSdkAgentConfig(e),
     codingModels: buildCodingModelConfig(e),
     providerSecretKek: buildProviderSecretKekConfig(e),
+    webauthn: buildWebAuthnConfig(e),
   };
 }
 

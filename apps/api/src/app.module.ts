@@ -4,6 +4,9 @@ import { createPool, type Pool } from "@aidevteam/db";
 import { AuthController } from "./auth/auth.controller";
 import { AuthService } from "./auth/auth.service";
 import { HttpGithubOAuthClient, type GithubOAuthClient } from "./auth/github-client";
+import { PasskeyController } from "./auth/passkey.controller";
+import { PasskeyService } from "./auth/passkey.service";
+import { SimpleWebAuthnVerifier, type WebAuthnVerifier } from "./auth/webauthn-verifier";
 import type { AppConfig } from "./config";
 import type { ProviderSecretResolverDeps } from "./providers/provider-secret-resolver";
 import { AuditController } from "./audit/audit.controller";
@@ -92,12 +95,14 @@ import {
   GITHUB_REPO_SYNC_PRIVATE_KEY,
   MOCK_RUNNER,
   SUPPORT_SECRET_RESOLVER,
+  WEBAUTHN_VERIFIER,
   WORKER_RUN_DEPS,
 } from "./tokens";
 
 export const APP_CONTROLLERS: Type[] = [
   HealthController,
   AuthController,
+  PasskeyController,
   OrgController,
   MembersController,
   AuditController,
@@ -172,6 +177,8 @@ export interface AppOptions {
   /** SDK-1 test hooks: secret resolver environment and fetch for the LLM proxy (production uses process.env/fetch). */
   llmProxySecretResolverDeps?: ProviderSecretResolverDeps;
   llmProxyFetch?: typeof fetch;
+  /** SEC-2 test hook: override WebAuthn verifier at boundary (production uses @simplewebauthn/server). */
+  webauthnVerifier?: WebAuthnVerifier;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -233,7 +240,12 @@ export class AppModule {
           provide: SUPPORT_SECRET_RESOLVER,
           useValue: options.supportSecretResolver ?? ((ref: string) => resolveSupportSecret(ref)),
         },
+        {
+          provide: WEBAUTHN_VERIFIER,
+          useValue: options.webauthnVerifier ?? new SimpleWebAuthnVerifier(),
+        },
         AuthService,
+        PasskeyService,
         HealthService,
         RbacService,
         RateLimitService,

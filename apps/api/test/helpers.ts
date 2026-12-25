@@ -33,6 +33,12 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       dir: null,
       currentVersion: null,
     },
+    webauthn: {
+      enabled: false,
+      rpId: null,
+      rpName: null,
+      origins: [],
+    },
     githubWebhook: {
       enabled: false,
       secret: null,

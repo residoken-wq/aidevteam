@@ -68,6 +68,8 @@ const EXPECTED_TABLES = [
   "tasks",
   "user_allowlist",
   "users",
+  "webauthn_challenges",
+  "webauthn_credentials",
   "worker_instances",
   "workers",
   "worktree_leases",

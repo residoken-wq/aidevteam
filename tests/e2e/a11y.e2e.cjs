@@ -101,11 +101,14 @@ async function contextFor(browser, token) {
       const activeOrg = await adminPage.locator('[data-testid="profile-active-org"]').textContent();
       assert.ok(activeOrg.includes("Quản trị tổ chức"), `Expected role label in activeOrg, got ${activeOrg}`);
 
-      // Check read-only: no buttons or forms in main
-      const mainButtons = await adminPage.locator("main button").count();
-      assert.equal(mainButtons, 0, `Expected 0 buttons in main, found ${mainButtons}`);
-      const mainForms = await adminPage.locator("main form").count();
-      assert.equal(mainForms, 0, `Expected 0 forms in main, found ${mainForms}`);
+      // Profile data stays read-only: no buttons or forms in main outside the SEC-2 passkey section,
+      // which is the only interactive part of the page (add/remove passkeys).
+      const outsidePasskeys = "main :is(button, form):not([data-testid=\"passkeys-section\"] *)";
+      const mainButtons = await adminPage.locator(outsidePasskeys.replace(":is(button, form)", "button")).count();
+      assert.equal(mainButtons, 0, `Expected 0 buttons in main outside passkeys, found ${mainButtons}`);
+      const mainForms = await adminPage.locator(outsidePasskeys.replace(":is(button, form)", "form")).count();
+      assert.equal(mainForms, 0, `Expected 0 forms in main outside passkeys, found ${mainForms}`);
+      await adminPage.locator("[data-testid=\"passkeys-section\"]").waitFor();
 
       // Check header logout button still exists
       const headerButtons = await adminPage.locator("header").getByRole("button", { name: "Đăng xuất" });

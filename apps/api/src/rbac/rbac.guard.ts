@@ -8,7 +8,7 @@ import type { AppConfig } from "../config";
 import { parseCookies, SESSION_COOKIE } from "../cookies";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { setAuth } from "./auth-context";
-import { ACCESS_KEY, type AccessRule } from "./decorators";
+import { ACCESS_KEY, STEP_UP_KEY, type AccessRule } from "./decorators";
 import { RbacService } from "./rbac.service";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -52,7 +52,6 @@ export class RbacGuard implements CanActivate {
       await this.deny(session.userId, session.githubUserId, org?.orgId ?? null, "no_access_rule", req);
       throw new ForbiddenException();
     }
-    if (rule.kind === "authenticated") return true;
 
     // Platform routes never use the org context, and org routes never accept platform admin status.
     if (rule.kind === "platform") {
@@ -60,17 +59,29 @@ export class RbacGuard implements CanActivate {
         await this.deny(session.userId, session.githubUserId, null, "not_platform_admin", req, rule.permission);
         throw new ForbiddenException();
       }
-      return true;
+    } else if (rule.kind === "permission") {
+      if (!org) {
+        await this.deny(session.userId, session.githubUserId, null, memberships.length ? "org_not_selected" : "no_role", req);
+        throw new ForbiddenException(memberships.length ? "org_selection_required" : "no_role");
+      }
+      if (!org.permissions.has(rule.permission)) {
+        await this.deny(session.userId, session.githubUserId, org.orgId, "missing_permission", req, rule.permission);
+        throw new ForbiddenException();
+      }
     }
 
-    if (!org) {
-      await this.deny(session.userId, session.githubUserId, null, memberships.length ? "org_not_selected" : "no_role", req);
-      throw new ForbiddenException(memberships.length ? "org_selection_required" : "no_role");
+    const requiresStepUp = this.reflector.getAllAndOverride<boolean>(STEP_UP_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (requiresStepUp) {
+      const steppedUp = await this.auth.hasRecentStepUp(session.sessionId);
+      if (!steppedUp) {
+        await this.deny(session.userId, session.githubUserId, org?.orgId ?? null, "step_up_required", req);
+        throw new ForbiddenException({ statusCode: 403, message: "step_up_required" });
+      }
     }
-    if (!org.permissions.has(rule.permission)) {
-      await this.deny(session.userId, session.githubUserId, org.orgId, "missing_permission", req, rule.permission);
-      throw new ForbiddenException();
-    }
+
     return true;
   }
 
