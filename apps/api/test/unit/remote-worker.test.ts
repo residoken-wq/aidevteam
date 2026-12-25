@@ -367,6 +367,7 @@ describe("remote worker config (D6-4c)", () => {
       sandbox: {
         image: sdkImage,
         network: "sdk_agent_egress",
+        relay: null,
         timeoutMs: 600_000,
         memory: "2g",
         cpus: "2",
@@ -375,6 +376,41 @@ describe("remote worker config (D6-4c)", () => {
         claudeExecutablePath: "/usr/local/bin/claude",
       },
     });
+    // SDK-2d: defaults to network=none and fails closed if SDK_AGENT_RELAY_SOCKET_DIR is missing
+    expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: sdkImage })).toThrow(
+      /UDS relay/,
+    );
+    const relayEnabled = loadRemoteWorkerConfig({
+      ...env,
+      SDK_AGENT_ENABLED: "true",
+      SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_RELAY_SOCKET_DIR: "/run/user/1001/sdk-relay",
+      SDK_AGENT_RELAY_PORT: "18080",
+    });
+    expect(relayEnabled.sdkAgent.sandbox).toMatchObject({
+      image: sdkImage,
+      network: "none",
+      relay: { socketDir: "/run/user/1001/sdk-relay", port: 18080 },
+    });
+    // Allows SDK_AGENT_RELAY_SOCKET_DIR when SDK_AGENT_ENABLED=false (set by add-org-runner.sh)
+    expect(
+      loadRemoteWorkerConfig({
+        ...env,
+        SDK_AGENT_ENABLED: "false",
+        SDK_AGENT_RELAY_SOCKET_DIR: "/run/user/1001/sdk-relay",
+      }).sdkAgent.enabled,
+    ).toBe(false);
+    expect(() =>
+      loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_RELAY_SOCKET_DIR: "rel/dir" }),
+    ).toThrow(/SDK_AGENT_RELAY_SOCKET_DIR/);
+    expect(() =>
+      loadRemoteWorkerConfig({
+        ...env,
+        SDK_AGENT_ENABLED: "true",
+        SDK_AGENT_IMAGE: sdkImage,
+        SDK_AGENT_RELAY_SOCKET_DIR: `/${"a".repeat(90)}`,
+      }),
+    ).toThrow(/sun_path/);
     expect(() => loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true" })).toThrow(/digest/);
     expect(() =>
       loadRemoteWorkerConfig({ ...env, SDK_AGENT_ENABLED: "true", SDK_AGENT_IMAGE: "ghcr.io/example-org/aidevteam-runner:latest" }),
@@ -420,6 +456,7 @@ describe("remote worker config (D6-4c)", () => {
       ...env,
       SDK_AGENT_ENABLED: "true",
       SDK_AGENT_IMAGE: sdkImage,
+      SDK_AGENT_RELAY_SOCKET_DIR: "/run/user/1001/sdk-relay",
       SDK_AGENT_SDK_PATH: "/opt/aidevteam-runner/sdk/sdk.mjs",
     });
     const enabledQueue = new RemoteRunQueue(dummyClient, { instanceId: INSTANCE, sdkAgentEnabled: true });
