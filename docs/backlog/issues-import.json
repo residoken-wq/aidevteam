@@ -2152,6 +2152,17 @@
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
+      "id": "OPS-16",
+      "title": "[OPS-16] Sửa phép kiểm D1 policy_loaded và thêm SDK_AGENT_ENABLED vào danh sách cờ của release scripts",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Release 0.12.0 (25/12/2026): D1 đọc --tail=200 nên báo sai khi log api > 200 dòng; A5 / [3/8] chưa kiểm SDK_AGENT_ENABLED; chạm deploy/release-run.sh, release-prepare.sh, release.sh; Owner review: Có (deploy)",
+      "source": "docs/releases/0.12/POST_RELEASE_REPORT.md"
+    },
+    {
       "id": "SDK-1",
       "title": "[SDK-1] Proxy LLM + run token + ngân sách từng request (ADR-013 §2.2)",
       "labels": [

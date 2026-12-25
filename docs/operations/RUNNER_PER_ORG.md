@@ -7,12 +7,13 @@
 
 Trên VPS runner dùng chung một bản cài đặt ứng dụng chỉ đọc ở `/opt/aidevteam-runner/current/`, còn mỗi org chạy dưới **một system user/group Linux riêng** (`<org_user>:<org_group>`, có home riêng để chứa cấu hình và dữ liệu Docker rootless, shell `/usr/sbin/nologin`, **không** thuộc nhóm `docker`) thông qua template `deploy/runner/aidevteam-remote-worker@.service` và drop-in `user.conf`.
 
-### Đối chiếu tài liệu chính thức (MO-10d)
+### Đối chiếu tài liệu chính thức (MO-10d / MO-10e)
 
 | Chủ đề | Tài liệu chính thức | Điểm đã đối chiếu | Trạng thái trên VPS thật |
 |---|---|---|---|
-| **Docker rootless** | https://docs.docker.com/engine/security/rootless/ | Cần gói `uidmap` (`newuidmap`/`newgidmap`), dải `/etc/subuid` và `/etc/subgid` ≥ `65536` ID không chồng lấn cho mỗi user; cài qua `dockerd-rootless-setuptool.sh install --force` (tạo `~/.config/systemd/user/docker.service`, đọc `~/.config/docker/daemon.json`); bắt buộc `loginctl enable-linger <user>` để `user@<uid>.service` và daemon chạy bền không cần phiên đăng nhập; socket ở `/run/user/<uid>/docker.sock`, client dùng `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Trong rootless, UID `0` trong container ánh xạ tới `<org_uid>`, còn UID `n ≥ 1` ánh xạ tới `subuid_start + (n - 1)` (UID `10001` → `subuid_start + 10000`). Giới hạn tài nguyên (`--memory`, `--cpus`, `--pids-limit`) chỉ có hiệu lực trên **cgroup v2** kèm uỷ quyền systemd. Với user không đăng nhập tương tác, `sudo`/`su` không tự khởi tạo `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` nên cần `user@<uid>.service` và truyền rõ hai biến này (hoặc `machinectl shell`). | `UNVERIFIED` |
-| **gVisor (`runsc`) với Docker rootless** | https://gvisor.dev/docs/user_guide/rootless/ · https://gvisor.dev/docs/user_guide/quick_start/docker/ | Tài liệu gVisor xác nhận hỗ trợ thông qua **Method 2 (Caller-Configured Userns)**: Docker rootless (`rootlesskit`/`newuidmap` + `/etc/subuid`) tạo user namespace rồi gọi `runsc` khai báo trong `~/.config/docker/daemon.json`. Cần `runtimeArgs: ["--ignore-cgroups"]` khi user không có quyền ghi trực tiếp host cgroup; `DirectFS` không hỗ trợ ở chế độ rootless. Mạng container rootless đi qua user-mode stack (`slirp4netns`/`pasta`/`gvisor-tap-vsock`), nhưng D6-5 chạy `--network none` nên container test không có egress mạng. | `UNVERIFIED` (cần thử thật `--runtime runsc` kèm `--memory`/`--cpus`/`--pids-limit` trên cgroup v2 của VPS; chưa rõ tương tác với `runsc --ignore-cgroups`) |
+| **Docker rootless** | https://docs.docker.com/engine/security/rootless/ · https://docs.docker.com/engine/security/rootless/#limiting-resources | Cần gói `uidmap` (`newuidmap`/`newgidmap`), dải `/etc/subuid` và `/etc/subgid` ≥ `65536` ID không chồng lấn cho mỗi user; cài qua `dockerd-rootless-setuptool.sh install --force` (tạo `~/.config/systemd/user/docker.service`, đọc `~/.config/docker/daemon.json`); bắt buộc `loginctl enable-linger <user>` để `user@<uid>.service` và daemon chạy bền không cần phiên đăng nhập; socket ở `/run/user/<uid>/docker.sock`, client dùng `DOCKER_HOST=unix:///run/user/<uid>/docker.sock`. Trong rootless, UID `0` trong container ánh xạ tới `<org_uid>`, còn UID `n ≥ 1` ánh xạ tới `subuid_start + (n - 1)` (UID `10001` → `subuid_start + 10000`). Giới hạn tài nguyên ở mức `docker run` (`--memory`, `--cpus`, `--pids-limit`) chỉ có hiệu lực trên **cgroup v2** kèm uỷ quyền systemd (`user@.service.d/delegate.conf` với `Delegate=cpu cpuset io memory pids`), mặc định systemd chỉ delegate `memory` và `pids`. Với user không đăng nhập tương tác, `sudo`/`su` không tự khởi tạo `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` nên cần `user@<uid>.service` và truyền rõ hai biến này (hoặc `machinectl shell`). | `UNVERIFIED` |
+| **gVisor (`runsc`) với Docker rootless** | https://gvisor.dev/docs/user_guide/rootless/ · https://gvisor.dev/docs/user_guide/quick_start/docker/ | Tài liệu gVisor xác nhận hỗ trợ thông qua **Method 2 (Caller-Configured Userns)**: Docker rootless (`rootlesskit`/`newuidmap` + `/etc/subuid`) tạo user namespace rồi gọi `runsc` khai báo trong `~/.config/docker/daemon.json`. Cần `runtimeArgs: ["--ignore-cgroups"]` khi user không có quyền ghi trực tiếp host cgroup; hệ quả là **`runsc` không tạo/ghi cgroup cho container**, nên `docker run --memory/--cpus/--pids-limit` không tự áp được trong sandbox; `DirectFS` không hỗ trợ ở chế độ rootless. Mạng container rootless đi qua user-mode stack (`slirp4netns`/`pasta`/`gvisor-tap-vsock`), nhưng D6-5 chạy `--network none` nên container test không có egress mạng. | `UNVERIFIED` |
+| **Systemd resource control & slice** | https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html · https://www.freedesktop.org/software/systemd/man/latest/systemd.slice.html · https://www.freedesktop.org/software/systemd/man/latest/user@.service.html | `systemd.resource-control(5)` định nghĩa `MemoryHigh=` (soft throttle/reclaim), `MemoryMax=` (hard limit, kích hoạt OOM killer trong cgroup đó), `MemorySwapMax=` (`0` để không đẩy RAM sang swap), `CPUQuota=` (phần trăm 1 core, vd `200%` = 2 core, hiển thị qua `systemctl show` dưới dạng `CPUQuotaPerSecUSec`), `TasksMax=` (số tiến trình/luồng tối đa), `IOWeight=` (trọng số I/O `1..10000` khi tranh chấp, chưa bật mặc định). Các đơn vị kích thước bộ nhớ dùng hậu tố `K`, `M`, `G`, `T` (cơ số 1024). Theo `systemd.slice(5)` và `user@.service(5)`, mọi tiến trình của `user@<uid>.service` (bao gồm `dockerd-rootless`, `containerd`, `runsc` và container) đều nằm trong `user-<uid>.slice`, cấu hình qua drop-in `[Slice]` tại `/etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf` (UID số). | `UNVERIFIED` (đã đối chiếu tài liệu; chờ kiểm tra chạy thật trên systemd/cgroup v2 của VPS) |
 | **Systemd unit specifiers & hardening** | `systemd.unit(5)` · `systemd.exec(5)` (freedesktop.org) | Trong system unit (`/etc/systemd/system/*.service`), specifier **`%U` mở rộng thành UID của system manager (`0`), KHÔNG phải `User=`**. Do đó drop-in `user.conf` phải ghi **UID số tường minh** (`Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`). Ngoài ra `ProtectHome=yes` ẩn hoàn toàn `/run/user` và cấm `BindPaths=`/`ReadWritePaths=` bên dưới, nên template đổi sang **`ProtectHome=tmpfs`** kết hợp `BindPaths=/run/user/<uid>` và `ReadWritePaths=/run/user/<uid>` trong `user.conf`, cùng `[Unit] After=/Requires=user@<uid>.service`. | `UNVERIFIED` (đã đối chiếu tài liệu; chờ kiểm tra chạy thật trên systemd của VPS) |
 
 > **Lưu ý D6-7 (`CODING_TEST_USERNS_UID_BASE`) khi dùng Docker rootless (`UNVERIFIED`):**
@@ -36,7 +37,8 @@ Vì systemd template `%i` không thể tự cắt chuỗi và băm SHA-256, `add
 | Thành phần | Đường dẫn | Quyền / Chủ sở hữu | Ghi chú |
 |---|---|---|---|
 | Unit template theo org | `/etc/systemd/system/aidevteam-remote-worker@.service` | `0644 root:root` | `User=aidevrunner-%i`, `Group=aidevrunner-%i`, **không** có `SupplementaryGroups=docker`, **không** phụ thuộc system `docker.service`, `ProtectHome=tmpfs`, `ReadWritePaths=/srv/aidevteam-runner/orgs/%i` |
-| Drop-in user & rootless socket | `/etc/systemd/system/aidevteam-remote-worker@<org_slug>.service.d/user.conf` | `0644 root:root` | Ghi đè `User=<org_user>`, `Group=<org_user>`, `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`, `BindPaths=/run/user/<uid>`, `ReadWritePaths=/run/user/<uid>`, `[Unit] After=/Requires=user@<uid>.service` |
+| Drop-in user, socket & giới hạn worker | `/etc/systemd/system/aidevteam-remote-worker@<org_slug>.service.d/user.conf` | `0644 root:root` | Ghi đè `User=<org_user>`, `Group=<org_user>`, `Environment=DOCKER_HOST=unix:///run/user/<uid>/docker.sock`, `BindPaths=/run/user/<uid>`, `ReadWritePaths=/run/user/<uid>`, `[Unit] After=/Requires=user@<uid>.service`, và giới hạn tài nguyên worker (`MemoryHigh`, `MemoryMax`, `MemorySwapMax=0`, `CPUQuota`, `TasksMax`) |
+| Drop-in giới hạn slice theo org | `/etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf` | `0644 root:root` | Section `[Slice]` đặt `MemoryHigh`, `MemoryMax`, `MemorySwapMax=0`, `CPUQuota`, `TasksMax` bằng UID số (bao trùm `user@<uid>.service`, `dockerd-rootless`, `containerd`, `runsc` và mọi container của org) |
 | Dải subuid / subgid theo org | `/etc/subuid`, `/etc/subgid` | `0644 root:root` | Mỗi `<org_user>` được cấp dải riêng `65536` ID (mặc định bắt đầu từ `200000`), không chồng lấn giữa các org hay `dockremap` |
 | Home & cấu hình Docker rootless | `/home/<org_user>/.config/docker/daemon.json`, `~/.config/systemd/user/docker.service` | `0700` / `0644 <org_user>:<org_user>` | Khai báo runtime `runsc` với `--ignore-cgroups`; worker bị ẩn `/home` qua `ProtectHome=tmpfs` |
 | Socket Docker rootless | `/run/user/<uid>/docker.sock` | `<org_user>:<org_user>` | Quản lý bởi `user@<uid>.service` (`loginctl enable-linger <org_user>`) |
@@ -331,6 +333,109 @@ sudo apt-get update && sudo apt-get install -y uidmap dbus-user-session docker-c
 5. Khởi động lại worker (dùng lại `/var/run/docker.sock`):
    `sudo systemctl start "aidevteam-remote-worker@${ORG}"`
 
+## 4c. Giới hạn tài nguyên theo org (MO-10e)
+
+> **Trạng thái trên VPS thật:** `UNVERIFIED` (mọi hành vi cgroup/OOM/throttle trên VPS cần được operator chạy kiểm chứng bằng hướng dẫn bên dưới).
+
+### Vì sao cần giới hạn ở tầng systemd
+
+Trong cấu hình Docker rootless theo org (MO-10d), gVisor `runsc` được cấu hình với `runtimeArgs: ["--ignore-cgroups"]` theo tài liệu gVisor rootless khi user không có quyền ghi trực tiếp cgroup của host. Hệ quả là **`runsc` không tạo/áp cgroup cho container sandbox**, nên các cờ `docker run --memory/--cpus/--pids-limit` không có hiệu lực cưỡng chế thật trong sandbox.
+
+Để một org không thể dùng hết RAM, CPU hoặc số tiến trình của toàn VPS runner (ảnh hưởng sang các org khác và vượt cap toàn VPS của ADR-009), giới hạn tài nguyên được áp ở **tầng systemd của host** (PID 1 `systemd` quản lý trực tiếp trên cgroup v2) cho cả hai nhóm tiến trình của mỗi org:
+
+1. **Slice của user org (`user-<uid>.slice`):** áp qua `/etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf` (dùng UID số, không dùng specifier). Slice này bao trùm `user@<uid>.service`, `dockerd-rootless`, `containerd`, `runsc` và mọi container của org đó.
+2. **Unit worker Node (`aidevteam-remote-worker@<org_slug>.service`):** áp trong drop-in `/etc/systemd/system/aidevteam-remote-worker@<org_slug>.service.d/user.conf`.
+
+Ghi chú về `user@.service.d/delegate.conf`: tài liệu Docker rootless nêu `Delegate=cpu cpuset io memory pids` để `docker run --memory/--cpus` uỷ quyền controller xuống container con. Do `runsc` dùng `--ignore-cgroups`, việc cấp phát slice `user-<uid>.slice` ở tầng systemd root không phụ thuộc vào `runsc` ghi cgroup; tuy nhiên tác động thực tế của cả hai trên VPS cần kiểm chứng (`UNVERIFIED`).
+
+### Tham số, biến môi trường và ngân sách VPS
+
+| Thành phần | Cờ CLI (`add-org-runner.sh`) | Biến môi trường | Mặc định | Định dạng hợp lệ |
+|---|---|---|---|---|
+| Slice `MemoryMax` | `--org-memory-max` | `ORG_MEMORY_MAX` | `4G` | Số nguyên dương, có thể kèm `K`/`M`/`G`/`T` (cơ số 1024) |
+| Slice `MemoryHigh` | `--org-memory-high` | `ORG_MEMORY_HIGH` | `75%` của `ORG_MEMORY_MAX` (vd `3G`) | Như trên, bắt buộc `≤ ORG_MEMORY_MAX` |
+| Slice `CPUQuota` | `--org-cpu-quota` | `ORG_CPU_QUOTA` | `200%` | Số nguyên dương kèm `%` (vd `150%`, `200%`) |
+| Slice `TasksMax` | `--org-tasks-max` | `ORG_TASKS_MAX` | `1024` | Số nguyên dương (vd `1024`) |
+| Worker `MemoryMax` | `--worker-memory-max` | `WORKER_MEMORY_MAX` | `1G` | Số nguyên dương, có thể kèm `K`/`M`/`G`/`T` |
+| Worker `MemoryHigh` | `--worker-memory-high` | `WORKER_MEMORY_HIGH` | `75%` của `WORKER_MEMORY_MAX` (vd `768M`) | Như trên, bắt buộc `≤ WORKER_MEMORY_MAX` |
+| Worker `CPUQuota` | `--worker-cpu-quota` | `WORKER_CPU_QUOTA` | `100%` | Số nguyên dương kèm `%` |
+| Worker `TasksMax` | `--worker-tasks-max` | `WORKER_TASKS_MAX` | `256` | Số nguyên dương |
+| Ngân sách RAM VPS | `--vps-memory-budget` | `VPS_MEMORY_BUDGET` | `12G` | Số nguyên dương, có thể kèm `K`/`M`/`G`/`T` |
+
+- `MemorySwapMax=0` được ghi cố định cho cả slice và worker drop-in để ngăn tiến trình đẩy bộ nhớ sang swap gây chậm toàn VPS.
+- `IOWeight` (`systemd.resource-control(5)`, `1..10000`) là tuỳ chọn bổ sung nếu sau này phát hiện tranh chấp I/O đĩa giữa các org (chưa đặt mặc định, `UNVERIFIED` nhu cầu trên VPS).
+- `add-org-runner.sh` cộng `MemoryMax` của mọi file `user-*.slice.d/50-aidevteam-limits.conf` đã cấp phát (trừ chính org đang cập nhật) với `ORG_MEMORY_MAX` mới; nếu vượt `VPS_MEMORY_BUDGET` sẽ từ chối ngay trước khi ghi bất kỳ file nào. Operator cần chừa thêm RAM ngoài `VPS_MEMORY_BUDGET` cho hệ điều hành, systemd và các unit `aidevteam-remote-worker@*`.
+
+### Cách đặt / đổi giá trị
+
+1. **Xem trước nội dung sẽ ghi bằng `--dry-run`:**
+
+   ```bash
+   sudo deploy/runner/add-org-runner.sh --org <org_slug> \
+     --org-memory-max 4G --org-cpu-quota 200% --org-tasks-max 1024 \
+     --worker-memory-max 1G --vps-memory-budget 12G --dry-run
+   ```
+
+2. **Áp dụng hoặc cập nhật giới hạn cho org (idempotent, `add-org-runner.sh` tự chạy `systemctl daemon-reload`):**
+
+   ```bash
+   sudo deploy/runner/add-org-runner.sh --org <org_slug> \
+     --org-memory-max 2G --org-memory-high 1536M --org-cpu-quota 150% --org-tasks-max 1024
+   ```
+
+   Hoặc truyền qua biến môi trường (`ORG_MEMORY_MAX=2G ORG_CPU_QUOTA=150% ...`). Nếu org đã tồn tại, chạy lại `add-org-runner.sh` chỉ cập nhật drop-in giới hạn (giữ nguyên `.env`, `.token`, `subuid`/`subgid` và dữ liệu).
+
+### Cách kiểm tra hiệu lực
+
+1. **Kiểm tra qua preflight chỉ đọc:**
+
+   ```bash
+   sudo deploy/runner/preflight.sh --control-center-url https://<domain>/api --org <org_slug>
+   ```
+
+   Preflight xác nhận cả `/etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf` lẫn drop-in của `aidevteam-remote-worker@<org_slug>.service` đều tồn tại, đủ khoá và `systemctl show` trả giá trị hiệu lực không phải `infinity` (với `MemorySwapMax=0`).
+
+2. **Kiểm tra trực tiếp qua `systemctl show` và `systemd-cgtop`:**
+
+   ```bash
+   ORG_UID="$(id -u "$(bash -c 'source deploy/runner/org-user-lib.sh && org_linux_user "$1"' _ "<org_slug>")")"
+   systemctl show "user-${ORG_UID}.slice" -p MemoryMax -p MemoryHigh -p MemorySwapMax -p CPUQuotaPerSecUSec -p TasksMax
+   systemctl show "aidevteam-remote-worker@<org_slug>.service" -p MemoryMax -p MemoryHigh -p MemorySwapMax -p CPUQuotaPerSecUSec -p TasksMax
+   systemd-cgtop -n 1 --depth=3 "user.slice/user-${ORG_UID}.slice"
+   ```
+
+### Cách test OOM thủ công trên VPS (`UNVERIFIED` cho tới khi operator chạy)
+
+Thực hiện trên VPS thử nghiệm có tối thiểu 2 org (`org-a` và `org-b`) đang ở trạng thái sẵn sàng (khuyên dùng mức giới hạn nhỏ tạm thời cho `org-a`, ví dụ `--org-memory-max 512M`):
+
+1. Đảm bảo `aidevteam-remote-worker@org-b` đang chạy bình thường (hoặc đang chạy một tác vụ nhẹ như `sleep 60` trong container của `org-b`).
+2. Chạy một container test trong rootless Docker của `org-a` cố tình cấp phát RAM vượt `MemoryMax` của `user-<uid_a>.slice`:
+
+   ```bash
+   ORG_A_UID="$(id -u <org_a_user>)"
+   sudo -u <org_a_user> env HOME="/home/<org_a_user>" DOCKER_HOST="unix:///run/user/${ORG_A_UID}/docker.sock" \
+     docker run --rm --runtime runsc --network none --read-only --entrypoint node \
+     "<CODING_TEST_IMAGE>" -e 'const a=[]; while(true){ a.push(Buffer.alloc(64*1024*1024)); }'
+   ```
+
+3. **Kết quả kỳ vọng (`UNVERIFIED` trên VPS):**
+   - Kernel OOM killer trong cgroup `user-${ORG_A_UID}.slice` kết thúc tiến trình vượt ngưỡng của `org-a` (kiểm tra `dmesg -T | tail -n 30` hoặc `journalctl -k -n 30` và `systemctl status "user-${ORG_A_UID}.slice"`).
+   - Toàn hệ thống host không bị treo, và `aidevteam-remote-worker@org-b` cùng container của `org-b` tiếp tục chạy bình thường (`systemctl is-active aidevteam-remote-worker@org-b`).
+4. Sau khi thử xong, đặt lại `ORG_MEMORY_MAX` của `org-a` về giá trị sản xuất bằng `add-org-runner.sh` và kiểm tra lại `preflight.sh --org org-a`.
+
+### Rollback giới hạn tài nguyên
+
+1. Xoá drop-in giới hạn của user slice và các dòng giới hạn trong `user.conf` của worker:
+
+   ```bash
+   sudo rm -f "/etc/systemd/system/user-${ORG_UID}.slice.d/50-aidevteam-limits.conf"
+   sudo sed -i -E '/^(MemoryHigh|MemoryMax|MemorySwapMax|CPUQuota|TasksMax)=/d' \
+     "/etc/systemd/system/aidevteam-remote-worker@${ORG}.service.d/user.conf"
+   sudo systemctl daemon-reload
+   ```
+
+2. Xác nhận `systemctl show "user-${ORG_UID}.slice" -p MemoryMax -p CPUQuotaPerSecUSec` quay về `infinity` (hoặc giá trị mặc định của hệ thống).
+
 ## 5. Quyết định cô lập Docker cho worker (Đã chọn Phương án A — D-2026-12-23-05)
 
 Việc tách user Linux per-org (MO-10b) chặn **truy cập trực tiếp qua hệ thống tệp host** và `/proc` giữa các org (worker của org A không mở được `.token`, `.env`, `repos`, `worktrees` của org B, và có rule `iptables -m owner --uid-owner` riêng).
@@ -373,9 +478,10 @@ ADR-009 §2.3 mô tả bố trí runner theo Compose project (`aidevteam-runner-
 
 ## 8. Owner cần kiểm tra
 
-- Xác minh thực tế trên VPS runner với Docker rootless + `runsc` (trạng thái hiện tại `UNVERIFIED`):
-  - `preflight.sh --org <slug> --test-image …` PASS trên daemon rootless thật;
-  - kiểm chứng `--memory`/`--cpus`/`--pids-limit` có hiệu lực trên host cgroup v2 khi `daemon.json` đặt `--ignore-cgroups` cho `runsc`;
+- Xác minh thực tế trên VPS runner với Docker rootless + `runsc` + giới hạn tài nguyên systemd (MO-10d / MO-10e, trạng thái hiện tại `UNVERIFIED`):
+  - `preflight.sh --org <slug> --test-image …` PASS trên daemon rootless thật (bao gồm `user-<uid>.slice.d/50-aidevteam-limits.conf` và `systemctl show` trả giá trị không phải `infinity`);
+  - kiểm chứng thực tế trên VPS bằng `systemctl show`, `systemd-cgtop` và bài test OOM thủ công ở mục 4c (container của `org-a` cấp phát vượt `MemoryMax` bị kill trong `user-<uid_a>.slice`, `org-b` không bị ảnh hưởng);
+  - kiểm chứng `--memory`/`--cpus`/`--pids-limit` vs giới hạn `user-<uid>.slice` trên host cgroup v2 khi `daemon.json` đặt `--ignore-cgroups` cho `runsc`;
   - kiểm chứng D6-7 `setfacl` khi `CODING_TEST_USERNS_UID_BASE=$((subuid_start - 1))` (hoặc quyết định có cần sửa `test-sandbox.ts` hỗ trợ rootless offset riêng ở task sau);
   - đo mức tiêu thụ RAM thực tế mỗi daemon rootless bằng `ps` / `systemd-cgtop` và cập nhật allowlist `host-egress.allow` với IP của `ghcr.io` + CDN.
 - Xác nhận chấp nhận 3 điểm lệch so với ADR-009 §2.3 ở mục 7 (giữ mô hình systemd `@.service` + drop-in `user.conf`, đường dẫn `/srv/aidevteam-runner/orgs/<slug>` và `/etc/aidevteam-runner/orgs/<slug>.token` mode `0400`).
