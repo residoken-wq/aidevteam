@@ -36,6 +36,7 @@
  *   node dist/admin-cli.js github installation list   <org_slug>
  *   node dist/admin-cli.js provider secret-ref set    <org_slug> <account_slug> <ref> <github_user_id>
  *   node dist/admin-cli.js provider secret-ref clear  <org_slug> <account_slug> <github_user_id>
+ *   node dist/admin-cli.js provider secret rewrap     --to-kek <N> <actor_github_user_id> [--batch <n>] [--dry-run]
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -52,6 +53,7 @@ import {
   createOrg,
   createReleaseManifestFromFile,
   createRunnerCredential,
+  formatKekVersionCounts,
   grantPlatformAdmin,
   grantRole,
   linkProjectRepo,
@@ -66,10 +68,12 @@ import {
   listRunnerCredentials,
   openHotfix,
   openReleaseTrain,
+  parseProviderSecretRewrapArgs,
   revokeOrgGithubInstallation,
   revokePlatformAdmin,
   revokeRole,
   revokeRunnerCredential,
+  rewrapProviderSecrets,
   setOrgBudget,
   setOrgTimezone,
   setProviderAccountSecretRef,
@@ -704,6 +708,12 @@ async function main(): Promise<number> {
       });
       process.stdout.write(
         `account_id=${res.accountId} org=${res.orgSlug} account=${res.accountSlug} provider=${res.provider} status=${res.status}\n`,
+      );
+    } else if (area === "provider" && cmd === "secret" && rest[0] === "rewrap") {
+      const args = parseProviderSecretRewrapArgs(rest.slice(1));
+      const res = await rewrapProviderSecrets(pool, args);
+      process.stdout.write(
+        `provider_secret_rewrap dry_run=${res.dryRun} to_kek=${res.toVersion} rewrapped=${res.rewrappedCount} remaining=${res.remainingCount} by_version=${formatKekVersionCounts(res.countsByVersion)} remaining_by_version=${formatKekVersionCounts(res.remainingByVersion)}\n`,
       );
     } else {
       throw new Error(
