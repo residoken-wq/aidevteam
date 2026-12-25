@@ -26,11 +26,16 @@ RUN npm install --prefix /opt/sdk-agent --no-save --no-audit --no-fund @anthropi
     && ln -s "$claude_bin" /usr/local/bin/claude \
     && chmod -R a+rX /opt/sdk-agent
 
+# SDK-2d: loopback HTTP -> UDS relay entrypoint for --network none containers
+COPY deploy/runner/sdk-relay-entrypoint.mjs /opt/sdk-agent/relay-entrypoint.mjs
+RUN chmod 0755 /opt/sdk-agent/relay-entrypoint.mjs \
+    && ln -s /opt/sdk-agent/relay-entrypoint.mjs /usr/local/bin/sdk-relay
+
 # Create dedicated non-root runner user and group with UID/GID 10001
 RUN groupadd -g 10001 runner \
     && useradd -u 10001 -g 10001 -m -s /bin/bash runner \
-    && mkdir -p /workspace \
-    && chown -R 10001:10001 /workspace
+    && mkdir -p /workspace /run/sdk-relay \
+    && chown -R 10001:10001 /workspace /run/sdk-relay
 
 WORKDIR /workspace
 
