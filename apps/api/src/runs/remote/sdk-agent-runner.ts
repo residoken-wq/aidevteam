@@ -25,6 +25,7 @@ import {
   safeGit,
   SDK_AGENT_CONTAINER_WORKSPACE,
   SdkAgentEnvError,
+  startSdkAgentRelayForwarder,
   TaskWorkspaceVerificationError,
   toRunEvents,
   validateSdkAgentSandboxConfig,
@@ -32,6 +33,7 @@ import {
   WorktreeManager,
   type SandboxExec,
   type SdkAgentContainerSpawner,
+  type SdkAgentRelayForwarder,
   type SdkAgentSandboxConfig,
   type SdkAgentSpawnChild,
   type SdkQueryOptions,
@@ -88,6 +90,7 @@ export interface SdkAgentRunnerOptions {
   hostEnv?: Record<string, string | undefined>;
   spawnChild?: SdkAgentSpawnChild;
   sandboxExec?: SandboxExec;
+  startRelayForwarder?: typeof startSdkAgentRelayForwarder;
   loadContext: (runId: string) => Promise<SdkAgentRunContext | null>;
   syncRepo?: CodingRunnerOptions["syncRepo"];
   publish?: CodingRunnerOptions["publish"];
@@ -179,6 +182,7 @@ export class SdkAgentRunner implements MockRunner {
     const abortController = new AbortController();
     let activeQuery: SdkQueryHandle | null = null;
     let spawner: SdkAgentContainerSpawner | null = null;
+    let relayForwarder: SdkAgentRelayForwarder | null = null;
 
     const onAbort = () => {
       abortController.abort();
@@ -228,13 +232,26 @@ export class SdkAgentRunner implements MockRunner {
         }
       }
 
+      const relayCfg = this.options.sandbox.relay ?? null;
+      if (this.options.sandbox.network === "none") {
+        if (!relayCfg) {
+          throw new SdkAgentRunFailure("sdk_relay_not_configured");
+        }
+        relayForwarder = await (this.options.startRelayForwarder ?? startSdkAgentRelayForwarder)({
+          runId,
+          socketDir: relayCfg.socketDir,
+          proxyBaseUrl: this.options.proxyBaseUrl,
+        });
+      }
+      const agentProxyUrl = relayCfg ? `http://127.0.0.1:${relayCfg.port}` : this.options.proxyBaseUrl;
+
       let env: Record<string, string>;
       try {
         env = buildAgentEnv({
           sourceEnv: this.options.hostEnv ?? process.env,
           homeDir,
           configDir,
-          anthropicBaseUrl: this.options.proxyBaseUrl,
+          anthropicBaseUrl: agentProxyUrl,
           runToken: ctx.runToken,
           ...("disableNonessentialTraffic" in this.options
             ? { disableNonessentialTraffic: this.options.disableNonessentialTraffic }
@@ -357,6 +374,13 @@ export class SdkAgentRunner implements MockRunner {
         config: this.options.sandbox,
         runId,
         workspacePath: workspace.path,
+        relayMount: relayForwarder
+          ? {
+              hostSocketDir: relayForwarder.hostSocketDir,
+              containerSocketDir: relayForwarder.containerSocketDir,
+              port: relayCfg!.port,
+            }
+          : null,
         hostEnv: this.options.hostEnv,
         abortSignal: abortController.signal,
         spawnChild: this.options.spawnChild,
@@ -523,6 +547,9 @@ export class SdkAgentRunner implements MockRunner {
       }
       if (spawner) {
         await spawner.killActiveContainers().catch(() => undefined);
+      }
+      if (relayForwarder) {
+        await relayForwarder.close().catch(() => undefined);
       }
       if (workspacePath) {
         const recordCleanup = this.options.onWorkspaceCleanup;

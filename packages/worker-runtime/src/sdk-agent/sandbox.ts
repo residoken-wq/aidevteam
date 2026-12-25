@@ -24,6 +24,7 @@ import {
   type SdkSpawnedProcess,
   type SdkSpawnOptions,
 } from "./policy";
+import { SDK_AGENT_CONTAINER_RELAY_DIR, SDK_AGENT_CONTAINER_RELAY_ENTRYPOINT } from "./relay";
 
 /**
  * SDK-2c (ADR-013 §2.3): launches the `claude` CLI inside a per-org rootless Docker gVisor (`runsc`)
@@ -39,11 +40,26 @@ export const SDK_AGENT_CONTAINER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbi
 const EXECUTABLE_PATH_RE = /^\/[A-Za-z0-9._/-]{1,300}$/;
 const CONTAINER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
+export interface SdkAgentRelayConfig {
+  /** Directory on host where per-run UDS sockets are created (e.g. `/run/user/<uid>/sdk-relay`). */
+  socketDir: string;
+  /** Loopback HTTP port inside the container (`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`). */
+  port: number;
+}
+
+export interface SdkAgentRelayMount {
+  hostSocketDir: string;
+  containerSocketDir?: string;
+  port: number;
+}
+
 export interface SdkAgentSandboxConfig {
   /** Image pinned by digest, e.g. `ghcr.io/example/aidevteam-runner@sha256:<64 hex>`. */
   image: string;
-  /** Named firewalled Docker network (never `none`, `host`, `bridge`, or `default`). */
+  /** `none` (when `relay` UDS is configured) or a named firewalled Docker network (never `host`, `bridge`, or `default`). */
   network: string;
+  /** Per-run UDS relay config; required whenever `network === "none"`. */
+  relay?: SdkAgentRelayConfig | null;
   timeoutMs: number;
   memory: string;
   cpus: string;
@@ -79,14 +95,23 @@ export function validateSdkAgentExecutablePath(rawPath: string): string {
 
 export function validateSdkAgentSandboxConfig(config: SdkAgentSandboxConfig): void {
   validateSandboxResourceLimits(config);
-  if (
-    config.network === "none" ||
-    !NETWORK_RE.test(config.network) ||
-    FORBIDDEN_NETWORKS.has(config.network)
-  ) {
-    throw new TestSandboxConfigError(
-      "sdk agent network must be a named firewalled network (never none, host, bridge, or default)",
-    );
+  if (config.network === "none") {
+    if (!config.relay) {
+      throw new TestSandboxConfigError("sdk agent network 'none' requires UDS relay configuration");
+    }
+    validateWorkspacePath(config.relay.socketDir);
+    if (!Number.isInteger(config.relay.port) || config.relay.port < 1024 || config.relay.port > 65535) {
+      throw new TestSandboxConfigError("sdk agent relay port must be an integer between 1024 and 65535");
+    }
+  } else {
+    if (!NETWORK_RE.test(config.network) || FORBIDDEN_NETWORKS.has(config.network)) {
+      throw new TestSandboxConfigError(
+        "sdk agent network must be 'none' (with UDS relay) or a named firewalled network (never host, bridge, or default)",
+      );
+    }
+    if (config.relay) {
+      throw new TestSandboxConfigError("sdk agent UDS relay requires network 'none'");
+    }
   }
   if (config.claudeExecutablePath !== undefined) {
     validateSdkAgentExecutablePath(config.claudeExecutablePath);
@@ -120,6 +145,7 @@ export interface BuildSdkAgentDockerArgsInput {
   env: Record<string, string | undefined>;
   cliArgs: readonly string[];
   claudeExecutablePath?: string;
+  relayMount?: SdkAgentRelayMount | null;
 }
 
 export interface BuiltSdkAgentDockerCommand {
@@ -144,6 +170,24 @@ export function buildSdkAgentDockerArgs(
     input.claudeExecutablePath ?? config.claudeExecutablePath ?? DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
   );
   const validatedEnv = filterAllowlistedAgentEnv(input.env);
+  if (config.network === "none") {
+    if (!input.relayMount) {
+      throw new TestSandboxConfigError("sdk agent network 'none' requires a per-run UDS relayMount");
+    }
+    validateWorkspacePath(input.relayMount.hostSocketDir);
+    if (input.relayMount.port !== config.relay!.port) {
+      throw new TestSandboxConfigError("sdk agent relayMount port does not match sandbox relay port");
+    }
+    const expectedPrefix = `http://127.0.0.1:${input.relayMount.port}`;
+    if (
+      validatedEnv.ANTHROPIC_BASE_URL !== expectedPrefix &&
+      validatedEnv.ANTHROPIC_BASE_URL !== `${expectedPrefix}/llm-proxy`
+    ) {
+      throw new TestSandboxConfigError(
+        `sdk agent ANTHROPIC_BASE_URL must target loopback relay (${expectedPrefix}) when UDS relay is active`,
+      );
+    }
+  }
   const sanitizedArgs: string[] = [];
   for (const arg of input.cliArgs) {
     if (typeof arg !== "string" || arg.includes("\0")) {
@@ -151,6 +195,17 @@ export function buildSdkAgentDockerArgs(
     }
     sanitizedArgs.push(arg);
   }
+
+  const mountArgs = ["--mount", `type=bind,source=${input.workspacePath},target=${SDK_AGENT_CONTAINER_WORKSPACE}`];
+  if (input.relayMount) {
+    const containerRelayDir = input.relayMount.containerSocketDir ?? SDK_AGENT_CONTAINER_RELAY_DIR;
+    validateWorkspacePath(containerRelayDir);
+    mountArgs.push("--mount", `type=bind,source=${input.relayMount.hostSocketDir},target=${containerRelayDir}`);
+  }
+
+  const entrypointArgs = input.relayMount
+    ? ["--entrypoint", SDK_AGENT_CONTAINER_RELAY_ENTRYPOINT, config.image, executablePath, ...sanitizedArgs]
+    : ["--entrypoint", executablePath, config.image, ...sanitizedArgs];
 
   return {
     argv: [
@@ -182,8 +237,7 @@ export function buildSdkAgentDockerArgs(
       `${SDK_AGENT_CONTAINER_HOME}:size=32m,noexec,nosuid,nodev,uid=10001,gid=10001`,
       "--tmpfs",
       `${SDK_AGENT_CONTAINER_CONFIG_DIR}:size=32m,noexec,nosuid,nodev,uid=10001,gid=10001`,
-      "--mount",
-      `type=bind,source=${input.workspacePath},target=${SDK_AGENT_CONTAINER_WORKSPACE}`,
+      ...mountArgs,
       "--workdir",
       SDK_AGENT_CONTAINER_WORKSPACE,
       "--env",
@@ -200,10 +254,7 @@ export function buildSdkAgentDockerArgs(
       `ANTHROPIC_BASE_URL=${validatedEnv.ANTHROPIC_BASE_URL}`,
       "--env",
       "ANTHROPIC_API_KEY",
-      "--entrypoint",
-      executablePath,
-      config.image,
-      ...sanitizedArgs,
+      ...entrypointArgs,
     ],
     dockerEnvAdditions: {
       ANTHROPIC_API_KEY: validatedEnv.ANTHROPIC_API_KEY ?? "",
@@ -251,6 +302,7 @@ export interface CreateSdkAgentContainerSpawnerOptions {
   config: SdkAgentSandboxConfig;
   runId: string;
   workspacePath: string;
+  relayMount?: SdkAgentRelayMount | null;
   hostEnv?: Record<string, string | undefined>;
   abortSignal?: AbortSignal;
   onStderr?: (redactedChunk: string) => void;
@@ -272,6 +324,9 @@ export function createSdkAgentContainerSpawner(
   options: CreateSdkAgentContainerSpawnerOptions,
 ): SdkAgentContainerSpawner {
   validateSdkAgentSandboxConfig(options.config);
+  if (options.config.network === "none" && !options.relayMount) {
+    throw new TestSandboxConfigError("sdk agent container spawner requires relayMount when network is 'none'");
+  }
   if (!RUN_ID_RE.test(options.runId)) {
     throw new TestSandboxConfigError("run id is invalid");
   }
@@ -310,6 +365,7 @@ export function createSdkAgentContainerSpawner(
       env: spawnOpts.env,
       cliArgs: spawnOpts.args,
       claudeExecutablePath: executablePath,
+      relayMount: options.relayMount,
     });
 
     const child = spawnChild(docker, argv, {

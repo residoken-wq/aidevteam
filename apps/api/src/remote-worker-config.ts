@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
+  MAX_SUN_PATH_BYTES,
+  SDK_AGENT_DEFAULT_RELAY_PORT,
   TestSandboxConfigError,
   validateSdkAgentSandboxConfig,
   validateTestSandboxConfig,
@@ -73,7 +75,12 @@ const RemoteWorkerEnvSchema = z
         "SDK_AGENT_MAX_BUDGET_USD must be a positive number up to 1000",
       ),
     SDK_AGENT_IMAGE: z.string().optional(),
-    SDK_AGENT_NETWORK: z.string().default("sdk_agent_egress"),
+    SDK_AGENT_NETWORK: z.string().default("none"),
+    SDK_AGENT_RELAY_SOCKET_DIR: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+    SDK_AGENT_RELAY_PORT: z.coerce.number().int().min(1024).max(65535).default(SDK_AGENT_DEFAULT_RELAY_PORT),
     SDK_AGENT_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(3_600_000).default(600_000),
     SDK_AGENT_MEMORY: z.string().default("2g"),
     SDK_AGENT_CPUS: z.string().default("2"),
@@ -116,6 +123,21 @@ const RemoteWorkerEnvSchema = z
         path: ["CODING_TEST_USERNS_UID_BASE"],
         message: "CODING_TEST_USERNS_UID_BASE requires CODING_TEST_SANDBOX_ENABLED=true",
       });
+    }
+    if (data.SDK_AGENT_RELAY_SOCKET_DIR !== null) {
+      if (!path.isAbsolute(data.SDK_AGENT_RELAY_SOCKET_DIR) || data.SDK_AGENT_RELAY_SOCKET_DIR.includes("..")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["SDK_AGENT_RELAY_SOCKET_DIR"],
+          message: "SDK_AGENT_RELAY_SOCKET_DIR must be a safe absolute path",
+        });
+      } else if (Buffer.byteLength(data.SDK_AGENT_RELAY_SOCKET_DIR.replace(/\/+$/, ""), "utf8") + 24 > MAX_SUN_PATH_BYTES) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["SDK_AGENT_RELAY_SOCKET_DIR"],
+          message: `SDK_AGENT_RELAY_SOCKET_DIR is too long for Linux sun_path (${MAX_SUN_PATH_BYTES} bytes)`,
+        });
+      }
     }
     if (data.SDK_AGENT_ENABLED) {
       try {
@@ -221,6 +243,8 @@ function sandboxFromEnv(e: {
 function sdkSandboxFromEnv(e: {
   SDK_AGENT_IMAGE?: string;
   SDK_AGENT_NETWORK: string;
+  SDK_AGENT_RELAY_SOCKET_DIR: string | null;
+  SDK_AGENT_RELAY_PORT: number;
   SDK_AGENT_TIMEOUT_MS: number;
   SDK_AGENT_MEMORY: string;
   SDK_AGENT_CPUS: string;
@@ -231,6 +255,9 @@ function sdkSandboxFromEnv(e: {
   return {
     image: e.SDK_AGENT_IMAGE ?? "",
     network: e.SDK_AGENT_NETWORK,
+    relay: e.SDK_AGENT_RELAY_SOCKET_DIR
+      ? { socketDir: e.SDK_AGENT_RELAY_SOCKET_DIR, port: e.SDK_AGENT_RELAY_PORT }
+      : null,
     timeoutMs: e.SDK_AGENT_TIMEOUT_MS,
     memory: e.SDK_AGENT_MEMORY,
     cpus: e.SDK_AGENT_CPUS,

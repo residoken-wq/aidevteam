@@ -6,6 +6,8 @@ import {
   createSdkAgentContainerSpawner,
   DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
   prepareSdkAgentWorktreeAccess,
+  SDK_AGENT_CONTAINER_RELAY_DIR,
+  SDK_AGENT_CONTAINER_RELAY_ENTRYPOINT,
   SDK_AGENT_ENV_ALLOWLIST,
   sdkAgentContainerName,
   validateSdkAgentSandboxConfig,
@@ -305,5 +307,72 @@ describe("sdk-agent gVisor sandbox (SDK-2c)", () => {
       ["setfacl", "-R", "-P", "-m", "u:210000:rwX", "--", WORKSPACE],
       ["setfacl", "-P", "-d", "-m", "u:210000:rwX,u:1005:rwX", "--", WORKSPACE],
     ]);
+  });
+
+  it("SDK-2d: allows --network none ONLY when UDS relay is configured, mounts /run/sdk-relay, and uses sdk-relay entrypoint", () => {
+    const relayCfg: SdkAgentSandboxConfig = {
+      ...baseConfig,
+      network: "none",
+      relay: { socketDir: "/run/user/1001/sdk-relay", port: 18080 },
+    };
+    expect(() => validateSdkAgentSandboxConfig(relayCfg)).not.toThrow();
+    expect(() =>
+      validateSdkAgentSandboxConfig({ ...baseConfig, network: "sdk_agent_egress", relay: relayCfg.relay }),
+    ).toThrow(/requires network 'none'/);
+    expect(() =>
+      validateSdkAgentSandboxConfig({ ...baseConfig, network: "none", relay: { socketDir: "rel/dir", port: 18080 } }),
+    ).toThrow(/workspace/);
+    expect(() =>
+      validateSdkAgentSandboxConfig({ ...baseConfig, network: "none", relay: { socketDir: "/run/user/1001/sdk-relay", port: 80 } }),
+    ).toThrow(/port/);
+
+    const hostSocketDir = "/run/user/1001/sdk-relay/000000000001abcd";
+    const { argv } = buildSdkAgentDockerArgs(relayCfg, {
+      workspacePath: WORKSPACE,
+      containerName: sdkAgentContainerName(RUN_ID, 1),
+      env: { ...validAgentEnv(), ANTHROPIC_BASE_URL: "http://127.0.0.1:18080" },
+      cliArgs: ["--output-format", "stream-json"],
+      relayMount: { hostSocketDir, port: 18080 },
+    });
+
+    const pairs = (flag: string) => argv.flatMap((a, i) => (a === flag ? [argv[i + 1]] : []));
+    expect(pairs("--network")).toEqual(["none"]);
+    expect(pairs("--mount")).toEqual([
+      `type=bind,source=${WORKSPACE},target=/workspace`,
+      `type=bind,source=${hostSocketDir},target=${SDK_AGENT_CONTAINER_RELAY_DIR}`,
+    ]);
+    expect(pairs("--entrypoint")).toEqual([SDK_AGENT_CONTAINER_RELAY_ENTRYPOINT]);
+    expect(pairs("--env")).toContain("ANTHROPIC_BASE_URL=http://127.0.0.1:18080");
+    expect(argv.slice(argv.indexOf(IMAGE) + 1)).toEqual([
+      DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
+      "--output-format",
+      "stream-json",
+    ]);
+
+    // Refuses --network none without relayMount or with non-loopback ANTHROPIC_BASE_URL
+    expect(() =>
+      buildSdkAgentDockerArgs(relayCfg, {
+        workspacePath: WORKSPACE,
+        containerName: sdkAgentContainerName(RUN_ID, 1),
+        env: { ...validAgentEnv(), ANTHROPIC_BASE_URL: "http://127.0.0.1:18080" },
+        cliArgs: [],
+      }),
+    ).toThrow(/relayMount/);
+    expect(() =>
+      buildSdkAgentDockerArgs(relayCfg, {
+        workspacePath: WORKSPACE,
+        containerName: sdkAgentContainerName(RUN_ID, 1),
+        env: validAgentEnv(),
+        cliArgs: [],
+        relayMount: { hostSocketDir, port: 18080 },
+      }),
+    ).toThrow(/loopback relay/);
+    expect(() =>
+      createSdkAgentContainerSpawner({
+        config: relayCfg,
+        runId: RUN_ID,
+        workspacePath: WORKSPACE,
+      }),
+    ).toThrow(/relayMount/);
   });
 });

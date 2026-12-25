@@ -50,6 +50,7 @@ SUBUID_FILE="${SUBUID_FILE:-/etc/subuid}"
 SUBGID_FILE="${SUBGID_FILE:-/etc/subgid}"
 LINGER_DIR="${LINGER_DIR:-/var/lib/systemd/linger}"
 RUN_USER_DIR="${RUN_USER_DIR:-/run/user}"
+USER_HOME_BASE="${USER_HOME_BASE:-/home}"
 ORG=""
 GLOBAL_CAP="3"
 
@@ -86,7 +87,7 @@ if ! [[ "$GLOBAL_CAP" =~ ^[1-9][0-9]*$ ]]; then
   die_arg "--global-cap must be a positive integer"
 fi
 if ! [[ "$RUNNER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then die_arg "RUNNER_USER is not a valid user name"; fi
-for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR SUBUID_FILE SUBGID_FILE LINGER_DIR RUN_USER_DIR; do
+for var in RUNNER_HOME RUNNER_DATA RUNNER_ETC SYSTEMD_DIR SUBUID_FILE SUBGID_FILE LINGER_DIR RUN_USER_DIR USER_HOME_BASE; do
   val="${!var}"
   if ! [[ "$val" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$val" == *..* ]]; then die_arg "$var must be a safe absolute path"; fi
 done
@@ -192,7 +193,7 @@ else
 fi
 
 # ---------- env file (only flag keys and CODING_TEST_USERNS_UID_BASE are read) ----------
-publish="unknown"; sandbox="unknown"
+publish="unknown"; sandbox="unknown"; sdk_agent_enabled="unknown"
 if [ ! -f "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
   bad "env file missing or a symlink: $ENV_FILE"
 else
@@ -210,7 +211,8 @@ else
   }
   publish="$(flag_value WORKER_REMOTE_PUBLISH_ENABLED)"
   sandbox="$(flag_value CODING_TEST_SANDBOX_ENABLED)"
-  for pair in "WORKER_REMOTE_PUBLISH_ENABLED:$publish" "CODING_TEST_SANDBOX_ENABLED:$sandbox"; do
+  sdk_agent_enabled="$(flag_value SDK_AGENT_ENABLED)"
+  for pair in "WORKER_REMOTE_PUBLISH_ENABLED:$publish" "CODING_TEST_SANDBOX_ENABLED:$sandbox" "SDK_AGENT_ENABLED:$sdk_agent_enabled"; do
     if [ "${pair#*:}" = "invalid" ]; then bad "${pair%%:*} must be true or false"; else ok "${pair%%:*}=${pair#*:}"; fi
   done
   uid_base_raw="$(grep -E '^CODING_TEST_USERNS_UID_BASE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '[:space:]"'"'" || true)"
@@ -629,6 +631,73 @@ if [ -n "$ORG" ]; then
     else
       bad "org env WORKER_CONCURRENCY must be 1 or 2"
     fi
+
+    # SDK-2d: verify per-org sdk_agent private network isolation (--network none + UDS relay + --host-uds=open)
+    org_home_dir="$USER_HOME_BASE/$ORG_USER"
+    if [ "$USER_HOME_BASE" = "/home" ] && command -v getent >/dev/null 2>&1; then
+      passwd_home="$(getent passwd "$ORG_USER" 2>/dev/null | cut -d: -f6 || true)"
+      if [ -n "$passwd_home" ] && [ "$passwd_home" != "/" ] && [ "$passwd_home" != "/nonexistent" ]; then
+        org_home_dir="$passwd_home"
+      fi
+    fi
+    org_daemon_json="$org_home_dir/.config/docker/daemon.json"
+    sdk_net="$(env_value "$ENV_FILE" SDK_AGENT_NETWORK)"
+    sdk_sock_dir="$(env_value "$ENV_FILE" SDK_AGENT_RELAY_SOCKET_DIR)"
+    sdk_relay_port="$(env_value "$ENV_FILE" SDK_AGENT_RELAY_PORT)"
+    sdk_img="$(env_value "$ENV_FILE" SDK_AGENT_IMAGE)"
+
+    if [ "$sdk_agent_enabled" = "true" ]; then
+      if [ "$sdk_net" = "none" ]; then
+        ok "sdk_agent uses --network none (isolated from shared org egress allowlist)"
+      else
+        bad "SDK_AGENT_NETWORK='${sdk_net:-unset}' allows shared org egress allowlist under rootless Docker; must be 'none' with UDS relay (SDK-2d)"
+      fi
+
+      if [ -z "$sdk_sock_dir" ]; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR is missing (required when SDK_AGENT_ENABLED=true)"
+      elif [ -L "$sdk_sock_dir" ]; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR is a symlink: $sdk_sock_dir"
+      elif ! [[ "$sdk_sock_dir" =~ ^/[A-Za-z0-9._/-]+$ ]] || [[ "$sdk_sock_dir" == *..* ]]; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR must be a safe absolute path"
+      elif [ "${#sdk_sock_dir}" -gt 83 ]; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR exceeds safe sun_path budget (${#sdk_sock_dir} > 83 bytes)"
+      elif [[ "$org_uid" =~ ^[0-9]+$ ]] && ! paths_overlap "$(normalize_path "$sdk_sock_dir")" "$(normalize_path "/run/user/${org_uid}")" \
+           && ! paths_overlap "$(normalize_path "$sdk_sock_dir")" "$(normalize_path "${RUN_USER_DIR}/${org_uid}")" \
+           && ! paths_overlap "$(normalize_path "$sdk_sock_dir")" "$(normalize_path "$ORG_DATA_DIR")"; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR must be scoped inside /run/user/${org_uid} or $ORG_DATA_DIR"
+      else
+        ok "SDK_AGENT_RELAY_SOCKET_DIR configured and scoped to org"
+      fi
+
+      if [ -n "$sdk_relay_port" ] && { ! [[ "$sdk_relay_port" =~ ^[0-9]+$ ]] || [ "$sdk_relay_port" -lt 1024 ] || [ "$sdk_relay_port" -gt 65535 ]; }; then
+        bad "SDK_AGENT_RELAY_PORT must be an integer in 1024..65535"
+      else
+        ok "SDK_AGENT_RELAY_PORT=${sdk_relay_port:-18080} valid"
+      fi
+
+      if [[ "$sdk_img" =~ ^ghcr\.io/[a-z0-9][a-z0-9-]{0,38}/aidevteam-runner@sha256:[0-9a-f]{64}$ ]]; then
+        ok "SDK_AGENT_IMAGE pinned by digest"
+      else
+        bad "SDK_AGENT_IMAGE must be pinned by digest (ghcr.io/<owner>/aidevteam-runner@sha256:<64 hex>)"
+      fi
+
+      if [ -L "$org_daemon_json" ] || [ ! -f "$org_daemon_json" ]; then
+        bad "rootless daemon.json missing or symlink: $org_daemon_json (needed for --host-uds=open)"
+      elif ! grep -q '"runsc"' "$org_daemon_json"; then
+        bad "rootless daemon.json missing runsc runtime: $org_daemon_json"
+      elif grep -q '"--host-uds=open"' "$org_daemon_json" && ! grep -qE '"--host-uds=(all|create|none)"' "$org_daemon_json"; then
+        ok "rootless daemon.json configures runsc with minimal --host-uds=open"
+      else
+        bad "rootless daemon.json must configure --host-uds=open (minimal) for sdk_agent UDS relay: $org_daemon_json"
+      fi
+    else
+      if [ -n "$sdk_net" ] && [ "$sdk_net" != "none" ]; then
+        note "SDK_AGENT_NETWORK is '$sdk_net'; switch to 'none' + SDK_AGENT_RELAY_SOCKET_DIR before enabling SDK_AGENT_ENABLED=true"
+      fi
+      if [ -n "$sdk_sock_dir" ] && [ -L "$sdk_sock_dir" ]; then
+        bad "SDK_AGENT_RELAY_SOCKET_DIR is a symlink: $sdk_sock_dir"
+      fi
+    fi
   fi
 
   # Cross-org isolation and global concurrency cap across legacy + all org envs.
@@ -649,7 +718,7 @@ if [ -n "$ORG" ]; then
 
   total_concurrency=0
   isolation_conflict=false
-  names=() repos=() wts=() toks=() lbls=() users=() cfg_users=()
+  names=() repos=() wts=() toks=() lbls=() users=() cfg_users=() sdk_socks=()
   for ef in "${env_files[@]}"; do
     ef_name="$(basename "$ef")"
     c_val="$(env_value "$ef" WORKER_CONCURRENCY)"
@@ -719,6 +788,7 @@ if [ -n "$ORG" ]; then
     lbls+=("$(env_value "$ef" WORKER_LABEL)")
     users+=("$ef_user")
     cfg_users+=("$ef_cfg_user")
+    sdk_socks+=("$(normalize_path "$(env_value "$ef" SDK_AGENT_RELAY_SOCKET_DIR)")")
   done
 
   n_envs="${#names[@]}"
@@ -752,6 +822,10 @@ if [ -n "$ORG" ]; then
         bad "org isolation violation: ${names[$i]} and ${names[$j]} share configured Linux user '${cfg_users[$i]}'"
         isolation_conflict=true
       fi
+      if [ -n "${sdk_socks[$i]}" ] && [ -n "${sdk_socks[$j]}" ] && paths_overlap "${sdk_socks[$i]}" "${sdk_socks[$j]}"; then
+        bad "org isolation violation: ${names[$i]} and ${names[$j]} share or overlap SDK_AGENT_RELAY_SOCKET_DIR"
+        isolation_conflict=true
+      fi
     done
   done
   if ! $isolation_conflict; then
@@ -776,7 +850,7 @@ fi
 
 # ---------- host egress firewall (D6-9, read-only; never prints allowlist IPs) ----------
 fw_issue() {
-  if [ "$publish" = "true" ] || [ "$sandbox" = "true" ]; then
+  if [ "$publish" = "true" ] || [ "$sandbox" = "true" ] || [ "$sdk_agent_enabled" = "true" ]; then
     bad "$1"
   else
     note "$1"
@@ -836,6 +910,6 @@ elif [ -z "$TEST_IMAGE" ]; then
 fi
 
 echo
-echo "Summary: $pass passed, $fail failed, $warn warnings. Flags: publish=$publish sandbox=$sandbox"
+echo "Summary: $pass passed, $fail failed, $warn warnings. Flags: publish=$publish sandbox=$sandbox sdk_agent=$sdk_agent_enabled"
 if [ "$fail" -eq 0 ]; then echo "PREFLIGHT PASS"; exit 0; fi
 echo "PREFLIGHT FAIL"; exit 1

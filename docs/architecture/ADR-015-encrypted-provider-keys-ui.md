@@ -1,6 +1,6 @@
 # ADR-015: Nhập provider API key trên UI, mã hoá trong DB, xác thực lại bằng passkey
 
-- **Trạng thái:** `PROPOSED`. Owner duyệt bằng việc merge PR của ADR này.
+- **Trạng thái:** `ACCEPTED` (Owner merge PR #384 ngày 25/12/2026; các điểm mở §8 chốt theo D-2026-12-25-04).
 - **Ngày:** 25/12/2026
 - **Người soạn:** Claude (AI)
 - **Định hướng đã chọn:** D-2026-12-25-03. Owner chọn hướng mã hoá envelope, passkey và cho `org_admin` tự đặt key của org mình.
@@ -174,9 +174,11 @@ Hệ quả:
 - Thiếu KEK → API secret trả `503 secret_store_unavailable`, resolver `db:` fail closed, `env:`/`file:` vẫn chạy.
 - Đổi KEK xong thì mọi key vẫn giải mã được và không còn bản ghi nào dùng `kek_version` cũ.
 
-## 8. Owner cần kiểm tra
+## 8. Điểm mở và quyết định của Owner
 
-- Có đồng ý KEK là file trên host (đặt một lần), thay vì KMS của cloud không.
-- TTL step-up 5 phút có phù hợp không.
-- Mất passkey: platform admin thu hồi và người dùng đăng ký lại. Có cần mã khôi phục không.
-- Thông báo khi đổi key gửi tới các `org_admin` và platform admin. `notification_channels` hiện đang `[]` (CHƯA CẤU HÌNH), nên cần chọn kênh trước khi bật SEC-3 trên production.
+| Điểm | Quyết định |
+|---|---|
+| KEK là file trên host (đặt một lần) hay KMS của cloud | **File trên host** (D-2026-12-25-04) |
+| TTL step-up | **5 phút** (D-2026-12-25-04) |
+| Mã khôi phục passkey | **Không cần**. Mất passkey thì platform admin thu hồi, người dùng đăng ký lại (D-2026-12-25-04) |
+| Kênh thông báo khi đổi key | **Còn mở**. `notification_channels` đang `[]` (CHƯA CẤU HÌNH), phải chọn trước khi bật SEC-3 trên production |
