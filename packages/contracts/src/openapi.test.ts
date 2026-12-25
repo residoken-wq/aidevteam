@@ -73,6 +73,8 @@ describe("OpenAPI 3.1.0 generation", () => {
     // List of operations that accept a body
     const routesWithBody = new Set([
       "POST /auth/active-org",
+      "POST /auth/passkeys/registration/verify",
+      "POST /auth/step-up/verify",
       "POST /org/members/roles",
       "DELETE /org/members/roles",
       "POST /projects",
