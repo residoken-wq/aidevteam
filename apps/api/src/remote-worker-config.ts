@@ -7,6 +7,7 @@ import { parseControlCenterUrl } from "./runs/remote/worker-api-client";
 const MIN_RUNNER_TIMEOUT_MS = 300_000;
 const MAX_RUNNER_TIMEOUT_MS = 3_600_000;
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,256}$/;
+const SDK_MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,99}$/;
 
 /**
  * D-6 slice D6-4c: configuration of the worker on the runner VPS. It talks to Control Center only through the
@@ -41,6 +42,29 @@ const RemoteWorkerEnvSchema = z
     CODING_TEST_CPUS: z.string().default("2"),
     CODING_TEST_PIDS_LIMIT: z.coerce.number().int().min(16).max(4096).default(256),
     CODING_TEST_USERNS_UID_BASE: z.string().optional(),
+    // SDK-2b (ADR-013 §2.1, §2.3): sdk_agent worker execution on the runner VPS; defaults to off (false).
+    SDK_AGENT_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    SDK_AGENT_MODEL: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim()))
+      .refine((v) => v === null || SDK_MODEL_RE.test(v), "SDK_AGENT_MODEL must match ^[a-z0-9][a-z0-9.-]{0,99}$"),
+    SDK_AGENT_MAX_TURNS: z.coerce.number().int().min(1).max(500).default(40),
+    SDK_AGENT_MAX_BUDGET_USD: z
+      .string()
+      .optional()
+      .transform((v) => {
+        if (v === undefined || v.trim() === "") return null;
+        if (!/^\d+(?:\.\d+)?$/.test(v.trim())) return NaN;
+        return Number(v.trim());
+      })
+      .refine(
+        (n) => n === null || (Number.isFinite(n) && n > 0 && n <= 1000),
+        "SDK_AGENT_MAX_BUDGET_USD must be a positive number up to 1000",
+      ),
   })
   .superRefine((data, ctx) => {
     try {
@@ -86,6 +110,13 @@ const RemoteWorkerEnvSchema = z
     }
   });
 
+export interface RemoteSdkAgentConfig {
+  enabled: boolean;
+  model: string | null;
+  maxTurns: number;
+  maxBudgetUsd: number | null;
+}
+
 export interface RemoteWorkerConfig {
   controlCenterUrl: string;
   tokenFile: string;
@@ -97,6 +128,13 @@ export interface RemoteWorkerConfig {
   publishEnabled: boolean;
   /** D6-5: null when the sandbox is off (test commands are then not run and the run is never published). */
   testSandbox: TestSandboxConfig | null;
+  /** SDK-2b: sdk_agent runner settings; defaults to disabled (`enabled: false`). */
+  sdkAgent: RemoteSdkAgentConfig;
+}
+
+export function sdkProxyBaseUrl(controlCenterUrl: string): string {
+  const base = parseControlCenterUrl(controlCenterUrl);
+  return new URL("llm-proxy", base.href.endsWith("/") ? base : `${base.href}/`).href;
 }
 
 function parseUsernsUidBase(raw: string | undefined): number | null {
@@ -149,6 +187,12 @@ export function loadRemoteWorkerConfig(env: NodeJS.ProcessEnv): RemoteWorkerConf
     worktreeRoot: e.CODING_RUNNER_WORKTREE_ROOT,
     publishEnabled: e.WORKER_REMOTE_PUBLISH_ENABLED,
     testSandbox: e.CODING_TEST_SANDBOX_ENABLED ? sandboxFromEnv(e) : null,
+    sdkAgent: {
+      enabled: e.SDK_AGENT_ENABLED,
+      model: e.SDK_AGENT_ENABLED ? e.SDK_AGENT_MODEL : null,
+      maxTurns: e.SDK_AGENT_MAX_TURNS,
+      maxBudgetUsd: e.SDK_AGENT_ENABLED ? e.SDK_AGENT_MAX_BUDGET_USD : null,
+    },
   };
 }
 

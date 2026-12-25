@@ -99,17 +99,41 @@ export interface CodingRunOutput {
   summary: string;
 }
 
-const BOT_NAME = "aidevteam-agent";
-const BOT_EMAIL = "aidevteam-agent@users.noreply.example.com";
+export const BOT_NAME = "aidevteam-agent";
+export const BOT_EMAIL = "aidevteam-agent@users.noreply.example.com";
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const BASE_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const MAX_TITLE = 200;
 const MAX_DESCRIPTION = 20_000;
 
-class CodingRunFailure extends Error {
+export class CodingRunFailure extends Error {
   constructor(readonly code: string, detail?: string) {
     super(detail ? `${code}: ${detail}` : code);
   }
+}
+
+export function resolveCodingRepoCandidatePath(repoRoot: string, orgSlug: string, projectSlug: string): string {
+  if (!SLUG_RE.test(orgSlug) || !SLUG_RE.test(projectSlug)) {
+    throw new CodingRunFailure("repo_not_found");
+  }
+  return path.join(repoRoot, orgSlug, projectSlug);
+}
+
+export function resolveCodingRepoPath(repoRoot: string, orgSlug: string, projectSlug: string): string {
+  const candidate = resolveCodingRepoCandidatePath(repoRoot, orgSlug, projectSlug);
+  let real: string;
+  let rootReal: string;
+  try {
+    real = fs.realpathSync(candidate);
+    rootReal = fs.realpathSync(repoRoot);
+  } catch {
+    throw new CodingRunFailure("repo_not_found");
+  }
+  const rel = path.relative(rootReal, real);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel) || !fs.statSync(real).isDirectory()) {
+    throw new CodingRunFailure("repo_not_found");
+  }
+  return real;
 }
 
 /**
@@ -290,27 +314,11 @@ export class CodingRunner implements MockRunner {
   }
 
   private repoCandidatePath(ctx: CodingRunContext): string {
-    if (!SLUG_RE.test(ctx.orgSlug) || !SLUG_RE.test(ctx.projectSlug)) {
-      throw new CodingRunFailure("repo_not_found");
-    }
-    return path.join(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
+    return resolveCodingRepoCandidatePath(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
   }
 
   private resolveRepoPath(ctx: CodingRunContext): string {
-    const candidate = this.repoCandidatePath(ctx);
-    let real: string;
-    let rootReal: string;
-    try {
-      real = fs.realpathSync(candidate);
-      rootReal = fs.realpathSync(this.options.repoRoot);
-    } catch {
-      throw new CodingRunFailure("repo_not_found");
-    }
-    const rel = path.relative(rootReal, real);
-    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel) || !fs.statSync(real).isDirectory()) {
-      throw new CodingRunFailure("repo_not_found");
-    }
-    return real;
+    return resolveCodingRepoPath(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
   }
 }
 
@@ -335,7 +343,7 @@ export function parseApprovedContract(contract: unknown, contractApprovedSha256:
   return parsed.data;
 }
 
-function measureDirectoryBytes(root: string): number {
+export function measureDirectoryBytes(root: string): number {
   let total = 0;
   const stack: string[] = [root];
   while (stack.length > 0) {
@@ -453,7 +461,7 @@ async function applyAndCommit(
 }
 
 /** Short safe summary for ACL setup failures; never leaks the host worktree path. */
-function describeAclFailure(tests: TestRunResult, workspacePath: string): string {
+export function describeAclFailure(tests: TestRunResult, workspacePath: string): string {
   const trimmedWs = workspacePath.replace(/\/+$/, "");
   let safe = tests.reason ?? "acl_failed";
   if (workspacePath) safe = safe.split(workspacePath).join("<workspace>");
@@ -462,7 +470,7 @@ function describeAclFailure(tests: TestRunResult, workspacePath: string): string
 }
 
 /** Which command failed and how, plus a short tail of its (untrusted, redacted later) output. */
-function describeTestFailure(tests: TestRunResult): string {
+export function describeTestFailure(tests: TestRunResult): string {
   const last = tests.results.at(-1);
   if (!last) return tests.status;
   const how = last.timedOut ? "timed out" : last.exitCode === null ? tests.status : `exit ${last.exitCode}`;
@@ -470,7 +478,7 @@ function describeTestFailure(tests: TestRunResult): string {
   return `command ${last.index + 1} ${how}${tail ? ` — ${tail}` : ""}`;
 }
 
-function describeFailure(err: unknown): string {
+export function describeCodingFailure(err: unknown): string {
   if (err instanceof CodingRunFailure) return redact(err.message).slice(0, 2000);
   if (err instanceof ManagerError) return `adapter_${err.code}`;
   if (err instanceof Error && err.name === "RepoSyncError") return err.message;
@@ -480,6 +488,10 @@ function describeFailure(err: unknown): string {
   if (err instanceof Error && (err as { code?: string }).code === "branch_exists") return "branch_exists";
   // Unknown errors may carry paths or provider details: keep only a generic code.
   return "runner_error";
+}
+
+function describeFailure(err: unknown): string {
+  return describeCodingFailure(err);
 }
 
 export async function loadCodingRunContext(pool: Pool, runId: string): Promise<CodingRunContext | null> {

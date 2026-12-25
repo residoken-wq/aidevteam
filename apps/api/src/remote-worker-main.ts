@@ -1,8 +1,11 @@
 import { Logger } from "@nestjs/common";
+import { query } from "@anthropic-ai/claude-agent-sdk";
 import { redact } from "@aidevteam/contracts";
 import { runTestCommands } from "@aidevteam/worker-runtime";
-import { loadRemoteWorkerConfig, readWorkerToken } from "./remote-worker-config";
-import { createRemoteCodingRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
+import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "./remote-worker-config";
+import type { MockRunner } from "./runs/mock-runner";
+import { createRemoteCodingRunner, createRemoteSdkAgentRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
+import type { SdkQueryFn } from "./runs/remote/sdk-agent-runner";
 import { WorkerApiClient } from "./runs/remote/worker-api-client";
 import { WorkerProcess } from "./runs/worker-process";
 
@@ -16,14 +19,43 @@ async function main(): Promise<void> {
   const client = new WorkerApiClient({ baseUrl: config.controlCenterUrl, token: readWorkerToken(config.tokenFile) });
 
   const registered = await client.register(config.workerLabel, config.concurrency);
-  const queue = new RemoteRunQueue(client, { instanceId: registered.instanceId });
+  const queue = new RemoteRunQueue(client, {
+    instanceId: registered.instanceId,
+    sdkAgentEnabled: config.sdkAgent.enabled,
+  });
   const sandbox = config.testSandbox;
-  const runner = createRemoteCodingRunner(queue, client, {
+  const runTests = sandbox
+    ? (input: { runId: string; workspacePath: string; commands: string[][] }) =>
+        runTestCommands({ config: sandbox, ...input })
+    : undefined;
+  const codingRunner = createRemoteCodingRunner(queue, client, {
     repoRoot: config.repoRoot,
     worktreeRoot: config.worktreeRoot,
     publish: config.publishEnabled,
-    runTests: sandbox ? (input) => runTestCommands({ config: sandbox, ...input }) : undefined,
+    runTests,
   });
+  const sdkRunner = config.sdkAgent.enabled
+    ? createRemoteSdkAgentRunner(queue, client, {
+        repoRoot: config.repoRoot,
+        worktreeRoot: config.worktreeRoot,
+        publish: config.publishEnabled,
+        runTests,
+        proxyBaseUrl: sdkProxyBaseUrl(config.controlCenterUrl),
+        sdkQuery: ((params) => query(params as Parameters<typeof query>[0])) as SdkQueryFn,
+        model: config.sdkAgent.model,
+        maxTurns: config.sdkAgent.maxTurns,
+        maxBudgetUsd: config.sdkAgent.maxBudgetUsd,
+      })
+    : null;
+  const runner: MockRunner = {
+    run: (input) => {
+      if (queue.workerType(input.runId) === "sdk_agent") {
+        if (!sdkRunner) return Promise.resolve({ status: "FAILED", summary: "sdk_agent_disabled" });
+        return sdkRunner.run(input);
+      }
+      return codingRunner.run(input);
+    },
+  };
   const worker = new WorkerProcess(
     null,
     {
@@ -50,7 +82,7 @@ async function main(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
   logger.log(
-    `remote worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency} publish=${config.publishEnabled} tests=${config.testSandbox ? "sandbox" : "off"}`,
+    `remote worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency} publish=${config.publishEnabled} tests=${config.testSandbox ? "sandbox" : "off"} sdk_agent=${config.sdkAgent.enabled}`,
   );
 }
 

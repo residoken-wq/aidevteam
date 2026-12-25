@@ -9,6 +9,7 @@ import { type ClaimedRun, RunQueue } from "./run-queue.service";
 export interface ActiveJob {
   job: ClaimedRun;
   aborted: boolean;
+  abortController: AbortController;
   promise: Promise<void>;
 }
 
@@ -114,6 +115,7 @@ export class WorkerProcess {
     const activeJob: ActiveJob = {
       job,
       aborted: false,
+      abortController: new AbortController(),
       promise: Promise.resolve(),
     };
     activeJob.promise = this.executeJob(activeJob)
@@ -138,6 +140,7 @@ export class WorkerProcess {
       const active = this.activeJobs.get(lostId);
       if (active) {
         active.aborted = true;
+        active.abortController.abort();
       }
     }
     return result;
@@ -162,7 +165,11 @@ export class WorkerProcess {
     });
 
     try {
-      const runnerPromise = this.runner.run({ runId: job.id, attempt: job.attempt });
+      const runnerPromise = this.runner.run({
+        runId: job.id,
+        attempt: job.attempt,
+        signal: activeJob.abortController.signal,
+      });
       runnerResult = await Promise.race([runnerPromise, timeoutPromise]);
     } catch (err: unknown) {
       runnerFailed = true;

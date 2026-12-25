@@ -1,4 +1,5 @@
 import {
+  TOOL_APPROVAL_MAX_WAIT_SECONDS,
   WorkerApiClaimResponseSchema,
   WorkerApiCompleteResponseSchema,
   WorkerApiHeartbeatResponseSchema,
@@ -6,13 +7,21 @@ import {
   WorkerApiPullRequestResponseSchema,
   WorkerApiRegisterResponseSchema,
   WorkerApiRepoTokenResponseSchema,
+  WorkerApiRunEventsResponseSchema,
+  WorkerApiToolApprovalCreateResponseSchema,
+  WorkerApiToolApprovalStatusResponseSchema,
   type CodingFile,
   type CodingPatchProposal,
+  type RunEventKind,
   type WorkerApiClaimedRun,
   type WorkerApiCompleteRequest,
   type WorkerApiHeartbeatResponse,
   type WorkerApiRegisterResponse,
   type WorkerApiRepoTokenResponse,
+  type WorkerApiRunEventsResponse,
+  type WorkerApiToolApprovalCreateResponse,
+  type WorkerApiToolApprovalStatusResponse,
+  type WorkerType,
 } from "@aidevteam/contracts";
 import type { z } from "zod";
 
@@ -95,8 +104,9 @@ export class WorkerApiClient {
     await this.send(`instances/${uuid(instanceId)}/stop`, undefined, 204, this.timeoutMs);
   }
 
-  async claim(instanceId: string): Promise<WorkerApiClaimedRun | null> {
-    return (await this.post(`instances/${uuid(instanceId)}/claim`, undefined, WorkerApiClaimResponseSchema, 200)).run;
+  async claim(instanceId: string, workerType?: WorkerType): Promise<WorkerApiClaimedRun | null> {
+    const body = workerType === undefined ? undefined : { workerType };
+    return (await this.post(`instances/${uuid(instanceId)}/claim`, body, WorkerApiClaimResponseSchema, 200)).run;
   }
 
   async complete(runId: string, body: WorkerApiCompleteRequest): Promise<boolean> {
@@ -125,6 +135,51 @@ export class WorkerApiClient {
     return this.post(`runs/${uuid(held.runId)}/pull-request`, { ...heldBody(held), ...input }, WorkerApiPullRequestResponseSchema, 201);
   }
 
+  createToolApproval(
+    held: HeldRunRef,
+    input: { tool: string; inputSummary: string; reason?: string },
+  ): Promise<WorkerApiToolApprovalCreateResponse> {
+    return this.post(
+      `runs/${uuid(held.runId)}/tool-approvals`,
+      { ...heldBody(held), ...input },
+      WorkerApiToolApprovalCreateResponseSchema,
+      201,
+    );
+  }
+
+  async waitToolApproval(
+    held: HeldRunRef,
+    approvalId: string,
+    waitSeconds: number = TOOL_APPROVAL_MAX_WAIT_SECONDS,
+    signal?: AbortSignal,
+  ): Promise<WorkerApiToolApprovalStatusResponse> {
+    const wait = Math.max(0, Math.min(TOOL_APPROVAL_MAX_WAIT_SECONDS, Math.floor(waitSeconds)));
+    // Wait a little longer than `wait` seconds on the HTTP socket so the server finishes its long-poll cleanly.
+    const timeoutMs = Math.max(this.timeoutMs, (wait + 5) * 1000);
+    return this.requestJson(
+      "GET",
+      `runs/${uuid(held.runId)}/tool-approvals/${uuid(approvalId)}?wait=${wait}`,
+      undefined,
+      WorkerApiToolApprovalStatusResponseSchema,
+      200,
+      timeoutMs,
+      { "X-Worker-Instance-Id": uuid(held.instanceId), "X-Claim-Token": uuid(held.claimToken) },
+      signal,
+    );
+  }
+
+  appendRunEvents(
+    held: HeldRunRef,
+    events: { seq: number; kind: RunEventKind; payload: Record<string, unknown> }[],
+  ): Promise<WorkerApiRunEventsResponse> {
+    return this.post(
+      `runs/${uuid(held.runId)}/events`,
+      { ...heldBody(held), events },
+      WorkerApiRunEventsResponseSchema,
+      200,
+    );
+  }
+
   private async post<S extends z.ZodTypeAny>(
     path: string,
     body: unknown,
@@ -132,7 +187,20 @@ export class WorkerApiClient {
     expected: number,
     timeoutMs = this.timeoutMs,
   ): Promise<z.infer<S>> {
-    const res = await this.send(path, body, expected, timeoutMs);
+    return this.requestJson("POST", path, body, schema, expected, timeoutMs);
+  }
+
+  private async requestJson<S extends z.ZodTypeAny>(
+    method: "GET" | "POST",
+    path: string,
+    body: unknown,
+    schema: S,
+    expected: number,
+    timeoutMs = this.timeoutMs,
+    extraHeaders?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<z.infer<S>> {
+    const res = await this.send(path, body, expected, timeoutMs, method, extraHeaders, signal);
     let json: unknown;
     try {
       json = await res.json();
@@ -144,21 +212,35 @@ export class WorkerApiClient {
     return parsed.data;
   }
 
-  private async send(path: string, body: unknown, expected: number, timeoutMs: number): Promise<Response> {
+  private async send(
+    path: string,
+    body: unknown,
+    expected: number,
+    timeoutMs: number,
+    method: "GET" | "POST" = "POST",
+    extraHeaders?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const url = new URL(`worker-api/v1/${path}`, this.base.href.endsWith("/") ? this.base : `${this.base.href}/`);
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.options.token}`, Accept: "application/json" };
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.options.token}`,
+      Accept: "application/json",
+      ...extraHeaders,
+    };
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal;
     let res: Response;
     try {
       res = await this.fetchFn(url, {
-        method: "POST",
+        method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: combinedSignal,
       });
     } catch {
-      throw new WorkerApiError(0, "network_error");
+      throw new WorkerApiError(0, signal?.aborted ? "aborted" : "network_error");
     }
     if (res.status !== expected) {
       throw new WorkerApiError(res.status, await errorCode(res));
