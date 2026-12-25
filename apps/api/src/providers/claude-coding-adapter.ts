@@ -69,7 +69,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
 
   constructor(
     private readonly pool: Pool,
-    private readonly config: Pick<AppConfig, "claudeManager" | "defaultBudgetOrg">,
+    private readonly config: Pick<AppConfig, "claudeManager" | "defaultBudgetOrg" | "providerSecretKek">,
     options: ClaudeCodingAdapterOptions = {},
   ) {
     // 1. License check: must have approved decision D-2026-11-30-13 and org_api_key binding
@@ -126,6 +126,13 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
     }
 
     // Resolve API key per call (ADR-007 §4.2, ADR-010 §2.2); never cached across calls.
+    const resolverDeps: ProviderSecretResolverDeps | undefined =
+      this.secretResolverDeps?.kekStore ||
+      this.secretResolverDeps?.kekConfig ||
+      this.secretResolverDeps?.env ||
+      !this.config.providerSecretKek
+        ? this.secretResolverDeps
+        : { ...this.secretResolverDeps, kekConfig: this.config.providerSecretKek };
     const resolvedKey = await resolveCodingProviderKey(
       this.pool,
       {
@@ -134,7 +141,7 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
         defaultApiKey: this.defaultApiKey,
         defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
       },
-      this.secretResolverDeps,
+      resolverDeps,
     );
 
     const initialModel = "claude-opus-5-5";

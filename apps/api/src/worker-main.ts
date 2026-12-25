@@ -91,6 +91,7 @@ async function main(): Promise<void> {
     const adapter = new ClaudeCodingAdapter(pool, {
       claudeManager: config.claudeManager,
       defaultBudgetOrg: config.defaultBudgetOrg ?? null,
+      providerSecretKek: config.providerSecretKek,
     });
     const legacyFallback = legacyInstallationFallbackFromConfig(config);
     const sync = coding.repoSync;

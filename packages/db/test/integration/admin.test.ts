@@ -288,6 +288,24 @@ describe("provider secret-ref admin commands (MO-06b)", () => {
       }),
     ).rejects.toThrow(/AIDEV_SECRET_ANTHROPIC_/);
 
+    // SEC-1: admin CLI provider secret-ref set must reject db:<uuid> (only setProviderSecret creates db: refs)
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "claude-alpha",
+        secretRef: "db:11111111-2222-4333-8444-555555555555",
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/encrypted secret store/);
+    await expect(
+      setProviderAccountSecretRef(pool, {
+        orgSlug: "alpha-test",
+        accountSlug: "codex-alpha",
+        secretRef: "db:11111111-2222-4333-8444-555555555555",
+        githubUserId: 900000020,
+      }),
+    ).rejects.toThrow(/encrypted secret store/);
+
     // Non-anthropic account accepts generic SecretRefSchema ref
     const openaiSet = await setProviderAccountSecretRef(pool, {
       orgSlug: "alpha-test",

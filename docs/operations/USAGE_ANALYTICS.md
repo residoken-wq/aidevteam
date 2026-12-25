@@ -61,7 +61,8 @@
 - **Allowlist `secret_ref` cho Anthropic (`apps/api/src/providers/provider-secret-resolver.ts`):**
   1. `env:AIDEV_SECRET_ANTHROPIC_<TÊN>` — `<TÊN>` chỉ gồm `[A-Z0-9_]` (đọc từ biến môi trường trên Control Center).
   2. `file:/run/secrets/anthropic-<tên>` — `<tên>` chỉ gồm `[a-z0-9-]`, không chứa `..`, không thêm `/` (khuyến nghị dùng mount chỉ đọc vì đổi file không cần restart container).
-  - Mọi tham chiếu ngoài allowlist, biến/file rỗng, tài khoản khác org (`WHERE id = $1 AND org_id = $2`), `provider != 'anthropic'`, `license_status != 'approved'`, hoặc đã lưu trữ đều bị từ chối (fail closed). Giá trị secret không bao giờ được cache, log, hay ghi vào audit/response/`provider_usage`.
+  3. `db:<uuid>` — tham chiếu tới bản ghi mã hoá envelope trong bảng `provider_secrets` (SEC-1, ADR-015 §2.1). Dạng này chỉ do service nội bộ ghi khi đặt key (`setProviderSecret`), giải mã trong bộ nhớ bằng KEK trên host, không cache.
+  - Mọi tham chiếu ngoài allowlist, biến/file rỗng, thiếu KEK (`secret_store_unavailable`), giải mã thất bại (`secret_decrypt_failed`), tài khoản khác org (`WHERE id = $1 AND org_id = $2`), `provider != 'anthropic'`, `license_status != 'approved'`, hoặc đã lưu trữ đều bị từ chối (fail closed). Giá trị secret không bao giờ được cache, log, hay ghi vào audit/response/`provider_usage`.
 - **Chọn key và hành vi fallback (`ClaudeCodingAdapter`):**
   - **Agent có tài khoản hợp lệ cùng org:** dùng key của tài khoản (`keySource=account`), ghi `provider_account_id` vào `provider_usage`.
   - **Agent có tài khoản nhưng không đọc được key:** **chỉ org mặc định** (`DEFAULT_BUDGET_ORG`) được fallback sang `ANTHROPIC_API_KEY` (`keySource=default_fallback`), ghi audit `provider.key_fallback_used` (`key_source=default_fallback`, không ghi giá trị key hay đường dẫn), và tính chi phí vào ngân sách org/key mặc định (`provider_account_id = NULL`). Mọi org khác fail closed (`provider_key_unavailable`).
@@ -76,5 +77,14 @@
     - Trên VPS (qua container `api`):
       - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
       - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
-  - Khi `provider = 'anthropic'`, CLI bắt buộc `<ref>` thuộc allowlist ADR-007/010 (`env:AIDEV_SECRET_ANTHROPIC_<TÊN>` hoặc `file:/run/secrets/anthropic-<tên>`). `<ref>` đã gắn cho account khác bị từ chối (unique index).
+  - Khi `provider = 'anthropic'`, CLI bắt buộc `<ref>` thuộc allowlist ADR-007/010 (`env:AIDEV_SECRET_ANTHROPIC_<TÊN>` hoặc `file:/run/secrets/anthropic-<tên>`); CLI từ chối `db:<uuid>`. `<ref>` đã gắn cho account khác bị từ chối (unique index).
   - Nếu `secret_ref IS NULL`, resolver trả `secret_missing` và fail closed (ngoại trừ fallback có kiểm soát của `DEFAULT_BUDGET_ORG`).
+- **Tạo file KEK trên VPS cho mã hoá envelope `db:` (SEC-1, ADR-015 — hành vi trên VPS `UNVERIFIED`):**
+  - Định dạng file KEK (`aidev-kek-v<N>`): đúng 64 ký tự hex (tương đương 32 byte ngẫu nhiên / 256-bit), cho phép xuống dòng ở cuối file. Không dùng symlink; quyền file phải không mở cho group/other (`0400`).
+  - Lệnh chuẩn tạo file KEK lần đầu trên host (`UNVERIFIED` trên VPS thực tế):
+    ```sh
+    sudo install -d -m 0750 -o root -g root /etc/aidevteam/secrets
+    openssl rand -hex 32 | sudo tee /etc/aidevteam/secrets/aidev-kek-v1 >/dev/null
+    sudo chmod 0400 /etc/aidevteam/secrets/aidev-kek-v1
+    ```
+  - Mount thư mục chứa các file `aidev-kek-v<N>` vào container `api` (và `worker` nếu bật coding runner) ở chế độ chỉ đọc (`:ro`), đặt `PROVIDER_SECRET_KEK_DIR=/run/secrets/kek` (đường dẫn tuyệt đối trong container) và `PROVIDER_SECRET_KEK_CURRENT=1`. Khi thiếu cấu hình hoặc thiếu file, tính năng `db:` tự tắt (fail closed), app vẫn khởi động và các ref `env:`/`file:` vẫn hoạt động bình thường.
