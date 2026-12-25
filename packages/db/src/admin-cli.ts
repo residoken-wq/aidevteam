@@ -28,6 +28,7 @@
  *   node dist/admin-cli.js release eligibility   <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>
  *   node dist/admin-cli.js release gate          <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>
  *   node dist/admin-cli.js support retention run (--dry-run | --yes-delete-data) [--days N]
+ *   node dist/admin-cli.js run-events retention run (--dry-run | --yes-delete-data) [--days N]
  *   node dist/admin-cli.js budget org set  <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]
  *   node dist/admin-cli.js budget org list [org_slug]
  *   node dist/admin-cli.js github installation add    <org_slug> <installation_id> <account_login> <github_user_id>
@@ -38,6 +39,7 @@
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
+import { parseRunEventsRetentionArgs, purgeExpiredRunEvents } from "./run-events-retention";
 import {
   advanceHotfix,
   attachHotfixManifest,
@@ -289,6 +291,20 @@ async function main(): Promise<number> {
       const t = r.total;
       process.stdout.write(
         `retention dry_run=${r.dryRun} cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} severity_decisions=${t.severityDecisions} messages=${t.messages} conversations=${t.conversations}\n`,
+      );
+      return 0;
+    } finally {
+      await pool.end();
+    }
+  }
+
+  if (area === "run-events" && cmd === "retention") {
+    const opts = parseRunEventsRetentionArgs(rest);
+    const pool = requirePool();
+    try {
+      const r = await purgeExpiredRunEvents(pool, { retentionDays: opts.days, dryRun: opts.dryRun, source: "cli" });
+      process.stdout.write(
+        `run_events retention dry_run=${r.dryRun} cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} events=${r.total}\n`,
       );
       return 0;
     } finally {
@@ -691,7 +707,7 @@ async function main(): Promise<number> {
       );
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug]",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | run-events retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug]",
       );
     }
     return 0;

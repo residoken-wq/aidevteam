@@ -1,7 +1,9 @@
-import type { Run, RunPatchProposalsResponse } from "@aidevteam/contracts";
+import type { Run, RunEventsResponse, RunPatchProposalsResponse, RunToolApprovalsResponse } from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
+import { TOOL_APPROVAL_DECIDE_PERMISSION } from "../../../lib/run-agent";
 import { canCancelRun, isValidRunId } from "../../../lib/runs";
 import { apiGet, can, type Me } from "../../../lib/server-api";
+import { AgentPanel } from "./agent-panel";
 import { RunDetail } from "./run-detail";
 
 export const dynamic = "force-dynamic";
@@ -19,13 +21,30 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     );
   }
 
-  const [run, proposalsRes] = await Promise.all([
+  const [run, proposalsRes, eventsRes] = await Promise.all([
     apiGet<Run>(`/runs/${id}`),
     apiGet<RunPatchProposalsResponse>(`/runs/${id}/patch-proposals`).catch(() => null),
+    apiGet<RunEventsResponse>(`/runs/${id}/events?after=0&limit=500`).catch(() => null),
   ]);
   if (!run) notFound();
 
   const canCancel = canCancelRun(run.status, can(me, "dispatch:execute"));
 
-  return <RunDetail run={run} canCancel={canCancel} patchProposals={proposalsRes?.items ?? []} />;
+  // SDK-2a: the agent panel exists only for sdk_agent runs.
+  let agent = null;
+  if (eventsRes?.workerType === "sdk_agent") {
+    const approvalsRes = await apiGet<RunToolApprovalsResponse>(`/runs/${id}/tool-approvals`).catch(() => null);
+    agent = (
+      <AgentPanel
+        runId={run.id}
+        initialEvents={eventsRes.items}
+        initialApprovals={approvalsRes?.items ?? []}
+        canDecide={can(me, TOOL_APPROVAL_DECIDE_PERMISSION)}
+        live={run.status === "QUEUED" || run.status === "RUNNING"}
+        timezone={me?.activeOrg?.timezone}
+      />
+    );
+  }
+
+  return <RunDetail run={run} canCancel={canCancel} patchProposals={proposalsRes?.items ?? []} agent={agent} />;
 }

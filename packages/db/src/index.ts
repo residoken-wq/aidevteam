@@ -15,6 +15,16 @@ export {
   type SupportRetentionOptions,
   type SupportRetentionResult,
 } from "./support-retention";
+export {
+  DEFAULT_RUN_EVENTS_RETENTION_DAYS,
+  MAX_RUN_EVENTS_RETENTION_DAYS,
+  MIN_RUN_EVENTS_RETENTION_DAYS,
+  parseRunEventsRetentionArgs,
+  purgeExpiredRunEvents,
+  validateRunEventsRetentionDays,
+  type RunEventsRetentionOptions,
+  type RunEventsRetentionResult,
+} from "./run-events-retention";
 export type { Pool, PoolClient } from "pg";
 export {
   DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,

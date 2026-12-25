@@ -2,11 +2,13 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   Inject,
   NotFoundException,
   Param,
   Post,
+  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -23,6 +25,9 @@ import {
   WorkerApiPullRequestRequestSchema,
   WorkerApiRegisterRequestSchema,
   WorkerApiRepoTokenRequestSchema,
+  WorkerApiRunEventsRequestSchema,
+  WorkerApiToolApprovalCreateRequestSchema,
+  WorkerApiToolApprovalWaitQuerySchema,
   type WorkerApiClaimResponse,
   type WorkerApiCompleteResponse,
   type WorkerApiHeartbeatResponse,
@@ -30,6 +35,9 @@ import {
   type WorkerApiPullRequestResponse,
   type WorkerApiRegisterResponse,
   type WorkerApiRepoTokenResponse,
+  type WorkerApiRunEventsResponse,
+  type WorkerApiToolApprovalCreateResponse,
+  type WorkerApiToolApprovalStatusResponse,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request, Response } from "express";
@@ -41,11 +49,19 @@ import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422 } from "../validation";
 import { loadCodingRunContext } from "./coding-runner";
 import { isSdkAgentOrgEligible } from "../llm-proxy/sdk-agent-eligibility";
+import {
+  appendRunEvents,
+  assertHeldSdkRun,
+  createToolApproval,
+  expireStaleToolApprovals,
+  readToolApprovalStatus,
+} from "./run-agent.service";
 import { RunQueue } from "./run-queue.service";
 import { WorkerRunService } from "./worker-run.service";
 
 const UuidParam = z.string().uuid();
 const BEARER_RE = /^Bearer ([A-Za-z0-9_-]{32,256})$/;
+const LONG_POLL_STEP_MS = 1000;
 
 /**
  * D-6 slice D6-4a (Q3, D-2026-12-12-14): API for workers on the isolated runner VPS.
@@ -256,6 +272,94 @@ export class WorkerApiController {
       { runId: id, instanceId: input.instanceId, claimToken: input.claimToken },
       { branch: input.branch, headSha: input.headSha, summary: input.summary },
     );
+  }
+
+  // SDK-2a (ADR-013 §2.5, §2.6): tool approvals and events of sdk_agent runs. Invisible unless SDK_AGENT_ENABLED,
+  // like the sdk_agent claim; only the instance holding the lease of an sdk_agent run may call them.
+  @Public()
+  @Post("runs/:runId/tool-approvals")
+  @HttpCode(201)
+  async requestToolApproval(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("runId") runId: string,
+    @Body() body: unknown,
+  ): Promise<WorkerApiToolApprovalCreateResponse> {
+    const api = await this.authorizeSdk(req);
+    res.setHeader("Cache-Control", "no-store");
+    const id = parseOr422(UuidParam, runId);
+    const input = parseOr422(WorkerApiToolApprovalCreateRequestSchema, body);
+    const route = "POST /worker-api/v1/runs/:runId/tool-approvals";
+    await this.requireRunInOrg(id, api, route);
+    await this.requireInstanceInOrg(input.instanceId, api, route);
+    const held = { runId: id, orgId: api.orgId, instanceId: input.instanceId, claimToken: input.claimToken };
+    await assertHeldSdkRun(this.pool, held, true);
+    const created = await createToolApproval(this.pool, held, input);
+    return { id: created.id, status: "pending", expiresAt: created.expiresAt };
+  }
+
+  /**
+   * Long-poll: answers as soon as the approval is no longer pending, or after `wait` seconds (max 25). The instance
+   * id and claim token come in headers (X-Worker-Instance-Id, X-Claim-Token) so they never land in access logs.
+   */
+  @Public()
+  @Get("runs/:runId/tool-approvals/:approvalId")
+  async waitToolApproval(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("runId") runId: string,
+    @Param("approvalId") approvalId: string,
+    @Query() query: unknown,
+  ): Promise<WorkerApiToolApprovalStatusResponse> {
+    const api = await this.authorizeSdk(req);
+    res.setHeader("Cache-Control", "no-store");
+    const id = parseOr422(UuidParam, runId);
+    const aid = parseOr422(UuidParam, approvalId);
+    const q = parseOr422(WorkerApiToolApprovalWaitQuerySchema, query ?? {});
+    const instanceId = parseOr422(UuidParam, req.headers["x-worker-instance-id"]);
+    const claimToken = parseOr422(UuidParam, req.headers["x-claim-token"]);
+    const route = "GET /worker-api/v1/runs/:runId/tool-approvals/:approvalId";
+    await this.requireRunInOrg(id, api, route);
+    await this.requireInstanceInOrg(instanceId, api, route);
+    await assertHeldSdkRun(this.pool, { runId: id, orgId: api.orgId, instanceId, claimToken }, false);
+
+    let closed = false;
+    req.on("close", () => {
+      closed = true;
+    });
+    const deadline = Date.now() + q.wait * 1000;
+    for (;;) {
+      await expireStaleToolApprovals(this.pool, { orgId: api.orgId, runId: id });
+      const status = await readToolApprovalStatus(this.pool, api.orgId, id, aid);
+      if (!status) throw new NotFoundException();
+      const remaining = deadline - Date.now();
+      if (status.status !== "pending" || remaining <= 0 || closed) return status;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(LONG_POLL_STEP_MS, remaining)));
+    }
+  }
+
+  @Public()
+  @Post("runs/:runId/events")
+  @HttpCode(200)
+  async appendEvents(
+    @Req() req: Request,
+    @Param("runId") runId: string,
+    @Body() body: unknown,
+  ): Promise<WorkerApiRunEventsResponse> {
+    const api = await this.authorizeSdk(req);
+    const id = parseOr422(UuidParam, runId);
+    const input = parseOr422(WorkerApiRunEventsRequestSchema, body);
+    const route = "POST /worker-api/v1/runs/:runId/events";
+    await this.requireRunInOrg(id, api, route);
+    await this.requireInstanceInOrg(input.instanceId, api, route);
+    const held = { runId: id, orgId: api.orgId, instanceId: input.instanceId, claimToken: input.claimToken };
+    await assertHeldSdkRun(this.pool, held, true);
+    return appendRunEvents(this.pool, held, input.events);
+  }
+
+  private async authorizeSdk(req: Request): ReturnType<WorkerApiController["authorize"]> {
+    if (!this.config.sdkAgent?.enabled) throw new NotFoundException();
+    return this.authorize(req);
   }
 
   private async requireInstanceInOrg(

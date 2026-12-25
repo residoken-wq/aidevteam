@@ -72,6 +72,20 @@ import {
 } from "./run";
 import { RunMetricsQuerySchema, RunMetricsResponseSchema } from "./run-metrics";
 import {
+  RunEventsQuerySchema,
+  RunEventsResponseSchema,
+  RunEventsStreamQuerySchema,
+  RunToolApprovalSchema,
+  RunToolApprovalsResponseSchema,
+  ToolApprovalDecisionRequestSchema,
+  WorkerApiRunEventsRequestSchema,
+  WorkerApiRunEventsResponseSchema,
+  WorkerApiToolApprovalCreateRequestSchema,
+  WorkerApiToolApprovalCreateResponseSchema,
+  WorkerApiToolApprovalStatusResponseSchema,
+  WorkerApiToolApprovalWaitQuerySchema,
+} from "./run-agent";
+import {
   OrgCreateSchema,
   OrgListQuerySchema,
   OrgSchema,
@@ -1607,6 +1621,53 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
+  // RunAgentController: SDK-2a (ADR-013 §2.5, §2.6) tool approvals and events of sdk_agent runs
+  {
+    method: "GET",
+    path: "/runs/{id}/tool-approvals",
+    summary: "List tool approvals of a run (newest first)",
+    permission: "run:read",
+    responses: { 200: RunToolApprovalsResponseSchema, 401: ErrorResponseSchema, 403: ErrorResponseSchema, 404: ErrorResponseSchema },
+  },
+  {
+    method: "POST",
+    path: "/runs/{id}/tool-approvals/{approvalId}/decision",
+    summary: "Allow or deny a pending tool call of a running sdk_agent run (human decision, audited)",
+    permission: "run_tool_approval:decide",
+    request: ToolApprovalDecisionRequestSchema,
+    responses: {
+      200: RunToolApprovalSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/tool-approvals",
+    summary: "Inbox: pending tool approvals the user may decide, across projects of the active org",
+    permission: "run_tool_approval:decide",
+    responses: { 200: RunToolApprovalsResponseSchema, 401: ErrorResponseSchema, 403: ErrorResponseSchema },
+  },
+  {
+    method: "GET",
+    path: "/runs/{id}/events",
+    summary: "List redacted events of a run, paged by seq",
+    permission: "run:read",
+    query: RunEventsQuerySchema,
+    responses: { 200: RunEventsResponseSchema, 401: ErrorResponseSchema, 403: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "GET",
+    path: "/runs/{id}/events/stream",
+    summary: "Server-sent events (text/event-stream) of a run; closes after about 25 s, reconnect with after=<last seq>",
+    permission: "run:read",
+    query: RunEventsStreamQuerySchema,
+    responses: { 200: null, 401: ErrorResponseSchema, 403: ErrorResponseSchema, 404: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+
   // PlatformOrgsController (/platform/orgs)
   {
     method: "GET",
@@ -1926,6 +1987,38 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
     request: WorkerApiPullRequestRequestSchema,
     responses: { 201: WorkerApiPullRequestResponseSchema, 401: ErrorResponseSchema, 403: ErrorResponseSchema, 404: ErrorResponseSchema, 409: ErrorResponseSchema, 422: ErrorResponseSchema, 502: ErrorResponseSchema },
+  },
+
+  {
+    method: "POST",
+    path: "/worker-api/v1/runs/{runId}/tool-approvals",
+    summary: "Request a human decision for a tool call of an sdk_agent run (SDK-2a; 404 unless SDK_AGENT_ENABLED)",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiToolApprovalCreateRequestSchema,
+    responses: { 201: WorkerApiToolApprovalCreateResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 409: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "GET",
+    path: "/worker-api/v1/runs/{runId}/tool-approvals/{approvalId}",
+    summary: "Long-poll (wait <= 25 s) the status of a tool approval; pending expires after 30 minutes (SDK-2a)",
+    permission: "public",
+    query: WorkerApiToolApprovalWaitQuerySchema,
+    headers: [
+      { name: "Authorization", in: "header", required: true, schema: { type: "string" } },
+      { name: "X-Worker-Instance-Id", in: "header", required: true, schema: { type: "string", format: "uuid" } },
+      { name: "X-Claim-Token", in: "header", required: true, schema: { type: "string", format: "uuid" } },
+    ],
+    responses: { 200: WorkerApiToolApprovalStatusResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 409: ErrorResponseSchema, 422: ErrorResponseSchema },
+  },
+  {
+    method: "POST",
+    path: "/worker-api/v1/runs/{runId}/events",
+    summary: "Append a batch of redacted run events; a resent seq is ignored, payloads over 8 KB are cut (SDK-2a)",
+    permission: "public",
+    headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
+    request: WorkerApiRunEventsRequestSchema,
+    responses: { 200: WorkerApiRunEventsResponseSchema, 401: ErrorResponseSchema, 404: ErrorResponseSchema, 409: ErrorResponseSchema, 422: ErrorResponseSchema },
   },
 
   // WebhookController (/webhooks/github)
