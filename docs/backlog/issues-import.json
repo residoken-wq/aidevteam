@@ -2180,8 +2180,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có · SDK-2a MERGED residoken-wq/aidevteam#376 (tool approvals, run_events, UI); SDK-2b+2c MERGED residoken-wq/aidevteam#379; SDK-2d (mạng none + relay UDS) đang QA",
+      "status": "MERGED",
+      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có · SDK-2a MERGED residoken-wq/aidevteam#376 (tool approvals, run_events, UI); SDK-2b+2c MERGED residoken-wq/aidevteam#379; SDK-2d MERGED residoken-wq/aidevteam#385 (mạng none + relay UDS); bật SDK_AGENT_ENABLED cần checklist RUNNER_PER_ORG §9.6 trên VPS + Owner duyệt riêng",
       "source": "docs/architecture/ADR-013-agent-sdk-worker.md"
     },
     {
@@ -2257,8 +2257,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "ADR-015 PROPOSED; Owner review: migration, secret_ref, redact",
+      "status": "MERGED",
+      "notes": "ADR-015 PROPOSED; Owner review: migration, secret_ref, redact · MERGED residoken-wq/aidevteam#387",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "ADR-015",
       "acceptance": "Không plaintext trong DB/API/log/audit; sai AAD/cross-org/thiếu KEK fail closed; env:/file: vẫn chạy; migration down có test"
@@ -2270,8 +2270,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "ADR-015 PROPOSED; dependency WebAuthn mới cần đối chiếu tài liệu + license; Owner review: auth, migration",
+      "status": "IN_PROGRESS",
+      "notes": "ADR-015 PROPOSED; dependency WebAuthn mới cần đối chiếu tài liệu + license; Owner review: auth, migration · agy1 đang làm (25/12)",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "ADR-015",
       "acceptance": "Challenge dùng một lần; sai origin/RP ID, hết hạn, session khác bị từ chối; userVerification required; audit đăng ký/thu hồi/step-up"
@@ -2301,6 +2301,84 @@
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "SEC-1",
       "acceptance": "Sau rewrap mọi key giải mã được, không còn kek_version cũ; runbook chỉ ghi tên file KEK, không ghi giá trị"
+    },
+    {
+      "id": "AGT-1",
+      "title": "[AGT-1] Provider/model của agent quyết định lúc chạy: allowlist model, Manager/adapter đọc model từ cấu hình/agent, chọn adapter theo provider account",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "PR_OPEN",
+      "notes": "residoken-wq/aidevteam#388; nền cho GEM-1 (ADR-016 §3.4)",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "—",
+      "acceptance": "Model ngoài allowlist → 422 khi lưu, run fail model_not_allowed; provider không có adapter → provider_adapter_unavailable; GET /agent-models"
+    },
+    {
+      "id": "GEM-0",
+      "title": "[GEM-0] Owner/PACE: xác nhận điều khoản + chính sách dữ liệu Gemini API, chọn gói, tạo key cho org thử; quyết định thư AGY_TERMS_INQUIRY",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Việc ngoài repo của Owner (ADR-016 §5)",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "—",
+      "acceptance": "Có văn bản/ghi nhận điều khoản; key org thử được org_admin nhập qua SEC-3"
+    },
+    {
+      "id": "GEM-1",
+      "title": "[GEM-1] GeminiCodingAdapter (SDK chính thức Google) + pricing, đăng ký provider google trong CodingAdapterResolver",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-016 §3.1; Owner review: providers, dependency",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "AGT-1",
+      "acceptance": "Patch hợp lệ qua verifyCodingPatch; JSON sai → FAILED; prompt injection trong dữ liệu task không đổi chỉ dẫn; không lộ key"
+    },
+    {
+      "id": "GEM-2",
+      "title": "[GEM-2] usage_mode (assisted|api) cho provider account + migration, resolver key google, ngân sách google theo org, cờ GEMINI_CODING_ENABLED",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-016 §3.2–3.4; Owner review: migration, secret_ref, config",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "SEC-1, GEM-1",
+      "acceptance": "google+api dùng key db: cùng org, không fallback key mặc định; thiếu hạn mức → từ chối; cờ mặc định false"
+    },
+    {
+      "id": "GEM-3",
+      "title": "[GEM-3] UI chọn usage_mode; ô nhập key chỉ với api; nhãn 'Không cần' với assisted",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-016 §5",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "SEC-3, GEM-2",
+      "acceptance": "Không hiện 'Chưa có' cho tài khoản assisted"
+    },
+    {
+      "id": "GEM-4",
+      "title": "[GEM-4] E2E thật với key Gemini của org thử (bằng chứng cho Owner)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-016 §5; cần GEM-0",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "GEM-0..3",
+      "acceptance": "Run thật tạo PR, chi phí ghi provider_usage provider=google"
     }
   ]
 }
