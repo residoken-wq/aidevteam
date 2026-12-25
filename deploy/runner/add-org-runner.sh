@@ -12,10 +12,11 @@
 #      systemd lingering (`loginctl enable-linger`), installs rootless Docker via `dockerd-rootless-setuptool.sh`,
 #      and configures gVisor (`runsc` with `--ignore-cgroups`) in the user's `~/.config/docker/daemon.json`.
 #   4. Creates /srv/aidevteam-runner/orgs/<slug>/{repos,worktrees} (0750, owner <user>:<group>), installs the
-#      template unit aidevteam-remote-worker@.service, and writes drop-in
-#      /etc/systemd/system/aidevteam-remote-worker@<slug>.service.d/user.conf with User=<user>, Group=<group>,
-#      DOCKER_HOST=unix:///run/user/<uid>/docker.sock, BindPaths/ReadWritePaths=/run/user/<uid>, and
-#      After=/Requires=user@<uid>.service.
+#      template unit aidevteam-remote-worker@.service, writes per-org slice resource limits drop-in
+#      /etc/systemd/system/user-<uid>.slice.d/50-aidevteam-limits.conf (MemoryHigh, MemoryMax, MemorySwapMax=0,
+#      CPUQuota, TasksMax), and writes /etc/systemd/system/aidevteam-remote-worker@<slug>.service.d/user.conf
+#      with User=<user>, Group=<group>, DOCKER_HOST=unix:///run/user/<uid>/docker.sock,
+#      BindPaths/ReadWritePaths=/run/user/<uid>, After=/Requires=user@<uid>.service, and worker limits.
 #   5. Writes /etc/aidevteam-runner/orgs/<slug>.env (0640, root:<group>) from remote-worker.env.example ONLY if
 #      missing (never overwrites an existing env file, never reads or prints any token content). If an existing
 #      env/token file is present, normalizes ownership/mode (env 0640 root:<group>, token 0400 <user>:<group>).
@@ -28,7 +29,10 @@
 #   It NEVER deletes org repos, worktrees, env files, or token files.
 #
 # Usage:
-#   add-org-runner.sh --org <slug> [--label <label>] [--concurrency 1|2] [--global-cap 3] [--dry-run]
+#   add-org-runner.sh --org <slug> [--label <label>] [--concurrency 1|2] [--global-cap 3]
+#                     [--org-memory-max 4G] [--org-memory-high 3G] [--org-cpu-quota 200%] [--org-tasks-max 1024]
+#                     [--worker-memory-max 1G] [--worker-memory-high 768M] [--worker-cpu-quota 100%] [--worker-tasks-max 256]
+#                     [--vps-memory-budget 12G] [--dry-run]
 #   add-org-runner.sh --remove --org <slug> [--dry-run]
 #
 # Env (defaults in brackets; tests override them):
@@ -38,10 +42,15 @@
 #   USER_HOME_BASE [/home]               SUBID_RANGE_START [200000]
 #   SUBID_COUNT [65536]                  ROOTLESS_SETUPTOOL [dockerd-rootless-setuptool.sh]
 #   RUNSC_PATH [resolved from PATH]
+#   ORG_MEMORY_MAX [4G]                  ORG_MEMORY_HIGH [75% of ORG_MEMORY_MAX]
+#   ORG_CPU_QUOTA [200%]                 ORG_TASKS_MAX [1024]
+#   WORKER_MEMORY_MAX [1G]               WORKER_MEMORY_HIGH [75% of WORKER_MEMORY_MAX]
+#   WORKER_CPU_QUOTA [100%]              WORKER_TASKS_MAX [256]
+#   VPS_MEMORY_BUDGET [12G]
 
 set -euo pipefail
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; }
 die_arg() { echo "ERROR: $1" >&2; exit 2; }
 die_err() { echo "ERROR: $1" >&2; exit 1; }
 
@@ -60,6 +69,16 @@ RUNSC_PATH="${RUNSC_PATH:-}"
 TEMPLATE_UNIT="aidevteam-remote-worker@.service"
 ORG_USER_LIB="$SCRIPT_DIR/org-user-lib.sh"
 
+ORG_MEMORY_MAX="${ORG_MEMORY_MAX:-4G}"
+ORG_MEMORY_HIGH="${ORG_MEMORY_HIGH:-}"
+ORG_CPU_QUOTA="${ORG_CPU_QUOTA:-200%}"
+ORG_TASKS_MAX="${ORG_TASKS_MAX:-1024}"
+WORKER_MEMORY_MAX="${WORKER_MEMORY_MAX:-1G}"
+WORKER_MEMORY_HIGH="${WORKER_MEMORY_HIGH:-}"
+WORKER_CPU_QUOTA="${WORKER_CPU_QUOTA:-100%}"
+WORKER_TASKS_MAX="${WORKER_TASKS_MAX:-256}"
+VPS_MEMORY_BUDGET="${VPS_MEMORY_BUDGET:-12G}"
+
 [ -f "$ORG_USER_LIB" ] || die_err "missing $(basename "$ORG_USER_LIB") next to this script"
 # shellcheck source=deploy/runner/org-user-lib.sh
 source "$ORG_USER_LIB"
@@ -72,6 +91,7 @@ REMOVE=false
 DRY_RUN=false
 LABEL_SET=false
 CONCURRENCY_SET=false
+LIMITS_SET=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -79,6 +99,15 @@ while [ $# -gt 0 ]; do
     --label) [ $# -ge 2 ] || die_arg "--label needs a value"; LABEL="$2"; LABEL_SET=true; shift 2 ;;
     --concurrency) [ $# -ge 2 ] || die_arg "--concurrency needs a value"; CONCURRENCY="$2"; CONCURRENCY_SET=true; shift 2 ;;
     --global-cap) [ $# -ge 2 ] || die_arg "--global-cap needs a value"; GLOBAL_CAP="$2"; shift 2 ;;
+    --org-memory-max) [ $# -ge 2 ] || die_arg "--org-memory-max needs a value"; ORG_MEMORY_MAX="$2"; LIMITS_SET=true; shift 2 ;;
+    --org-memory-high) [ $# -ge 2 ] || die_arg "--org-memory-high needs a value"; ORG_MEMORY_HIGH="$2"; LIMITS_SET=true; shift 2 ;;
+    --org-cpu-quota) [ $# -ge 2 ] || die_arg "--org-cpu-quota needs a value"; ORG_CPU_QUOTA="$2"; LIMITS_SET=true; shift 2 ;;
+    --org-tasks-max) [ $# -ge 2 ] || die_arg "--org-tasks-max needs a value"; ORG_TASKS_MAX="$2"; LIMITS_SET=true; shift 2 ;;
+    --worker-memory-max) [ $# -ge 2 ] || die_arg "--worker-memory-max needs a value"; WORKER_MEMORY_MAX="$2"; LIMITS_SET=true; shift 2 ;;
+    --worker-memory-high) [ $# -ge 2 ] || die_arg "--worker-memory-high needs a value"; WORKER_MEMORY_HIGH="$2"; LIMITS_SET=true; shift 2 ;;
+    --worker-cpu-quota) [ $# -ge 2 ] || die_arg "--worker-cpu-quota needs a value"; WORKER_CPU_QUOTA="$2"; LIMITS_SET=true; shift 2 ;;
+    --worker-tasks-max) [ $# -ge 2 ] || die_arg "--worker-tasks-max needs a value"; WORKER_TASKS_MAX="$2"; LIMITS_SET=true; shift 2 ;;
+    --vps-memory-budget) [ $# -ge 2 ] || die_arg "--vps-memory-budget needs a value"; VPS_MEMORY_BUDGET="$2"; LIMITS_SET=true; shift 2 ;;
     --remove) REMOVE=true; shift ;;
     --dry-run) DRY_RUN=true; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -136,8 +165,8 @@ ORG_ENV="$RUNNER_ETC/orgs/$ORG.env"
 ORG_TOKEN_PATH="$RUNNER_ETC/orgs/$ORG.token"
 
 if $REMOVE; then
-  if $LABEL_SET || $CONCURRENCY_SET; then
-    die_arg "--label and --concurrency cannot be used with --remove"
+  if $LABEL_SET || $CONCURRENCY_SET || $LIMITS_SET; then
+    die_arg "--label, --concurrency, and resource limit flags cannot be used with --remove"
   fi
   if ! $DRY_RUN; then
     [ "$(id -u)" -eq 0 ] || die_arg "run as root"
@@ -226,6 +255,109 @@ fi
 
 if [ "$projected_concurrency" -gt "$GLOBAL_CAP" ]; then
   die_err "total VPS concurrency ($projected_concurrency) exceeds global cap ($GLOBAL_CAP) [legacy=$legacy_concurrency, existing_orgs=$existing_orgs_concurrency, requested=$CONCURRENCY]"
+fi
+
+# ---------- systemd resource limits validation & VPS memory budget check (MO-10e) ----------
+parse_memory_bytes() {
+  local raw="$1"
+  if ! [[ "$raw" =~ ^([1-9][0-9]*)([KMGT]?)$ ]]; then
+    return 1
+  fi
+  local num="${BASH_REMATCH[1]}"
+  local unit="${BASH_REMATCH[2]}"
+  local mult=1
+  case "$unit" in
+    "") mult=1 ;;
+    K)  mult=1024 ;;
+    M)  mult=$((1024 * 1024)) ;;
+    G)  mult=$((1024 * 1024 * 1024)) ;;
+    T)  mult=$((1024 * 1024 * 1024 * 1024)) ;;
+  esac
+  local max_num=$((9223372036854775807 / mult))
+  if [ "${#num}" -gt 15 ] || [ "$num" -gt "$max_num" ]; then
+    return 1
+  fi
+  echo $((num * mult))
+}
+
+default_memory_high() {
+  local max_bytes="$1"
+  local high_bytes=$(( (max_bytes * 3) / 4 ))
+  [ "$high_bytes" -ge 1 ] || high_bytes=1
+  local g=$((1024 * 1024 * 1024))
+  local m=$((1024 * 1024))
+  local k=1024
+  if [ "$high_bytes" -ge "$g" ] && [ $((high_bytes % g)) -eq 0 ]; then
+    echo "$((high_bytes / g))G"
+  elif [ "$high_bytes" -ge "$m" ] && [ $((high_bytes % m)) -eq 0 ]; then
+    echo "$((high_bytes / m))M"
+  elif [ "$high_bytes" -ge "$k" ] && [ $((high_bytes % k)) -eq 0 ]; then
+    echo "$((high_bytes / k))K"
+  else
+    echo "$high_bytes"
+  fi
+}
+
+org_mem_max_bytes="$(parse_memory_bytes "$ORG_MEMORY_MAX")" \
+  || die_arg "ORG_MEMORY_MAX must be a positive systemd memory size (e.g. 4G, 512M, or bytes; got '$ORG_MEMORY_MAX')"
+if [ -z "$ORG_MEMORY_HIGH" ]; then
+  ORG_MEMORY_HIGH="$(default_memory_high "$org_mem_max_bytes")"
+fi
+org_mem_high_bytes="$(parse_memory_bytes "$ORG_MEMORY_HIGH")" \
+  || die_arg "ORG_MEMORY_HIGH must be a positive systemd memory size (e.g. 3G, 384M, or bytes; got '$ORG_MEMORY_HIGH')"
+if [ "$org_mem_high_bytes" -gt "$org_mem_max_bytes" ]; then
+  die_arg "ORG_MEMORY_HIGH ($ORG_MEMORY_HIGH) must be <= ORG_MEMORY_MAX ($ORG_MEMORY_MAX)"
+fi
+if ! [[ "$ORG_CPU_QUOTA" =~ ^[1-9][0-9]*%$ ]]; then
+  die_arg "ORG_CPU_QUOTA must be a positive percentage like 200% (got '$ORG_CPU_QUOTA')"
+fi
+if ! [[ "$ORG_TASKS_MAX" =~ ^[1-9][0-9]*$ ]]; then
+  die_arg "ORG_TASKS_MAX must be a positive integer (got '$ORG_TASKS_MAX')"
+fi
+
+worker_mem_max_bytes="$(parse_memory_bytes "$WORKER_MEMORY_MAX")" \
+  || die_arg "WORKER_MEMORY_MAX must be a positive systemd memory size (e.g. 1G, 512M, or bytes; got '$WORKER_MEMORY_MAX')"
+if [ -z "$WORKER_MEMORY_HIGH" ]; then
+  WORKER_MEMORY_HIGH="$(default_memory_high "$worker_mem_max_bytes")"
+fi
+worker_mem_high_bytes="$(parse_memory_bytes "$WORKER_MEMORY_HIGH")" \
+  || die_arg "WORKER_MEMORY_HIGH must be a positive systemd memory size (e.g. 768M, 384M, or bytes; got '$WORKER_MEMORY_HIGH')"
+if [ "$worker_mem_high_bytes" -gt "$worker_mem_max_bytes" ]; then
+  die_arg "WORKER_MEMORY_HIGH ($WORKER_MEMORY_HIGH) must be <= WORKER_MEMORY_MAX ($WORKER_MEMORY_MAX)"
+fi
+if ! [[ "$WORKER_CPU_QUOTA" =~ ^[1-9][0-9]*%$ ]]; then
+  die_arg "WORKER_CPU_QUOTA must be a positive percentage like 100% (got '$WORKER_CPU_QUOTA')"
+fi
+if ! [[ "$WORKER_TASKS_MAX" =~ ^[1-9][0-9]*$ ]]; then
+  die_arg "WORKER_TASKS_MAX must be a positive integer (got '$WORKER_TASKS_MAX')"
+fi
+
+vps_mem_budget_bytes="$(parse_memory_bytes "$VPS_MEMORY_BUDGET")" \
+  || die_arg "VPS_MEMORY_BUDGET must be a positive systemd memory size (e.g. 12G, 8192M, or bytes; got '$VPS_MEMORY_BUDGET')"
+
+existing_self_uid=""
+if id -u "$ORG_USER" >/dev/null 2>&1; then
+  existing_self_uid="$(id -u "$ORG_USER" 2>/dev/null || true)"
+fi
+
+existing_orgs_mem_bytes=0
+shopt -s nullglob
+for slice_conf in "$SYSTEMD_DIR"/user-*.slice.d/50-aidevteam-limits.conf; do
+  [ -L "$slice_conf" ] && die_err "slice drop-in must not be a symlink: $slice_conf"
+  [ -f "$slice_conf" ] || continue
+  if [ -n "$existing_self_uid" ] && [ "$slice_conf" = "$SYSTEMD_DIR/user-${existing_self_uid}.slice.d/50-aidevteam-limits.conf" ]; then
+    continue
+  fi
+  raw_mem="$(grep -E '^[[:space:]]*MemoryMax=' "$slice_conf" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+  [ -n "$raw_mem" ] || die_err "missing MemoryMax in existing slice drop-in: $slice_conf"
+  mem_b="$(parse_memory_bytes "$raw_mem")" || die_err "invalid MemoryMax '$raw_mem' in $slice_conf"
+  existing_orgs_mem_bytes=$((existing_orgs_mem_bytes + mem_b))
+done
+shopt -u nullglob
+
+projected_mem_bytes=$((existing_orgs_mem_bytes + org_mem_max_bytes))
+if [ "$projected_mem_bytes" -gt "$vps_mem_budget_bytes" ]; then
+  die_err "total org MemoryMax (${projected_mem_bytes}B = existing ${existing_orgs_mem_bytes}B + requested ${ORG_MEMORY_MAX}/${org_mem_max_bytes}B) exceeds VPS memory budget (${VPS_MEMORY_BUDGET}/${vps_mem_budget_bytes}B)"
 fi
 
 if ! $DRY_RUN; then
@@ -444,6 +576,37 @@ else
   [[ "$ORG_UID" =~ ^[0-9]+$ ]] || die_err "resolved UID for $ORG_USER is not numeric: $ORG_UID"
 fi
 
+# Write per-org slice resource limits drop-in BEFORE starting user@<uid>.service (MO-10e).
+SLICE_DROPIN_DIR="$SYSTEMD_DIR/user-${ORG_UID}.slice.d"
+SLICE_DROPIN_FILE="$SLICE_DROPIN_DIR/50-aidevteam-limits.conf"
+[ -L "$SLICE_DROPIN_DIR" ] && die_err "$SLICE_DROPIN_DIR must not be a symlink"
+[ -L "$SLICE_DROPIN_FILE" ] && die_err "$SLICE_DROPIN_FILE must not be a symlink"
+
+render_slice_limits_conf() {
+  cat <<SLICE_EOF
+[Slice]
+MemoryHigh=${ORG_MEMORY_HIGH}
+MemoryMax=${ORG_MEMORY_MAX}
+MemorySwapMax=0
+CPUQuota=${ORG_CPU_QUOTA}
+TasksMax=${ORG_TASKS_MAX}
+SLICE_EOF
+}
+
+run install -d -m 0755 -o root -g root "$SYSTEMD_DIR" "$SLICE_DROPIN_DIR"
+if $DRY_RUN; then
+  echo "DRY-RUN: write $SLICE_DROPIN_FILE (mode 0644, owner root:root)"
+  render_slice_limits_conf | sed 's/^/DRY-RUN:   /'
+else
+  tmp_slice="$(mktemp "${TMPDIR:-/tmp}/org-slice-limits.XXXXXX")"
+  trap 'rm -f "$tmp_slice"' EXIT
+  render_slice_limits_conf > "$tmp_slice"
+  install -m 0644 -o root -g root "$tmp_slice" "$SLICE_DROPIN_FILE"
+  rm -f "$tmp_slice"
+  trap - EXIT
+fi
+run systemctl daemon-reload
+
 # Enable linger and ensure user systemd manager is running for rootless Docker.
 run loginctl enable-linger "$ORG_USER"
 run systemctl start "user@${ORG_UID}.service"
@@ -526,13 +689,8 @@ run install -d -m 0711 -o root -g root "$RUNNER_ETC/orgs"
 run install -d -m 0755 -o root -g root "$SYSTEMD_DIR" "$DROPIN_DIR"
 run install -m 0644 -o root -g root "$SCRIPT_DIR/$TEMPLATE_UNIT" "$SYSTEMD_DIR/$TEMPLATE_UNIT"
 
-[ -L "$DROPIN_FILE" ] && die_err "$DROPIN_FILE must not be a symlink"
-if $DRY_RUN; then
-  echo "DRY-RUN: write $DROPIN_FILE (User=$ORG_USER, Group=$ORG_GROUP, DOCKER_HOST=unix:///run/user/${ORG_UID}/docker.sock, BindPaths=/run/user/${ORG_UID}, After=/Requires=user@${ORG_UID}.service, mode 0644, owner root:root)"
-else
-  tmp_dropin="$(mktemp "${TMPDIR:-/tmp}/org-runner-user-conf.XXXXXX")"
-  trap 'rm -f "$tmp_dropin"' EXIT
-  cat > "$tmp_dropin" <<DROPIN_EOF
+render_worker_dropin_conf() {
+  cat <<DROPIN_EOF
 [Unit]
 After=user@${ORG_UID}.service
 Requires=user@${ORG_UID}.service
@@ -543,7 +701,22 @@ Group=${ORG_GROUP}
 Environment=DOCKER_HOST=unix:///run/user/${ORG_UID}/docker.sock
 BindPaths=/run/user/${ORG_UID}
 ReadWritePaths=/run/user/${ORG_UID}
+MemoryHigh=${WORKER_MEMORY_HIGH}
+MemoryMax=${WORKER_MEMORY_MAX}
+MemorySwapMax=0
+CPUQuota=${WORKER_CPU_QUOTA}
+TasksMax=${WORKER_TASKS_MAX}
 DROPIN_EOF
+}
+
+[ -L "$DROPIN_FILE" ] && die_err "$DROPIN_FILE must not be a symlink"
+if $DRY_RUN; then
+  echo "DRY-RUN: write $DROPIN_FILE (User=$ORG_USER, Group=$ORG_GROUP, DOCKER_HOST=unix:///run/user/${ORG_UID}/docker.sock, BindPaths=/run/user/${ORG_UID}, After=/Requires=user@${ORG_UID}.service, mode 0644, owner root:root)"
+  render_worker_dropin_conf | sed 's/^/DRY-RUN:   /'
+else
+  tmp_dropin="$(mktemp "${TMPDIR:-/tmp}/org-runner-user-conf.XXXXXX")"
+  trap 'rm -f "$tmp_dropin"' EXIT
+  render_worker_dropin_conf > "$tmp_dropin"
   install -m 0644 -o root -g root "$tmp_dropin" "$DROPIN_FILE"
   rm -f "$tmp_dropin"
   trap - EXIT
@@ -597,7 +770,7 @@ elif [ -f "$ORG_TOKEN_PATH" ]; then
 fi
 
 cat <<EOF
-Org runner provisioned (service NOT started; user ${ORG_USER}:${ORG_GROUP}, uid=${ORG_UID}, subuid_start=${ORG_SUBUID_START}; total concurrency ${projected_concurrency}/${GLOBAL_CAP}).
+Org runner provisioned (service NOT started; user ${ORG_USER}:${ORG_GROUP}, uid=${ORG_UID}, subuid_start=${ORG_SUBUID_START}; total concurrency ${projected_concurrency}/${GLOBAL_CAP}; slice MemoryMax=${ORG_MEMORY_MAX}, MemoryHigh=${ORG_MEMORY_HIGH}, CPUQuota=${ORG_CPU_QUOTA}, TasksMax=${ORG_TASKS_MAX}; worker MemoryMax=${WORKER_MEMORY_MAX}).
 Next steps for the operator:
   1. Create an org runner credential on Control Center (prints token once):
        node packages/db/dist/admin-cli.js runner credential create ${ORG} ${LABEL} 90 <github_user_id> --max-concurrency ${CONCURRENCY}
