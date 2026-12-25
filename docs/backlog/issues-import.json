@@ -2147,8 +2147,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "Sau MO-10d (#377): gVisor rootless chạy với --ignore-cgroups nên không giới hạn tài nguyên container; giới hạn ở slice user-<uid>.slice và unit worker (MemoryMax, MemoryHigh, CPUQuota, TasksMax); điều kiện trước khi bật runner rootless trên VPS; Owner review: Có (deploy)",
+      "status": "MERGED",
+      "notes": "Sau MO-10d (#377): gVisor rootless chạy với --ignore-cgroups nên không giới hạn tài nguyên container; giới hạn ở slice user-<uid>.slice và unit worker (MemoryMax, MemoryHigh, CPUQuota, TasksMax); điều kiện trước khi bật runner rootless trên VPS; Owner review: Có (deploy) · MERGED residoken-wq/aidevteam#381",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
@@ -2158,8 +2158,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "Release 0.12.0 (25/12/2026): D1 đọc --tail=200 nên báo sai khi log api > 200 dòng; A5 / [3/8] chưa kiểm SDK_AGENT_ENABLED; chạm deploy/release-run.sh, release-prepare.sh, release.sh; Owner review: Có (deploy)",
+      "status": "MERGED",
+      "notes": "Release 0.12.0 (25/12/2026): D1 đọc --tail=200 nên báo sai khi log api > 200 dòng; A5 / [3/8] chưa kiểm SDK_AGENT_ENABLED; chạm deploy/release-run.sh, release-prepare.sh, release.sh; Owner review: Có (deploy) · MERGED residoken-wq/aidevteam#383",
       "source": "docs/releases/0.12/POST_RELEASE_REPORT.md"
     },
     {
@@ -2181,7 +2181,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có · SDK-2a MERGED residoken-wq/aidevteam#376 (tool approvals, run_events, UI); SDK-2b (runner sdk_agent) đang làm",
+      "notes": "ADR-013; cần SDK-1 và MO-10/MO-10d; Owner review: Có · SDK-2a MERGED residoken-wq/aidevteam#376 (tool approvals, run_events, UI); SDK-2b+2c MERGED residoken-wq/aidevteam#379; SDK-2d (mạng none + relay UDS) đang QA",
       "source": "docs/architecture/ADR-013-agent-sdk-worker.md"
     },
     {
@@ -2249,6 +2249,58 @@
       "status": "TODO",
       "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10)",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
+    },
+    {
+      "id": "SEC-1",
+      "title": "[SEC-1] Lưu provider API key mã hoá envelope (AES-256-GCM, KEK file trên host) + resolver db: (ADR-015 §2.1)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-015 PROPOSED; Owner review: migration, secret_ref, redact",
+      "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
+      "depends_on": "ADR-015",
+      "acceptance": "Không plaintext trong DB/API/log/audit; sai AAD/cross-org/thiếu KEK fail closed; env:/file: vẫn chạy; migration down có test"
+    },
+    {
+      "id": "SEC-2",
+      "title": "[SEC-2] Passkey (WebAuthn): đăng ký/thu hồi + step-up gắn session TTL 5 phút (ADR-015 §2.3)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "ADR-015 PROPOSED; dependency WebAuthn mới cần đối chiếu tài liệu + license; Owner review: auth, migration",
+      "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
+      "depends_on": "ADR-015",
+      "acceptance": "Challenge dùng một lần; sai origin/RP ID, hết hạn, session khác bị từ chối; userVerification required; audit đăng ký/thu hồi/step-up"
+    },
+    {
+      "id": "SEC-3",
+      "title": "[SEC-3] API + UI chỉ ghi để org_admin/platform admin đặt, thay, xoá key (bắt buộc step-up passkey) (ADR-015 §2.2, §2.4)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Cần SEC-1 + SEC-2; nhãn 'Không cần' cho provider không dùng key; Owner review: secret_ref, RBAC",
+      "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
+      "depends_on": "SEC-1, SEC-2",
+      "acceptance": "Response chỉ trả status/keyHint; thiếu step-up → 403 step_up_required; maintainer/viewer/org khác bị từ chối; audit + thông báo không chứa key"
+    },
+    {
+      "id": "SEC-4",
+      "title": "[SEC-4] Admin CLI rewrap đổi KEK + runbook + cập nhật THREAT_MODEL (ADR-015 §2.5, §4)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Cần SEC-1; Owner review",
+      "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
+      "depends_on": "SEC-1",
+      "acceptance": "Sau rewrap mọi key giải mã được, không còn kek_version cũ; runbook chỉ ghi tên file KEK, không ghi giá trị"
     }
   ]
 }
