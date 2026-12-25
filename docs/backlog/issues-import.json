@@ -2283,7 +2283,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
+      "status": "PR_OPEN",
       "notes": "Cần SEC-1 + SEC-2; nhãn 'Không cần' cho provider không dùng key; Owner review: secret_ref, RBAC",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "SEC-1, SEC-2",
@@ -2348,7 +2348,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
+      "status": "MERGED",
       "notes": "ADR-016 §3.2–3.4; Owner review: migration, secret_ref, config",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "SEC-1, GEM-1",
@@ -2361,7 +2361,7 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
+      "status": "PR_OPEN",
       "notes": "ADR-016 §5",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "SEC-3, GEM-2",
