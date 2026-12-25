@@ -244,6 +244,11 @@ export const providerAccounts = pgTable(
     licenseStatusChangedAt: ts("license_status_changed_at"),
     licenseStatusChangedByUserId: uuid("license_status_changed_by_user_id").references(() => users.id),
     monthlyBudgetUsd: numeric("monthly_budget_usd", { precision: 14, scale: 6 }),
+    /**
+     * GEM-2 (ADR-016 §3.2, migration 0061): `api` = the platform may call the provider with the account's key;
+     * `assisted` = a person runs the tool on their own machine, so automated runs fail closed.
+     */
+    usageMode: text("usage_mode", { enum: ["api", "assisted"] }).notNull().default("api"),
     createdByUserId: uuid("created_by_user_id").references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -255,6 +260,7 @@ export const providerAccounts = pgTable(
     uniqueIndex("provider_accounts_secret_ref_unique_idx")
       .on(t.secretRef)
       .where(sql`${t.secretRef} IS NOT NULL`),
+    check("provider_accounts_usage_mode_check", sql`${t.usageMode} IN ('api', 'assisted')`),
   ],
 );
 
@@ -828,6 +834,8 @@ export const providerUsage = pgTable(
       columns: [t.providerAccountId, t.orgId],
       foreignColumns: [providerAccounts.id, providerAccounts.orgId],
     }),
+    // GEM-2 (migration 0061): Gemini usage is recorded and budgeted next to Anthropic.
+    check("provider_usage_provider_check", sql`${t.provider} IN ('anthropic', 'google')`),
     check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
     index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
