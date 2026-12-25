@@ -391,11 +391,14 @@ describe("Provider secrets envelope store & db: resolver (SEC-1)", { timeout: 60
     }
   });
 
-  it("rejects cross-org, non-anthropic, unapproved, prohibited, and archived accounts on setProviderSecret", async () => {
+  it("rejects cross-org, unsupported-provider, assisted, unapproved, prohibited, and archived accounts on setProviderSecret", async () => {
     const env = { PROVIDER_SECRET_KEK_DIR: kekDir, PROVIDER_SECRET_KEK_CURRENT: "1" };
     try {
       const acctB = await insertAccount(orgBId, "acct-b-approved");
-      const acctGoogle = await insertAccount(orgAId, "acct-google", { provider: "google" });
+      // GEM-2: google is a store provider now; openai is not. A google account in `assisted` mode holds no key.
+      const acctOpenai = await insertAccount(orgAId, "acct-openai", { provider: "openai" });
+      const acctGoogleAssisted = await insertAccount(orgAId, "acct-google-assisted", { provider: "google" });
+      await pool.query("UPDATE provider_accounts SET usage_mode = 'assisted' WHERE id = $1", [acctGoogleAssisted]);
       const acctUnverified = await insertAccount(orgAId, "acct-unverified", { licenseStatus: "unverified" });
       const acctProhibited = await insertAccount(orgAId, "acct-prohibited", { licenseStatus: "prohibited" });
       const acctArchived = await insertAccount(orgAId, "acct-archived", { archived: true });
@@ -421,10 +424,18 @@ describe("Provider secrets envelope store & db: resolver (SEC-1)", { timeout: 60
       await expect(
         setProviderSecret(
           pool,
-          { orgId: orgAId, providerAccountId: acctGoogle, apiKey: key, actorGithubUserId: actorGithubId },
+          { orgId: orgAId, providerAccountId: acctOpenai, apiKey: key, actorGithubUserId: actorGithubId },
           { env },
         ),
       ).rejects.toThrowError(expect.objectContaining({ code: "provider_mismatch" }));
+
+      await expect(
+        setProviderSecret(
+          pool,
+          { orgId: orgAId, providerAccountId: acctGoogleAssisted, apiKey: key, actorGithubUserId: actorGithubId },
+          { env },
+        ),
+      ).rejects.toThrowError(expect.objectContaining({ code: "usage_mode_assisted" }));
 
       await expect(
         setProviderSecret(

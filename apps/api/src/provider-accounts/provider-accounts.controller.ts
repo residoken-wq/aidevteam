@@ -109,8 +109,11 @@ export class ProviderAccountsController {
     let row: Row;
     try {
       const r = await this.pool.query<Row>(
-        `INSERT INTO provider_accounts (org_id, slug, name, provider, description, created_by_user_id)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
+        // GEM-2 (ADR-016 §3.2): only anthropic accounts start in `api` mode (unchanged behaviour). Every other
+        // provider starts `assisted`, so a new google account cannot start an automated run until a Platform
+        // Operator switches it to `api` (admin CLI `provider usage-mode set`).
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, description, created_by_user_id, usage_mode)
+         VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $4 = 'anthropic' THEN 'api' ELSE 'assisted' END) RETURNING ${COLUMNS}`,
         [org.orgId, input.slug, input.name, input.provider, input.description ?? null, actor.userId],
       );
       row = r.rows[0]!;

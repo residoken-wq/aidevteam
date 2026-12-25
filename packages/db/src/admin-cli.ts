@@ -37,6 +37,7 @@
  *   node dist/admin-cli.js provider secret-ref set    <org_slug> <account_slug> <ref> <github_user_id>
  *   node dist/admin-cli.js provider secret-ref clear  <org_slug> <account_slug> <github_user_id>
  *   node dist/admin-cli.js provider secret rewrap     --to-kek <N> <actor_github_user_id> [--batch <n>] [--dry-run]
+ *   node dist/admin-cli.js provider usage-mode set    <org_slug> <account_slug> <api|assisted> <github_user_id>
  *   node dist/admin-cli.js passkey list    <github_user_id>
  *   node dist/admin-cli.js passkey revoke  <github_user_id> <credential_id|all> <actor_github_user_id>
  */
@@ -81,6 +82,7 @@ import {
   setOrgBudget,
   setOrgTimezone,
   setProviderAccountSecretRef,
+  setProviderAccountUsageMode,
   showHotfix,
   showOrgTimezone,
   showReleaseManifest,
@@ -718,6 +720,21 @@ async function main(): Promise<number> {
       const res = await rewrapProviderSecrets(pool, args);
       process.stdout.write(
         `provider_secret_rewrap dry_run=${res.dryRun} to_kek=${res.toVersion} rewrapped=${res.rewrappedCount} remaining=${res.remainingCount} by_version=${formatKekVersionCounts(res.countsByVersion)} remaining_by_version=${formatKekVersionCounts(res.remainingByVersion)}\n`,
+      );
+    } else if (area === "provider" && cmd === "usage-mode" && rest[0] === "set") {
+      if (rest.length !== 5) {
+        throw new CliUsageError(
+          "usage: admin-cli.js provider usage-mode set <org_slug> <account_slug> <api|assisted> <github_user_id>",
+        );
+      }
+      const res = await setProviderAccountUsageMode(pool, {
+        orgSlug: rest[1]!,
+        accountSlug: rest[2]!,
+        usageMode: rest[3]!,
+        githubUserId: parseGithubUserId(rest[4]),
+      });
+      process.stdout.write(
+        `account_id=${res.accountId} org=${res.orgSlug} account=${res.accountSlug} provider=${res.provider} usage_mode=${res.usageMode} previous=${res.previousUsageMode}\n`,
       );
     } else if (area === "passkey" && cmd === "list") {
       if (rest.length !== 1) {
