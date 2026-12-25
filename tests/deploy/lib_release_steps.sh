@@ -108,9 +108,43 @@ printf 'docker %s\n' "$*" >> "$FAKE_CALL_LOG"
 case "$1" in
   pull) exit "${FAKE_PULL_RC:-0}" ;;
   run) echo "${FAKE_ADMIN_OUT:-}"; exit "${FAKE_ADMIN_RC:-0}" ;;
+  inspect)
+    echo "${FAKE_API_STARTED_AT:-2026-12-20T07:00:00.123456789Z}"
+    exit 0
+    ;;
   compose)
-    if printf '%s\n' "$@" | grep -qx ps; then printf '%s\n' ${FAKE_RUNNING:-api notifier web worker}; exit 0; fi
-    if printf '%s\n' "$@" | grep -qx api; then echo "policy_loaded version=1.0.3"; exit 0; fi
+    if printf '%s\n' "$@" | grep -qx ps; then
+      if printf '%s\n' "$@" | grep -qx -- -q; then
+        printf '%s\n' "${FAKE_API_CID:-fake-api-cid-123}"
+      else
+        printf '%s\n' ${FAKE_RUNNING:-api notifier web worker}
+      fi
+      exit 0
+    fi
+    if printf '%s\n' "$@" | grep -qx api; then
+      tail_n=""
+      has_since=0
+      expect_tail=0
+      for a in "$@"; do
+        if [ "$expect_tail" = 1 ]; then tail_n="$a"; expect_tail=0; continue; fi
+        case "$a" in
+          --tail=*) tail_n="${a#--tail=}" ;;
+          --tail) expect_tail=1 ;;
+          --since|--since=*) has_since=1 ;;
+        esac
+      done
+      out_log=""
+      if [ "$has_since" -eq 0 ] && [ -n "${FAKE_API_OLD_LOG:-}" ]; then
+        out_log="${FAKE_API_OLD_LOG}"$'\n'
+      fi
+      out_log+="${FAKE_API_LOG-policy_loaded version=1.0.3}"
+      if [ -n "$tail_n" ] && [ "$tail_n" != "all" ]; then
+        printf '%s\n' "$out_log" | tail -n "$tail_n"
+      else
+        printf '%s\n' "$out_log"
+      fi
+      exit 0
+    fi
     if printf '%s\n' "$@" | grep -qx worker; then echo "${FAKE_WORKER_LOG:-worker started: remote}"; exit 0; fi ;;
 esac
 EOF

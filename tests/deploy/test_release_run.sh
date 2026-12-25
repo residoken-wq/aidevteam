@@ -117,4 +117,27 @@ out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
 expect "release-env without PG keys stops" 1 "$rc" "$out" "needs valid PGHOST"
 grep -q "^release.sh" "$CALLS" && fail "released without PG settings" || pass "release.sh not run without PG settings"
 
+# 13. OPS-16 D1: > 200 lines of api logs with policy_loaded at the start -> D1 OK (reads from container start, no --tail=200)
+reset_vps
+long_api_log="2026-12-20T07:00:01Z [PolicyService] policy_loaded version=1.0.3"
+for i in $(seq 1 250); do
+  long_api_log+=$'\n'"2026-12-20T07:00:02Z [http] GET /health/ready 200 line=$i"
+done
+out="$(FAKE_API_LOG="$long_api_log" FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "D1 >200 lines api log with policy_loaded at top passes" 0 "$rc" "$out" "OK   D1 policy_loaded version=1.0.3" "STEP 3 DONE: $VERSION released"
+grep -qF -- "docker inspect -f {{.State.StartedAt}} fake-api-cid-123" "$CALLS" \
+  && pass "D1 inspects only .State.StartedAt of current api container" || fail "D1 did not inspect .State.StartedAt"
+grep -qE -- "logs --since 2026-12-20T07:00:00\.123456789Z api$" "$CALLS" \
+  && pass "D1 reads api logs with --since StartedAt and no --tail limit" || fail "D1 did not call logs --since StartedAt api"
+
+# 14. OPS-16 D1: api log without policy_loaded -> D1 FAIL
+reset_vps
+out="$(FAKE_API_LOG=$'listening on 3001\nhealth ok' FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "D1 missing policy_loaded fails" 1 "$rc" "$out" "FAIL D1 no policy_loaded line in api log"
+
+# 15. OPS-16 D1: old log before StartedAt has policy_loaded, current start does not -> D1 FAIL
+reset_vps
+out="$(FAKE_API_OLD_LOG="policy_loaded version=1.0.2" FAKE_API_LOG="listening on 3001" FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "D1 ignores policy_loaded from before StartedAt" 1 "$rc" "$out" "FAIL D1 no policy_loaded line in api log"
+
 finish
