@@ -58,6 +58,7 @@ const sampleAccounts: ProviderAccount[] = [
     slug: "claude-test-01",
     name: "Claude Test Configured",
     provider: "anthropic",
+    usageMode: "api",
     secretRefStatus: "configured",
     keyHint: "abcd",
     description: null,
@@ -70,6 +71,7 @@ const sampleAccounts: ProviderAccount[] = [
     slug: "claude-test-02",
     name: "Claude Test Missing",
     provider: "anthropic",
+    usageMode: "api",
     secretRefStatus: "missing",
     keyHint: null,
     description: "Pending org_admin setup",
@@ -79,9 +81,36 @@ const sampleAccounts: ProviderAccount[] = [
     updatedAt: "2026-12-20T00:00:00.000Z",
   },
   {
+    slug: "google-api-01",
+    name: "Google API Missing",
+    provider: "google",
+    usageMode: "api",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  },
+  {
     slug: "google-agy-01",
     name: "Google Assisted",
     provider: "google",
+    usageMode: "assisted",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  },
+  {
+    slug: "claude-assisted-01",
+    name: "Claude Assisted",
+    provider: "anthropic",
+    usageMode: "assisted",
     secretRefStatus: "missing",
     keyHint: null,
     description: null,
@@ -92,28 +121,36 @@ const sampleAccounts: ProviderAccount[] = [
   },
 ];
 
-describe("ProviderAccountsPage write-only secret UI (SEC-3)", () => {
+describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
   beforeEach(() => {
     mockApiGet.mockReset();
   });
 
-  it("renders configured hint+date, missing badge, Không cần for google, passkey link, and secret buttons for org_admin", async () => {
+  it("renders usage modes, key actions for api (anthropic + google), Không cần for assisted, operator hint, and no usageMode write UI", async () => {
     mockApiGet.mockResolvedValueOnce(adminMe);
     mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
 
     const html = renderToStaticMarkup(
       await ProviderAccountsPage({ searchParams: Promise.resolve({}) }),
     );
+    expect(html).toContain("API (nền tảng gọi bằng key)");
+    expect(html).toContain("Hỗ trợ (người dùng tự chạy, không cần key)");
+    expect(html).toContain("Đổi chế độ: liên hệ Platform Operator.");
     expect(html).toContain("Đã cấu hình · …abcd · ");
     expect(html).toContain("Chưa có");
     expect(html).toContain("Không cần");
     expect(html).not.toContain("Platform Operator đặt bằng admin CLI");
+    expect(html).toContain('data-testid="set-secret-claude-test-02"');
+    expect(html).toContain('data-testid="set-secret-google-api-01"');
+    expect(html).not.toContain('data-testid="secret-actions-google-agy-01"');
+    expect(html).not.toContain('data-testid="secret-actions-claude-assisted-01"');
     expect(html).toContain("Đặt key");
     expect(html).toContain("Thay key");
     expect(html).toContain("Xoá key");
     expect(html).toContain('/profile#account-security-heading');
     expect(html).toContain("Bảo mật tài khoản");
     expect(html).not.toContain('name="secretRef"');
+    expect(html).not.toContain('name="usageMode"');
     expect(html).not.toContain("AIDEV_SECRET_");
   });
 

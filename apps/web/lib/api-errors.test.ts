@@ -8,7 +8,9 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(503, { message: "secret_store_unavailable" })).toBe(
       "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.",
     );
-    expect(apiErrorMessage(422, { message: "provider_mismatch" })).toMatch(/Anthropic/);
+    expect(apiErrorMessage(422, { message: "provider_mismatch" })).toMatch(/Anthropic.*Google/);
+    expect(apiErrorMessage(422, { message: "usage_mode_assisted" })).toMatch(/Hỗ trợ/);
+    expect(apiErrorMessage(422, { message: "usage_mode_assisted" })).toMatch(/Platform Operator/);
     expect(apiErrorMessage(422, { message: "license_not_approved" })).toMatch(/Đã duyệt/);
   });
 
