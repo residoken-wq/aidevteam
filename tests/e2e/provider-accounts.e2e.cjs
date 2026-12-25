@@ -1,6 +1,6 @@
 /**
  * P2-07 + MO-06b — browser E2E for provider accounts:
- * create without secretRef (shows "Chưa có" + Platform Operator admin CLI guidance) →
+ * create without secretRef (shows "Chưa có", no key form for maintainer — SEC-3) →
  * direct API POST with secretRef refused (422) → edit name → archive; viewer is read-only.
  * Fake data only. See tests/e2e/README.md.
  */
