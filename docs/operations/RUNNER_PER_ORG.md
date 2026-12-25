@@ -246,3 +246,23 @@ ADR-009 §2.3 mô tả bố trí runner theo Compose project (`aidevteam-runner-
 - Xác nhận chấp nhận 3 điểm lệch so với ADR-009 §2.3 ở mục 7 (giữ mô hình systemd `@.service` + drop-in `user.conf`, đường dẫn `/srv/aidevteam-runner/orgs/<slug>` và `/etc/aidevteam-runner/orgs/<slug>.token` mode `0400`).
 - Chạy `deploy/runner/measure-concurrency.sh` trên VPS runner thật khi kích hoạt nhiều org để chốt kết quả đo R-36 (`NOT RUN` ở MO-10 / MO-10b) và xác nhận cap `3` run trên 4 vCPU.
 - Bổ sung `bash tests/deploy/test_runner_per_org.sh` vào `.github/workflows/ci.yml` (nếu chưa có) vì task MO-10b không sửa `.github/`.
+
+## 9. Điều kiện trước khi bật `sdk_agent` (ADR-013 §2.1, §2.8, §5)
+
+> **Trạng thái hiện tại:** Mọi cờ giữ tắt (`SDK_AGENT_ENABLED=false` trên cả Control Center lẫn runner; `orgs.sdk_agent_enabled = false`, `orgs.sdk_agent_run_budget_usd_micros = NULL`). Không bật khi chưa hoàn tất toàn bộ các điều kiện dưới đây.
+
+1. **Xác minh SDK-0 trên VPS runner Linux thật (`NOT RUN` ở SDK-0 / SDK-2b):**
+   - **SDK-0 mục 3:** chạy được binary `claude` chính thức trong container gVisor (`runsc`) với user không phải `root`, rootfs chỉ đọc và đĩa tạm `/tmp` (không sửa binary, không dùng `--omit=optional` khi cài).
+   - **SDK-0 mục 6:** đo RAM đỉnh, thời gian chạy và chi phí thật trên 3 task mẫu để xác nhận biên tài nguyên (trên Windows mới đo được ~358 MB gói + ~190–220 MB RAM tiến trình con ở kịch bản giả).
+2. **Owner duyệt riêng trước khi bật:**
+   - Bật `sdk_agent` trên production hoặc đổi phạm vi org đều phải có quyết định riêng của Owner trong `docs/governance/DECISION_LOG.md` (ADR-013 §2.1, §2.8).
+   - Đã rà soát điều khoản Anthropic (`docs/operations/PROVIDER_COMPLIANCE.md`) trước khi mở cho bất kỳ org nào khác org mặc định (`DEFAULT_BUDGET_ORG`).
+3. **Cờ theo org và trần chi phí mỗi run:**
+   - Chỉ org được Platform Operator bật `orgs.sdk_agent_enabled = true` và đặt `orgs.sdk_agent_run_budget_usd_micros > 0` mới chạy được (NULL = từ chối fail closed).
+   - Ở giai đoạn đầu, Control Center chỉ cho phép org mặc định claim/proxy `sdk_agent` (ADR-013 §2.8).
+4. **Cap đồng thời toàn VPS = 1 run `sdk_agent`:**
+   - `SDK_AGENT_MAX_CONCURRENCY = 1` trên toàn VPS runner (`apps/api/src/runs/run-queue.service.ts`), và nằm chung trong giới hạn toàn VPS với `remote_coding` (`RUNNER_GLOBAL_MAX_CONCURRENCY`, mặc định `3`).
+5. **Dependency và License (`@anthropic-ai/claude-agent-sdk`):**
+   - Gói `@anthropic-ai/claude-agent-sdk` được pin chính xác phiên bản `0.3.355` trong `apps/api/package.json` và `pnpm-lock.yaml`, cài đầy đủ optional binary (không dùng `--omit=optional`).
+   - **Lý do thêm:** worker `sdk_agent` cần `query()` của SDK để chạy vòng lặp agent nhiều lượt qua LLM proxy của Control Center.
+   - **License:** độc quyền của Anthropic (`SEE LICENSE IN README.md` — `© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance`); không sửa binary, không vô hiệu hóa cơ chế xác thực, giữ nguyên `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` và firewall egress.
