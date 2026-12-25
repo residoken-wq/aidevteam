@@ -18,7 +18,7 @@ export interface NavGroup {
 
 const MAIN_NAV_GROUPS: Array<{ title: string; hrefs: string[] }> = [
   { title: "Làm việc", hrefs: ["/dashboard", "/inbox", "/projects", "/tasks"] },
-  { title: "Theo dõi", hrefs: ["/runs", "/approvals", "/budgets", "/support"] },
+  { title: "Theo dõi", hrefs: ["/runs", "/tool-approvals", "/approvals", "/budgets", "/support"] },
   { title: "Cấu hình", hrefs: ["/agents", "/workers", "/provider-accounts", "/members"] },
 ];
 
@@ -28,6 +28,7 @@ const NAV_TOOLTIPS: Record<string, string> = {
   "/projects": "Quản lý danh sách dự án, kho mã nguồn và bảng Kanban của từng dự án.",
   "/tasks": "Tìm kiếm, lọc và theo dõi toàn bộ task trong các dự án.",
   "/runs": "Theo dõi lịch sử và trạng thái các lượt chạy của agent và worker.",
+  "/tool-approvals": "Xem và quyết định các yêu cầu dùng tool đang chờ người duyệt của agent.",
   "/approvals": "Xem và duyệt các yêu cầu phát hành (release) lên UAT và Production.",
   "/budgets": "Theo dõi hạn mức ngân sách tháng, chi phí đã dùng và đang giữ chỗ theo tổ chức và tài khoản provider.",
   "/support": "Quản lý sản phẩm hỗ trợ khách hàng, cơ sở tri thức và ticket.",
