@@ -27,6 +27,7 @@ import { NotificationOutboxLoop } from "./notifications/notification-outbox-loop
 import { NotificationOutboxService } from "./notifications/notification-outbox.service";
 import { readSmtpPassword, type AppConfig } from "./config";
 import { ClaudeCodingAdapter } from "./providers/claude-coding-adapter";
+import { CodingAdapterResolver } from "./providers/coding-adapter-resolver";
 import { GithubRepoSyncer, GithubRunPublisher } from "./github/repo-sync";
 import { CodingRunner } from "./runs/coding-runner";
 import type { MockRunner } from "./runs/mock-runner";
@@ -88,9 +89,15 @@ async function main(): Promise<void> {
   const coding = config.codingRunner;
   if (coding?.enabled && config.claudeManager && coding.repoRoot !== null && coding.worktreeRoot !== null) {
     // D-6 (D6-1): every run this worker claims becomes a real coding run; the mock runner is not used.
-    const adapter = new ClaudeCodingAdapter(pool, {
-      claudeManager: config.claudeManager,
-      defaultBudgetOrg: config.defaultBudgetOrg ?? null,
+    // AGT-1: the agent's provider account picks the adapter (only anthropic registered until GEM-1).
+    const adapter = new CodingAdapterResolver(pool, {
+      adapters: {
+        anthropic: new ClaudeCodingAdapter(pool, {
+          claudeManager: config.claudeManager,
+          defaultBudgetOrg: config.defaultBudgetOrg ?? null,
+          codingModels: config.codingModels,
+        }),
+      },
     });
     const legacyFallback = legacyInstallationFallbackFromConfig(config);
     const sync = coding.repoSync;
@@ -177,6 +184,7 @@ async function main(): Promise<void> {
     const managerConfig = {
       claudeManager: config.claudeManager,
       defaultBudgetOrg: config.defaultBudgetOrg ?? null,
+      codingModels: config.codingModels,
     } as AppConfig;
     const claudeManager = new ClaudeManager(pool, managerConfig);
     const prReviewService = new PrReviewService(pool, prReviewGithub, claudeManager, {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { parseGithubAppPrivateKey } from "./github/client/app-jwt";
+import { buildCodingModelConfig, codingModelEnvShape, type CodingModelConfig, validateCodingModelEnv } from "./model-config";
 
 /** Parse PORT from the environment. Fails closed on invalid values instead of guessing. */
 export function parsePort(raw: string | undefined, fallback = 3001): number {
@@ -841,6 +842,7 @@ const EnvSchema = z.object({
     .transform((v) => v === "true"),
   ...workerApiEnvShape,
   ...sdkAgentEnvShape,
+  ...codingModelEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -996,6 +998,7 @@ const EnvSchema = z.object({
   validateNotificationEmailEnv(data, ctx);
   validateWorkerApiEnv(data, ctx);
   validateSdkAgentEnv(data, ctx);
+  validateCodingModelEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -1108,6 +1111,8 @@ export interface AppConfig {
   supportGateway?: SupportGatewayConfig;
   workerApi?: WorkerApiConfig;
   sdkAgent?: SdkAgentConfig;
+  /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
+  codingModels?: CodingModelConfig;
 }
 
 /**
@@ -1203,6 +1208,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     workerApi: buildWorkerApiConfig(e),
     sdkAgent: buildSdkAgentConfig(e),
+    codingModels: buildCodingModelConfig(e),
   };
 }
 

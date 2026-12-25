@@ -3,9 +3,11 @@ import { AgentCreateSchema, AgentListQuerySchema, AgentUpdateSchema, SlugSchema,
 import type { Pool, PoolClient } from "@aidevteam/db";
 import type { Request } from "express";
 import { writeAudit } from "../audit";
+import type { AppConfig } from "../config";
+import { isAllowedCodingModel } from "../model-config";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
-import { DB_POOL } from "../tokens";
+import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422, rethrowConflict } from "../validation";
 
 interface Row {
@@ -64,7 +66,10 @@ const unprocessable = (path: string, message: string) => new UnprocessableEntity
  */
 @Controller("agents")
 export class AgentsController {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   @RequirePermission("agent:read")
   @Get()
@@ -88,6 +93,7 @@ export class AgentsController {
   @HttpCode(201)
   async create(@Req() req: Request, @Body() body: unknown): Promise<Agent> {
     const input = parseOr422(AgentCreateSchema, body);
+    this.assertModelAllowed(input.model);
     const org = getOrg(req);
     const row = await this.locked(org.orgId, async (c) => {
       const providerId = input.providerAccountSlug ? await this.providerAccountId(c, org.orgId, input.providerAccountSlug) : null;
@@ -123,6 +129,7 @@ export class AgentsController {
   @Patch(":slug")
   async update(@Req() req: Request, @Param("slug") slug: string, @Body() body: unknown): Promise<Agent> {
     const input = parseOr422(AgentUpdateSchema, body);
+    this.assertModelAllowed(input.model);
     const org = getOrg(req);
     const row = await this.locked(org.orgId, async (c) => {
       const current = await this.find(c, org.orgId, slug);
@@ -190,6 +197,17 @@ export class AgentsController {
     });
     await this.audit(req, "agent.archived", row, {});
     return toDto(row);
+  }
+
+  /** AGT-1: a set model must be in CODING_MODEL_ALLOWLIST (null/absent = default model, always allowed). */
+  private assertModelAllowed(model: string | null | undefined): void {
+    if (model === undefined || model === null) return;
+    if (isAllowedCodingModel(this.config.codingModels, model)) return;
+    throw new UnprocessableEntityException({
+      statusCode: 422,
+      message: "model_not_allowed",
+      issues: [{ path: "model", message: "model_not_allowed" }],
+    });
   }
 
   private async providerAccountId(c: PoolClient, orgId: string, slug: string): Promise<string> {

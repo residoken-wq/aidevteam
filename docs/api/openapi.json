@@ -6,6 +6,65 @@
     "description": "API specification for AI Dev Team Control Center. OpenAPI 3.1.0 document in JSON format (valid YAML semantics without YAML parser dependency)."
   },
   "paths": {
+    "/agent-models": {
+      "get": {
+        "summary": "List models an agent may be configured with (CODING_MODEL_ALLOWLIST) and the default model",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "anthropic"
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "defaultModel": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "models",
+                    "defaultModel"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "agent:read"
+      }
+    },
     "/agents": {
       "get": {
         "summary": "List agents in organization",
