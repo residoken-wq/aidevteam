@@ -4,6 +4,7 @@
  *   node dist/admin-cli.js org create <slug> <name...>
  *   node dist/admin-cli.js org timezone set <org_slug> <tz>
  *   node dist/admin-cli.js org timezone show <org_slug>
+ *   node dist/admin-cli.js org onboard-check <org_slug> <github_user_id> [--json] [--default-org <slug>]   (read-only, ONB-1)
  *   node dist/admin-cli.js role grant  <github_user_id> <org_slug> <org_admin|maintainer|viewer>
  *   node dist/admin-cli.js role revoke <github_user_id> <org_slug> <role>
  *   node dist/admin-cli.js role list   <org_slug>
@@ -85,6 +86,7 @@ import {
 } from "./admin";
 import { parseGithubUserId } from "./allowlist";
 import { createPool } from "./client";
+import { runOrgOnboardCheck } from "./org-onboard-check";
 import { loadReleasePolicy } from "./policy-loader";
 
 function parseOptionalWindowFlag(
@@ -223,6 +225,15 @@ function requirePool(): Pool {
 
 async function main(): Promise<number> {
   const [area, cmd, ...rest] = process.argv.slice(2);
+
+  if (area === "org" && cmd === "onboard-check") {
+    const pool = requirePool();
+    try {
+      return await runOrgOnboardCheck(pool, rest);
+    } finally {
+      await pool.end();
+    }
+  }
 
   if (area === "release" && cmd === "eligibility") {
     if (rest.length !== 6) {
