@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "@aidevteam/db";
 import type { Request } from "express";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
-import { isAllowedCodingModel } from "../model-config";
+import { isAllowedCodingModel, resolveGeminiModels } from "../model-config";
 import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { APP_CONFIG, DB_POOL } from "../tokens";
@@ -93,10 +93,11 @@ export class AgentsController {
   @HttpCode(201)
   async create(@Req() req: Request, @Body() body: unknown): Promise<Agent> {
     const input = parseOr422(AgentCreateSchema, body);
-    this.assertModelAllowed(input.model);
     const org = getOrg(req);
     const row = await this.locked(org.orgId, async (c) => {
-      const providerId = input.providerAccountSlug ? await this.providerAccountId(c, org.orgId, input.providerAccountSlug) : null;
+      const account = input.providerAccountSlug ? await this.providerAccount(c, org.orgId, input.providerAccountSlug) : null;
+      this.assertModelAllowed(input.model, account?.provider ?? null);
+      const providerId = account?.id ?? null;
       const managerId = input.reportsToSlug ? await this.managerId(c, org.orgId, input.reportsToSlug) : null;
       try {
         const r = await c.query<{ id: string }>(
@@ -129,13 +130,18 @@ export class AgentsController {
   @Patch(":slug")
   async update(@Req() req: Request, @Param("slug") slug: string, @Body() body: unknown): Promise<Agent> {
     const input = parseOr422(AgentUpdateSchema, body);
-    this.assertModelAllowed(input.model);
     const org = getOrg(req);
     const row = await this.locked(org.orgId, async (c) => {
       const current = await this.find(c, org.orgId, slug);
       if (current.archived_at) throw new ConflictException({ statusCode: 409, message: "agent_archived" });
-      const providerId =
-        input.providerAccountSlug === undefined ? undefined : input.providerAccountSlug === null ? null : await this.providerAccountId(c, org.orgId, input.providerAccountSlug);
+      const account =
+        input.providerAccountSlug === undefined ? undefined : input.providerAccountSlug === null ? null : await this.providerAccount(c, org.orgId, input.providerAccountSlug);
+      const providerId = account === undefined ? undefined : (account?.id ?? null);
+      // GEM-2: the model is checked against the allowlist of the provider the agent ends up bound to.
+      if (input.model !== undefined || account !== undefined) {
+        const provider = account === undefined ? await this.currentProvider(c, org.orgId, current.id) : (account?.provider ?? null);
+        this.assertModelAllowed(input.model !== undefined ? input.model : current.model, provider);
+      }
       let managerId: string | null | undefined;
       if (input.reportsToSlug === undefined) managerId = undefined;
       else if (input.reportsToSlug === null) managerId = null;
@@ -199,10 +205,16 @@ export class AgentsController {
     return toDto(row);
   }
 
-  /** AGT-1: a set model must be in CODING_MODEL_ALLOWLIST (null/absent = default model, always allowed). */
-  private assertModelAllowed(model: string | null | undefined): void {
+  /**
+   * AGT-1: a set model must be in CODING_MODEL_ALLOWLIST (null/absent = default model, always allowed).
+   * GEM-2: an agent bound to a `google` account is checked against GEMINI_MODEL_ALLOWLIST instead (empty by
+   * default, so no Gemini model can be set until an operator allowlists and prices one).
+   */
+  private assertModelAllowed(model: string | null | undefined, provider: string | null): void {
     if (model === undefined || model === null) return;
-    if (isAllowedCodingModel(this.config.codingModels, model)) return;
+    if (provider === "google") {
+      if (resolveGeminiModels(this.config.geminiModels).allowlist.includes(model)) return;
+    } else if (isAllowedCodingModel(this.config.codingModels, model)) return;
     throw new UnprocessableEntityException({
       statusCode: 422,
       message: "model_not_allowed",
@@ -210,9 +222,19 @@ export class AgentsController {
     });
   }
 
-  private async providerAccountId(c: PoolClient, orgId: string, slug: string): Promise<string> {
-    const r = await c.query<{ id: string; license_status: string; archived_at: Date | null }>(
-      "SELECT id, license_status, archived_at FROM provider_accounts WHERE org_id = $1 AND slug = $2",
+  private async currentProvider(c: PoolClient, orgId: string, agentId: string): Promise<string | null> {
+    const r = await c.query<{ provider: string }>(
+      `SELECT pa.provider FROM agents a
+         JOIN provider_accounts pa ON pa.id = a.provider_account_id AND pa.org_id = a.org_id
+        WHERE a.org_id = $1 AND a.id = $2`,
+      [orgId, agentId],
+    );
+    return r.rows[0]?.provider ?? null;
+  }
+
+  private async providerAccount(c: PoolClient, orgId: string, slug: string): Promise<{ id: string; provider: string }> {
+    const r = await c.query<{ id: string; provider: string; license_status: string; archived_at: Date | null }>(
+      "SELECT id, provider, license_status, archived_at FROM provider_accounts WHERE org_id = $1 AND slug = $2",
       [orgId, slug],
     );
     if (!r.rows[0] || r.rows[0].archived_at !== null || r.rows[0].license_status !== "approved") {
@@ -222,7 +244,7 @@ export class AgentsController {
         issues: [{ path: "providerAccountSlug", message: "provider_account_not_licensed" }],
       });
     }
-    return r.rows[0].id;
+    return { id: r.rows[0].id, provider: r.rows[0].provider };
   }
 
   private async managerId(c: PoolClient, orgId: string, slug: string): Promise<string> {

@@ -4095,6 +4095,98 @@ export async function rewrapProviderSecrets(
   }
 }
 
+export const PROVIDER_USAGE_MODES = ["api", "assisted"] as const;
+export type ProviderUsageMode = (typeof PROVIDER_USAGE_MODES)[number];
+
+export interface SetProviderAccountUsageModeInput {
+  orgSlug: string;
+  accountSlug: string;
+  usageMode: string;
+  githubUserId: number;
+}
+
+export interface ProviderAccountUsageModeResult {
+  accountId: string;
+  orgId: string;
+  orgSlug: string;
+  accountSlug: string;
+  provider: string;
+  usageMode: ProviderUsageMode;
+  previousUsageMode: ProviderUsageMode;
+}
+
+/**
+ * Set a provider account's `usage_mode` (Platform Operator only, GEM-2, ADR-016 §3.2).
+ * `api` lets the platform call the provider with the account's key; `assisted` stops every automated run for it.
+ * Audits `provider.usage_mode_set` with metadata `{ account_id, provider, from, to }`.
+ */
+export async function setProviderAccountUsageMode(
+  pool: Pool,
+  input: SetProviderAccountUsageModeInput,
+): Promise<ProviderAccountUsageModeResult> {
+  if (!SLUG_RE.test(input.orgSlug)) {
+    throw new CliUsageError("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!SLUG_RE.test(input.accountSlug)) {
+    throw new CliUsageError("account slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
+  }
+  if (!(PROVIDER_USAGE_MODES as readonly string[]).includes(input.usageMode)) {
+    throw new CliUsageError(`usage mode must be one of: ${PROVIDER_USAGE_MODES.join(", ")}`);
+  }
+  const usageMode = input.usageMode as ProviderUsageMode;
+  assertPositiveSafeInt(input.githubUserId, "github_user_id");
+
+  return tx(pool, async (c) => {
+    const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [input.githubUserId]);
+    if (allowed.rowCount === 0) {
+      throw new Error("user is not on the sign-in allowlist; add them first");
+    }
+    const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [
+      input.orgSlug,
+    ]);
+    if (!org.rows[0]) {
+      throw new Error("org not found");
+    }
+    const orgId = org.rows[0].id;
+    const acctRes = await c.query<{ id: string; provider: string; archived_at: Date | null; usage_mode: ProviderUsageMode }>(
+      "SELECT id, provider, archived_at, usage_mode FROM provider_accounts WHERE org_id = $1 AND slug = $2 FOR UPDATE",
+      [orgId, input.accountSlug],
+    );
+    const acct = acctRes.rows[0];
+    if (!acct) {
+      throw new Error("provider account not found in org");
+    }
+    if (acct.archived_at !== null) {
+      throw new Error("provider account is archived");
+    }
+    await c.query(
+      `UPDATE provider_accounts SET usage_mode = $3, updated_at = now() WHERE id = $1 AND org_id = $2`,
+      [acct.id, orgId, usageMode],
+    );
+    await c.query(
+      `INSERT INTO audit_events (org_id, actor_github_user_id, action, target_type, target_id, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        orgId,
+        input.githubUserId,
+        "provider.usage_mode_set",
+        "provider_account",
+        acct.id,
+        JSON.stringify({ account_id: acct.id, provider: acct.provider, from: acct.usage_mode, to: usageMode }),
+      ],
+    );
+    return {
+      accountId: acct.id,
+      orgId,
+      orgSlug: input.orgSlug,
+      accountSlug: input.accountSlug,
+      provider: acct.provider,
+      usageMode,
+      previousUsageMode: acct.usage_mode,
+    };
+  });
+}
+
 const PASSKEY_CREDENTIAL_ID_RE = /^[A-Za-z0-9_-]{16,1024}$/;
 
 export interface UserPasskeySummary {

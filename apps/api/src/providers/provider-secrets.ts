@@ -10,12 +10,13 @@ import {
 import { writeAudit } from "../audit";
 
 /**
- * Internal service functions for storing and clearing envelope-encrypted Anthropic API keys
- * in `provider_secrets` (SEC-1, ADR-015 §2.1, §2.5).
+ * Internal service functions for storing and clearing envelope-encrypted provider API keys
+ * in `provider_secrets` (SEC-1, ADR-015 §2.1, §2.5). GEM-2 (ADR-016 §3.2): `google` accounts are accepted too,
+ * but a key is only stored for an account with `usage_mode = 'api'`.
  *
  * Security invariants:
- * - Transactionally verifies `WHERE id = $1 AND org_id = $2` (`provider = 'anthropic'`,
- *   `license_status = 'approved'` for set, not archived).
+ * - Transactionally verifies `WHERE id = $1 AND org_id = $2` (`provider` in `anthropic`/`google`,
+ *   `license_status = 'approved'` and `usage_mode = 'api'` for set, not archived).
  * - Never returns, logs, or audits plaintext `apiKey`, DEK, KEK, or ciphertext.
  * - UNVERIFIED: Anthropic API key prefix is NOT enforced here because live Anthropic docs were not
  *   queried in this environment; validates length and printable non-whitespace ASCII only.
@@ -25,6 +26,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const MIN_PROVIDER_API_KEY_LENGTH = 16;
 export const MAX_PROVIDER_API_KEY_LENGTH = 512;
 const PRINTABLE_ASCII_NO_SPACE_RE = /^[\x21-\x7e]+$/;
+/** Providers whose keys the encrypted store holds (GEM-2 adds `google` for the Gemini API, ADR-016 §3.2). */
+const SECRET_STORE_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "google"]);
 
 export type ProviderSecretStoreErrorCode =
   | "invalid_identifier"
@@ -33,6 +36,7 @@ export type ProviderSecretStoreErrorCode =
   | "secret_store_unavailable"
   | "account_not_found"
   | "provider_mismatch"
+  | "usage_mode_assisted"
   | "license_not_approved"
   | "account_archived";
 
@@ -143,8 +147,9 @@ export async function setProviderSecret(
         provider: string;
         license_status: string;
         archived_at: Date | null;
+        usage_mode: string;
       }>(
-        `SELECT id, provider, license_status, archived_at
+        `SELECT id, provider, license_status, archived_at, usage_mode
            FROM provider_accounts
           WHERE id = $1 AND org_id = $2
           FOR UPDATE`,
@@ -154,8 +159,11 @@ export async function setProviderSecret(
       if (!acct) {
         throw new ProviderSecretStoreError("account_not_found", "account_not_found");
       }
-      if (acct.provider !== "anthropic") {
+      if (!SECRET_STORE_PROVIDERS.has(acct.provider)) {
         throw new ProviderSecretStoreError("provider_mismatch", "provider_mismatch");
+      }
+      if (acct.usage_mode !== "api") {
+        throw new ProviderSecretStoreError("usage_mode_assisted", "usage_mode_assisted");
       }
       if (acct.license_status !== "approved") {
         throw new ProviderSecretStoreError("license_not_approved", "license_not_approved");
@@ -319,7 +327,7 @@ export async function clearProviderSecret(
     if (!acct) {
       throw new ProviderSecretStoreError("account_not_found", "account_not_found");
     }
-    if (acct.provider !== "anthropic") {
+    if (!SECRET_STORE_PROVIDERS.has(acct.provider)) {
       throw new ProviderSecretStoreError("provider_mismatch", "provider_mismatch");
     }
     if (acct.archived_at !== null) {
