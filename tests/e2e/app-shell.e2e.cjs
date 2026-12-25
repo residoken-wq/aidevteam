@@ -53,7 +53,8 @@ async function contextFor(browser, token) {
 
       await navMain.getByRole("link", { name: "Việc chờ tôi" }).waitFor();
       await navMain.getByRole("link", { name: "Dự án" }).waitFor();
-      await navMain.getByRole("link", { name: "Agent" }).waitFor();
+      await navMain.getByRole("link", { name: "Agent", exact: true }).waitFor();
+      await navMain.getByRole("link", { name: "Duyệt tool agent" }).waitFor();
       await navMain.getByRole("link", { name: "Worker" }).waitFor();
       await navMain.getByRole("link", { name: "Tài khoản provider" }).waitFor();
 
@@ -121,7 +122,7 @@ async function contextFor(browser, token) {
       const projectLink = navMain.getByRole("link", { name: "Dự án" });
       assert.equal(await projectLink.getAttribute("aria-current"), "page");
 
-      const agentLink = navMain.getByRole("link", { name: "Agent" });
+      const agentLink = navMain.getByRole("link", { name: "Agent", exact: true });
       assert.notEqual(await agentLink.getAttribute("aria-current"), "page");
     });
   } finally {
