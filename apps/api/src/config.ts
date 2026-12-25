@@ -712,6 +712,62 @@ export function buildSdkAgentConfig(data: SdkAgentEnvInput): SdkAgentConfig {
   };
 }
 
+export interface ProviderSecretKekConfig {
+  dir: string | null;
+  currentVersion: number | null;
+}
+
+export const providerSecretKekEnvShape = {
+  PROVIDER_SECRET_KEK_DIR: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+  PROVIDER_SECRET_KEK_CURRENT: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? null : v.trim())),
+};
+
+export function validateProviderSecretKekEnv(
+  data: { PROVIDER_SECRET_KEK_DIR: string | null; PROVIDER_SECRET_KEK_CURRENT: string | null },
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    data.PROVIDER_SECRET_KEK_DIR !== null &&
+    (data.PROVIDER_SECRET_KEK_DIR.includes("\n") ||
+      data.PROVIDER_SECRET_KEK_DIR.includes("\r") ||
+      data.PROVIDER_SECRET_KEK_DIR.includes("\0") ||
+      !path.isAbsolute(data.PROVIDER_SECRET_KEK_DIR))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PROVIDER_SECRET_KEK_DIR"],
+      message: "PROVIDER_SECRET_KEK_DIR must be an absolute directory path",
+    });
+  }
+  if (data.PROVIDER_SECRET_KEK_CURRENT !== null) {
+    const n = Number(data.PROVIDER_SECRET_KEK_CURRENT);
+    if (!/^[1-9]\d{0,9}$/.test(data.PROVIDER_SECRET_KEK_CURRENT) || !Number.isSafeInteger(n) || n <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PROVIDER_SECRET_KEK_CURRENT"],
+        message: "PROVIDER_SECRET_KEK_CURRENT must be a positive integer",
+      });
+    }
+  }
+}
+
+export function buildProviderSecretKekConfig(data: {
+  PROVIDER_SECRET_KEK_DIR: string | null;
+  PROVIDER_SECRET_KEK_CURRENT: string | null;
+}): ProviderSecretKekConfig {
+  return {
+    dir: data.PROVIDER_SECRET_KEK_DIR,
+    currentVersion:
+      data.PROVIDER_SECRET_KEK_CURRENT !== null ? Number(data.PROVIDER_SECRET_KEK_CURRENT) : null,
+  };
+}
+
 const EnvSchema = z.object({
   PORT: z.string().optional(),
   MOCK_WORKER_ENABLED: z
@@ -841,6 +897,7 @@ const EnvSchema = z.object({
     .transform((v) => v === "true"),
   ...workerApiEnvShape,
   ...sdkAgentEnvShape,
+  ...providerSecretKekEnvShape,
   // Read here only to enforce D-2 (D-2026-12-12-03); the worker runs the purge (D-3).
   SUPPORT_RETENTION_ENABLED: z
     .string()
@@ -996,6 +1053,7 @@ const EnvSchema = z.object({
   validateNotificationEmailEnv(data, ctx);
   validateWorkerApiEnv(data, ctx);
   validateSdkAgentEnv(data, ctx);
+  validateProviderSecretKekEnv(data, ctx);
   if (data.SUPPORT_GATEWAY_ENABLED && !data.SUPPORT_RETENTION_ENABLED) {
     // D-2026-12-12-03: the gateway collects real end-user data, so it may only run once the
     // D-3 retention purge is enabled for the same deployment (shared app.env).
@@ -1108,6 +1166,7 @@ export interface AppConfig {
   supportGateway?: SupportGatewayConfig;
   workerApi?: WorkerApiConfig;
   sdkAgent?: SdkAgentConfig;
+  providerSecretKek?: ProviderSecretKekConfig;
 }
 
 /**
@@ -1203,6 +1262,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     workerApi: buildWorkerApiConfig(e),
     sdkAgent: buildSdkAgentConfig(e),
+    providerSecretKek: buildProviderSecretKekConfig(e),
   };
 }
 

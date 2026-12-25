@@ -162,6 +162,13 @@ async function handle(deps: LlmProxyDeps, req: Request, res: Response): Promise<
   let apiKey: string;
   let providerAccountId: string | null;
   try {
+    const resolverDeps: ProviderSecretResolverDeps | undefined =
+      deps.secretResolverDeps?.kekStore ||
+      deps.secretResolverDeps?.kekConfig ||
+      deps.secretResolverDeps?.env ||
+      !config.providerSecretKek
+        ? deps.secretResolverDeps
+        : { ...deps.secretResolverDeps, kekConfig: config.providerSecretKek };
     const key = await resolveCodingProviderKey(
       pool,
       {
@@ -170,7 +177,7 @@ async function handle(deps: LlmProxyDeps, req: Request, res: Response): Promise<
         defaultApiKey: config.claudeManager.apiKey,
         defaultBudgetOrg: config.defaultBudgetOrg ?? null,
       },
-      deps.secretResolverDeps,
+      resolverDeps,
     );
     apiKey = key.apiKey;
     providerAccountId = key.providerAccountId;

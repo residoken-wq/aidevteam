@@ -84,5 +84,10 @@ describe("provider-secret-resolver (MO-06, ADR-007, ADR-010 §2.2)", () => {
         readFile: () => "\n\r\n",
       }),
     ).toBeNull();
+
+    // db:<uuid> is allowed in isAnthropicSecretRefAllowed (resolved via DB pool), not by sync readAnthropicSecretRef
+    const dbRef = "db:11111111-2222-4333-8444-555555555555";
+    expect(isAnthropicSecretRefAllowed(dbRef)).toBe(true);
+    expect(readAnthropicSecretRef(dbRef, { env })).toBeNull();
   });
 });
