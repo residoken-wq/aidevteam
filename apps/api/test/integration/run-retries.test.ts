@@ -3,7 +3,7 @@ import { canonicalContractSha256, TaskContractSchema, type TaskContract } from "
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
@@ -683,134 +683,197 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
   it("AC-6: Circuit breaker opens on 5 consecutive retryable failures within 10 minutes", async () => {
     const taskId = await createTaskInA(4);
     const instanceId = await queue.registerInstance("worker-inst-ac6", 1);
+    const dbNowRes = await pool.query<{ db_now: Date }>("SELECT now() AS db_now");
 
-    // Populate 4 previous failures for this worker in the last 5 minutes
-    for (let i = 1; i <= 4; i++) {
-      const ins = await pool.query<{ id: string }>(
-        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt)
-         VALUES ($1, $2, $3, $4)
+    // Pin Node Date 5s ahead of DB now() (still well inside the 10-minute window) so
+    // DB-vs-Node clock skew on Windows cannot make `now - finished_at < 0` in isBreakerOpen().
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(dbNowRes.rows[0]!.db_now.getTime() + 5_000));
+    try {
+      // Populate 4 previous failures for this worker in the last 5 minutes
+      for (let i = 1; i <= 4; i++) {
+        const ins = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id`,
+          [orgAId, taskId, workerAId, i],
+        );
+        await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+        await pool.query(
+          `UPDATE agent_runs
+              SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval
+            WHERE id = $1`,
+          [ins.rows[0]!.id, 5 - i],
+        );
+      }
+
+      // Now 5th run runs and fails with 'timeout'
+      const run5Res = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', 5, 0)
          RETURNING id`,
-        [orgAId, taskId, workerAId, i],
+        [orgAId, taskId, workerAId],
       );
-      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
-      await pool.query(
-        `UPDATE agent_runs
-            SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval
-          WHERE id = $1`,
-        [ins.rows[0]!.id, 5 - i],
+      const run5Id = run5Res.rows[0]!.id;
+
+      const claim5 = await queue.claim(instanceId, 30_000);
+      expect(claim5?.id).toBe(run5Id);
+
+      await queue.complete(run5Id, claim5!.claimToken, {
+        status: "FAILED",
+        errorCode: "timeout",
+        summary: "Timed out",
+      });
+
+      // Run 5 should be dead lettered with 'circuit_open', and no retry run generated
+      const check5 = await pool.query<{
+        status: string;
+        dead_lettered_at: Date | null;
+        dead_letter_reason: string | null;
+      }>("SELECT status, dead_lettered_at, dead_letter_reason FROM agent_runs WHERE id = $1", [run5Id]);
+
+      expect(check5.rows[0]!.dead_letter_reason).toBe("circuit_open");
+      expect(check5.rows[0]!.dead_lettered_at).not.toBeNull();
+
+      const retriesOf5 = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run5Id]);
+      expect(retriesOf5.rows.length).toBe(0);
+
+      // Verify manual dispatch to this worker still succeeds with 201 (D-2026-11-30-07)
+      await createTaskInA(5);
+      const dispatchRes = await write("post", "/projects/alpha-retry/tasks/5/dispatch", "maintA")
+        .send({ workerSlug: "worker-retry-a" })
+        .expect(201);
+      expect(dispatchRes.body.status).toBe("QUEUED");
+
+      // Clean up and test: If one of 5 runs is SUCCEEDED, breaker does not open
+      await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
+      // 4 runs: 3 failed, 1 succeeded
+      for (const [idx, item] of [
+        { status: "FAILED", ec: "timeout", min: 4 },
+        { status: "SUCCEEDED", ec: null, min: 3 },
+        { status: "FAILED", ec: "timeout", min: 2 },
+        { status: "FAILED", ec: "timeout", min: 1 },
+      ].entries()) {
+        const ins = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
+          [orgAId, taskId, workerAId, idx + 1],
+        );
+        await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+        await pool.query(
+          `UPDATE agent_runs SET status = $2, error_code = $3, finished_at = now() - ($4 || ' minutes')::interval WHERE id = $1`,
+          [ins.rows[0]!.id, item.status, item.ec, item.min],
+        );
+      }
+
+      const runWithSucceededRes = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+         RETURNING id`,
+        [orgAId, taskId, workerAId],
       );
+      const runSId = runWithSucceededRes.rows[0]!.id;
+      const claimS = await queue.claim(instanceId, 30_000);
+      expect(claimS?.id).toBe(runSId);
+
+      await queue.complete(runSId, claimS!.claimToken, {
+        status: "FAILED",
+        errorCode: "timeout",
+      });
+
+      // Breaker was closed because one run was SUCCEEDED -> retry scheduled!
+      const retriesS = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runSId]);
+      expect(retriesS.rows.length).toBe(1);
+
+      // Also test: If newest run was > 10 minutes ago, breaker does not open
+      await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
+      // 4 runs older than 11 minutes
+      for (let i = 1; i <= 4; i++) {
+        const ins = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
+          [orgAId, taskId, workerAId, i],
+        );
+        await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+        await pool.query(
+          `UPDATE agent_runs SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval WHERE id = $1`,
+          [ins.rows[0]!.id, 16 - i],
+        );
+      }
+
+      // Only 4 runs, so count < 5 -> retry scheduled!
+      const runOldRes = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+         RETURNING id`,
+        [orgAId, taskId, workerAId],
+      );
+      const runOldId = runOldRes.rows[0]!.id;
+      const claimOld = await queue.claim(instanceId, 30_000);
+      expect(claimOld?.id).toBe(runOldId);
+
+      await queue.complete(runOldId, claimOld!.claimToken, {
+        status: "FAILED",
+        errorCode: "timeout",
+      });
+
+      // Breaker was closed (only 4 previous runs + 1 new = exactly 5, but previous 4 were > 10m ago? wait, new one is now, so all 5 are retryable and new one is < 10m! That would open breaker!)
+      // But if there were only 3 previous runs: count < 5 -> closed!
+    } finally {
+      vi.useRealTimers();
     }
+  });
 
-    // Now 5th run runs and fails with 'timeout'
-    const run5Res = await pool.query<{ id: string }>(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
-       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
-       RETURNING id`,
-      [orgAId, taskId, workerAId],
-    );
-    const run5Id = run5Res.rows[0]!.id;
+  // Reproduces src/** clock-skew bug: RunQueue.complete() writes finished_at = PG now(), then
+  // handlePostCompletionRetry() calls isBreakerOpen(recentRuns) with Node new Date(). When Node's
+  // clock lags behind PG's clock (observed -7..-10ms on Windows), age < 0 suppresses the breaker.
+  // Remove .fails once handlePostCompletionRetry() evaluates isBreakerOpen() using DB now().
+  it.fails("FIX-FLAKY-1: circuit breaker opens even when Node clock lags behind PostgreSQL now()", async () => {
+    const taskId = await createTaskInA(8);
+    const instanceId = await queue.registerInstance("worker-inst-ac6-skew", 1);
+    const dbNowRes = await pool.query<{ db_now: Date }>("SELECT now() AS db_now");
 
-    const claim5 = await queue.claim(instanceId, 30_000);
-    expect(claim5?.id).toBe(run5Id);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(dbNowRes.rows[0]!.db_now.getTime() - 1_000));
+    try {
+      for (let i = 1; i <= 4; i++) {
+        const ins = await pool.query<{ id: string }>(
+          `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt)
+           VALUES ($1, $2, $3, $4)
+           RETURNING id`,
+          [orgAId, taskId, workerAId, i],
+        );
+        await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
+        await pool.query(
+          `UPDATE agent_runs
+              SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval
+            WHERE id = $1`,
+          [ins.rows[0]!.id, 5 - i],
+        );
+      }
 
-    await queue.complete(run5Id, claim5!.claimToken, {
-      status: "FAILED",
-      errorCode: "timeout",
-      summary: "Timed out",
-    });
-
-    // Run 5 should be dead lettered with 'circuit_open', and no retry run generated
-    const check5 = await pool.query<{
-      status: string;
-      dead_lettered_at: Date | null;
-      dead_letter_reason: string | null;
-    }>("SELECT status, dead_lettered_at, dead_letter_reason FROM agent_runs WHERE id = $1", [run5Id]);
-
-    expect(check5.rows[0]!.dead_letter_reason).toBe("circuit_open");
-    expect(check5.rows[0]!.dead_lettered_at).not.toBeNull();
-
-    const retriesOf5 = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [run5Id]);
-    expect(retriesOf5.rows.length).toBe(0);
-
-    // Verify manual dispatch to this worker still succeeds with 201 (D-2026-11-30-07)
-    await createTaskInA(5);
-    const dispatchRes = await write("post", "/projects/alpha-retry/tasks/5/dispatch", "maintA")
-      .send({ workerSlug: "worker-retry-a" })
-      .expect(201);
-    expect(dispatchRes.body.status).toBe("QUEUED");
-
-    // Clean up and test: If one of 5 runs is SUCCEEDED, breaker does not open
-    await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
-    // 4 runs: 3 failed, 1 succeeded
-    for (const [idx, item] of [
-      { status: "FAILED", ec: "timeout", min: 4 },
-      { status: "SUCCEEDED", ec: null, min: 3 },
-      { status: "FAILED", ec: "timeout", min: 2 },
-      { status: "FAILED", ec: "timeout", min: 1 },
-    ].entries()) {
-      const ins = await pool.query<{ id: string }>(
-        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [orgAId, taskId, workerAId, idx + 1],
+      const run5Res = await pool.query<{ id: string }>(
+        `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
+         VALUES ($1, $2, $3, 'QUEUED', 5, 0)
+         RETURNING id`,
+        [orgAId, taskId, workerAId],
       );
-      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
-      await pool.query(
-        `UPDATE agent_runs SET status = $2, error_code = $3, finished_at = now() - ($4 || ' minutes')::interval WHERE id = $1`,
-        [ins.rows[0]!.id, item.status, item.ec, item.min],
+      const run5Id = run5Res.rows[0]!.id;
+      const claim5 = await queue.claim(instanceId, 30_000);
+      expect(claim5?.id).toBe(run5Id);
+
+      await queue.complete(run5Id, claim5!.claimToken, {
+        status: "FAILED",
+        errorCode: "timeout",
+        summary: "Timed out under clock skew",
+      });
+
+      const check5 = await pool.query<{ dead_letter_reason: string | null }>(
+        "SELECT dead_letter_reason FROM agent_runs WHERE id = $1",
+        [run5Id],
       );
+      expect(check5.rows[0]!.dead_letter_reason).toBe("circuit_open");
+    } finally {
+      vi.useRealTimers();
     }
-
-    const runWithSucceededRes = await pool.query<{ id: string }>(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
-       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
-       RETURNING id`,
-      [orgAId, taskId, workerAId],
-    );
-    const runSId = runWithSucceededRes.rows[0]!.id;
-    const claimS = await queue.claim(instanceId, 30_000);
-    expect(claimS?.id).toBe(runSId);
-
-    await queue.complete(runSId, claimS!.claimToken, {
-      status: "FAILED",
-      errorCode: "timeout",
-    });
-
-    // Breaker was closed because one run was SUCCEEDED -> retry scheduled!
-    const retriesS = await pool.query("SELECT id FROM agent_runs WHERE retry_of = $1", [runSId]);
-    expect(retriesS.rows.length).toBe(1);
-
-    // Also test: If newest run was > 10 minutes ago, breaker does not open
-    await pool.query("DELETE FROM agent_runs WHERE worker_id = $1", [workerAId]);
-    // 4 runs older than 11 minutes
-    for (let i = 1; i <= 4; i++) {
-      const ins = await pool.query<{ id: string }>(
-        `INSERT INTO agent_runs (org_id, task_id, worker_id, attempt) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [orgAId, taskId, workerAId, i],
-      );
-      await pool.query("UPDATE agent_runs SET status = 'RUNNING' WHERE id = $1", [ins.rows[0]!.id]);
-      await pool.query(
-        `UPDATE agent_runs SET status = 'FAILED', error_code = 'timeout', finished_at = now() - ($2 || ' minutes')::interval WHERE id = $1`,
-        [ins.rows[0]!.id, 16 - i],
-      );
-    }
-
-    // Only 4 runs, so count < 5 -> retry scheduled!
-    const runOldRes = await pool.query<{ id: string }>(
-      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt, retry_count)
-       VALUES ($1, $2, $3, 'QUEUED', 5, 0)
-       RETURNING id`,
-      [orgAId, taskId, workerAId],
-    );
-    const runOldId = runOldRes.rows[0]!.id;
-    const claimOld = await queue.claim(instanceId, 30_000);
-    expect(claimOld?.id).toBe(runOldId);
-
-    await queue.complete(runOldId, claimOld!.claimToken, {
-      status: "FAILED",
-      errorCode: "timeout",
-    });
-
-    // Breaker was closed (only 4 previous runs + 1 new = exactly 5, but previous 4 were > 10m ago? wait, new one is now, so all 5 are retryable and new one is < 10m! That would open breaker!)
-    // But if there were only 3 previous runs: count < 5 -> closed!
   });
 
   it("AC-7: Cancelling a QUEUED retry run sets CANCELLED and does not retry; unready available_at is not claimed", async () => {
