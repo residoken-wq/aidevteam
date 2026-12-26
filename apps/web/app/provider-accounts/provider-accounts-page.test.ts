@@ -21,10 +21,12 @@ vi.mock("../../lib/server-api", async (importOriginal) => {
 });
 
 import {
+  changeProviderUsageModeAction,
   CreateProviderAccountForm,
   deleteProviderSecretAction,
   ProviderAccountRowActions,
   ProviderSecretActions,
+  ProviderUsageModeActions,
   submitProviderSecret,
 } from "./forms";
 import ProviderAccountsPage from "./page";
@@ -119,14 +121,40 @@ const sampleAccounts: ProviderAccount[] = [
     createdAt: "2026-12-20T00:00:00.000Z",
     updatedAt: "2026-12-20T00:00:00.000Z",
   },
+  {
+    slug: "openai-assisted-01",
+    name: "OpenAI Assisted",
+    provider: "openai",
+    usageMode: "assisted",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  },
+  {
+    slug: "google-archived-01",
+    name: "Google Archived",
+    provider: "google",
+    usageMode: "assisted",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: "2026-12-21T00:00:00.000Z",
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-21T00:00:00.000Z",
+  },
 ];
 
-describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
+describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3, GEM-5)", () => {
   beforeEach(() => {
     mockApiGet.mockReset();
   });
 
-  it("renders usage modes, key actions for api (anthropic + google), Không cần for assisted, operator hint, and no usageMode write UI", async () => {
+  it("renders usage modes, key actions for api (anthropic + google), Không cần for assisted, and Đổi chế độ for org_admin", async () => {
     mockApiGet.mockResolvedValueOnce(adminMe);
     mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
 
@@ -135,7 +163,7 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
     );
     expect(html).toContain("API (nền tảng gọi bằng key)");
     expect(html).toContain("Hỗ trợ (người dùng tự chạy, không cần key)");
-    expect(html).toContain("Đổi chế độ: liên hệ Platform Operator.");
+    expect(html).not.toContain("Đổi chế độ: liên hệ org_admin hoặc Platform Operator.");
     expect(html).toContain("Đã cấu hình · …abcd · ");
     expect(html).toContain("Chưa có");
     expect(html).toContain("Không cần");
@@ -144,9 +172,15 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
     expect(html).toContain('data-testid="set-secret-google-api-01"');
     expect(html).not.toContain('data-testid="secret-actions-google-agy-01"');
     expect(html).not.toContain('data-testid="secret-actions-claude-assisted-01"');
+    expect(html).toContain('data-testid="change-usage-mode-claude-test-01"');
+    expect(html).toContain('data-testid="change-usage-mode-google-api-01"');
+    expect(html).toContain('data-testid="change-usage-mode-google-agy-01"');
+    expect(html).not.toContain('data-testid="change-usage-mode-openai-assisted-01"');
+    expect(html).not.toContain('data-testid="change-usage-mode-google-archived-01"');
     expect(html).toContain("Đặt key");
     expect(html).toContain("Thay key");
     expect(html).toContain("Xoá key");
+    expect(html).toContain("Đổi chế độ");
     expect(html).toContain('/profile#account-security-heading');
     expect(html).toContain("Bảo mật tài khoản");
     expect(html).not.toContain('name="secretRef"');
@@ -154,7 +188,7 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
     expect(html).not.toContain("AIDEV_SECRET_");
   });
 
-  it("hides Đặt key / Thay key / Xoá key buttons when user lacks provider_secret:write (maintainer)", async () => {
+  it("hides Đặt key / Thay key / Xoá key / Đổi chế độ buttons and shows contact hint when user lacks permissions (maintainer)", async () => {
     mockApiGet.mockResolvedValueOnce(maintainerMe);
     mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
 
@@ -162,9 +196,11 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
       await ProviderAccountsPage({ searchParams: Promise.resolve({}) }),
     );
     expect(html).toContain("Đã cấu hình · …abcd · ");
+    expect(html).toContain("Đổi chế độ: liên hệ org_admin hoặc Platform Operator.");
     expect(html).not.toContain("Đặt key");
     expect(html).not.toContain("Thay key");
     expect(html).not.toContain("Xoá key");
+    expect(html).not.toContain('data-testid="change-usage-mode-');
   });
 
   it("secret form uses password input with autocomplete=off and never renders secretRef inputs", () => {
@@ -304,5 +340,74 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3)", () => {
       "performStepUp",
       "DELETE /api/provider-accounts/claude-test-01/secret",
     ]);
+  });
+
+  it("ProviderUsageModeActions confirmation dialog states API billing/key consequence", () => {
+    const toApiHtml = renderToStaticMarkup(
+      createElement(ProviderUsageModeActions, {
+        slug: "google-agy-01",
+        currentMode: "assisted",
+        defaultConfirmOpen: true,
+      }),
+    );
+    expect(toApiHtml).toContain("API: nền tảng gọi provider bằng key và tính vào ngân sách");
+    expect(toApiHtml).toContain("passkey");
+
+    const toAssistedHtml = renderToStaticMarkup(
+      createElement(ProviderUsageModeActions, {
+        slug: "google-api-01",
+        currentMode: "api",
+        defaultConfirmOpen: true,
+      }),
+    );
+    expect(toAssistedHtml).toContain("nền tảng gọi provider bằng key và tính vào ngân sách");
+    expect(toAssistedHtml).toContain("Hỗ trợ");
+  });
+
+  it("changeProviderUsageModeAction runs performStepUp before PUT and handles errors without calling PUT on step-up failure", async () => {
+    const calls: string[] = [];
+    const okRes = await changeProviderUsageModeAction({
+      slug: "google-agy-01",
+      usageMode: "api",
+      deps: {
+        performStepUpFn: async () => {
+          calls.push("performStepUp");
+          return { ok: true, stepUpExpiresAt: "2026-12-26T12:00:00.000Z" };
+        },
+        sendJsonFn: (async (method: string, url: string, body?: unknown) => {
+          calls.push(`${method} ${url}`);
+          expect(body).toEqual({ usageMode: "api" });
+          return {
+            ok: true,
+            data: { ...sampleAccounts[3]!, usageMode: "api" },
+          };
+        }) as never,
+      },
+    });
+    expect(okRes.ok).toBe(true);
+    expect(calls).toEqual([
+      "performStepUp",
+      "PUT /api/provider-accounts/google-agy-01/usage-mode",
+    ]);
+
+    const abortedCalls: string[] = [];
+    const failStep = await changeProviderUsageModeAction({
+      slug: "google-agy-01",
+      usageMode: "api",
+      deps: {
+        performStepUpFn: async () => ({
+          ok: false,
+          status: 400,
+          code: "step_up_failed",
+          error: "Xác thực passkey thất bại.",
+        }),
+        sendJsonFn: (async () => {
+          abortedCalls.push("unexpected_put");
+          return { ok: true, data: null };
+        }) as never,
+      },
+    });
+    expect(failStep).toEqual({ ok: false, error: "Xác thực passkey thất bại." });
+    expect(abortedCalls).toEqual([]);
   });
 });

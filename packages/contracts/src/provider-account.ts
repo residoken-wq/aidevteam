@@ -33,6 +33,13 @@ export const ProviderAccountLicenseChangeSchema = z
   .strict();
 export type ProviderAccountLicenseChange = z.infer<typeof ProviderAccountLicenseChangeSchema>;
 
+export const ProviderAccountUsageModeChangeSchema = z
+  .object({
+    usageMode: ProviderUsageModeSchema,
+  })
+  .strict();
+export type ProviderAccountUsageModeChange = z.infer<typeof ProviderAccountUsageModeChangeSchema>;
+
 export const ProviderAccountCreateSchema = z
   .object({
     slug: SlugSchema,

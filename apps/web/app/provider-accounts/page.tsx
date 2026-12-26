@@ -11,6 +11,7 @@ import {
   CreateProviderAccountForm,
   ProviderAccountRowActions,
   ProviderSecretActions,
+  ProviderUsageModeActions,
 } from "./forms";
 
 export const dynamic = "force-dynamic";
@@ -76,6 +77,7 @@ export default async function ProviderAccountsPage({
   );
   const canWrite = can(me, "provider_account:write");
   const canLicense = can(me, "provider_account:license");
+  const canChangeUsageMode = can(me, "provider_account:usage_mode");
   const canSecretWrite = can(me, "provider_secret:write");
   const showActionsColumn = canWrite || canSecretWrite;
   const orgTimezone = me?.activeOrg?.timezone;
@@ -88,7 +90,7 @@ export default async function ProviderAccountsPage({
       createForm={
         data !== null && canWrite ? (
           <div id="create-provider-account-form">
-            <CreateProviderAccountForm />
+            <CreateProviderAccountForm canChangeUsageMode={canChangeUsageMode} />
           </div>
         ) : undefined
       }
@@ -112,7 +114,10 @@ export default async function ProviderAccountsPage({
       </p>
       <p className="field-hint">
         <strong>Chế độ dùng:</strong> tài khoản Anthropic mới mặc định ở chế độ API; các provider khác (gồm Google)
-        mặc định ở chế độ Hỗ trợ. Đổi chế độ: liên hệ Platform Operator.
+        mặc định ở chế độ Hỗ trợ.{" "}
+        {canChangeUsageMode
+          ? "Với tài khoản Anthropic hoặc Google, org_admin có thể đổi chế độ trực tiếp trên danh sách (yêu cầu xác thực lại bằng passkey)."
+          : "Đổi chế độ: liên hệ org_admin hoặc Platform Operator."}
       </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
@@ -158,9 +163,14 @@ export default async function ProviderAccountsPage({
                         <td data-label="Tên">{a.name}</td>
                         <td data-label="Provider">{a.provider}</td>
                         <td data-label="Chế độ">
-                          <span data-testid="usage-mode">
-                            {USAGE_MODE_LABELS[a.usageMode] ?? a.usageMode}
-                          </span>
+                          <div className="cluster-sm">
+                            <span data-testid="usage-mode">
+                              {USAGE_MODE_LABELS[a.usageMode] ?? a.usageMode}
+                            </span>
+                            {canChangeUsageMode && !a.archivedAt && SECRET_KEY_PROVIDERS.has(a.provider) ? (
+                              <ProviderUsageModeActions slug={a.slug} currentMode={a.usageMode} />
+                            ) : null}
+                          </div>
                         </td>
                         <td data-label="Cấu hình secret" className="col-secondary">
                           <div className="stack-xs">

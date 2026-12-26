@@ -8,6 +8,7 @@ import {
   ProviderAccountSecretSetResponseSchema,
   ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
+  ProviderAccountUsageModeChangeSchema,
   SecretRefStatusSchema,
 } from "./provider-account";
 
@@ -78,6 +79,19 @@ describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-0
       expect(ProviderAccountLicenseChangeSchema.safeParse(input).success).toBe(false);
     },
   );
+
+  it("ProviderAccountUsageModeChangeSchema accepts api/assisted and rejects invalid/extra fields (strict)", () => {
+    expect(ProviderAccountUsageModeChangeSchema.parse({ usageMode: "api" })).toEqual({ usageMode: "api" });
+    expect(ProviderAccountUsageModeChangeSchema.parse({ usageMode: "assisted" })).toEqual({ usageMode: "assisted" });
+    for (const bad of [
+      { usageMode: "subscription" },
+      { usageMode: "api", orgId: "org-1" },
+      { usageMode: "api", extra: true },
+      {},
+    ]) {
+      expect(ProviderAccountUsageModeChangeSchema.safeParse(bad).success).toBe(false);
+    }
+  });
 
   it("ProviderAccountSchema includes usageMode, secretRefStatus and keyHint and rejects secretRef", () => {
     const full = {

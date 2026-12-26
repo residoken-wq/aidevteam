@@ -22,6 +22,7 @@ import {
   ProviderAccountListQuerySchema,
   ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
+  ProviderAccountUsageModeChangeSchema,
   SECRET_REF_OPERATOR_ONLY_MESSAGE,
   SlugSchema,
   type ProviderAccount,
@@ -37,6 +38,9 @@ import { RequirePermission, RequireRecentStepUp } from "../rbac/decorators";
 import { DB_POOL } from "../tokens";
 import { parseOr422, rethrowConflict } from "../validation";
 import { ProviderAccountSecretService } from "./provider-account-secret.service";
+import { SECRET_STORE_PROVIDERS } from "../providers/provider-secrets";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Row {
   id: string;
@@ -257,6 +261,72 @@ export class ProviderAccountsController {
     });
   }
 
+  /** Switch usageMode (api | assisted) for a provider account (GEM-5, org_admin + passkey step-up). */
+  @RequirePermission("provider_account:usage_mode")
+  @RequireRecentStepUp()
+  @Put(":id/usage-mode")
+  @HttpCode(200)
+  async changeUsageMode(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<ProviderAccount> {
+    const input = parseOr422(ProviderAccountUsageModeChangeSchema, body);
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    const found = await this.findByIdOrSlug(this.pool, org.orgId, id, false);
+    const client = await this.pool.connect();
+    let updatedRow: Row;
+    try {
+      await client.query("BEGIN");
+      const current = await this.findByIdOrSlug(client as unknown as Pool, org.orgId, found.id, true);
+      if (current.archived_at !== null) {
+        throw new UnprocessableEntityException({ statusCode: 422, message: "account_archived" });
+      }
+      if (input.usageMode === "api" && !SECRET_STORE_PROVIDERS.has(current.provider)) {
+        throw new UnprocessableEntityException({ statusCode: 422, message: "provider_mismatch" });
+      }
+      if (current.usage_mode === input.usageMode) {
+        await client.query("COMMIT");
+        return toDto(current);
+      }
+      const r = await client.query<Row>(
+        `UPDATE provider_accounts
+            SET usage_mode = $3,
+                updated_at = now()
+          WHERE org_id = $1 AND id = $2 AND archived_at IS NULL
+          RETURNING ${COLUMNS}`,
+        [org.orgId, current.id, input.usageMode],
+      );
+      const row = r.rows[0];
+      if (!row) {
+        throw new UnprocessableEntityException({ statusCode: 422, message: "account_archived" });
+      }
+      updatedRow = row;
+      await writeAudit(client, {
+        action: "provider.usage_mode_set",
+        orgId: org.orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "provider_account",
+        targetId: row.id,
+        metadata: {
+          account_id: row.id,
+          provider: row.provider,
+          from: current.usage_mode,
+          to: input.usageMode,
+        },
+      });
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+    return toDto(updatedRow);
+  }
+
   /** Reject secretRef in org API (operator-only via admin CLI); audit if a credential-like value was pasted. */
   private async validate<S extends z.ZodType>(req: Request, schema: S, body: unknown): Promise<z.output<S>> {
     if (typeof body === "object" && body !== null && Object.prototype.hasOwnProperty.call(body, "secretRef")) {
@@ -304,6 +374,31 @@ export class ProviderAccountsController {
   private async find(orgId: string, slug: string): Promise<Row> {
     if (!SlugSchema.safeParse(slug).success) throw new NotFoundException();
     const r = await this.pool.query<Row>(`SELECT ${COLUMNS} FROM provider_accounts WHERE org_id = $1 AND slug = $2`, [orgId, slug]);
+    if (!r.rows[0]) throw new NotFoundException();
+    return r.rows[0];
+  }
+
+  private async findByIdOrSlug(
+    db: Pool,
+    orgId: string,
+    idOrSlug: string,
+    forUpdate: boolean,
+  ): Promise<Row> {
+    const lockClause = forUpdate ? " FOR UPDATE" : "";
+    let r;
+    if (UUID_RE.test(idOrSlug)) {
+      r = await db.query<Row>(
+        `SELECT ${COLUMNS} FROM provider_accounts WHERE org_id = $1 AND id = $2${lockClause}`,
+        [orgId, idOrSlug],
+      );
+    } else if (SlugSchema.safeParse(idOrSlug).success) {
+      r = await db.query<Row>(
+        `SELECT ${COLUMNS} FROM provider_accounts WHERE org_id = $1 AND slug = $2${lockClause}`,
+        [orgId, idOrSlug],
+      );
+    } else {
+      throw new NotFoundException();
+    }
     if (!r.rows[0]) throw new NotFoundException();
     return r.rows[0];
   }

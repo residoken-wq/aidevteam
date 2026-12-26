@@ -5,6 +5,7 @@ import {
   type ProviderAccount,
   type ProviderAccountSecretClearResponse,
   type ProviderAccountSecretSetResponse,
+  type ProviderUsageMode,
   type SecretRefStatus,
 } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
@@ -74,7 +75,32 @@ export async function deleteProviderSecretAction(params: {
   return { ok: true };
 }
 
-export function CreateProviderAccountForm() {
+/**
+ * Switch a provider account's usageMode (api | assisted) after user confirmation and WebAuthn passkey step-up (GEM-5).
+ */
+export async function changeProviderUsageModeAction(params: {
+  slug: string;
+  usageMode: ProviderUsageMode;
+  deps?: SecretActionDeps;
+}): Promise<{ ok: true; data: ProviderAccount } | { ok: false; error: string }> {
+  const stepUp = params.deps?.performStepUpFn ?? performStepUp;
+  const step = await stepUp();
+  if (!step.ok) {
+    return { ok: false, error: step.error };
+  }
+  const send = params.deps?.sendJsonFn ?? sendJson;
+  const res = await send<ProviderAccount>(
+    "PUT",
+    `/api/provider-accounts/${encodeURIComponent(params.slug)}/usage-mode`,
+    { usageMode: params.usageMode },
+  );
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  return { ok: true, data: res.data };
+}
+
+export function CreateProviderAccountForm({ canChangeUsageMode = false }: { canChangeUsageMode?: boolean }) {
   const router = useRouter();
   const errorId = useId();
   const hintId = useId();
@@ -127,7 +153,10 @@ export function CreateProviderAccountForm() {
       <p id={hintId} className="field-hint">
         Tài khoản Anthropic mới mặc định ở chế độ API; các provider khác (gồm Google) mặc định ở chế độ Hỗ trợ. Với
         tài khoản chế độ API (Anthropic hoặc Google), sau khi duyệt giấy phép, <code>org_admin</code> tự đặt API key
-        trên UI (cần passkey — thiết lập tại mục Bảo mật tài khoản trong Hồ sơ). Đổi chế độ: liên hệ Platform Operator.
+        trên UI (cần passkey — thiết lập tại mục Bảo mật tài khoản trong Hồ sơ).{" "}
+        {canChangeUsageMode
+          ? "org_admin có thể đổi chế độ trực tiếp trên danh sách (cần passkey)."
+          : "Đổi chế độ: liên hệ org_admin hoặc Platform Operator."}
       </p>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
       {success ? <p role="status" className="alert-success">{success}</p> : null}
@@ -366,6 +395,90 @@ export function ProviderSecretActions({
         onCancel={() => setConfirmDeleteOpen(false)}
       />
     </div>
+  );
+}
+
+export function ProviderUsageModeActions({
+  slug,
+  currentMode,
+  defaultConfirmOpen = false,
+}: {
+  slug: string;
+  currentMode: ProviderUsageMode;
+  defaultConfirmOpen?: boolean;
+}) {
+  const router = useRouter();
+  const errorId = useId();
+  const [confirmOpen, setConfirmOpen] = useState(defaultConfirmOpen);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const nextMode: ProviderUsageMode = currentMode === "api" ? "assisted" : "api";
+  const nextLabel = nextMode === "api" ? "API" : "Hỗ trợ";
+  const message =
+    nextMode === "api"
+      ? `Chuyển tài khoản "${slug}" sang chế độ API: nền tảng gọi provider bằng key và tính vào ngân sách. Cần xác thực lại bằng passkey để hoàn tất.`
+      : `Chuyển tài khoản "${slug}" từ API (nền tảng gọi provider bằng key và tính vào ngân sách) sang chế độ Hỗ trợ (người dùng tự chạy, không gọi bằng key và không tính thêm vào ngân sách). Cần xác thực lại bằng passkey để hoàn tất.`;
+
+  async function onConfirmChange() {
+    if (submitting) return;
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const result = await changeProviderUsageModeAction({
+        slug,
+        usageMode: nextMode,
+      });
+      if (!result.ok) {
+        setError(result.error);
+        setConfirmOpen(false);
+        return;
+      }
+      setConfirmOpen(false);
+      setNotice(`Đã đổi chế độ sang ${nextLabel}.`);
+      router.refresh();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <span className="stack-xs" data-testid={`usage-mode-actions-${slug}`}>
+      <button
+        type="button"
+        className="btn-secondary btn-sm"
+        data-testid={`change-usage-mode-${slug}`}
+        onClick={() => {
+          setError(null);
+          setNotice(null);
+          setConfirmOpen(true);
+        }}
+      >
+        Đổi chế độ
+      </button>
+      {error ? (
+        <span id={errorId} role="alert" className="alert-error">
+          {error}
+        </span>
+      ) : null}
+      {notice ? (
+        <span role="status" className="alert-success">
+          {notice}
+        </span>
+      ) : null}
+      <ConfirmDialog
+        open={confirmOpen}
+        title={`Đổi chế độ sang ${nextLabel}?`}
+        message={message}
+        confirmLabel="Đổi chế độ"
+        cancelLabel="Không"
+        loading={submitting}
+        onConfirm={onConfirmChange}
+        onCancel={() => setConfirmOpen(false)}
+      />
+    </span>
   );
 }
 
