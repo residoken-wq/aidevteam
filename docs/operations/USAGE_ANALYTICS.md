@@ -86,11 +86,12 @@
   - Khi `provider = 'anthropic'`, CLI bắt buộc `<ref>` thuộc allowlist ADR-007/010 (`env:AIDEV_SECRET_ANTHROPIC_<TÊN>` hoặc `file:/run/secrets/anthropic-<tên>`); CLI từ chối `db:<uuid>`. `<ref>` đã gắn cho account khác bị từ chối (unique index).
   - Nếu `secret_ref IS NULL`, resolver trả `secret_missing` và fail closed (ngoại trừ fallback có kiểm soát của `DEFAULT_BUDGET_ORG`).
 - **Tạo file KEK trên VPS cho mã hoá envelope `db:` (SEC-1, ADR-015 — hành vi trên VPS `UNVERIFIED`):**
-  - Định dạng file KEK (`aidev-kek-v<N>`): đúng 64 ký tự hex (tương đương 32 byte ngẫu nhiên / 256-bit), cho phép xuống dòng ở cuối file. Không dùng symlink; quyền file phải không mở cho group/other (`0400`).
+  - Định dạng file KEK (`aidev-kek-v<N>`): đúng 64 ký tự hex (tương đương 32 byte ngẫu nhiên / 256-bit), cho phép xuống dòng ở cuối file. Không dùng symlink; quyền file phải không mở cho group/other (`0400`); chủ sở hữu uid `1000` (user `node` trong image) để container đọc được.
   - Lệnh chuẩn tạo file KEK lần đầu trên host (`UNVERIFIED` trên VPS thực tế):
     ```sh
-    sudo install -d -m 0750 -o root -g root /etc/aidevteam/secrets
-    openssl rand -hex 32 | sudo tee /etc/aidevteam/secrets/aidev-kek-v1 >/dev/null
-    sudo chmod 0400 /etc/aidevteam/secrets/aidev-kek-v1
+    sudo install -d -m 0500 -o 1000 -g 1000 /etc/aidevteam/kek
+    openssl rand -hex 32 | sudo tee /etc/aidevteam/kek/aidev-kek-v1 >/dev/null
+    sudo chown 1000:1000 /etc/aidevteam/kek/aidev-kek-v1
+    sudo chmod 0400 /etc/aidevteam/kek/aidev-kek-v1
     ```
-  - Mount thư mục chứa các file `aidev-kek-v<N>` vào container `api` (và `worker` nếu bật coding runner) ở chế độ chỉ đọc (`:ro`), đặt `PROVIDER_SECRET_KEK_DIR=/run/secrets/kek` (đường dẫn tuyệt đối trong container) và `PROVIDER_SECRET_KEK_CURRENT=1`. Khi thiếu cấu hình hoặc thiếu file, tính năng `db:` tự tắt (fail closed), app vẫn khởi động và các ref `env:`/`file:` vẫn hoạt động bình thường.
+  - Đặt `PROVIDER_SECRET_KEK_HOST_DIR=/etc/aidevteam/kek` trong `/opt/aidevteam/host.env`: `deploy/compose.yaml` (OPS-18) mount thư mục này chỉ đọc vào `api` và `worker` tại `/run/secrets/kek`. Trong `app.env` đặt `PROVIDER_SECRET_KEK_DIR=/run/secrets/kek` (đường dẫn tuyệt đối trong container) và `PROVIDER_SECRET_KEK_CURRENT=1`. Khi thiếu cấu hình hoặc thiếu file, tính năng `db:` tự tắt (fail closed), app vẫn khởi động và các ref `env:`/`file:` vẫn hoạt động bình thường.

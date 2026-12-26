@@ -49,6 +49,10 @@ services:
       # GitHub App private key (OPS-09). Host path from host.env; falls back to /dev/null while GitHub
       # integration is off. app.env sets GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/github_app_private_key.
       - ${GITHUB_APP_PRIVATE_KEY_HOST_FILE:-/dev/null}:/run/secrets/github_app_private_key:ro
+      # KEK directory for db: provider secrets (SEC-1, ADR-015; OPS-18). Host dir from host.env; falls back to
+      # /dev/null (not a directory, so the db: store stays off) while unset. app.env sets
+      # PROVIDER_SECRET_KEK_DIR=/run/secrets/kek and PROVIDER_SECRET_KEK_CURRENT=<N>.
+      - ${PROVIDER_SECRET_KEK_HOST_DIR:-/dev/null}:/run/secrets/kek:ro
 
   web:
     <<: *hardening
@@ -79,6 +83,8 @@ services:
       # Same SMTP file as notifier: approval verification queues e-mail via the shared outbox
       # (rows are claimed with FOR UPDATE SKIP LOCKED, so two consumers never send twice).
       - ${SMTP_PASSWORD_HOST_FILE:-/dev/null}:/run/secrets/smtp_password:ro
+      # Same KEK directory as api: the worker decrypts db: provider keys for coding runs (OPS-18).
+      - ${PROVIDER_SECRET_KEK_HOST_DIR:-/dev/null}:/run/secrets/kek:ro
     depends_on:
       - api
 
