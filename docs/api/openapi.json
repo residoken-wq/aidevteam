@@ -5901,7 +5901,7 @@
     },
     "/platform/orgs/{orgSlug}/provider-accounts/{id}/secret": {
       "put": {
-        "summary": "Set or rotate encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+        "summary": "Set or rotate encrypted API key for an org api-mode provider account (Anthropic/Google, platform admin + step-up, SEC-3/GEM-3)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -6043,7 +6043,7 @@
         }
       },
       "delete": {
-        "summary": "Clear encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+        "summary": "Clear encrypted API key for an org provider account (Anthropic/Google, platform admin + step-up, SEC-3/GEM-3)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -19135,6 +19135,13 @@
                               "other"
                             ]
                           },
+                          "usageMode": {
+                            "type": "string",
+                            "enum": [
+                              "api",
+                              "assisted"
+                            ]
+                          },
                           "secretRefStatus": {
                             "type": "string",
                             "enum": [
@@ -19185,6 +19192,7 @@
                           "slug",
                           "name",
                           "provider",
+                          "usageMode",
                           "secretRefStatus",
                           "keyHint",
                           "description",
@@ -19314,6 +19322,13 @@
                         "other"
                       ]
                     },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
                     "secretRefStatus": {
                       "type": "string",
                       "enum": [
@@ -19364,6 +19379,7 @@
                     "slug",
                     "name",
                     "provider",
+                    "usageMode",
                     "secretRefStatus",
                     "keyHint",
                     "description",
@@ -19464,7 +19480,7 @@
     },
     "/provider-accounts/{id}/secret": {
       "put": {
-        "summary": "Set or rotate encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+        "summary": "Set or rotate encrypted API key for an api-mode provider account (Anthropic/Google, SEC-3/GEM-3, requires passkey step-up)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -19588,7 +19604,7 @@
         }
       },
       "delete": {
-        "summary": "Clear encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+        "summary": "Clear encrypted API key for a provider account (Anthropic/Google, SEC-3/GEM-3, requires passkey step-up)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -19692,6 +19708,13 @@
                         "other"
                       ]
                     },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
                     "secretRefStatus": {
                       "type": "string",
                       "enum": [
@@ -19742,6 +19765,7 @@
                     "slug",
                     "name",
                     "provider",
+                    "usageMode",
                     "secretRefStatus",
                     "keyHint",
                     "description",
@@ -19825,6 +19849,13 @@
                         "other"
                       ]
                     },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
                     "secretRefStatus": {
                       "type": "string",
                       "enum": [
@@ -19875,6 +19906,7 @@
                     "slug",
                     "name",
                     "provider",
+                    "usageMode",
                     "secretRefStatus",
                     "keyHint",
                     "description",
@@ -20009,6 +20041,13 @@
                         "other"
                       ]
                     },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
                     "secretRefStatus": {
                       "type": "string",
                       "enum": [
@@ -20059,6 +20098,7 @@
                     "slug",
                     "name",
                     "provider",
+                    "usageMode",
                     "secretRefStatus",
                     "keyHint",
                     "description",
@@ -20154,6 +20194,13 @@
                         "other"
                       ]
                     },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
                     "secretRefStatus": {
                       "type": "string",
                       "enum": [
@@ -20204,6 +20251,7 @@
                     "slug",
                     "name",
                     "provider",
+                    "usageMode",
                     "secretRefStatus",
                     "keyHint",
                     "description",

@@ -27,7 +27,7 @@ export const MIN_PROVIDER_API_KEY_LENGTH = 16;
 export const MAX_PROVIDER_API_KEY_LENGTH = 512;
 const PRINTABLE_ASCII_NO_SPACE_RE = /^[\x21-\x7e]+$/;
 /** Providers whose keys the encrypted store holds (GEM-2 adds `google` for the Gemini API, ADR-016 §3.2). */
-const SECRET_STORE_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "google"]);
+export const SECRET_STORE_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "google"]);
 
 export type ProviderSecretStoreErrorCode =
   | "invalid_identifier"

@@ -86,6 +86,7 @@ describe("AC-1 CRUD with the right role and operator-managed secret_ref (MO-06b)
     expect(created.body).toMatchObject({
       slug: "claude-main",
       provider: "anthropic",
+      usageMode: "api",
       secretRefStatus: "missing",
       archivedAt: null,
     });
@@ -271,10 +272,24 @@ describe("AC-4 / AC-7 secrets and secretRef cannot be set via org API (MO-06b)",
     expect((await api().get("/provider-accounts/rotate-me").set("Cookie", as("maintA")).expect(200)).body.secretRefStatus).toBe("missing");
   });
 
-  it("accepts openai (Codex) as a provider", async () => {
+  it("accepts openai (Codex) and google as assisted by default, and rejects usageMode in create/update body", async () => {
     const res = await write("post", "/provider-accounts", "maintA").send({ ...valid("codex-main"), provider: "openai" }).expect(201);
     expect(res.body.provider).toBe("openai");
+    expect(res.body.usageMode).toBe("assisted");
     expect(res.body.secretRefStatus).toBe("missing");
+
+    const googleRes = await write("post", "/provider-accounts", "maintA").send({ ...valid("gemini-main"), provider: "google" }).expect(201);
+    expect(googleRes.body.provider).toBe("google");
+    expect(googleRes.body.usageMode).toBe("assisted");
+    expect(googleRes.body.secretRefStatus).toBe("missing");
+
+    // No write path for usageMode via org API
+    await write("post", "/provider-accounts", "adminA")
+      .send({ ...valid("try-usage-mode"), provider: "google", usageMode: "api" })
+      .expect(422);
+    await write("patch", "/provider-accounts/gemini-main", "adminA")
+      .send({ usageMode: "api" })
+      .expect(422);
   });
 
   it("unknown providers and extra fields such as apiKey are refused", async () => {

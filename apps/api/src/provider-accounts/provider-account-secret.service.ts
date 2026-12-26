@@ -16,6 +16,7 @@ import { ProviderSecretNotificationService } from "../providers/provider-secret-
 import {
   clearProviderSecret,
   ProviderSecretStoreError,
+  SECRET_STORE_PROVIDERS,
   setProviderSecret,
 } from "../providers/provider-secrets";
 import { APP_CONFIG, DB_POOL } from "../tokens";
@@ -26,6 +27,7 @@ interface AccountLookupRow {
   id: string;
   slug: string;
   provider: string;
+  usage_mode: string;
   license_status: string;
   archived_at: Date | null;
 }
@@ -50,8 +52,11 @@ export class ProviderAccountSecretService {
     actorGithubUserId: number;
   }): Promise<ProviderAccountSecretSetResponse> {
     const acct = await this.resolveAccount(params.orgId, params.accountIdOrSlug);
-    if (acct.provider !== "anthropic") {
+    if (!SECRET_STORE_PROVIDERS.has(acct.provider)) {
       throw new UnprocessableEntityException({ statusCode: 422, message: "provider_mismatch" });
+    }
+    if (acct.usage_mode !== "api") {
+      throw new UnprocessableEntityException({ statusCode: 422, message: "usage_mode_assisted" });
     }
     if (acct.archived_at !== null) {
       throw new UnprocessableEntityException({ statusCode: 422, message: "account_archived" });
@@ -103,7 +108,7 @@ export class ProviderAccountSecretService {
     actorGithubUserId: number;
   }): Promise<ProviderAccountSecretClearResponse> {
     const acct = await this.resolveAccount(params.orgId, params.accountIdOrSlug);
-    if (acct.provider !== "anthropic") {
+    if (!SECRET_STORE_PROVIDERS.has(acct.provider)) {
       throw new UnprocessableEntityException({ statusCode: 422, message: "provider_mismatch" });
     }
     if (acct.archived_at !== null) {
@@ -139,14 +144,14 @@ export class ProviderAccountSecretService {
     let r;
     if (UUID_RE.test(idOrSlug)) {
       r = await this.pool.query<AccountLookupRow>(
-        `SELECT id, slug, provider, license_status, archived_at
+        `SELECT id, slug, provider, usage_mode, license_status, archived_at
            FROM provider_accounts
           WHERE org_id = $1 AND id = $2`,
         [orgId, idOrSlug],
       );
     } else if (SlugSchema.safeParse(idOrSlug).success) {
       r = await this.pool.query<AccountLookupRow>(
-        `SELECT id, slug, provider, license_status, archived_at
+        `SELECT id, slug, provider, usage_mode, license_status, archived_at
            FROM provider_accounts
           WHERE org_id = $1 AND slug = $2`,
         [orgId, idOrSlug],

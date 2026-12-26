@@ -1120,7 +1120,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "PUT",
     path: "/provider-accounts/{id}/secret",
-    summary: "Set or rotate encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+    summary: "Set or rotate encrypted API key for an api-mode provider account (Anthropic/Google, SEC-3/GEM-3, requires passkey step-up)",
     permission: "provider_secret:write",
     request: ProviderAccountSecretSetSchema,
     responses: {
@@ -1135,7 +1135,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "DELETE",
     path: "/provider-accounts/{id}/secret",
-    summary: "Clear encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+    summary: "Clear encrypted API key for a provider account (Anthropic/Google, SEC-3/GEM-3, requires passkey step-up)",
     permission: "provider_secret:write",
     responses: {
       200: ProviderAccountSecretClearResponseSchema,
@@ -1886,7 +1886,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "PUT",
     path: "/platform/orgs/{orgSlug}/provider-accounts/{id}/secret",
-    summary: "Set or rotate encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+    summary: "Set or rotate encrypted API key for an org api-mode provider account (Anthropic/Google, platform admin + step-up, SEC-3/GEM-3)",
     permission: "platform:org:write",
     request: ProviderAccountSecretSetSchema,
     responses: {
@@ -1902,7 +1902,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "DELETE",
     path: "/platform/orgs/{orgSlug}/provider-accounts/{id}/secret",
-    summary: "Clear encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+    summary: "Clear encrypted API key for an org provider account (Anthropic/Google, platform admin + step-up, SEC-3/GEM-3)",
     permission: "platform:org:write",
     responses: {
       200: ProviderAccountSecretClearResponseSchema,
