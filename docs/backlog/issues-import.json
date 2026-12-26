@@ -2305,8 +2305,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
-      "notes": "Cần SEC-1 + SEC-2; nhãn 'Không cần' cho provider không dùng key; Owner review: secret_ref, RBAC",
+      "status": "MERGED",
+      "notes": "Cần SEC-1 + SEC-2; nhãn 'Không cần' cho provider không dùng key; Owner review: secret_ref, RBAC · MERGED residoken-wq/aidevteam#395 (26/12/2026), chưa release",
       "source": "docs/architecture/ADR-015-encrypted-provider-keys-ui.md",
       "depends_on": "SEC-1, SEC-2",
       "acceptance": "Response chỉ trả status/keyHint; thiếu step-up → 403 step_up_required; maintainer/viewer/org khác bị từ chối; audit + thông báo không chứa key"
@@ -2383,8 +2383,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
-      "notes": "ADR-016 §5",
+      "status": "MERGED",
+      "notes": "ADR-016 §5 · MERGED residoken-wq/aidevteam#396 (26/12/2026), chưa release",
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "SEC-3, GEM-2",
       "acceptance": "Không hiện 'Chưa có' cho tài khoản assisted"
@@ -2414,6 +2414,19 @@
       "source": "docs/governance/DECISION_LOG.md",
       "depends_on": "GEM-3",
       "acceptance": "org_admin + step-up đổi được; maintainer/viewer 403; thiếu step-up 403; cross-org 404; audit provider.usage_mode_set; RBAC_MATRIX khớp code"
+    },
+    {
+      "id": "GEM-6",
+      "title": "[GEM-6] /agent-models trả model theo provider; form agent lọc model theo provider account",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "ADR-016 §3.4; byProvider tương thích ngược, mục google chỉ khi GEMINI_CODING_ENABLED · MERGED residoken-wq/aidevteam#408 (26/12/2026), chưa release",
+      "source": "docs/architecture/ADR-016-google-gemini-automation.md",
+      "depends_on": "GEM-2",
+      "acceptance": "Response tương thích ngược; cờ tắt không có google; google chỉ lấy model trong allowlist; form lọc theo provider và báo khi rỗng"
     }
   ]
 }
