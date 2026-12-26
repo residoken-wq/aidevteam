@@ -130,6 +130,14 @@ check_compose "worker mounts smtp password ro"               "$WORKER_BLOCK" has
 check_compose "api mounts GitHub App key ro"                 "$API_BLOCK"    has   "$KEY_MOUNT"
 check_compose "host.env.example defines empty GITHUB_APP_PRIVATE_KEY_HOST_FILE" "$(cat "$HOST_ENV_EXAMPLE")" has '^GITHUB_APP_PRIVATE_KEY_HOST_FILE=[[:space:]]*$'
 
+# ---------- KEK directory mount for db: provider secrets (OPS-18, SEC-1 / ADR-015) ----------
+KEK_MOUNT='\$\{PROVIDER_SECRET_KEK_HOST_DIR:-/dev/null\}:/run/secrets/kek:ro'
+check_compose "api mounts KEK dir ro with /dev/null fallback"    "$API_BLOCK"    has   "$KEK_MOUNT"
+check_compose "worker mounts KEK dir ro with /dev/null fallback" "$WORKER_BLOCK" has   "$KEK_MOUNT"
+check_compose "notifier does not mount KEK dir"                  "$(service_block notifier)" lacks 'PROVIDER_SECRET_KEK_HOST_DIR'
+check_compose "web does not mount KEK dir"                       "$(service_block web)"      lacks 'PROVIDER_SECRET_KEK_HOST_DIR'
+check_compose "host.env.example defines empty PROVIDER_SECRET_KEK_HOST_DIR" "$(cat "$HOST_ENV_EXAMPLE")" has '^PROVIDER_SECRET_KEK_HOST_DIR=[[:space:]]*$'
+
 # ---------- separate stacks on one VPS (OPS-01: staging next to production) ----------
 ARGS=(--image "api=$API" --image "web=$WEB" --approval-ref "$APPROVAL" --health-url "$HEALTH" --dry-run)
 COMPOSE_PROJECT= DEPLOY_DIR=/opt/aidevteam expect "default project name"          0 "--project-name aidevteam " "${ARGS[@]}"
