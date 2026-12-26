@@ -104,3 +104,19 @@ Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test
 - Chốt nghĩa T10, T12 (UAT v1.0 `SOURCE_MISSING`).
 - Đồng ý thêm `scripts/mo11-e2e.test.mjs` vào `test:scripts` trong `package.json`.
 - Repo thử, trần ngân sách org pilot và lịch chạy E2E thật.
+
+## 6. Chuẩn bị Gate G2 sau release 0.13.1 (D-2026-12-26-08)
+
+> Thêm ngày 26/12/2026. Chạy sau khi 0.13.1 (OPS-18 mount thư mục KEK) lên production.
+
+| # | Việc | Ai | Trạng thái |
+|---|---|---|---|
+| G2-1 | Chọn repo thử (tên theo §1) và bật ruleset cho `main` | Owner | `CHƯA CẤU HÌNH` |
+| G2-2 | Đặt trần ngân sách tháng `anthropic` cho org pilot (trang `/budgets`) | Owner | `CHƯA CẤU HÌNH` |
+| G2-3 | Cấu hình KEK + WebAuthn trên VPS, đăng ký passkey, rồi **đặt key Anthropic trên UI** cho account của org pilot (`secret_ref` dạng `db:`), không dùng `env:`/`file:` mới | Owner | Chờ 0.13.1 |
+| G2-4 | Agent của task thử: `model` trống (dùng mặc định) hoặc nằm trong `CODING_MODEL_ALLOWLIST`, nếu không run fail `model_not_allowed` (AGT-1) | Owner | — |
+| G2-5 | Chốt nghĩa T10, T12 (§4) | Owner | Chưa chốt |
+| G2-6 | Đồng ý thêm `scripts/mo11-e2e.test.mjs` vào `test:scripts` (§5) | Owner | Chưa duyệt |
+| G2-7 | Chạy 4 kịch bản §2, đính kèm bằng chứng `./mo11-out/evidence/` vào PR riêng | Owner chạy, Claude soạn báo cáo | — |
+
+MO-12 và MO-13 vẫn chờ bằng chứng G2 (D-2026-12-25-01).

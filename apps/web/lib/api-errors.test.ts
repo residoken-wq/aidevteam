@@ -10,7 +10,8 @@ describe("apiErrorMessage", () => {
     );
     expect(apiErrorMessage(422, { message: "provider_mismatch" })).toMatch(/Anthropic.*Google/);
     expect(apiErrorMessage(422, { message: "usage_mode_assisted" })).toMatch(/Hỗ trợ/);
-    expect(apiErrorMessage(422, { message: "usage_mode_assisted" })).toMatch(/Platform Operator/);
+    expect(apiErrorMessage(422, { message: "usage_mode_assisted" })).toMatch(/org_admin hoặc Platform Operator/);
+    expect(apiErrorMessage(422, { message: "account_archived" })).toMatch(/đã lưu trữ/);
     expect(apiErrorMessage(422, { message: "license_not_approved" })).toMatch(/Đã duyệt/);
   });
 

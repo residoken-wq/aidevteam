@@ -30,9 +30,11 @@ async function contextFor(browser, token) {
     const page = await (await contextFor(browser, process.env.MAINT_TOKEN)).newPage();
     page.on("dialog", (d) => d.accept());
 
-    await step("maintainer creates a provider account without secretRef and sees missing badge and no key form (SEC-3: only org_admin with passkey sets keys)", async () => {
+    await step("maintainer creates a provider account without secretRef and sees missing badge and no key/usageMode buttons (SEC-3, GEM-5)", async () => {
       await page.goto(`${BASE}/provider-accounts`);
       assert.equal(await page.locator('input[name="secretRef"]').count(), 0);
+      await page.getByText("Đổi chế độ: liên hệ org_admin hoặc Platform Operator.").first().waitFor();
+      assert.equal(await page.getByRole("button", { name: "Đổi chế độ" }).count(), 0);
       await page.getByLabel("Mã (slug)").fill("claude-e2e");
       await page.getByLabel("Tên").fill("Claude E2E");
       await page.locator('select[name="provider"]').selectOption("anthropic");
@@ -76,12 +78,29 @@ async function contextFor(browser, token) {
     });
 
     const vpage = await (await contextFor(browser, process.env.VIEWER_TOKEN)).newPage();
-    await step("viewer sees secret status badge but cannot create, edit or archive", async () => {
+    await step("viewer sees secret status badge but cannot create, edit, archive or change usageMode", async () => {
       await vpage.goto(`${BASE}/provider-accounts?archived=true`);
       await vpage.getByTestId("pa-claude-e2e").filter({ hasText: "Chưa có" }).waitFor();
       assert.equal(await vpage.getByRole("button", { name: "Tạo tài khoản" }).count(), 0);
       assert.equal(await vpage.getByRole("button", { name: "Sửa" }).count(), 0);
+      assert.equal(await vpage.getByRole("button", { name: "Đổi chế độ" }).count(), 0);
     });
+
+    if (process.env.ADMIN_TOKEN) {
+      const apage = await (await contextFor(browser, process.env.ADMIN_TOKEN)).newPage();
+      await step("org_admin sees Đổi chế độ button and confirmation dialog with consequence (GEM-5)", async () => {
+        await apage.goto(`${BASE}/provider-accounts`);
+        await apage.getByLabel("Mã (slug)").fill("google-gem5-e2e");
+        await apage.getByLabel("Tên").fill("Google GEM5 E2E");
+        await apage.locator('select[name="provider"]').selectOption("google");
+        await apage.getByRole("button", { name: "Tạo tài khoản" }).click();
+        const row = apage.getByTestId("pa-google-gem5-e2e");
+        await row.waitFor();
+        await row.getByTestId("change-usage-mode-google-gem5-e2e").click();
+        await apage.getByText(/API: nền tảng gọi provider bằng key và tính vào ngân sách/).waitFor();
+        await apage.getByRole("button", { name: "Không" }).click();
+      });
+    }
   } finally {
     await browser.close();
   }

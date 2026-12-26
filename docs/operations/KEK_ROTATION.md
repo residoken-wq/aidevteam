@@ -9,8 +9,8 @@
 
 - Người vận hành có quyền SSH vào VPS chứa Docker stack Control Center.
 - Tài khoản thực hiện (`<actor_github_user_id>`) đã có trong bảng `user_allowlist`.
-- Thư mục KEK trên host (ví dụ `/etc/aidevteam/secrets`) được mount chỉ đọc (`:ro`) vào container `api` (và `worker` nếu bật coding runner) tại đường dẫn khớp `PROVIDER_SECRET_KEK_DIR` (ví dụ `/run/secrets/kek`).
-  - **Lưu ý (`UNVERIFIED`):** Cần kiểm tra file `compose.yaml` trên VPS đã có dòng mount volume cho thư mục KEK hay chưa trước khi thực hiện.
+- Thư mục KEK trên host `/etc/aidevteam/kek` (chủ sở hữu uid `1000` = user `node` trong image, quyền `0500`) được khai báo trong `/opt/aidevteam/host.env` bằng `PROVIDER_SECRET_KEK_HOST_DIR=/etc/aidevteam/kek`; `deploy/compose.yaml` (OPS-18) mount thư mục này chỉ đọc vào `api` và `worker` tại `/run/secrets/kek`, khớp `PROVIDER_SECRET_KEK_DIR`.
+  - Bản `compose.yaml` trên VPS phải có dòng mount này (cài từ release có OPS-18). Bản cũ hơn không mount, nên `db:` secret store không bật được dù `app.env` đã đúng.
 - **Không** xoá file KEK cũ (`aidev-kek-v<OLD>`) trước khi bước kiểm tra `--dry-run` báo `0` bản ghi còn lại. Thiếu file KEK cũ sẽ khiến lệnh `rewrap` dừng và fail closed, đồng thời tiến trình `api` không giải mã được các bản ghi chưa bọc lại.
 
 ---
@@ -19,18 +19,18 @@
 
 ### Bước 1 — Tạo file KEK mới trên host
 
-Tạo 32 byte ngẫu nhiên (256-bit), ghi dạng hex (64 ký tự) vào file `aidev-kek-v<N>` trong thư mục KEK trên host và đặt quyền `0400` (`UNVERIFIED` trên VPS thực tế):
+Tạo 32 byte ngẫu nhiên (256-bit), ghi dạng hex (64 ký tự) vào file `aidev-kek-v<N>` trong thư mục KEK trên host, chủ sở hữu uid `1000`, quyền `0400` (`UNVERIFIED` trên VPS thực tế). File thuộc `root` thì container (user `node`) không đọc được và `db:` store tắt:
 
 ```sh
-sudo install -d -m 0750 -o root -g root /etc/aidevteam/secrets
-openssl rand -hex 32 | sudo tee /etc/aidevteam/secrets/aidev-kek-v<N> >/dev/null
-sudo chmod 0400 /etc/aidevteam/secrets/aidev-kek-v<N>
+openssl rand -hex 32 | sudo tee /etc/aidevteam/kek/aidev-kek-v<N> >/dev/null
+sudo chown 1000:1000 /etc/aidevteam/kek/aidev-kek-v<N>
+sudo chmod 0400 /etc/aidevteam/kek/aidev-kek-v<N>
 ```
 
 Kiểm tra nhanh trên host (`UNVERIFIED`):
-- File `aidev-kek-v<N>` là regular file (không phải symlink), quyền `0400` (không mở cho group/other).
+- File `aidev-kek-v<N>` là regular file (không phải symlink), chủ sở hữu `1000:1000`, quyền `0400` (không mở cho group/other).
 - Không in nội dung file ra terminal/log/chat.
-- File KEK cũ (`aidev-kek-v<OLD>`) vẫn giữ nguyên trong `/etc/aidevteam/secrets`.
+- File KEK cũ (`aidev-kek-v<OLD>`) vẫn giữ nguyên trong `/etc/aidevteam/kek`.
 
 ### Bước 2 — Đặt vào thư mục mount chỉ đọc và kiểm tra biến môi trường
 

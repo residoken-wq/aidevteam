@@ -558,6 +558,12 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/provider-accounts/${b.providerAccountId}/secret`,
   },
+  "PUT /provider-accounts/{id}/usage-mode": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/provider-accounts/${b.providerAccountId}/usage-mode`,
+    body: () => ({ usageMode: "assisted" }),
+  },
 
   // Workers
   "GET /workers": {
