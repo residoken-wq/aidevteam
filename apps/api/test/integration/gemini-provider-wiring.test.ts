@@ -466,15 +466,34 @@ describe("GEM-2 API: provider account defaults and agent model per provider", { 
     ]);
   });
 
+  it("GEM-6: GET /agent-models returns byProvider with google models when GEMINI_CODING_ENABLED=true", async () => {
+    const r = await api().get("/agent-models").set("Cookie", `${SESSION_COOKIE}=${maintA}`).expect(200);
+    expect(r.body).toEqual({
+      provider: "anthropic",
+      models: ["claude-opus-5-5"],
+      defaultModel: "claude-opus-5-5",
+      byProvider: [
+        { provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" },
+        { provider: "google", models: [MODEL], defaultModel: null },
+      ],
+    });
+  });
+
   it("agent model is checked against the bound provider's allowlist on create and update", async () => {
     await pool.query("UPDATE provider_accounts SET license_status = 'approved' WHERE slug IN ('gem2-claude', 'gem2-gemini')");
     // Gemini model on a google account: allowed (in GEMINI_MODEL_ALLOWLIST).
     await write("post", "/agents").send({ slug: "gem2-agent-g", name: "G", model: MODEL, providerAccountSlug: "gem2-gemini" }).expect(201);
-    // Anthropic model on a google account, Gemini model on an anthropic account / no account: refused.
+    // Google agent with no model (null/omitted): allowed on write.
+    await write("post", "/agents").send({ slug: "gem6-agent-g-empty", name: "G Empty", providerAccountSlug: "gem2-gemini" }).expect(201);
+    // Anthropic model or unallowlisted Gemini model on a google account: refused with 422.
     const r1 = await write("post", "/agents")
       .send({ slug: "gem2-agent-x", name: "X", model: "claude-opus-5-5", providerAccountSlug: "gem2-gemini" })
       .expect(422);
     expect(r1.body.message).toBe("model_not_allowed");
+    const rUnlisted = await write("post", "/agents")
+      .send({ slug: "gem6-agent-g-unlisted", name: "G Unlisted", model: "gemini-not-in-allowlist", providerAccountSlug: "gem2-gemini" })
+      .expect(422);
+    expect(rUnlisted.body.message).toBe("model_not_allowed");
     await write("post", "/agents").send({ slug: "gem2-agent-y", name: "Y", model: MODEL, providerAccountSlug: "gem2-claude" }).expect(422);
     await write("post", "/agents").send({ slug: "gem2-agent-z", name: "Z", model: MODEL }).expect(422);
     // Switching account without changing the model re-checks the model against the new provider.
@@ -485,6 +504,9 @@ describe("GEM-2 API: provider account defaults and agent model per provider", { 
     await write("patch", "/agents/gem2-agent-c").send({ providerAccountSlug: "gem2-gemini", model: MODEL }).expect(200);
     // Changing only the model of a google-bound agent uses the Gemini allowlist.
     await write("patch", "/agents/gem2-agent-g").send({ model: "claude-opus-5-5" }).expect(422);
+    expect(
+      (await write("patch", "/agents/gem2-agent-g").send({ model: "gemini-not-in-allowlist" }).expect(422)).body.message,
+    ).toBe("model_not_allowed");
     await write("patch", "/agents/gem2-agent-g").send({ model: null }).expect(200);
   });
 

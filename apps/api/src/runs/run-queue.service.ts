@@ -686,8 +686,9 @@ export class RunQueue {
     }
 
     // Circuit breaker: fetch 5 most recent finished runs of this worker (finished_at DESC), including this run
-    const breakerRes = await client.query<{ error_code: string | null; finished_at: Date }>(
-      `SELECT error_code, finished_at
+    // db_now: compare against the DB clock that wrote finished_at, not Node's clock (FIX-FLAKY-1).
+    const breakerRes = await client.query<{ error_code: string | null; finished_at: Date; db_now: Date }>(
+      `SELECT error_code, finished_at, now() AS db_now
          FROM agent_runs
         WHERE org_id = $1 AND worker_id = $2 AND finished_at IS NOT NULL
         ORDER BY finished_at DESC, id DESC
@@ -700,7 +701,7 @@ export class RunQueue {
       finishedAt: r.finished_at,
     }));
 
-    const breakerOpen = isBreakerOpen(recentRuns);
+    const breakerOpen = isBreakerOpen(recentRuns, breakerRes.rows[0]?.db_now ?? new Date());
 
     const decision = computeRetryDecision(run.errorCode, run.retryCount, breakerOpen, {
       status: run.status,

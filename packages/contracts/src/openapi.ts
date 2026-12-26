@@ -1243,11 +1243,11 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     },
   },
 
-  // AgentModelsController (/agent-models), AGT-1
+  // AgentModelsController (/agent-models), AGT-1 / GEM-6
   {
     method: "GET",
     path: "/agent-models",
-    summary: "List models an agent may be configured with (CODING_MODEL_ALLOWLIST) and the default model",
+    summary: "List models an agent may be configured with (by provider) and the default model",
     permission: "agent:read",
     responses: {
       200: AgentModelsResponseSchema,

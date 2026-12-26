@@ -1,11 +1,17 @@
 "use client";
 
-import type { AgentModelsResponse } from "@aidevteam/contracts";
+import type { AgentModelsByProviderItem, AgentModelsResponse } from "@aidevteam/contracts";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type ChangeEvent, type FormEvent } from "react";
 import { AGENT_TEMPLATES, getAgentTemplate, type AgentTemplateKey } from "../../lib/agent-templates";
 import { sendJson } from "../../lib/api-errors";
+
+export type AgentAccountOption = string | { slug: string; provider: string };
+
+function normalizeAccountOption(item: AgentAccountOption): { slug: string; provider: string | null } {
+  return typeof item === "string" ? { slug: item, provider: null } : { slug: item.slug, provider: item.provider };
+}
 
 export function formatAgentProviderError(
   error: string,
@@ -20,23 +26,68 @@ export function formatAgentProviderError(
   return error;
 }
 
-/** AGT-1: true when the agent's stored model is set but no longer in the allowed list. */
-export function isUnsupportedModel(model: string | null, models: AgentModelsResponse | null): boolean {
-  if (model === null || model === "") return false;
-  return !(models?.models ?? []).includes(model);
+/** GEM-6: resolves the allowed models slice for the selected provider; falls back to anthropic when unbound. */
+export function resolveModelsForProvider(
+  models: AgentModelsResponse | null,
+  provider: string | null = null,
+): AgentModelsByProviderItem | null {
+  if (!models) return null;
+  if (provider === "google") {
+    const google = models.byProvider?.find((entry) => entry.provider === "google");
+    return google
+      ? { provider: "google", models: [...google.models], defaultModel: google.defaultModel }
+      : { provider: "google", models: [], defaultModel: null };
+  }
+  const anthropic = models.byProvider?.find((entry) => entry.provider === "anthropic");
+  return anthropic
+    ? { provider: "anthropic", models: [...anthropic.models], defaultModel: anthropic.defaultModel }
+    : { provider: "anthropic", models: [...models.models], defaultModel: models.defaultModel };
 }
 
-export function defaultModelLabel(models: AgentModelsResponse | null): string {
-  return models ? `(mặc định: ${models.defaultModel})` : "(mặc định)";
+/** GEM-6: clears a previously chosen model when switching to a provider account that does not allow it. */
+export function nextModelAfterAccountChange(
+  currentModel: string,
+  models: AgentModelsResponse | null,
+  nextProvider: string | null,
+): string {
+  if (!currentModel) return "";
+  const allowed = resolveModelsForProvider(models, nextProvider)?.models ?? [];
+  return allowed.includes(currentModel) ? currentModel : "";
+}
+
+/** AGT-1: true when the agent's stored model is set but no longer in the allowed list for its provider. */
+export function isUnsupportedModel(
+  model: string | null,
+  models: AgentModelsResponse | null,
+  provider: string | null = null,
+): boolean {
+  if (model === null || model === "") return false;
+  const resolved = resolveModelsForProvider(models, provider);
+  return !(resolved?.models ?? []).includes(model);
+}
+
+export function defaultModelLabel(models: AgentModelsResponse | null, provider: string | null = null): string {
+  const resolved = resolveModelsForProvider(models, provider);
+  if (!resolved) return "(mặc định)";
+  if (resolved.defaultModel) return `(mặc định: ${resolved.defaultModel})`;
+  return "(để trống)";
 }
 
 /** Model cell in the agent list: the stored model, with a warning when it is no longer allowed. */
-export function AgentModelCell({ model, models }: { model: string | null; models: AgentModelsResponse | null }) {
-  if (!model) return <span className="muted">{defaultModelLabel(models)}</span>;
+export function AgentModelCell({
+  model,
+  models,
+  provider = null,
+}: {
+  model: string | null;
+  models: AgentModelsResponse | null;
+  provider?: string | null;
+}) {
+  if (!model) return <span className="muted">{defaultModelLabel(models, provider)}</span>;
   return (
     <span className="cluster-sm">
       <code>{model}</code>
-      {isUnsupportedModel(model, models) ? (
+      {isUnsupportedModel(model, models, provider) ? (
         <span className="badge badge-warning" data-testid="model-unsupported">
           Model không còn được hỗ trợ
         </span>
@@ -45,20 +96,49 @@ export function AgentModelCell({ model, models }: { model: string | null; models
   );
 }
 
-/** Select of allowed models; empty value = default model (sent as null on edit, omitted on create). */
-export function ModelSelect({ models, defaultValue = "" }: { models: AgentModelsResponse | null; defaultValue?: string }) {
-  const options = models?.models ?? [];
+/** Select of allowed models for a provider; empty value = default/blank model (sent as null on edit, omitted on create). */
+export function ModelSelect({
+  models,
+  provider = null,
+  defaultValue = "",
+  value,
+  onChange,
+}: {
+  models: AgentModelsResponse | null;
+  provider?: string | null;
+  defaultValue?: string;
+  value?: string;
+  onChange?: (next: string) => void;
+}) {
+  const resolved = resolveModelsForProvider(models, provider);
+  const options = resolved?.models ?? [];
+  const emptyGemini = resolved?.provider === "google" && options.length === 0;
+  const selectProps =
+    value !== undefined && onChange !== undefined
+      ? {
+          value: options.includes(value) ? value : "",
+          onChange: (e: ChangeEvent<HTMLSelectElement>) => onChange(e.target.value),
+        }
+      : {
+          defaultValue: options.includes(defaultValue) ? defaultValue : "",
+        };
+
   return (
     <label className="field">
       Model{" "}
-      <select name="model" defaultValue={options.includes(defaultValue) ? defaultValue : ""} data-testid="agent-model-select">
-        <option value="">{defaultModelLabel(models)}</option>
+      <select name="model" {...selectProps} data-testid="agent-model-select">
+        <option value="">{defaultModelLabel(models, provider)}</option>
         {options.map((m) => (
           <option key={m} value={m}>
             {m}
           </option>
         ))}
       </select>
+      {emptyGemini ? (
+        <span className="muted" role="status" data-testid="gemini-models-empty">
+          Chưa có model Gemini được phép (cần cấu hình giá và allowlist)
+        </span>
+      ) : null}
     </label>
   );
 }
@@ -83,10 +163,12 @@ export function CreateAgentForm({
   accounts,
   managers,
   models = null,
+  defaultProviderAccountSlug = "",
 }: {
-  accounts: string[];
+  accounts: AgentAccountOption[];
   managers: string[];
   models?: AgentModelsResponse | null;
+  defaultProviderAccountSlug?: string;
 }) {
   const router = useRouter();
   const errorId = useId();
@@ -98,6 +180,16 @@ export function CreateAgentForm({
   const [title, setTitle] = useState("");
   const [capabilities, setCapabilities] = useState("");
   const [description, setDescription] = useState("");
+  const normalizedAccounts = accounts.map(normalizeAccountOption);
+  const [providerAccountSlug, setProviderAccountSlug] = useState(defaultProviderAccountSlug);
+  const [selectedModel, setSelectedModel] = useState("");
+  const selectedProvider = normalizedAccounts.find((a) => a.slug === providerAccountSlug)?.provider ?? null;
+
+  function onAccountChange(nextSlug: string) {
+    const nextProvider = normalizedAccounts.find((a) => a.slug === nextSlug)?.provider ?? null;
+    setProviderAccountSlug(nextSlug);
+    setSelectedModel((prev) => nextModelAfterAccountChange(prev, models, nextProvider));
+  }
 
   function applyTemplate(nextKey: string) {
     const tpl = getAgentTemplate(nextKey);
@@ -142,12 +234,14 @@ export function CreateAgentForm({
     setSuccess("Đã tạo agent.");
     form.reset();
     applyTemplate("custom");
+    setProviderAccountSlug("");
+    setSelectedModel("");
     router.refresh();
   }
 
   return (
     <div className="stack">
-      {accounts.length === 0 ? (
+      {normalizedAccounts.length === 0 ? (
         <div className="banner-info" role="note" data-testid="no-approved-provider-guidance">
           <strong>Cần một tài khoản provider đã duyệt trước.</strong>{" "}
           Thứ tự thiết lập: tạo tài khoản provider → người có thẩm quyền duyệt giấy phép → quay lại gắn cho agent.{" "}
@@ -200,8 +294,22 @@ export function CreateAgentForm({
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
-      <ModelSelect models={models} />
-      <Select name="providerAccountSlug" label="Tài khoản provider" options={accounts} empty="(chưa gắn)" />
+      <ModelSelect models={models} provider={selectedProvider} value={selectedModel} onChange={setSelectedModel} />
+      <label className="field">
+        Tài khoản provider{" "}
+        <select
+          name="providerAccountSlug"
+          value={providerAccountSlug}
+          onChange={(e) => onAccountChange(e.target.value)}
+        >
+          <option value="">(chưa gắn)</option>
+          {normalizedAccounts.map((o) => (
+            <option key={o.slug} value={o.slug}>
+              {o.slug}
+            </option>
+          ))}
+        </select>
+      </label>
       <Select name="reportsToSlug" label="Báo cáo cho" options={managers} empty="(không có)" />
       <label className="field">
         Năng lực (cách nhau bởi dấu phẩy){" "}
@@ -240,6 +348,7 @@ export function AgentRowActions({
   managers,
   model = null,
   models = null,
+  provider = null,
 }: {
   slug: string;
   name: string;
@@ -248,6 +357,7 @@ export function AgentRowActions({
   managers: string[];
   model?: string | null;
   models?: AgentModelsResponse | null;
+  provider?: string | null;
 }) {
   const router = useRouter();
   const errorId = useId();
@@ -287,7 +397,7 @@ export function AgentRowActions({
         <button type="submit" className="btn-secondary">Lưu cấp trên</button>
       </form>
       <form onSubmit={onModel} aria-label={`Đổi model ${slug}`} className="form-inline-compact">
-        <ModelSelect models={models} defaultValue={model ?? ""} />
+        <ModelSelect models={models} provider={provider} defaultValue={model ?? ""} />
         <button type="submit" className="btn-secondary">Lưu model</button>
       </form>
       <button type="button" className="btn-secondary" onClick={() => patch({ enabled: !enabled })} aria-describedby={error ? errorId : undefined}>

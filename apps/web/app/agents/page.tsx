@@ -1,6 +1,6 @@
 import type { Agent, AgentModelsResponse, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
-import { apiGet, can, type Me } from "../../lib/server-api";
+import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
 import { GuidedEmptyState } from "../../lib/empty-state";
 import { TableWrap } from "../components/ui";
@@ -14,11 +14,17 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   const me = await apiGet<Me>("/auth/me");
   const data = await apiGet<{ items: Agent[] }>(`/agents?archived=${showArchived ? "true" : "false"}&limit=100`);
   const canWrite = can(me, "agent:write");
+  const canReadProviderAccounts = can(me, "provider_account:read");
   const models = data !== null ? await apiGet<AgentModelsResponse>("/agent-models") : null;
+  const allAccounts =
+    data !== null && (canWrite || canReadProviderAccounts)
+      ? ((await apiGet<{ items: ProviderAccount[] }>("/provider-accounts?limit=100"))?.items ?? [])
+      : [];
+  const accountProviderBySlug = Object.fromEntries(allAccounts.map((a) => [a.slug, a.provider]));
   const accounts = canWrite
-    ? ((await apiGet<{ items: ProviderAccount[] }>("/provider-accounts?limit=100"))?.items ?? [])
+    ? allAccounts
         .filter((a) => a.licenseStatus === "approved" && !a.archivedAt)
-        .map((a) => a.slug)
+        .map((a) => ({ slug: a.slug, provider: a.provider }))
     : [];
   const activeAgents = (data?.items ?? []).filter((a) => !a.archivedAt).map((a) => a.slug);
 
@@ -89,26 +95,29 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                     </tr>
                   </thead>
                   <tbody>
-                    {data.items.map((a) => (
-                      <tr key={a.slug} data-testid={`agent-${a.slug}`}>
-                        <td data-label="Mã">{a.slug}</td>
-                        <td data-label="Tên">{a.name}</td>
-                        <td data-label="Chức danh">{a.title ?? "—"}</td>
-                        <td data-label="Model" className="col-secondary"><AgentModelCell model={a.model} models={models} /></td>
-                        <td data-label="Tài khoản provider">{a.providerAccountSlug ?? "—"}</td>
-                        <td data-label="Báo cáo cho" className="col-secondary">{a.reportsToSlug ?? "—"}</td>
-                        <td data-label="Đang làm" className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
-                        <td data-label="Năng lực" className="col-secondary">{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
-                        <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
-                        {canWrite ? (
-                          <td data-label="Thao tác">
-                            {a.archivedAt ? null : (
-                              <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} model={a.model} models={models} />
-                            )}
-                          </td>
-                        ) : null}
-                      </tr>
-                    ))}
+                    {data.items.map((a) => {
+                      const accountProvider = a.providerAccountSlug ? (accountProviderBySlug[a.providerAccountSlug] ?? null) : null;
+                      return (
+                        <tr key={a.slug} data-testid={`agent-${a.slug}`}>
+                          <td data-label="Mã">{a.slug}</td>
+                          <td data-label="Tên">{a.name}</td>
+                          <td data-label="Chức danh">{a.title ?? "—"}</td>
+                          <td data-label="Model" className="col-secondary"><AgentModelCell model={a.model} models={models} provider={accountProvider} /></td>
+                          <td data-label="Tài khoản provider">{a.providerAccountSlug ?? "—"}</td>
+                          <td data-label="Báo cáo cho" className="col-secondary">{a.reportsToSlug ?? "—"}</td>
+                          <td data-label="Đang làm" className="num">Đang làm {a.activeTaskCount} / {a.maxActiveTasks}</td>
+                          <td data-label="Năng lực" className="col-secondary">{a.capabilities && a.capabilities.length > 0 ? a.capabilities.join(", ") : "—"}</td>
+                          <td data-label="Trạng thái">{a.archivedAt ? "Đã lưu trữ" : a.enabled ? "Đang bật" : "Đã tắt"}</td>
+                          {canWrite ? (
+                            <td data-label="Thao tác">
+                              {a.archivedAt ? null : (
+                                <AgentRowActions slug={a.slug} name={a.name} enabled={a.enabled} reportsTo={a.reportsToSlug} managers={activeAgents.filter((s) => s !== a.slug)} model={a.model} models={models} provider={accountProvider} />
+                              )}
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </TableWrap>

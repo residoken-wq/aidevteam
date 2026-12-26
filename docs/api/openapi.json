@@ -8,7 +8,7 @@
   "paths": {
     "/agent-models": {
       "get": {
-        "summary": "List models an agent may be configured with (CODING_MODEL_ALLOWLIST) and the default model",
+        "summary": "List models an agent may be configured with (by provider) and the default model",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -29,12 +29,46 @@
                     },
                     "defaultModel": {
                       "type": "string"
+                    },
+                    "byProvider": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "anthropic",
+                              "google"
+                            ]
+                          },
+                          "models": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "defaultModel": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "provider",
+                          "models",
+                          "defaultModel"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
                     "provider",
                     "models",
-                    "defaultModel"
+                    "defaultModel",
+                    "byProvider"
                   ],
                   "additionalProperties": false
                 }
