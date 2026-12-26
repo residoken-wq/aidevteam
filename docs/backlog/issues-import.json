@@ -1913,7 +1913,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở · FIX-05B residoken-wq/aidevteam#297 MERGED, lên production trong 0.9.2 (21/12/2026); /auth/* của KI-008 còn mở · P10-01C residoken-wq/aidevteam#325 MERGED (21/12/2026), chưa release: test abuse cho endpoint CSKH 0.9.1/0.9.2 · FIX-05C residoken-wq/aidevteam#326 MERGED (21/12/2026), chưa release: /auth/* qua route handler gắn security headers, đóng phần còn lại của KI-008 trong code",
+      "notes": "P10-01A MERGED residoken-wq/aidevteam#172: 24 test API + 4 test web cho 8 nhóm lạm dụng, ABUSE_TEST_REPORT.md; không có Critical/High. F-01..F-03 (null byte → 500) sửa ở FIX-01 #173 (MERGED); F-04 (header bảo mật ở api) chờ Owner quyết định. Phần B: pentest thủ công trước go-live · FIX-05B PR residoken-wq/aidevteam#297 (chờ Owner): route handler /api/* gắn header bảo mật cả khi api lỗi (KI-008 phần /api); /auth/* còn mở · FIX-05B residoken-wq/aidevteam#297 MERGED, lên production trong 0.9.2 (21/12/2026); /auth/* của KI-008 còn mở · P10-01C residoken-wq/aidevteam#325 MERGED (21/12/2026), chưa release: test abuse cho endpoint CSKH 0.9.1/0.9.2 · FIX-05C residoken-wq/aidevteam#326 MERGED (21/12/2026), chưa release: /auth/* qua route handler gắn security headers, đóng phần còn lại của KI-008 trong code · P10-01D residoken-wq/aidevteam#410 MERGED (26/12/2026), chưa release: test lạm dụng cho endpoint key/usage-mode (SEC-3/GEM-3/GEM-5); F-05 (Low, body form-urlencoded được chấp nhận trên PUT JSON) chờ Owner quyết harden hay chấp nhận",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P6-12,P8-11",
@@ -2427,6 +2427,71 @@
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "GEM-2",
       "acceptance": "Response tương thích ngược; cờ tắt không có google; google chỉ lấy model trong allowlist; form lọc theo provider và báo khi rỗng"
+    },
+    {
+      "id": "FIX-FLAKY-1",
+      "title": "[FIX-FLAKY-1] Circuit breaker so finished_at (DB) với đồng hồ Node; test run-retries AC-6 chập chờn",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "Lỗi thật: PG nhanh hơn Node 7–10 ms → age < 0 → breaker không mở; sửa bằng now() AS db_now · MERGED residoken-wq/aidevteam#411 (26/12/2026), chưa release",
+      "source": "apps/api/test/integration/run-retries.test.ts",
+      "depends_on": "P4-08",
+      "acceptance": "Test hồi quy ghim Node chậm hơn DB đỏ khi bỏ bản sửa; run-retries ×15 không lỗi"
+    },
+    {
+      "id": "AUDIT-CLOCK-1",
+      "title": "[AUDIT-CLOCK-1] Rà lỗi lệch đồng hồ PostgreSQL ↔ Node",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "docs/reports/CLOCK_SKEW_AUDIT.md: 11 điểm (2 High, 5 Med, 4 Low) + test tái hiện clock-skew-audit.test.ts · MERGED residoken-wq/aidevteam#412 (26/12/2026)",
+      "source": "docs/reports/CLOCK_SKEW_AUDIT.md",
+      "depends_on": "FIX-FLAKY-1",
+      "acceptance": "Mỗi điểm có file:line, hướng lỗi, mức rủi ro, đề xuất; High/Med có test tái hiện"
+    },
+    {
+      "id": "FIX-CLOCK-2",
+      "title": "[FIX-CLOCK-2] Sửa lệch đồng hồ #2–#6 (runner credential, support embed token/nonce, retention run_events/CSKH)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "MERGED",
+      "notes": "So trong SQL bằng now(); không chạm admin.ts · MERGED residoken-wq/aidevteam#413 (26/12/2026), chưa release",
+      "source": "docs/reports/CLOCK_SKEW_AUDIT.md",
+      "depends_on": "AUDIT-CLOCK-1",
+      "acceptance": "Test #2–#6 chuyển từ it.fails sang it; mutation đỏ đúng chỗ"
+    },
+    {
+      "id": "FIX-CLOCK-3",
+      "title": "[FIX-CLOCK-3] Đồng bộ đồng hồ DB cho màn hình/dịch vụ hiển thị (#8–#11)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "IN_PROGRESS",
+      "notes": "approval-queues, budgets, usage-analytics, release-calendar, consent_at; giao agy1 26/12/2026",
+      "source": "docs/reports/CLOCK_SKEW_AUDIT.md",
+      "depends_on": "FIX-CLOCK-2",
+      "acceptance": "Không chạm admin.ts; test biên tháng và consent_at = created_at"
+    },
+    {
+      "id": "FIX-CLOCK-7",
+      "title": "[FIX-CLOCK-7] Release eligibility / deploy gate / train / hotfix dùng đồng hồ DB (#7)",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "Chờ Owner quyết (logic gate release và TTL approval trong admin.ts, contracts release-eligibility/deploy-gate/hotfix); test #7a/#7b đang it.fails",
+      "source": "docs/reports/CLOCK_SKEW_AUDIT.md",
+      "depends_on": "AUDIT-CLOCK-1",
+      "acceptance": "Approval hết TTL theo DB bị từ chối dù Node chậm hơn DB; test #7a/#7b chuyển sang it"
     }
   ]
 }
