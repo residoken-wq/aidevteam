@@ -1,6 +1,6 @@
 /**
  * P2-07 + MO-06b — browser E2E for provider accounts:
- * create without secretRef (shows "Chưa có" + Platform Operator admin CLI guidance) →
+ * create without secretRef (shows "Chưa có", no key form for maintainer — SEC-3) →
  * direct API POST with secretRef refused (422) → edit name → archive; viewer is read-only.
  * Fake data only. See tests/e2e/README.md.
  */
@@ -30,7 +30,7 @@ async function contextFor(browser, token) {
     const page = await (await contextFor(browser, process.env.MAINT_TOKEN)).newPage();
     page.on("dialog", (d) => d.accept());
 
-    await step("maintainer creates a provider account without secretRef and sees missing badge + CLI guidance", async () => {
+    await step("maintainer creates a provider account without secretRef and sees missing badge and no key form (SEC-3: only org_admin with passkey sets keys)", async () => {
       await page.goto(`${BASE}/provider-accounts`);
       assert.equal(await page.locator('input[name="secretRef"]').count(), 0);
       await page.getByLabel("Mã (slug)").fill("claude-e2e");
@@ -38,7 +38,8 @@ async function contextFor(browser, token) {
       await page.locator('select[name="provider"]').selectOption("anthropic");
       await page.getByRole("button", { name: "Tạo tài khoản" }).click();
       const row = page.getByTestId("pa-claude-e2e");
-      await row.filter({ hasText: "Chưa có" }).filter({ hasText: "Platform Operator đặt bằng admin CLI" }).waitFor();
+      await row.filter({ hasText: "Chưa có" }).waitFor();
+      assert.equal(await row.locator('input[type="password"]').count(), 0);
     });
 
     await step("direct API request attempting to set secretRef is refused with 422", async () => {

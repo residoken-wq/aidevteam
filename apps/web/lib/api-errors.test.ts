@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 import { apiErrorMessage } from "./api-errors";
 
 describe("apiErrorMessage", () => {
-  it("maps SEC-2 passkey gates", () => {
+  it("maps SEC-2 passkey gates and SEC-3 secret store errors", () => {
     expect(apiErrorMessage(403, { message: "fresh_login_required" })).toMatch(/đăng nhập lại/);
     expect(apiErrorMessage(403, { message: "step_up_required" })).toMatch(/xác thực lại bằng passkey/);
+    expect(apiErrorMessage(503, { message: "secret_store_unavailable" })).toBe(
+      "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.",
+    );
+    expect(apiErrorMessage(422, { message: "provider_mismatch" })).toMatch(/Anthropic/);
+    expect(apiErrorMessage(422, { message: "license_not_approved" })).toMatch(/Đã duyệt/);
   });
 
   it("lists validation issues by field", () => {

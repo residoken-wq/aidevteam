@@ -27,6 +27,9 @@ import {
   ProviderAccountLicenseChangeSchema,
   ProviderAccountListQuerySchema,
   ProviderAccountSchema,
+  ProviderAccountSecretClearResponseSchema,
+  ProviderAccountSecretSetResponseSchema,
+  ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
 } from "./provider-account";
 import {
@@ -1114,6 +1117,34 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       422: ErrorResponseSchema,
     },
   },
+  {
+    method: "PUT",
+    path: "/provider-accounts/{id}/secret",
+    summary: "Set or rotate encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+    permission: "provider_secret:write",
+    request: ProviderAccountSecretSetSchema,
+    responses: {
+      200: ProviderAccountSecretSetResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/provider-accounts/{id}/secret",
+    summary: "Clear encrypted Anthropic API key for a provider account (SEC-3, requires passkey step-up)",
+    permission: "provider_secret:write",
+    responses: {
+      200: ProviderAccountSecretClearResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
 
   // WorkersController (/workers)
   {
@@ -1850,6 +1881,36 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/platform/orgs/{orgSlug}/provider-accounts/{id}/secret",
+    summary: "Set or rotate encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+    permission: "platform:org:write",
+    request: ProviderAccountSecretSetSchema,
+    responses: {
+      200: ProviderAccountSecretSetResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/platform/orgs/{orgSlug}/provider-accounts/{id}/secret",
+    summary: "Clear encrypted Anthropic API key for an org provider account (platform admin + step-up, SEC-3)",
+    permission: "platform:org:write",
+    responses: {
+      200: ProviderAccountSecretClearResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 

@@ -17,6 +17,9 @@ import { MembersController } from "./org/members.controller";
 import { ProjectStatsController } from "./projects/project-stats.controller";
 import { ProjectsController } from "./projects/projects.controller";
 import { ProviderAccountsController } from "./provider-accounts/provider-accounts.controller";
+import { ProviderAccountSecretService } from "./provider-accounts/provider-account-secret.service";
+import { ProviderSecretNotificationService } from "./providers/provider-secret-notifications";
+import type { EmailTransport } from "./notifications/email-sender";
 import { WorkersController } from "./workers/workers.controller";
 import { AgentMonitorController } from "./agent-monitor/agent-monitor.controller";
 import { AgentMonitorService } from "./agent-monitor/agent-monitor.service";
@@ -94,6 +97,7 @@ import {
   GITHUB_REPO_SYNC_FETCH,
   GITHUB_REPO_SYNC_PRIVATE_KEY,
   MOCK_RUNNER,
+  PROVIDER_SECRET_EMAIL_TRANSPORT,
   SUPPORT_SECRET_RESOLVER,
   WEBAUTHN_VERIFIER,
   WORKER_RUN_DEPS,
@@ -179,6 +183,8 @@ export interface AppOptions {
   llmProxyFetch?: typeof fetch;
   /** SEC-2 test hook: override WebAuthn verifier at boundary (production uses @simplewebauthn/server). */
   webauthnVerifier?: WebAuthnVerifier;
+  /** SEC-3 test hook: override SMTP transport for provider secret change notifications. */
+  providerSecretEmailTransport?: EmailTransport | null;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -244,8 +250,14 @@ export class AppModule {
           provide: WEBAUTHN_VERIFIER,
           useValue: options.webauthnVerifier ?? new SimpleWebAuthnVerifier(),
         },
+        {
+          provide: PROVIDER_SECRET_EMAIL_TRANSPORT,
+          useValue: options.providerSecretEmailTransport ?? null,
+        },
         AuthService,
         PasskeyService,
+        ProviderSecretNotificationService,
+        ProviderAccountSecretService,
         HealthService,
         RbacService,
         RateLimitService,

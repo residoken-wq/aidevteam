@@ -1,10 +1,20 @@
-import { Body, ConflictException, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from "@nestjs/common";
-import { OrgCreateSchema, OrgListQuerySchema, OrgUpdateSchema, SlugSchema, type Org } from "@aidevteam/contracts";
+import { Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
+import {
+  OrgCreateSchema,
+  OrgListQuerySchema,
+  OrgUpdateSchema,
+  ProviderAccountSecretSetSchema,
+  SlugSchema,
+  type Org,
+  type ProviderAccountSecretClearResponse,
+  type ProviderAccountSecretSetResponse,
+} from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import type { Request } from "express";
 import { writeAudit } from "../audit";
+import { ProviderAccountSecretService } from "../provider-accounts/provider-account-secret.service";
 import { getAuth } from "../rbac/auth-context";
-import { RequirePlatformPermission } from "../rbac/decorators";
+import { RequirePlatformPermission, RequireRecentStepUp } from "../rbac/decorators";
 import { DB_POOL } from "../tokens";
 import { parseOr422, rethrowConflict } from "../validation";
 
@@ -34,7 +44,10 @@ const toDto = (r: Row): Org => ({
  */
 @Controller("platform/orgs")
 export class PlatformOrgsController {
-  constructor(@Inject(DB_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(DB_POOL) private readonly pool: Pool,
+    private readonly providerAccountSecrets: ProviderAccountSecretService,
+  ) {}
 
   @RequirePlatformPermission("platform:org:read")
   @Get()
@@ -108,6 +121,49 @@ export class PlatformOrgsController {
     if (!r.rows[0]) throw new ConflictException({ statusCode: 409, message: "org_not_archived" });
     await this.audit(req, "org.restored", r.rows[0]);
     return toDto(r.rows[0]);
+  }
+
+  /** Set or rotate an encrypted Anthropic API key for any org's provider account (platform admin + step-up, SEC-3). */
+  @RequirePlatformPermission("platform:org:write")
+  @RequireRecentStepUp()
+  @Put(":orgSlug/provider-accounts/:id/secret")
+  @HttpCode(200)
+  async setProviderSecret(
+    @Req() req: Request,
+    @Param("orgSlug") orgSlug: string,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<ProviderAccountSecretSetResponse> {
+    const input = parseOr422(ProviderAccountSecretSetSchema, body);
+    const org = await this.find(orgSlug);
+    if (org.archived_at) throw new ConflictException({ statusCode: 409, message: "org_archived" });
+    return this.providerAccountSecrets.setSecret({
+      orgId: org.id,
+      orgSlug: org.slug,
+      accountIdOrSlug: id,
+      apiKey: input.apiKey,
+      actorGithubUserId: getAuth(req).githubUserId,
+    });
+  }
+
+  /** Clear an encrypted Anthropic API key for any org's provider account (platform admin + step-up, SEC-3). */
+  @RequirePlatformPermission("platform:org:write")
+  @RequireRecentStepUp()
+  @Delete(":orgSlug/provider-accounts/:id/secret")
+  @HttpCode(200)
+  async clearProviderSecret(
+    @Req() req: Request,
+    @Param("orgSlug") orgSlug: string,
+    @Param("id") id: string,
+  ): Promise<ProviderAccountSecretClearResponse> {
+    const org = await this.find(orgSlug);
+    if (org.archived_at) throw new ConflictException({ statusCode: 409, message: "org_archived" });
+    return this.providerAccountSecrets.clearSecret({
+      orgId: org.id,
+      orgSlug: org.slug,
+      accountIdOrSlug: id,
+      actorGithubUserId: getAuth(req).githubUserId,
+    });
   }
 
   private async find(slug: string): Promise<Row> {

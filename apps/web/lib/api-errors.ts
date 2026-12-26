@@ -95,6 +95,10 @@ const SPECIFIC_422: Record<string, string> = {
   path_forbidden: "Đường dẫn không được phép hoặc thuộc danh sách cấm (denylist).",
   kb_content_contains_sensitive_data: "Nội dung hoặc tiêu đề chứa dữ liệu nhạy cảm (token, secret, email, SĐT hoặc CCCD). Vui lòng xoá thông tin nhạy cảm trước khi lưu.",
   contract_not_approved: "Hợp đồng chưa được duyệt, không thể giao việc cho agent coding.",
+  provider_mismatch: "Chỉ hỗ trợ đặt API key cho tài khoản provider Anthropic.",
+  license_not_approved: "Tài khoản provider phải ở trạng thái giấy phép Đã duyệt trước khi đặt API key.",
+  account_archived: "Tài khoản provider đã lưu trữ, không thể thay đổi API key.",
+  invalid_api_key: "API key không hợp lệ (độ dài 16–512 ký tự ASCII in được, không chứa khoảng trắng).",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
@@ -129,6 +133,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 503 && typeof b.message === "string" && b.message === "passkey_unavailable") {
     return "Xác thực passkey chưa được cấu hình trên máy chủ.";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "secret_store_unavailable") {
+    return "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.";
   }
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";

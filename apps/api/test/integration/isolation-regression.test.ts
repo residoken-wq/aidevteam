@@ -57,14 +57,30 @@ let orgAUnassignedMarkers: string[] = [];
 type OrgDbSnapshot = Record<string, { count: number; maxUpdated: string | null }>;
 let initialOrgBSnapshot: OrgDbSnapshot = {};
 
-async function sessionFor(githubUserId: number, activeOrgSlug: string): Promise<string> {
+async function sessionFor(
+  githubUserId: number,
+  activeOrgSlug: string,
+  withStepUp = false,
+): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   const orgRes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1", [activeOrgSlug]);
   const activeOrgId = orgRes.rows[0]!.id;
+  let stepUpCredId: string | null = null;
+  if (withStepUp) {
+    const cred = await pool.query<{ id: string }>(
+      `INSERT INTO webauthn_credentials (user_id, credential_id, label, public_key, sign_count)
+       SELECT id, $2, 'iso-test-passkey', '\\x01020304'::bytea, 1
+         FROM users WHERE github_user_id = $1
+       RETURNING id`,
+      [githubUserId, `iso-cred-${githubUserId}-${randomBytes(8).toString("hex")}`],
+    );
+    stepUpCredId = cred.rows[0]!.id;
+  }
   await pool.query(
-    `INSERT INTO sessions (user_id, token_hash, expires_at, active_org_id)
-     SELECT id, $2, now() + interval '1 hour', $3 FROM users WHERE github_user_id = $1`,
-    [githubUserId, createHash("sha256").update(token).digest(), activeOrgId],
+    `INSERT INTO sessions (user_id, token_hash, expires_at, active_org_id, step_up_at, step_up_credential_id)
+     SELECT id, $2, now() + interval '1 hour', $3, CASE WHEN $4::uuid IS NOT NULL THEN now() ELSE NULL END, $4
+       FROM users WHERE github_user_id = $1`,
+    [githubUserId, createHash("sha256").update(token).digest(), activeOrgId, stepUpCredId],
   );
   return token;
 }
@@ -681,7 +697,7 @@ beforeAll(async () => {
   await grantRole(pool, 900000005, "org-test-b", "org_admin");
   await grantRole(pool, 900000006, "org-test-b", "project_member");
 
-  tokens.admin_a = await sessionFor(900000001, "org-test-a");
+  tokens.admin_a = await sessionFor(900000001, "org-test-a", true);
   tokens.pm_a = await sessionFor(900000004, "org-test-a");
   tokens.admin_b = await sessionFor(900000005, "org-test-b");
 
@@ -1086,6 +1102,21 @@ describe("Cross-org isolation: list, search, export, dashboard & analytics (admi
 
     const platGetRes = await sendReq("get", `/platform/orgs/${orgB.orgSlug}`, "admin_a");
     expect(platGetRes.status).toBe(403);
+
+    const platSecretPutRes = await sendReq(
+      "put",
+      `/platform/orgs/${orgB.orgSlug}/provider-accounts/${orgB.providerAccountId}/secret`,
+      "admin_a",
+      { body: { apiKey: ["sk", "ant", "iso", "test", "0123456789abcdef"].join("-") } },
+    );
+    expect(platSecretPutRes.status).toBe(403);
+
+    const platSecretDelRes = await sendReq(
+      "delete",
+      `/platform/orgs/${orgB.orgSlug}/provider-accounts/${orgB.providerAccountId}/secret`,
+      "admin_a",
+    );
+    expect(platSecretDelRes.status).toBe(403);
   });
 });
 
