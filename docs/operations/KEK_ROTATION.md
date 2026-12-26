@@ -91,7 +91,7 @@ docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env
 Sau khi `--dry-run` báo `0` bản ghi dùng phiên bản cũ (`UNVERIFIED` trên VPS thực tế):
 
 ```sh
-sudo rm /etc/aidevteam/secrets/aidev-kek-v<OLD>
+sudo rm /etc/aidevteam/kek/aidev-kek-v<OLD>
 docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
 ```
 
