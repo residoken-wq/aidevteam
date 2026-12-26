@@ -58,9 +58,9 @@ export class BudgetsService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
-  async getOrgBudgets(orgId: string, now: Date = new Date()): Promise<OrgBudgetsResponse> {
-    const orgRes = await this.pool.query<{ slug: string; timezone: string }>(
-      "SELECT slug, timezone FROM orgs WHERE id = $1 AND archived_at IS NULL",
+  async getOrgBudgets(orgId: string, now?: Date): Promise<OrgBudgetsResponse> {
+    const orgRes = await this.pool.query<{ slug: string; timezone: string; db_now: Date }>(
+      "SELECT slug, timezone, now() AS db_now FROM orgs WHERE id = $1 AND archived_at IS NULL",
       [orgId],
     );
     const orgRow = orgRes.rows[0];
@@ -68,8 +68,9 @@ export class BudgetsService {
       throw new NotFoundException();
     }
 
+    const effectiveNow = now ?? orgRow.db_now;
     const timezone = orgRow.timezone;
-    const month = getCurrentMonthInTimezone(timezone, now);
+    const month = getCurrentMonthInTimezone(timezone, effectiveNow);
     const range = getMonthRangeUtc(month, timezone);
 
     const [orgBudgetRes, orgUsageRes, accountsRes, accountUsageRes] = await Promise.all([
@@ -216,7 +217,7 @@ export class BudgetsService {
       timezone,
       month,
       rangeUtc: { from: range.from, to: range.to },
-      generatedAt: now.toISOString(),
+      generatedAt: effectiveNow.toISOString(),
       orgBudgets,
       accountBudgets,
     });

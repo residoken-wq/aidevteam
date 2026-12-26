@@ -23,8 +23,8 @@ export class ReleaseCalendarController {
     const q = parseOr422(ReleaseCalendarQuerySchema, query);
     const org = getOrg(req);
     const auth = getAuth(req);
-    const timezone = await this.service.getOrgTimezone(org.orgId);
-    const resolved = resolveReleaseCalendarMonth(q.month, new Date(), timezone);
+    const { timezone, now } = await this.service.getOrgTimezoneAndNow(org.orgId);
+    const resolved = resolveReleaseCalendarMonth(q.month, now, timezone);
     if (!resolved.ok) {
       throw new UnprocessableEntityException({
         statusCode: 422,

@@ -33,8 +33,8 @@ export class UsageAnalyticsController {
     }
 
     const orgId = getOrg(req).orgId;
-    const timezone = await this.usageService.getOrgTimezone(orgId);
-    const resolved = resolveUsageMonth(parsedQuery.data.month, new Date(), timezone);
+    const { timezone, now } = await this.usageService.getOrgTimezoneAndNow(orgId);
+    const resolved = resolveUsageMonth(parsedQuery.data.month, now, timezone);
     if (!resolved.ok) {
       throw new BadRequestException({
         statusCode: 400,

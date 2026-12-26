@@ -102,6 +102,18 @@ export class UsageAnalyticsService {
     return res.rows[0]?.timezone ?? USAGE_TIMEZONE;
   }
 
+  async getOrgTimezoneAndNow(orgId: string): Promise<{ timezone: string; now: Date }> {
+    const res = await this.pool.query<{ timezone: string; now: Date }>(
+      "SELECT timezone, now() AS now FROM orgs WHERE id = $1 AND archived_at IS NULL",
+      [orgId],
+    );
+    if (res.rows[0]) {
+      return { timezone: res.rows[0].timezone, now: res.rows[0].now };
+    }
+    const nowRes = await this.pool.query<{ now: Date }>("SELECT now() AS now");
+    return { timezone: USAGE_TIMEZONE, now: nowRes.rows[0]!.now };
+  }
+
   async getMonthlyUsage(params: {
     orgId: string;
     month: string;
