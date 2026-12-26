@@ -20,10 +20,16 @@ vi.mock("../../lib/server-api", async (importOriginal) => {
   };
 });
 
-import { CreateProviderAccountForm, ProviderAccountRowActions } from "./forms";
+import {
+  CreateProviderAccountForm,
+  deleteProviderSecretAction,
+  ProviderAccountRowActions,
+  ProviderSecretActions,
+  submitProviderSecret,
+} from "./forms";
 import ProviderAccountsPage from "./page";
 
-const me: Me = {
+const adminMe: Me = {
   githubUserId: 900000001,
   githubLogin: "test-org-admin",
   orgs: [{ slug: "org-test-a", roles: ["org_admin"] }],
@@ -35,58 +41,231 @@ const me: Me = {
   platformPermissions: [],
 };
 
-describe("ProviderAccountsPage secretRefStatus & operator-only guidance (MO-06b)", () => {
+const maintainerMe: Me = {
+  githubUserId: 900000003,
+  githubLogin: "test-maintainer",
+  orgs: [{ slug: "org-test-a", roles: ["maintainer"] }],
+  activeOrg: {
+    slug: "org-test-a",
+    roles: ["maintainer"],
+    permissions: Array.from(ROLE_PERMISSIONS.maintainer),
+  },
+  platformPermissions: [],
+};
+
+const sampleAccounts: ProviderAccount[] = [
+  {
+    slug: "claude-test-01",
+    name: "Claude Test Configured",
+    provider: "anthropic",
+    secretRefStatus: "configured",
+    keyHint: "abcd",
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-25T05:00:00.000Z",
+  },
+  {
+    slug: "claude-test-02",
+    name: "Claude Test Missing",
+    provider: "anthropic",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: "Pending org_admin setup",
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  },
+  {
+    slug: "google-agy-01",
+    name: "Google Assisted",
+    provider: "google",
+    secretRefStatus: "missing",
+    keyHint: null,
+    description: null,
+    licenseStatus: "approved",
+    archivedAt: null,
+    createdAt: "2026-12-20T00:00:00.000Z",
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  },
+];
+
+describe("ProviderAccountsPage write-only secret UI (SEC-3)", () => {
   beforeEach(() => {
     mockApiGet.mockReset();
   });
 
-  it("renders configured/missing badges and Platform Operator admin CLI guidance without secretRef input or values", async () => {
-    const accounts: ProviderAccount[] = [
-      {
-        slug: "claude-test-01",
-        name: "Claude Test Configured",
-        provider: "anthropic",
-        secretRefStatus: "configured",
-        description: null,
-        licenseStatus: "approved",
-        archivedAt: null,
-        createdAt: "2026-12-20T00:00:00.000Z",
-        updatedAt: "2026-12-20T00:00:00.000Z",
-      },
-      {
-        slug: "claude-test-02",
-        name: "Claude Test Missing",
-        provider: "anthropic",
-        secretRefStatus: "missing",
-        description: "Pending operator setup",
-        licenseStatus: "unverified",
-        archivedAt: null,
-        createdAt: "2026-12-20T00:00:00.000Z",
-        updatedAt: "2026-12-20T00:00:00.000Z",
-      },
-    ];
-    mockApiGet.mockResolvedValueOnce(me);
-    mockApiGet.mockResolvedValueOnce({ items: accounts });
+  it("renders configured hint+date, missing badge, Không cần for google, passkey link, and secret buttons for org_admin", async () => {
+    mockApiGet.mockResolvedValueOnce(adminMe);
+    mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
 
     const html = renderToStaticMarkup(
       await ProviderAccountsPage({ searchParams: Promise.resolve({}) }),
     );
-    expect(html).toContain("Đã cấu hình");
+    expect(html).toContain("Đã cấu hình · …abcd · ");
     expect(html).toContain("Chưa có");
-    expect(html).toContain("Platform Operator đặt bằng admin CLI");
+    expect(html).toContain("Không cần");
+    expect(html).not.toContain("Platform Operator đặt bằng admin CLI");
+    expect(html).toContain("Đặt key");
+    expect(html).toContain("Thay key");
+    expect(html).toContain("Xoá key");
+    expect(html).toContain('/profile#account-security-heading');
+    expect(html).toContain("Bảo mật tài khoản");
     expect(html).not.toContain('name="secretRef"');
     expect(html).not.toContain("AIDEV_SECRET_");
   });
 
-  it("create and row-action forms do not contain any secretRef input", () => {
+  it("hides Đặt key / Thay key / Xoá key buttons when user lacks provider_secret:write (maintainer)", async () => {
+    mockApiGet.mockResolvedValueOnce(maintainerMe);
+    mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
+
+    const html = renderToStaticMarkup(
+      await ProviderAccountsPage({ searchParams: Promise.resolve({}) }),
+    );
+    expect(html).toContain("Đã cấu hình · …abcd · ");
+    expect(html).not.toContain("Đặt key");
+    expect(html).not.toContain("Thay key");
+    expect(html).not.toContain("Xoá key");
+  });
+
+  it("secret form uses password input with autocomplete=off and never renders secretRef inputs", () => {
+    const formHtml = renderToStaticMarkup(
+      createElement(ProviderSecretActions, {
+        slug: "claude-test-01",
+        secretRefStatus: "missing",
+        defaultFormOpen: true,
+      }),
+    );
+    expect(formHtml).toContain('type="password"');
+    expect(formHtml).toMatch(/autocomplete="off"/i);
+
     const createHtml = renderToStaticMarkup(createElement(CreateProviderAccountForm));
     expect(createHtml).not.toContain('name="secretRef"');
-    expect(createHtml).toContain("Platform Operator đặt bằng admin CLI");
+    expect(createHtml).not.toContain("Platform Operator đặt bằng admin CLI");
 
     const rowHtml = renderToStaticMarkup(
-      createElement(ProviderAccountRowActions, { slug: "claude-test-01", name: "Claude Test", description: "Desc" }),
+      createElement(ProviderAccountRowActions, {
+        slug: "claude-test-01",
+        name: "Claude Test",
+        description: "Desc",
+      }),
     );
     expect(rowHtml).not.toContain('name="secretRef"');
-    expect(rowHtml).not.toContain("Đổi tham chiếu");
+  });
+
+  it("submitProviderSecret calls performStepUp before PUT and clears input state on both success and failure", async () => {
+    const fakeKey = ["sk", "ant", "web", "test", "0123456789abcdef"].join("-");
+
+    // 1. Success path: clearInput runs, performStepUp runs BEFORE PUT
+    const calls: string[] = [];
+    let stateValue = fakeKey;
+    const okRes = await submitProviderSecret({
+      slug: "claude-test-01",
+      apiKey: stateValue,
+      clearInput: () => {
+        stateValue = "";
+        calls.push("clearInput");
+      },
+      deps: {
+        performStepUpFn: async () => {
+          calls.push("performStepUp");
+          return { ok: true, stepUpExpiresAt: "2026-12-25T12:00:00.000Z" };
+        },
+        sendJsonFn: (async (method: string, url: string, body?: unknown) => {
+          calls.push(`${method} ${url}`);
+          expect(body).toEqual({ apiKey: fakeKey });
+          return {
+            ok: true,
+            data: {
+              status: "configured",
+              keyHint: fakeKey.slice(-4),
+              kekVersion: 1,
+              updatedAt: "2026-12-25T12:00:00.000Z",
+            },
+          };
+        }) as never,
+      },
+    });
+    expect(okRes).toEqual({ ok: true });
+    expect(stateValue).toBe("");
+    expect(calls).toEqual([
+      "clearInput",
+      "performStepUp",
+      "PUT /api/provider-accounts/claude-test-01/secret",
+    ]);
+
+    // 2. Step-up failure path: clearInput runs, PUT is NOT called
+    stateValue = fakeKey;
+    const failStepUpCalls: string[] = [];
+    const stepFail = await submitProviderSecret({
+      slug: "claude-test-01",
+      apiKey: stateValue,
+      clearInput: () => {
+        stateValue = "";
+      },
+      deps: {
+        performStepUpFn: async () => ({
+          ok: false,
+          status: 400,
+          code: "step_up_failed",
+          error: "Xác thực passkey thất bại.",
+        }),
+        sendJsonFn: (async () => {
+          failStepUpCalls.push("unexpected_put");
+          return { ok: true, data: null };
+        }) as never,
+      },
+    });
+    expect(stepFail).toEqual({ ok: false, error: "Xác thực passkey thất bại." });
+    expect(stateValue).toBe("");
+    expect(failStepUpCalls).toEqual([]);
+
+    // 3. API 503 error path: clearInput runs, error propagated
+    stateValue = fakeKey;
+    const kekFail = await submitProviderSecret({
+      slug: "claude-test-01",
+      apiKey: stateValue,
+      clearInput: () => {
+        stateValue = "";
+      },
+      deps: {
+        performStepUpFn: async () => ({ ok: true, stepUpExpiresAt: "2026-12-25T12:00:00.000Z" }),
+        sendJsonFn: (async () => ({
+          ok: false,
+          status: 503,
+          code: "secret_store_unavailable",
+          error: "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.",
+        })) as never,
+      },
+    });
+    expect(kekFail).toEqual({
+      ok: false,
+      error: "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.",
+    });
+    expect(stateValue).toBe("");
+  });
+
+  it("deleteProviderSecretAction calls performStepUp before DELETE", async () => {
+    const calls: string[] = [];
+    const res = await deleteProviderSecretAction({
+      slug: "claude-test-01",
+      deps: {
+        performStepUpFn: async () => {
+          calls.push("performStepUp");
+          return { ok: true, stepUpExpiresAt: "2026-12-25T12:00:00.000Z" };
+        },
+        sendJsonFn: (async (method: string, url: string) => {
+          calls.push(`${method} ${url}`);
+          return { ok: true, data: { status: "missing" } };
+        }) as never,
+      },
+    });
+    expect(res).toEqual({ ok: true });
+    expect(calls).toEqual([
+      "performStepUp",
+      "DELETE /api/provider-accounts/claude-test-01/secret",
+    ]);
   });
 });
