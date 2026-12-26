@@ -19680,6 +19680,182 @@
         ]
       }
     },
+    "/provider-accounts/{id}/usage-mode": {
+      "put": {
+        "summary": "Change provider account usageMode (api|assisted, GEM-5, requires passkey step-up)",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slug": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "anthropic",
+                        "openai",
+                        "google",
+                        "github",
+                        "other"
+                      ]
+                    },
+                    "usageMode": {
+                      "type": "string",
+                      "enum": [
+                        "api",
+                        "assisted"
+                      ]
+                    },
+                    "secretRefStatus": {
+                      "type": "string",
+                      "enum": [
+                        "configured",
+                        "missing"
+                      ]
+                    },
+                    "keyHint": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 4,
+                          "maxLength": 4
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "description": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "licenseStatus": {
+                      "type": "string",
+                      "enum": [
+                        "approved",
+                        "unverified",
+                        "prohibited"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "archivedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "slug",
+                    "name",
+                    "provider",
+                    "usageMode",
+                    "secretRefStatus",
+                    "keyHint",
+                    "description",
+                    "licenseStatus",
+                    "createdAt",
+                    "updatedAt",
+                    "archivedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized (authentication required)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (insufficient permissions or denied)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable entity (validation failure)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "provider_account:usage_mode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "usageMode": {
+                    "type": "string",
+                    "enum": [
+                      "api",
+                      "assisted"
+                    ]
+                  }
+                },
+                "required": [
+                  "usageMode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/provider-accounts/{slug}": {
       "get": {
         "summary": "Get provider account by slug",
