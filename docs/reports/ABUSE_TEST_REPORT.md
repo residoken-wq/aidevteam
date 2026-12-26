@@ -115,3 +115,66 @@ Tất cả các chốt bảo mật được tạm gỡ trên local, chạy test 
 
 - **O-01 (Low / Hành vi hiện có — `duplicate-of` vòng 2 nút):** `SupportTicketsService.setDuplicateOf` (`apps/api/src/support/tickets/support-tickets.service.ts`) chặn tự liên kết `A→A` (`400 cannot_link_ticket_to_self`), nhưng hiện **chưa chặn** vòng `A→B` rồi `B→A` (trả `200 OK` và lưu cả hai dòng). Khác với `task_dependencies` và `agents` đang chặn chu trình bằng `409`. Tuy nhiên các truy vấn đọc chi tiết ticket chỉ đọc 1 bước nên không gây đệ quy vô hạn hay `500`. Đề xuất Owner cân nhắc nếu muốn chặn chu trình ở DB/service bằng `409` ở task cải tiến riêng.
 - **O-02 (Info / Hành vi hiện có — `status-feedback/publish` khi gateway tắt):** Route `POST /support/products/:id/tickets/:ticketId/status-feedback/publish` không kiểm tra `supportGateway.enabled` nên vẫn trả `201` khi gateway tắt (ghi tin nhắn `system` vào bảng nội bộ `support_messages` và ghi audit `support_ticket.status_published`, **không** thực hiện cuộc gọi mạng ngoài; widget gateway `/support/embed/*` vẫn trả `404` nên end-user không truy cập được khi gateway tắt).
+
+---
+
+## P10-01D (SEC-3/GEM-3/GEM-5)
+
+- **File test mới:**
+  - [abuse-provider-secrets.test.ts](../../apps/api/test/integration/abuse-provider-secrets.test.ts) (10 ca tích hợp: **9 PASS**, **1 `it.fails`**)
+- **Phạm vi route (`apps/api/src/provider-accounts/provider-accounts.controller.ts`):**
+  - `PUT /provider-accounts/:id/secret`
+  - `DELETE /provider-accounts/:id/secret`
+  - `PUT /provider-accounts/:id/usage-mode`
+- **Ca đã có sẵn (không lặp lại):** [provider-account-secrets.test.ts](../../apps/api/test/integration/provider-account-secrets.test.ts) (`SEC-3`/`GEM-3`: PUT/DELETE thành công, RBAC, step-up thiếu/hết hạn/phiên khác, cross-org, assisted/unapproved/archived/missing KEK, platform admin, notification email) và [provider-account-usage-mode.test.ts](../../apps/api/test/integration/provider-account-usage-mode.test.ts) (`GEM-5`: đổi chế độ `api`/`assisted`, RBAC, step-up thiếu/hết hạn, cross-org, strict body, archived, `provider_mismatch`, audit `provider.usage_mode_set`).
+
+### Bảng ca test → kết quả thật (`9 PASS, 1 it.fails`)
+
+| # | Nhóm / Ca kiểm thử | Kỳ vọng | Kết quả thật | Ghi chú |
+|---|---|---|---|---|
+| 1 | **Payload — Key rất dài** (`1 MiB`, `100 KiB`, `90 KiB`) | `413` hoặc `422` trong `< 2000ms`, không `500`, không rò rỉ key giả (`sk-test-ABUSE-0000…`) trong error/audit/log, `0` dòng `provider_secrets` | **PASS** (`1 MiB` → `413`, `100 KiB` → `413`, `90 KiB` → `422`; sạch response/audit/log) | — |
+| 2 | **Payload — Null byte, ký tự điều khiển, khoảng trắng, sai kiểu dữ liệu & non-JSON (`text/plain`, `application/xml`, JSON hỏng, primitive)** | Mọi biến thể trả `4xx`, không `500`, không rò rỉ key giả trong error/audit/log | **PASS** (`400` cho JSON hỏng, `422` cho `\u0000`/`\n`/`\r`/`\t`/`\x01`/`\x1b`/`\x7f`/whitespace-only/unicode/sai kiểu/`text/plain`/`application/xml`; sạch response/audit/log) | — |
+| 3 | **Payload — Body `application/x-www-form-urlencoded` (`F-05`)** | Body không phải JSON phải bị từ chối `4xx` | **`it.fails` (nhận `200`)** — NestJS gắn parser `urlencoded` toàn cục nên tự parse form body thành object hợp lệ | Xem **F-05** bên dưới |
+| 4 | **Đồng thời — 5 `PUT /secret` song song với 5 key khác nhau** | Tất cả `2xx` hoặc `409`; DB chỉ còn đúng `1` dòng `provider_secrets`; `secret_ref` & `GET` `keyHint` khớp và giải mã được đúng key đó | **PASS** (`5/5` `200`; `1` dòng `provider_secrets`; `keyHint` khớp và giải mã đúng) | Khóa hàng `FOR UPDATE` trên `provider_accounts` tuần tự hóa giao dịch |
+| 5 | **Đồng thời — `PUT /secret` song song với `DELETE /secret`** | Không `500` (tất cả `2xx`/`409`); trạng thái cuối nhất quán (`configured` + `db:<id>` hoặc `missing` + `null`); `0` hàng mồ côi | **PASS** (`5/5` `200`; trạng thái DB & `GET` khớp; `0` hàng mồ côi) | — |
+| 6 | **Đồng thời — 2 `PUT /usage-mode` song song (`api`, `assisted`)** | Không `500`; số dòng audit `provider.usage_mode_set` khớp số lần chuyển trạng thái thành công | **PASS** (`2/2` `200`; số dòng audit khớp `1` hoặc `2` theo thứ tự khóa và khớp `usage_mode` cuối) | Xem ghi nhận **O-03** bên dưới |
+| 7 | **Phiên & CSRF — Thiếu/sai `Origin` hoặc giả `Referer` trên `PUT/DELETE secret` & `PUT usage-mode`** | Từ chối `403`, không thay đổi secret hay `usageMode` | **PASS** (`403` cho thiếu `Origin`, `Origin` lạ, `Origin: null`, `Referer` giả; dữ liệu DB nguyên vẹn) | Chốt CSRF dùng `Origin === PUBLIC_BASE_URL` trong `RbacGuard` |
+| 8 | **Phiên & step-up — Thu hồi passkey (`DELETE /auth/passkeys/:id`) làm step-up cũ vô hiệu** | Cả phiên thu hồi và phiên khác dùng cùng passkey bị từ chối `403 step_up_required` trên cả 3 route | **PASS** (`403 step_up_required` trên cả 3 route cho cả 2 phiên; secret cũ không bị ghi đè/xóa) | — |
+| 9 | **Phiên — Session đã `POST /auth/logout` gọi lại `PUT/DELETE secret` & `PUT usage-mode`** | Từ chối `401` trên cả 3 route, DB nguyên vẹn | **PASS** (`401` trên cả 3 route; secret nguyên vẹn) | — |
+| 10 | **IDOR — ID không tồn tại, `../`, `..%2F`, `%00`, `foo%00bar`, `-1`, `-99999`, UUID sai, SQLi** | Trả `404` hoặc `422` trên cả 3 route, không `500`, không rò rỉ | **PASS** (`404` trên mọi biến thể và cả 3 route; `assertNoInfoLeak` sạch) | — |
+
+### Phát hiện theo mức độ (P10-01D — KHÔNG sửa mã chạy)
+
+*(Không phát hiện lỗi Critical, High hay Medium.)*
+
+| ID | Mức độ | Nhóm | Route / Vị trí | Mô tả & Cách tái hiện | Test `it.fails` |
+|---|---|---|---|---|---|
+| **F-05** | **Low** | Payload (1) | `PUT /provider-accounts/:id/secret` & `PUT /provider-accounts/:id/usage-mode` (parser toàn cục của NestJS trong `apps/api/src/bootstrap.ts`) | NestJS tự đăng ký middleware `express.urlencoded` toàn cục (phục vụ form HTML `/auth/active-org`). Khi gửi `Content-Type: application/x-www-form-urlencoded` kèm `Origin` hợp lệ (ví dụ `apiKey=sk-test-ABUSE-0000-...` hoặc `usageMode=assisted`), server parse thành object và trả **`200 OK`** thay vì từ chối `4xx`/`415` như các route JSON-only. Ghi chú: `RbacGuard` vẫn chặn cross-origin qua `Origin === PUBLIC_BASE_URL` và HTML `<form>` không gửi được method `PUT`. | `abuse-provider-secrets.test.ts` (`it.fails`: `rejects application/x-www-form-urlencoded body...`) |
+
+- **O-03 (Info / Hành vi hiện có — `PUT /usage-mode` no-op không ghi audit):** Theo thiết kế đã kiểm trong `GEM-5` (`provider-account-usage-mode.test.ts`), khi giá trị `usageMode` gửi lên trùng với trạng thái hiện tại, `changeUsageMode` trả `200` và bỏ qua ghi `audit_events` để tránh spam audit. Vì vậy khi chạy đồng thời `(api, assisted)` từ trạng thái `assisted`, số dòng `provider.usage_mode_set` là `1` nếu `assisted` lấy khóa trước (`assisted` là no-op, sau đó `api` chuyển trạng thái) hoặc `2` nếu `api` lấy khóa trước (`assisted -> api -> assisted`), luôn bằng đúng số lần chuyển trạng thái thực tế.
+
+### Kiểm tra ngược (Mutation checks — P10-01D)
+
+Mỗi nhóm chốt bảo mật được tạm gỡ trên local, chạy `TEST_DATABASE_URL=... vitest run test/integration/abuse-provider-secrets.test.ts --no-file-parallelism --reporter=dot` để xác minh test phát hiện đúng (`exit_code: 1`), sau đó khôi phục hoàn toàn bằng `git checkout -- <file>`:
+
+1. **Bỏ `parseOr422(ProviderAccountSecretSetSchema, body)`** tại `apps/api/src/provider-accounts/provider-accounts.controller.ts` (`setSecret`):
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: secret text/plain: expected 500 to be less than 500`). Đã khôi phục.
+2. **Echo `value` trong lỗi 422 của `parseOr422`** tại `apps/api/src/validation.ts`:
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: response leaked test secret` ở cả 2 ca payload/no-leak). Đã khôi phục.
+3. **Bỏ `FOR UPDATE` trên `provider_accounts`** tại `apps/api/src/providers/provider-secrets.ts` (`setProviderSecret`):
+   - Kết quả: **FAIL** (`exit_code: 1`, cả 2 ca đồng thời `5 PUT` và `PUT + DELETE` đều dính HTTP `500` `duplicate key value violates unique constraint "provider_secrets_account_unique"`). Đã khôi phục.
+4. **Bỏ ghi audit `provider.usage_mode_set`** tại `apps/api/src/provider-accounts/provider-accounts.controller.ts` (`changeUsageMode`):
+   - Kết quả: **FAIL** (`exit_code: 1`, `expected [] to have a length of 2 but got +0`). Đã khôi phục.
+5. **Tắt kiểm tra `Origin`/CSRF** tại `apps/api/src/rbac/rbac.guard.ts`:
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: PUT secret (missing Origin): expected 200 to be 403`). Đã khôi phục.
+6. **Bỏ xóa `step_up_at`/`step_up_credential_id` khi thu hồi passkey & bỏ `wc.revoked_at IS NULL`** tại `apps/api/src/auth/passkey.service.ts` và `apps/api/src/auth/auth.service.ts`:
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: PUT secret (revoking session): expected 200 to be 403`). Đã khôi phục.
+7. **Bỏ `UPDATE sessions SET revoked_at = now()` trong `logout()`** tại `apps/api/src/auth/auth.service.ts`:
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: expected 200 to be 401`). Đã khôi phục.
+8. **Bỏ kiểm tra `UUID_RE` / `SlugSchema` trong `resolveAccount`** tại `apps/api/src/provider-accounts/provider-account-secret.service.ts`:
+   - Kết quả: **FAIL** (`exit_code: 1`, `AssertionError: PUT secret (non-existent slug) got 500`, lỗi PostgreSQL `invalid input syntax for type uuid`). Đã khôi phục.
+
+### Owner cần kiểm tra (P10-01D)
+
+1. **Quyết định xử lý F-05 (`application/x-www-form-urlencoded` trên API JSON):**
+   - Xác nhận xem có cần ép `Content-Type: application/json` (trả `415 Unsupported Media Type`) cho các route API không phải HTML form (chỉ giữ `urlencoded` cho `POST /auth/active-org` hoặc route form cụ thể) ở một task hardening riêng hay chấp nhận rủi ro mức Low do `Origin` check đã chặn cross-origin.
