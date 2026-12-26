@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgentCreateSchema, AgentUpdateSchema } from "./agent";
+import { AgentCreateSchema, AgentModelsResponseSchema, AgentUpdateSchema } from "./agent";
 
 describe("agent contracts", () => {
   it("accepts a full agent and trims name/title", () => {
@@ -75,5 +75,54 @@ describe("agent contracts", () => {
     });
     expect(parsed.title).toBe("Kỹ sư Phần mềm Cao cấp");
     expect(AgentUpdateSchema.safeParse({ title: "Kiến trúc sư Hệ thống" }).success).toBe(true);
+  });
+
+  it("GEM-6: AgentModelsResponseSchema keeps anthropic top-level fields and requires byProvider", () => {
+    const anthropicOnly = AgentModelsResponseSchema.parse({
+      provider: "anthropic",
+      models: ["claude-opus-5-5"],
+      defaultModel: "claude-opus-5-5",
+      byProvider: [{ provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" }],
+    });
+    expect(anthropicOnly.byProvider).toHaveLength(1);
+
+    const withGoogleEmpty = AgentModelsResponseSchema.parse({
+      provider: "anthropic",
+      models: ["claude-opus-5-5"],
+      defaultModel: "claude-opus-5-5",
+      byProvider: [
+        { provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" },
+        { provider: "google", models: [], defaultModel: null },
+      ],
+    });
+    expect(withGoogleEmpty.byProvider[1]).toEqual({ provider: "google", models: [], defaultModel: null });
+
+    const withGoogleModels = AgentModelsResponseSchema.parse({
+      provider: "anthropic",
+      models: ["claude-opus-5-5"],
+      defaultModel: "claude-opus-5-5",
+      byProvider: [
+        { provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" },
+        { provider: "google", models: ["gemini-test-model"], defaultModel: null },
+      ],
+    });
+    expect(withGoogleModels.byProvider[1]?.models).toEqual(["gemini-test-model"]);
+
+    expect(
+      AgentModelsResponseSchema.safeParse({
+        provider: "anthropic",
+        models: ["claude-opus-5-5"],
+        defaultModel: "claude-opus-5-5",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgentModelsResponseSchema.safeParse({
+        provider: "anthropic",
+        models: ["claude-opus-5-5"],
+        defaultModel: "claude-opus-5-5",
+        byProvider: [{ provider: "openai", models: ["gpt-x"], defaultModel: null }],
+      }).success,
+    ).toBe(false);
   });
 });
