@@ -84,41 +84,52 @@ async function inTx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T
 
 type OrgCountRow = { org_id: string; n: string };
 
-async function countDryRun(pool: Pool, cutoff: Date): Promise<Record<string, SupportRetentionCounts>> {
+async function countDryRun(
+  pool: Pool,
+  explicitCutoff: Date | null,
+  days: number,
+): Promise<Record<string, SupportRetentionCounts>> {
   const byOrg: Record<string, SupportRetentionCounts> = {};
   const q = async (sql: string, key: keyof SupportRetentionCounts) => {
-    const r = await pool.query<OrgCountRow>(sql, [cutoff]);
+    const r = await pool.query<OrgCountRow>(sql, [explicitCutoff, days]);
     for (const row of r.rows) addTo(byOrg, row.org_id, key, Number(row.n));
   };
   await q(
-    "SELECT org_id::text, count(*)::text AS n FROM support_tickets WHERE status = 'closed' AND closed_at < $1 GROUP BY org_id",
+    `SELECT org_id::text, count(*)::text AS n FROM support_tickets
+      WHERE status = 'closed' AND closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY org_id`,
     "tickets",
   );
   await q(
     `SELECT l.org_id::text, count(*)::text AS n FROM support_ticket_task_links l
        JOIN support_tickets t ON t.id = l.ticket_id AND t.org_id = l.org_id
-      WHERE t.status = 'closed' AND t.closed_at < $1 GROUP BY l.org_id`,
+      WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY l.org_id`,
     "ticketTaskLinks",
   );
   await q(
     `SELECT d.org_id::text, count(*)::text AS n FROM support_ticket_severity_decisions d
        JOIN support_tickets t ON t.id = d.ticket_id AND t.org_id = d.org_id
-      WHERE t.status = 'closed' AND t.closed_at < $1 GROUP BY d.org_id`,
+      WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY d.org_id`,
     "severityDecisions",
   );
   await q(
-    "SELECT org_id::text, count(*)::text AS n FROM support_messages WHERE created_at < $1 GROUP BY org_id",
+    `SELECT org_id::text, count(*)::text AS n FROM support_messages
+      WHERE created_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY org_id`,
     "messages",
   );
   // A conversation goes when it is stale and nothing that survives the run still points at it.
   await q(
     `SELECT c.org_id::text, count(*)::text AS n FROM support_conversations c
-      WHERE c.updated_at < $1
+      WHERE c.updated_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
         AND NOT EXISTS (SELECT 1 FROM support_messages m
-                         WHERE m.conversation_id = c.id AND m.org_id = c.org_id AND m.created_at >= $1)
+                         WHERE m.conversation_id = c.id AND m.org_id = c.org_id
+                           AND m.created_at >= COALESCE($1::timestamptz, now() - make_interval(days => $2)))
         AND NOT EXISTS (SELECT 1 FROM support_tickets t
                          WHERE t.conversation_id = c.id AND t.org_id = c.org_id
-                           AND (t.status <> 'closed' OR t.closed_at >= $1))
+                           AND (t.status <> 'closed' OR t.closed_at >= COALESCE($1::timestamptz, now() - make_interval(days => $2))))
       GROUP BY c.org_id`,
     "conversations",
   );
@@ -134,11 +145,15 @@ export async function purgeExpiredSupportData(
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 10_000) {
     throw new Error("batch size must be an integer between 1 and 10000");
   }
-  const now = options.now ?? new Date();
-  const cutoff = new Date(now.getTime() - days * 86_400_000);
+  const explicitCutoff = options.now ? new Date(options.now.getTime() - days * 86_400_000) : null;
+  const cutoff =
+    explicitCutoff ??
+    (await pool.query<{ cutoff: Date }>("SELECT now() - make_interval(days => $1) AS cutoff", [days])).rows[0]!.cutoff;
   const dryRun = options.dryRun ?? false;
 
-  const byOrg = dryRun ? await countDryRun(pool, cutoff) : await purge(pool, cutoff, batchSize);
+  const byOrg = dryRun
+    ? await countDryRun(pool, explicitCutoff, days)
+    : await purge(pool, explicitCutoff, days, batchSize);
 
   const total = emptyCounts();
   for (const c of Object.values(byOrg)) {
@@ -163,7 +178,12 @@ export async function purgeExpiredSupportData(
   return { dryRun, cutoff: cutoff.toISOString(), total, byOrg };
 }
 
-async function purge(pool: Pool, cutoff: Date, batchSize: number): Promise<Record<string, SupportRetentionCounts>> {
+async function purge(
+  pool: Pool,
+  explicitCutoff: Date | null,
+  days: number,
+  batchSize: number,
+): Promise<Record<string, SupportRetentionCounts>> {
   const byOrg: Record<string, SupportRetentionCounts> = {};
 
   // 1. Tickets (with their links; severity decisions cascade).
@@ -171,9 +191,9 @@ async function purge(pool: Pool, cutoff: Date, batchSize: number): Promise<Recor
     const n = await inTx(pool, async (c) => {
       const picked = await c.query<{ id: string; org_id: string }>(
         `SELECT id::text, org_id::text FROM support_tickets
-          WHERE status = 'closed' AND closed_at < $1
-          ORDER BY closed_at, id LIMIT $2 FOR UPDATE SKIP LOCKED`,
-        [cutoff, batchSize],
+          WHERE status = 'closed' AND closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+          ORDER BY closed_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`,
+        [explicitCutoff, days, batchSize],
       );
       if (picked.rowCount === 0) return 0;
       const ids = picked.rows.map((r) => r.id);
@@ -202,9 +222,11 @@ async function purge(pool: Pool, cutoff: Date, batchSize: number): Promise<Recor
   for (let i = 0; i < MAX_BATCHES_PER_KIND; i++) {
     const del = await pool.query<{ org_id: string }>(
       `DELETE FROM support_messages WHERE id IN (
-         SELECT id FROM support_messages WHERE created_at < $1 ORDER BY created_at, id LIMIT $2
+         SELECT id FROM support_messages
+          WHERE created_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+          ORDER BY created_at, id LIMIT $3
        ) RETURNING org_id::text`,
-      [cutoff, batchSize],
+      [explicitCutoff, days, batchSize],
     );
     for (const r of del.rows) addTo(byOrg, r.org_id, "messages", 1);
     if ((del.rowCount ?? 0) < batchSize) break;
@@ -215,12 +237,12 @@ async function purge(pool: Pool, cutoff: Date, batchSize: number): Promise<Recor
     const del = await pool.query<{ org_id: string }>(
       `DELETE FROM support_conversations WHERE id IN (
          SELECT c.id FROM support_conversations c
-          WHERE c.updated_at < $1
+          WHERE c.updated_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
             AND NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.conversation_id = c.id AND m.org_id = c.org_id)
             AND NOT EXISTS (SELECT 1 FROM support_tickets t WHERE t.conversation_id = c.id AND t.org_id = c.org_id)
-          ORDER BY c.updated_at, c.id LIMIT $2
+          ORDER BY c.updated_at, c.id LIMIT $3
        ) RETURNING org_id::text`,
-      [cutoff, batchSize],
+      [explicitCutoff, days, batchSize],
     );
     for (const r of del.rows) addTo(byOrg, r.org_id, "conversations", 1);
     if ((del.rowCount ?? 0) < batchSize) break;

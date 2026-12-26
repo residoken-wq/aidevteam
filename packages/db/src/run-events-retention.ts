@@ -47,15 +47,20 @@ export async function purgeExpiredRunEvents(pool: Pool, options: RunEventsRetent
   if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 10_000) {
     throw new Error("batch size must be an integer between 1 and 10000");
   }
-  const now = options.now ?? new Date();
-  const cutoff = new Date(now.getTime() - days * 86_400_000);
+  const explicitCutoff = options.now ? new Date(options.now.getTime() - days * 86_400_000) : null;
+  const cutoff =
+    explicitCutoff ??
+    (await pool.query<{ cutoff: Date }>("SELECT now() - make_interval(days => $1) AS cutoff", [days])).rows[0]!.cutoff;
   const dryRun = options.dryRun ?? false;
   const byOrg: Record<string, number> = {};
 
   if (dryRun) {
     const r = await pool.query<{ org_id: string; n: string }>(
-      "SELECT org_id::text, count(*)::text AS n FROM run_events WHERE created_at < $1 GROUP BY org_id",
-      [cutoff],
+      `SELECT org_id::text, count(*)::text AS n
+         FROM run_events
+        WHERE created_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+        GROUP BY org_id`,
+      [explicitCutoff, days],
     );
     for (const row of r.rows) byOrg[row.org_id] = Number(row.n);
   } else {
@@ -67,9 +72,13 @@ export async function purgeExpiredRunEvents(pool: Pool, options: RunEventsRetent
         await c.query("SELECT set_config('aidevteam.run_events_purge', 'on', true)");
         const del = await c.query<{ org_id: string }>(
           `DELETE FROM run_events WHERE (run_id, seq) IN (
-             SELECT run_id, seq FROM run_events WHERE created_at < $1 ORDER BY created_at, run_id, seq LIMIT $2
+             SELECT run_id, seq
+               FROM run_events
+              WHERE created_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+              ORDER BY created_at, run_id, seq
+              LIMIT $3
            ) RETURNING org_id::text`,
-          [cutoff, batchSize],
+          [explicitCutoff, days, batchSize],
         );
         await c.query("COMMIT");
         for (const row of del.rows) byOrg[row.org_id] = (byOrg[row.org_id] ?? 0) + 1;

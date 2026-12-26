@@ -446,10 +446,10 @@ export class WorkerApiController {
       org_id: string;
       token_sha256: string;
       max_concurrency: number;
-      expires_at: Date;
+      expired: boolean;
       revoked_at: Date | null;
     }>(
-      `SELECT id, org_id, token_sha256, max_concurrency, expires_at, revoked_at
+      `SELECT id, org_id, token_sha256, max_concurrency, (expires_at <= now()) AS expired, revoked_at
          FROM runner_credentials
         WHERE token_sha256 = $1`,
       [presentedHex],
@@ -458,8 +458,7 @@ export class WorkerApiController {
       const cred = credRes.rows[0];
       const expected = Buffer.from(cred.token_sha256, "hex");
       const hashOk = expected.length === presented.length && timingSafeEqual(expected, presented);
-      const expired = new Date(cred.expires_at).getTime() <= Date.now();
-      if (!hashOk || cred.revoked_at !== null || expired) {
+      if (!hashOk || cred.revoked_at !== null || cred.expired) {
         throw new UnauthorizedException({ statusCode: 401, message: "worker_token_invalid" });
       }
       return {
