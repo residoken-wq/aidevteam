@@ -342,7 +342,6 @@ export class SupportTicketsService {
     }
 
     const evidenceConsent = input.evidence !== undefined || input.evidence_consent === true;
-    const consentAt = evidenceConsent ? new Date() : null;
 
     let row: TicketRow;
     try {
@@ -352,8 +351,8 @@ export class SupportTicketsService {
            tenant_hash, end_user_ref, release_version, release_version_unverified,
            kind, title, description, evidence, evidence_consent, consent_at, status
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, 'open')
-         RETURNING id, product_id, product_env_id, $16::text AS environment, conversation_id,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, CASE WHEN $14 THEN now() ELSE NULL END, 'open')
+         RETURNING id, product_id, product_env_id, $15::text AS environment, conversation_id,
                    tenant_hash, end_user_ref, release_version, release_version_unverified,
                    kind, title, description, evidence, evidence_consent, consent_at, status, created_at`,
         [
@@ -371,7 +370,6 @@ export class SupportTicketsService {
           redactedDescription,
           redactedEvidence === null ? null : JSON.stringify(redactedEvidence),
           evidenceConsent,
-          consentAt,
           conv.environment,
         ],
       );

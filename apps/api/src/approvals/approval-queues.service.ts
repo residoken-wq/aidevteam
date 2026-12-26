@@ -82,7 +82,12 @@ export class ApprovalQueuesService {
     private readonly policyService: PolicyService,
   ) {}
 
-  async getQueuesForOrg(orgId: string, now: Date = new Date()): Promise<ApprovalQueuesResponse> {
+  async getQueuesForOrg(orgId: string, now?: Date): Promise<ApprovalQueuesResponse> {
+    const effectiveNow =
+      now ?? (await this.pool.query<{ now: Date }>("SELECT now() AS now")).rows[0]!.now;
+    const policyResult = this.policyService.getActivePolicy();
+    const policyTz = policyResult.ok ? policyResult.policy.timezone : "UTC";
+
     const [trainsRes, hotfixesRes, manifestsRes] = await Promise.all([
       this.pool.query<TrainRow>(
         `SELECT p.slug AS project_slug,
@@ -99,10 +104,10 @@ export class ApprovalQueuesService {
             AND rm.project_id = rt.project_id
             AND rm.org_id = rt.org_id
           WHERE rt.org_id = $1
-            AND rt.train_date >= (CURRENT_DATE - ($2::int * INTERVAL '1 day'))::date
+            AND rt.train_date >= (($4::timestamptz AT TIME ZONE $5)::date - ($2::int * INTERVAL '1 day'))::date
           ORDER BY rt.train_date DESC, rt.train_window DESC, rt.created_at DESC, rt.id DESC
           LIMIT $3`,
-        [orgId, APPROVAL_QUEUES_TRAIN_DAYS, APPROVAL_QUEUES_MAX_ITEMS],
+        [orgId, APPROVAL_QUEUES_TRAIN_DAYS, APPROVAL_QUEUES_MAX_ITEMS, effectiveNow, policyTz],
       ),
       this.pool.query<HotfixRow>(
         `SELECT p.slug AS project_slug,
@@ -202,8 +207,7 @@ export class ApprovalQueuesService {
       has_evidence: Boolean(row.has_evidence),
     }));
 
-    const policyResult = this.policyService.getActivePolicy();
-    const trainWindow = buildApprovalQueueTrainWindow(policyResult, now);
+    const trainWindow = buildApprovalQueueTrainWindow(policyResult, effectiveNow);
     const approvalWindows: ApprovalQueueWindow[] = [];
 
     if (manifestsRes.rows.length > 0) {
@@ -275,7 +279,7 @@ export class ApprovalQueuesService {
               canonicalJson: m.canonical_json,
               environment: env,
               receipts: manifestReceipts,
-              now,
+              now: effectiveNow,
             }),
           );
         }

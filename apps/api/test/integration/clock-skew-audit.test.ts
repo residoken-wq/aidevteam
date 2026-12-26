@@ -6,6 +6,9 @@ import type { INestApplication } from "@nestjs/common";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   computeReleaseManifestDigest,
+  getCurrentMonthInTimezone,
+  getMonthRangeUtc,
+  shiftUsageMonth,
   SUPPORT_CONVERSATION_TTL_SECONDS,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
@@ -110,8 +113,23 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
 
     queue = new RunQueue(pool);
 
+    tmpPolicyDir = mkdtempSync(join(tmpdir(), "clock-skew-policy-"));
+    tmpPolicyFile = join(tmpPolicyDir, "approval-policy.yaml");
+    const basePolicy = parseYaml(
+      readFileSync(resolve(process.cwd(), "../../policies/approval-policy.yaml"), "utf8"),
+    ) as Record<string, unknown>;
+    basePolicy.timezone = "UTC";
+    (basePolicy.release_train as Record<string, unknown>).execution_windows_local = ["00:00"];
+    (basePolicy.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
+    (basePolicy.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
+      APPROVER_GITHUB_ID,
+    ];
+    (basePolicy.approval_record as Record<string, unknown>).ttl_minutes = 60;
+    writeFileSync(tmpPolicyFile, stringifyYaml(basePolicy), "utf8");
+
     app = await createApp({
       config: testConfig({
+        approvalPolicyFile: tmpPolicyFile,
         workerApi: {
           enabled: true,
           tokenSha256: [createHash("sha256").update(FAKE_LEGACY_WORKER_TOKEN).digest("hex")],
@@ -195,20 +213,6 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
       .expect(201);
     supportEnvId = envRes.body.id;
     supportPublishableKey = envRes.body.publishable_key_id;
-
-    tmpPolicyDir = mkdtempSync(join(tmpdir(), "clock-skew-policy-"));
-    tmpPolicyFile = join(tmpPolicyDir, "approval-policy.yaml");
-    const basePolicy = parseYaml(
-      readFileSync(resolve(process.cwd(), "../../policies/approval-policy.yaml"), "utf8"),
-    ) as Record<string, unknown>;
-    basePolicy.timezone = "UTC";
-    (basePolicy.release_train as Record<string, unknown>).execution_windows_local = ["00:00"];
-    (basePolicy.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
-    (basePolicy.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
-      APPROVER_GITHUB_ID,
-    ];
-    (basePolicy.approval_record as Record<string, unknown>).ttl_minutes = 60;
-    writeFileSync(tmpPolicyFile, stringifyYaml(basePolicy), "utf8");
   });
 
   afterAll(async () => {
@@ -232,7 +236,6 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     await pool.query("DELETE FROM support_conversations");
     await pool.query("DELETE FROM support_token_nonces");
     await pool.query("DELETE FROM support_tenants");
-    await pool.query("DELETE FROM release_trains");
   });
 
   afterEach(() => {
@@ -647,6 +650,246 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
       if (outcome.status === "checked") {
         expect(outcome.result.ok).toBe(false);
       }
+    },
+  );
+
+  // Bug #8 (Low) — FIXED in FIX-CLOCK-3: ApprovalQueuesService.getQueuesForOrg queries
+  // SELECT now() AS now from PostgreSQL when now is not overridden.
+  it(
+    "[Low #8] GET /approvals/queues evaluates approval window expiry against DB now() when Node lags 5s behind PG",
+    async () => {
+      const manifestObj: ReleaseManifestV1 = {
+        manifest_version: 1,
+        project_slug: "clock-audit",
+        release_version: "0.1.2",
+        kind: "release_train",
+        target_sha: TARGET_SHA,
+        images: [
+          { name: "api", ref: API_IMAGE_REF },
+          { name: "web", ref: WEB_IMAGE_REF },
+        ],
+        pipeline_runs: [{ workflow: "ci", run_id: "9008" }],
+        pull_requests: [8],
+        migrations: [],
+        rollback_plan: "Roll back image.",
+        policy_version: "1.0.3",
+      };
+      const created = await createReleaseManifest(
+        pool,
+        "org-test-a",
+        "clock-audit",
+        manifestObj,
+        APPROVER_GITHUB_ID,
+      );
+      const digest = computeReleaseManifestDigest(manifestObj);
+
+      await pool.query(
+        `INSERT INTO release_approvals (
+           org_id, project_id, manifest_id, environment, decision, target_sha,
+           release_manifest_digest, pipeline_run_id, approver_github_user_id,
+           source_comment_id, source_repo_id, source_comment_url, decided_at
+         )
+         VALUES (
+           $1, $2, $3, 'production', 'approved', $4,
+           $5, '9008', $6,
+           900008, 9000000901, 'https://github.com/example-org/example-repo/pull/8#issuecomment-900008',
+           now() - interval '60 minutes' - interval '2 seconds'
+         )`,
+        [orgAId, projectAId, created.id, TARGET_SHA, digest, APPROVER_GITHUB_ID],
+      );
+
+      const pgNow = await dbNow(pool);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(pgNow.getTime() - 5_000));
+
+      const res = await api()
+        .get("/approvals/queues")
+        .set("Cookie", adminCookie)
+        .expect(200);
+
+      const win = (
+        res.body.approval_windows as Array<{
+          manifest_id: string;
+          environment: string;
+          eligible: boolean;
+          reasons: string[];
+        }>
+      ).find((w) => w.manifest_id === created.id && w.environment === "production");
+      expect(win).toBeDefined();
+      expect(win!.eligible).toBe(false);
+    },
+  );
+
+  // Bug #9 (Low) — FIXED in FIX-CLOCK-3: BudgetsService.getOrgBudgets selects now() AS db_now
+  // from PostgreSQL when now is not passed.
+  it(
+    "[Low #9] GET /budgets resolves current month from DB now() when Node has crossed into next month",
+    async () => {
+      await pool.query(
+        `INSERT INTO provider_usage (
+           org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, created_at
+         )
+         VALUES ($1, 'anthropic', 'claude-sonnet-4-6', 'manager_plan', 'completed', 1500000, 1500000, now())`,
+        [orgAId],
+      );
+
+      const orgRow = (
+        await pool.query<{ timezone: string; db_now: Date }>(
+          "SELECT timezone, now() AS db_now FROM orgs WHERE id = $1",
+          [orgAId],
+        )
+      ).rows[0]!;
+      const dbMonth = getCurrentMonthInTimezone(orgRow.timezone, orgRow.db_now);
+      const dbRange = getMonthRangeUtc(dbMonth, orgRow.timezone);
+
+      // Pin Node clock 5s past the end of the DB's current month (already in next month).
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(Date.parse(dbRange.to) + 5_000));
+
+      const res = await api()
+        .get("/budgets")
+        .set("Cookie", adminCookie)
+        .expect(200);
+
+      expect(res.body.month).toBe(dbMonth);
+      const anthropic = (
+        res.body.orgBudgets as Array<{ provider: string; usedUsdMicros: string }>
+      ).find((b) => b.provider === "anthropic");
+      expect(anthropic).toBeDefined();
+      expect(BigInt(anthropic!.usedUsdMicros)).toBeGreaterThanOrEqual(1_500_000n);
+    },
+  );
+
+  // Bug #10a (Low) — FIXED in FIX-CLOCK-3: UsageAnalyticsController uses DB now() when resolving month.
+  it(
+    "[Low #10a] GET /usage resolves default month and ±24m range from DB now() when Node has crossed into next month",
+    async () => {
+      await pool.query(
+        `INSERT INTO provider_usage (
+           org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, created_at
+         )
+         VALUES ($1, 'anthropic', 'claude-sonnet-4-6', 'manager_plan', 'completed', 1200000, 1200000, now())`,
+        [orgAId],
+      );
+
+      const orgRow = (
+        await pool.query<{ timezone: string; db_now: Date }>(
+          "SELECT timezone, now() AS db_now FROM orgs WHERE id = $1",
+          [orgAId],
+        )
+      ).rows[0]!;
+      const dbMonth = getCurrentMonthInTimezone(orgRow.timezone, orgRow.db_now);
+      const nextMonth = shiftUsageMonth(dbMonth, 1);
+      const dbRange = getMonthRangeUtc(dbMonth, orgRow.timezone);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(Date.parse(dbRange.to) + 5_000));
+
+      const defaultRes = await api()
+        .get("/usage")
+        .set("Cookie", adminCookie)
+        .expect(200);
+      expect(defaultRes.body.month).toBe(dbMonth);
+      expect(BigInt(defaultRes.body.totals.estimated_cost_usd_micros)).toBeGreaterThanOrEqual(
+        1_200_000n,
+      );
+
+      const futureRes = await api()
+        .get(`/usage?month=${nextMonth}`)
+        .set("Cookie", adminCookie)
+        .expect(400);
+      expect(futureRes.body.message).toBe("month_out_of_range");
+    },
+  );
+
+  // Bug #10b (Low) — FIXED in FIX-CLOCK-3: ReleaseCalendarController uses DB now() when resolving month.
+  it(
+    "[Low #10b] GET /releases/calendar resolves default month and ±24m range from DB now() when Node has crossed into next month",
+    async () => {
+      const orgRow = (
+        await pool.query<{ timezone: string; db_now: Date }>(
+          "SELECT timezone, now() AS db_now FROM orgs WHERE id = $1",
+          [orgAId],
+        )
+      ).rows[0]!;
+      const dbMonth = getCurrentMonthInTimezone(orgRow.timezone, orgRow.db_now);
+      const nextMonth = shiftUsageMonth(dbMonth, 1);
+      const dbRange = getMonthRangeUtc(dbMonth, orgRow.timezone);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(Date.parse(dbRange.to) + 5_000));
+
+      const defaultRes = await api()
+        .get("/releases/calendar")
+        .set("Cookie", adminCookie)
+        .expect(200);
+      expect(defaultRes.body.month).toBe(dbMonth);
+
+      const futureRes = await api()
+        .get(`/releases/calendar?month=${nextMonth}`)
+        .set("Cookie", adminCookie)
+        .expect(422);
+      expect(futureRes.body.message).toBe("month_out_of_range");
+    },
+  );
+
+  // Bug #11 (Low) — FIXED in FIX-CLOCK-3: SupportTicketsService.createEmbedTicket writes
+  // consent_at via SQL now() in the same INSERT statement as created_at.
+  it(
+    "[Low #11] POST /support/embed/tickets writes consent_at equal to DB created_at even when Node is 60s ahead of PG",
+    async () => {
+      const pgNow = await dbNow(pool);
+      const skewedMs = pgNow.getTime() + 60_000;
+      const skewedSec = Math.floor(skewedMs / 1000);
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(skewedMs));
+
+      const token = signIdentityToken(
+        {
+          v: 1,
+          sub: "end-user-ticket-skew-01",
+          tenant: "b2".repeat(32),
+          product: "clock-audit-product",
+          env: "staging",
+          iat: skewedSec - 60,
+          exp: skewedSec + 300,
+          nonce: "nonce-ticket-skew-01",
+        },
+        FAKE_SUPPORT_SECRET,
+      );
+
+      const hs = await api()
+        .post("/support/embed/handshake")
+        .set("Origin", "https://app.example.com")
+        .send({
+          publishable_key_id: supportPublishableKey,
+          host_origin: "https://app.example.com",
+          sdk_version: "1.0.0",
+          identity_token: token,
+        })
+        .expect(200);
+
+      const createRes = await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hs.body.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Consent clock skew check",
+          description: "Verify consent_at matches created_at.",
+          evidence: { page: "/checkout" },
+          evidence_consent: true,
+        })
+        .expect(201);
+
+      const row = (
+        await pool.query<{ consent_at: Date | null; created_at: Date }>(
+          "SELECT consent_at, created_at FROM support_tickets WHERE id = $1",
+          [createRes.body.id],
+        )
+      ).rows[0]!;
+      expect(row.consent_at).not.toBeNull();
+      expect(row.consent_at!.getTime()).toBe(row.created_at.getTime());
     },
   );
 });
