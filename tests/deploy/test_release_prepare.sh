@@ -165,4 +165,17 @@ expect "A5 accepts SDK_AGENT_ENABLED when listed in --expected-flags" 0 "$rc" "$
   "OK   A5 CLAUDE_MANAGER_ENABLED,SDK_AGENT_ENABLED,WORKER_API_ENABLED"
 printf '%s\n' "$orig_app_env" > "$ETC/app.env"
 
+# 16. OPS-19: GEMINI_CODING_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m16_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+printf '%s\nGEMINI_CODING_ENABLED=true\n' "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m16_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected GEMINI_CODING_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,GEMINI_CODING_ENABLED,WORKER_API_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m16_sha" FLAGS=GEMINI_CODING_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts GEMINI_CODING_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,GEMINI_CODING_ENABLED,WORKER_API_ENABLED"
+printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
 finish

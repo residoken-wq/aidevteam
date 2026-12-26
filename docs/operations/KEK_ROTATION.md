@@ -41,12 +41,12 @@ Trong `/etc/aidevteam/app.env` (quyền `0600`), bảo đảm các biến sau tr
 
 > **Quan trọng:** Không copy KEK vào `app.env`, repo, hoặc bản backup DB. KEK chỉ nằm trong file mount chỉ đọc trên host.
 
-### Bước 3 — Restart dịch vụ `api` (và `worker`)
+### Bước 3 — Tạo lại dịch vụ `api` (và `worker`)
 
-Cập nhật `PROVIDER_SECRET_KEK_CURRENT=<N>` xong, restart các container sử dụng khoá (`UNVERIFIED` trên VPS thực tế):
+Cập nhật `PROVIDER_SECRET_KEK_CURRENT=<N>` xong, tạo lại các container sử dụng khoá (`UNVERIFIED` trên VPS thực tế) — `restart` không nạp lại `app.env` (`env_file` chỉ đọc khi tạo container):
 
 ```sh
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml restart api worker
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
 ```
 
 Từ thời điểm này, key mới tạo trên UI/API sẽ được mã hoá bằng `aidev-kek-v<N>`, còn key cũ vẫn giải mã được bằng `aidev-kek-v<OLD>`.
@@ -86,13 +86,13 @@ docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env
 
 **Chỉ tiếp tục Bước 7 khi output xác nhận `remaining=0` và `remaining_by_version=none`** (tức `0` bản ghi còn ở phiên bản KEK cũ).
 
-### Bước 7 — Gỡ KEK cũ và restart
+### Bước 7 — Gỡ KEK cũ và tạo lại container
 
 Sau khi `--dry-run` báo `0` bản ghi dùng phiên bản cũ (`UNVERIFIED` trên VPS thực tế):
 
 ```sh
 sudo rm /etc/aidevteam/secrets/aidev-kek-v<OLD>
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml restart api worker
+docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
 ```
 
-Restart để xoá bản sao KEK cũ khỏi bộ nhớ của các tiến trình đang chạy.
+Tạo lại container để xoá bản sao KEK cũ khỏi bộ nhớ của các tiến trình đang chạy.
