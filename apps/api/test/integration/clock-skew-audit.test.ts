@@ -252,11 +252,12 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     return id;
   }
 
-  // Bug #1 (High): RunQueue.handlePostCompletionRetry calls isBreakerOpen(recentRuns) without db_now,
+  // Bug #1 (High) — FIXED in #411 (FIX-FLAKY-1): isBreakerOpen now receives db_now. Kept as a regression test.
+  // Original issue: RunQueue.handlePostCompletionRetry called isBreakerOpen(recentRuns) without db_now,
   // so retry-policy.ts compares DB finished_at (now()) against Node new Date().
   // When PostgreSQL is ahead of Node by even a few ms, age < 0 -> circuit breaker stays CLOSED (fail-open).
-  it.fails(
-    "[High #1] circuit breaker fails open when PG clock is 25ms ahead of Node clock",
+  it(
+    "[High #1] circuit breaker opens even when PG clock is 25ms ahead of Node clock (fixed #411)",
     async () => {
       const taskId = await createTask();
       const instanceId = await queue.registerInstance("clock-inst-breaker", 1);
