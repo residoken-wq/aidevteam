@@ -2379,6 +2379,19 @@
       "source": "docs/architecture/ADR-016-google-gemini-automation.md",
       "depends_on": "GEM-0..3",
       "acceptance": "Run thật tạo PR, chi phí ghi provider_usage provider=google"
+    },
+    {
+      "id": "GEM-5",
+      "title": "[GEM-5] org_admin đổi usageMode (api|assisted) qua API/UI, bắt buộc step-up passkey",
+      "labels": [
+        "post-0.1",
+        "phase:10"
+      ],
+      "status": "TODO",
+      "notes": "D-2026-12-26-02; permission mới chỉ org_admin; Owner review: RBAC_MATRIX",
+      "source": "docs/governance/DECISION_LOG.md",
+      "depends_on": "GEM-3",
+      "acceptance": "org_admin + step-up đổi được; maintainer/viewer 403; thiếu step-up 403; cross-org 404; audit provider.usage_mode_set; RBAC_MATRIX khớp code"
     }
   ]
 }
