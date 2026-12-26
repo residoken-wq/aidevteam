@@ -1,4 +1,4 @@
-import type { ProviderAccount } from "@aidevteam/contracts";
+import type { ProviderAccount, ProviderUsageMode } from "@aidevteam/contracts";
 import Link from "next/link";
 import { resolveOrgTimezone } from "../../lib/datetime";
 import { GuidedEmptyState } from "../../lib/empty-state";
@@ -21,6 +21,17 @@ const LICENSE_LABELS: Record<string, string> = {
   prohibited: "Cấm",
 };
 
+const USAGE_MODE_LABELS: Record<ProviderUsageMode, string> = {
+  api: "API (nền tảng gọi bằng key)",
+  assisted: "Hỗ trợ (người dùng tự chạy, không cần key)",
+};
+
+const SECRET_KEY_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "google"]);
+
+function supportsApiKey(a: Pick<ProviderAccount, "provider" | "usageMode">): boolean {
+  return a.usageMode === "api" && SECRET_KEY_PROVIDERS.has(a.provider);
+}
+
 function formatSecretDate(iso: string, timezone?: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
@@ -28,7 +39,7 @@ function formatSecretDate(iso: string, timezone?: string | null): string {
 }
 
 function renderSecretStatus(a: ProviderAccount, timezone?: string | null) {
-  if (a.provider !== "anthropic") {
+  if (!supportsApiKey(a)) {
     return (
       <span data-testid="secret-ref-status" className="badge">
         Không cần
@@ -94,10 +105,14 @@ export default async function ProviderAccountsPage({
       }
     >
       <p className="muted">
-        Tài khoản provider là tài khoản dịch vụ AI (Claude, …) mà agent dùng. Với tài khoản Anthropic,{" "}
-        <code>org_admin</code> tự đặt, thay hoặc xoá API key trực tiếp trên giao diện này (yêu cầu xác thực lại
-        bằng passkey); hệ thống mã hoá key và không bao giờ hiển thị lại. Nếu chưa có passkey, hãy thiết lập tại mục{" "}
-        <Link href="/profile#account-security-heading">Bảo mật tài khoản</Link> trong Hồ sơ.
+        Tài khoản provider là tài khoản dịch vụ AI (Claude, Gemini, …) mà agent dùng. Với tài khoản Anthropic hoặc
+        Google ở chế độ API, <code>org_admin</code> tự đặt, thay hoặc xoá API key trực tiếp trên giao diện này
+        (yêu cầu xác thực lại bằng passkey); hệ thống mã hoá key và không bao giờ hiển thị lại. Nếu chưa có passkey,
+        hãy thiết lập tại mục <Link href="/profile#account-security-heading">Bảo mật tài khoản</Link> trong Hồ sơ.
+      </p>
+      <p className="field-hint">
+        <strong>Chế độ dùng:</strong> tài khoản Anthropic mới mặc định ở chế độ API; các provider khác (gồm Google)
+        mặc định ở chế độ Hỗ trợ. Đổi chế độ: liên hệ Platform Operator.
       </p>
       {data === null ? (
         <p role="status">Bạn chưa có quyền xem tài khoản provider trong tổ chức này.</p>
@@ -127,6 +142,7 @@ export default async function ProviderAccountsPage({
                       <th>Mã</th>
                       <th>Tên</th>
                       <th>Provider</th>
+                      <th>Chế độ</th>
                       <th className="col-secondary">Cấu hình secret</th>
                       <th title="Đã duyệt mới gắn được vào agent; Chưa xác minh hoặc Cấm thì agent không dùng được. Việc duyệt là quyết định của người có thẩm quyền.">
                         Giấy phép
@@ -141,6 +157,11 @@ export default async function ProviderAccountsPage({
                         <td data-label="Mã">{a.slug}</td>
                         <td data-label="Tên">{a.name}</td>
                         <td data-label="Provider">{a.provider}</td>
+                        <td data-label="Chế độ">
+                          <span data-testid="usage-mode">
+                            {USAGE_MODE_LABELS[a.usageMode] ?? a.usageMode}
+                          </span>
+                        </td>
                         <td data-label="Cấu hình secret" className="col-secondary">
                           <div className="stack-xs">
                             {renderSecretStatus(a, orgTimezone)}
@@ -168,9 +189,10 @@ export default async function ProviderAccountsPage({
                                     description={a.description}
                                   />
                                 ) : null}
-                                {canSecretWrite && a.provider === "anthropic" ? (
+                                {canSecretWrite && supportsApiKey(a) ? (
                                   <ProviderSecretActions
                                     slug={a.slug}
+                                    provider={a.provider}
                                     secretRefStatus={a.secretRefStatus}
                                   />
                                 ) : null}

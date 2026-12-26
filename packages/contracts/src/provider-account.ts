@@ -15,6 +15,10 @@ export const LICENSE_STATUSES = ["approved", "unverified", "prohibited"] as cons
 export const LicenseStatusSchema = z.enum(LICENSE_STATUSES);
 export type LicenseStatus = z.infer<typeof LicenseStatusSchema>;
 
+export const PROVIDER_USAGE_MODES = ["api", "assisted"] as const;
+export const ProviderUsageModeSchema = z.enum(PROVIDER_USAGE_MODES);
+export type ProviderUsageMode = z.infer<typeof ProviderUsageModeSchema>;
+
 export const SECRET_REF_STATUSES = ["configured", "missing"] as const;
 export const SecretRefStatusSchema = z.enum(SECRET_REF_STATUSES);
 export type SecretRefStatus = z.infer<typeof SecretRefStatusSchema>;
@@ -51,6 +55,7 @@ export const ProviderAccountSchema = z
     slug: SlugSchema,
     name: z.string(),
     provider: ProviderSchema,
+    usageMode: ProviderUsageModeSchema,
     secretRefStatus: SecretRefStatusSchema,
     keyHint: z.string().length(4).nullable(),
     description: z.string().nullable(),

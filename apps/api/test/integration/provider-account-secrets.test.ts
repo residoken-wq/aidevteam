@@ -10,7 +10,10 @@ import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import type { EmailMessage, EmailTransport } from "../../src/notifications/email-sender";
-import { resolveProviderAccountSecret } from "../../src/providers/provider-secret-resolver";
+import {
+  resolveGeminiProviderAccountSecret,
+  resolveProviderAccountSecret,
+} from "../../src/providers/provider-secret-resolver";
 import { testConfig } from "../helpers";
 
 /**
@@ -81,17 +84,20 @@ describe("SEC-3: Write-only provider secret API, RBAC, step-up, platform, and no
   async function insertAccount(
     orgId: string,
     slug: string,
-    opts?: { provider?: string; licenseStatus?: string; archived?: boolean },
+    opts?: { provider?: string; usageMode?: "api" | "assisted"; licenseStatus?: string; archived?: boolean },
   ): Promise<string> {
+    const provider = opts?.provider ?? "anthropic";
+    const usageMode = opts?.usageMode ?? (provider === "anthropic" ? "api" : "assisted");
     const r = await pool.query<{ id: string }>(
-      `INSERT INTO provider_accounts (org_id, slug, name, provider, license_status, archived_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO provider_accounts (org_id, slug, name, provider, usage_mode, license_status, archived_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id`,
       [
         orgId,
         slug,
         `Account ${slug}`,
-        opts?.provider ?? "anthropic",
+        provider,
+        usageMode,
         opts?.licenseStatus ?? "approved",
         opts?.archived ? new Date() : null,
       ],
@@ -390,21 +396,39 @@ describe("SEC-3: Write-only provider secret API, RBAC, step-up, platform, and no
     }
   });
 
-  it("maps google/unapproved/archived to 422 and missing KEK to 503 secret_store_unavailable", async () => {
+  it("maps assisted/unsupported-provider/unapproved/archived to 422 and missing KEK to 503 secret_store_unavailable", async () => {
     try {
-      const googleAcct = await insertAccount(orgAId, "google-assisted", { provider: "google" });
+      const openaiAcct = await insertAccount(orgAId, "openai-assisted", { provider: "openai", usageMode: "assisted" });
+      const googleAssistedAcct = await insertAccount(orgAId, "google-assisted", { provider: "google", usageMode: "assisted" });
+      const anthropicAssistedAcct = await insertAccount(orgAId, "claude-assisted", { provider: "anthropic", usageMode: "assisted" });
       const unapprovedAcct = await insertAccount(orgAId, "claude-unapproved", { licenseStatus: "unverified" });
       const archivedAcct = await insertAccount(orgAId, "claude-archived", { archived: true });
       const validAcct = await insertAccount(orgAId, "claude-valid");
       const key = makeTestKey("err1");
 
-      const googleRes = await api()
-        .put(`/provider-accounts/${googleAcct}/secret`)
+      const openaiRes = await api()
+        .put(`/provider-accounts/${openaiAcct}/secret`)
         .set("Origin", ORIGIN)
         .set("Cookie", as("adminA_stepUp"))
         .send({ apiKey: key })
         .expect(422);
-      expect(googleRes.body.message).toBe("provider_mismatch");
+      expect(openaiRes.body.message).toBe("provider_mismatch");
+
+      const googleAssistedRes = await api()
+        .put(`/provider-accounts/${googleAssistedAcct}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA_stepUp"))
+        .send({ apiKey: key })
+        .expect(422);
+      expect(googleAssistedRes.body.message).toBe("usage_mode_assisted");
+
+      const anthropicAssistedRes = await api()
+        .put(`/provider-accounts/${anthropicAssistedAcct}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA_stepUp"))
+        .send({ apiKey: key })
+        .expect(422);
+      expect(anthropicAssistedRes.body.message).toBe("usage_mode_assisted");
 
       const unapprovedRes = await api()
         .put(`/provider-accounts/${unapprovedAcct}/secret`)
@@ -536,6 +560,106 @@ describe("SEC-3: Write-only provider secret API, RBAC, step-up, platform, and no
         expect(mail.text).not.toContain(key2);
       }
     } finally {
+      await closeApp();
+    }
+  });
+
+  it("GEM-3: allows google api account secret set/clear with step-up, blocks maintainer/cross-org, and never leaks plaintext", async () => {
+    const googleApiA = await insertAccount(orgAId, "google-api-a", { provider: "google", usageMode: "api" });
+    const googleApiB = await insertAccount(orgBId, "google-api-b", { provider: "google", usageMode: "api" });
+    const googleKey = ["AI", "zaSyFakeGeminiKeyForGem3Test"].join("") + "0123456789";
+
+    const capturedLogs: string[] = [];
+    const logSpy = vi.spyOn(Logger.prototype, "log").mockImplementation((msg: unknown) => {
+      capturedLogs.push(String(msg));
+    });
+    const warnSpy = vi.spyOn(Logger.prototype, "warn").mockImplementation((msg: unknown) => {
+      capturedLogs.push(String(msg));
+    });
+    const errSpy = vi.spyOn(Logger.prototype, "error").mockImplementation((msg: unknown) => {
+      capturedLogs.push(String(msg));
+    });
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
+      capturedLogs.push(String(chunk));
+      return true;
+    }) as never);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      capturedLogs.push(String(chunk));
+      return true;
+    }) as never);
+
+    try {
+      // Maintainer (even with step-up) -> 403
+      await api()
+        .put(`/provider-accounts/${googleApiA}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintA_stepUp"))
+        .send({ apiKey: googleKey })
+        .expect(403);
+
+      // Cross-org org_admin -> 404
+      await api()
+        .put(`/provider-accounts/${googleApiB}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA_stepUp"))
+        .send({ apiKey: googleKey })
+        .expect(404);
+
+      // org_admin with step-up -> 200
+      const putRes = await api()
+        .put(`/provider-accounts/${googleApiA}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA_stepUp"))
+        .send({ apiKey: googleKey })
+        .expect(200);
+      expect(putRes.body).toEqual({
+        status: "configured",
+        keyHint: googleKey.slice(-4),
+        kekVersion: 1,
+        updatedAt: expect.any(String),
+      });
+      expect(JSON.stringify(putRes.body)).not.toContain(googleKey);
+
+      const getRes = await api()
+        .get("/provider-accounts/google-api-a")
+        .set("Cookie", as("adminA_stepUp"))
+        .expect(200);
+      expect(getRes.body).toMatchObject({
+        slug: "google-api-a",
+        provider: "google",
+        usageMode: "api",
+        secretRefStatus: "configured",
+        keyHint: googleKey.slice(-4),
+      });
+      expect(JSON.stringify(getRes.body)).not.toContain(googleKey);
+
+      const resolved = await resolveGeminiProviderAccountSecret(pool, orgAId, googleApiA, {
+        kekConfig: { dir: kekDir, currentVersion: 1 },
+      });
+      expect(resolved).toEqual({ ok: true, apiKey: googleKey, providerAccountId: googleApiA });
+
+      // Audit must not contain plaintext key
+      const audits = await pool.query<{ action: string; metadata: unknown }>(
+        "SELECT action, metadata FROM audit_events WHERE target_id = $1",
+        [googleApiA],
+      );
+      expect(audits.rows.map((r) => r.action)).toEqual(["provider.secret_set"]);
+      expect(JSON.stringify(audits.rows)).not.toContain(googleKey);
+
+      // Delete works too
+      await api()
+        .delete(`/provider-accounts/${googleApiA}/secret`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("adminA_stepUp"))
+        .expect(200);
+
+      expect(capturedLogs.join("\n")).not.toContain(googleKey);
+    } finally {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+      stdoutSpy.mockRestore();
+      stderrSpy.mockRestore();
       await closeApp();
     }
   });

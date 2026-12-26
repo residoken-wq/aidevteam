@@ -2,6 +2,7 @@
 
 import {
   PROVIDERS,
+  type ProviderAccount,
   type ProviderAccountSecretClearResponse,
   type ProviderAccountSecretSetResponse,
   type SecretRefStatus,
@@ -124,8 +125,9 @@ export function CreateProviderAccountForm() {
         <button type="submit" className="btn-primary">Tạo tài khoản</button>
       </div>
       <p id={hintId} className="field-hint">
-        Tài khoản Anthropic mới có trạng thái secret <strong>Chưa có</strong>; sau khi duyệt giấy phép,{" "}
-        <code>org_admin</code> tự đặt API key trên UI (cần passkey — thiết lập tại mục Bảo mật tài khoản trong Hồ sơ).
+        Tài khoản Anthropic mới mặc định ở chế độ API; các provider khác (gồm Google) mặc định ở chế độ Hỗ trợ. Với
+        tài khoản chế độ API (Anthropic hoặc Google), sau khi duyệt giấy phép, <code>org_admin</code> tự đặt API key
+        trên UI (cần passkey — thiết lập tại mục Bảo mật tài khoản trong Hồ sơ). Đổi chế độ: liên hệ Platform Operator.
       </p>
       {error ? <p id={errorId} role="alert" className="alert-error">{error}</p> : null}
       {success ? <p role="status" className="alert-success">{success}</p> : null}
@@ -201,13 +203,16 @@ export function ProviderAccountRowActions({
 
 export function ProviderSecretActions({
   slug,
+  provider,
   secretRefStatus,
   defaultFormOpen = false,
 }: {
   slug: string;
+  provider?: ProviderAccount["provider"];
   secretRefStatus: SecretRefStatus;
   defaultFormOpen?: boolean;
 }) {
+  const providerLabel = provider === "google" ? "Google (Gemini)" : provider === "anthropic" ? "Anthropic" : "provider";
   const router = useRouter();
   const errorId = useId();
   const inputId = useId();
@@ -306,7 +311,7 @@ export function ProviderSecretActions({
           className="form-inline-compact"
         >
           <label htmlFor={inputId} className="sr-only">
-            API key Anthropic
+            API key {providerLabel}
           </label>
           <input
             id={inputId}
@@ -316,7 +321,7 @@ export function ProviderSecretActions({
             required
             minLength={16}
             maxLength={512}
-            placeholder="Nhập API key Anthropic..."
+            placeholder={`Nhập API key ${providerLabel}...`}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             disabled={submitting}

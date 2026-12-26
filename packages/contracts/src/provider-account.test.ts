@@ -26,6 +26,7 @@ describe("ProviderAccountCreateSchema", () => {
     { orgId: "x" },
     { apiKey: FAKE_KEY },
     { licenseStatus: "approved" },
+    { usageMode: "api" },
   ])("rejects %j", (extra) => {
     expect(ProviderAccountCreateSchema.safeParse({ ...valid, ...extra }).success).toBe(false);
   });
@@ -45,6 +46,7 @@ describe("ProviderAccountUpdateSchema", () => {
     expect(ProviderAccountUpdateSchema.safeParse({ provider: "google" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({ slug: "x-y" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({ licenseStatus: "approved" }).success).toBe(false);
+    expect(ProviderAccountUpdateSchema.safeParse({ usageMode: "api" }).success).toBe(false);
     expect(ProviderAccountUpdateSchema.safeParse({}).success).toBe(false);
   });
 });
@@ -77,9 +79,10 @@ describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-0
     },
   );
 
-  it("ProviderAccountSchema includes secretRefStatus and keyHint and rejects secretRef", () => {
+  it("ProviderAccountSchema includes usageMode, secretRefStatus and keyHint and rejects secretRef", () => {
     const full = {
       ...valid,
+      usageMode: "api",
       secretRefStatus: "missing",
       keyHint: null,
       description: null,
@@ -89,6 +92,8 @@ describe("LicenseStatus, SecretRefStatus, and ProviderAccountSchema (P2-09, MO-0
       archivedAt: null,
     };
     expect(ProviderAccountSchema.parse(full)).toEqual(full);
+    expect(ProviderAccountSchema.safeParse({ ...full, usageMode: "assisted" }).success).toBe(true);
+    expect(ProviderAccountSchema.safeParse({ ...full, usageMode: "subscription" }).success).toBe(false);
     expect(ProviderAccountSchema.safeParse({ ...full, secretRefStatus: "configured", keyHint: "abcd" }).success).toBe(true);
     expect(ProviderAccountSchema.safeParse({ ...full, keyHint: "abc" }).success).toBe(false);
     expect(ProviderAccountSchema.safeParse({ ...full, secretRef: "env:AIDEV_SECRET_X" }).success).toBe(false);

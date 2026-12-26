@@ -43,6 +43,7 @@ interface Row {
   slug: string;
   name: string;
   provider: ProviderAccount["provider"];
+  usage_mode: ProviderAccount["usageMode"];
   has_secret_ref: boolean;
   key_hint: string | null;
   description: string | null;
@@ -53,12 +54,13 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, slug, name, provider, (secret_ref IS NOT NULL) AS has_secret_ref, (SELECT ps.key_hint FROM provider_secrets ps WHERE ps.provider_account_id = provider_accounts.id AND ps.org_id = provider_accounts.org_id) AS key_hint, description, license_status, created_at, updated_at, archived_at";
+  "id, slug, name, provider, usage_mode, (secret_ref IS NOT NULL) AS has_secret_ref, (SELECT ps.key_hint FROM provider_secrets ps WHERE ps.provider_account_id = provider_accounts.id AND ps.org_id = provider_accounts.org_id) AS key_hint, description, license_status, created_at, updated_at, archived_at";
 
 const toDto = (r: Row): ProviderAccount => ({
   slug: r.slug,
   name: r.name,
   provider: r.provider,
+  usageMode: r.usage_mode,
   secretRefStatus: r.has_secret_ref ? "configured" : "missing",
   keyHint: r.key_hint ?? null,
   description: r.description,
@@ -219,7 +221,7 @@ export class ProviderAccountsController {
     return toDto(row);
   }
 
-  /** Write-only endpoint to set or rotate an encrypted Anthropic API key (SEC-3, requires passkey step-up). */
+  /** Write-only endpoint to set or rotate an encrypted API key for an api-mode Anthropic/Google account (SEC-3/GEM-3, requires passkey step-up). */
   @RequirePermission("provider_secret:write")
   @RequireRecentStepUp()
   @Put(":id/secret")
@@ -240,7 +242,7 @@ export class ProviderAccountsController {
     });
   }
 
-  /** Clear an encrypted Anthropic API key (SEC-3, requires passkey step-up). */
+  /** Clear an encrypted API key for an Anthropic/Google account (SEC-3/GEM-3, requires passkey step-up). */
   @RequirePermission("provider_secret:write")
   @RequireRecentStepUp()
   @Delete(":id/secret")
