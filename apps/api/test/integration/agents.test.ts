@@ -255,11 +255,16 @@ describe("AC-5 audit", () => {
   });
 });
 
-describe("AGT-1 GET /agent-models", () => {
-  it("returns the allowed models and the default model to anyone who may read agents", async () => {
+describe("AGT-1 / GEM-6 GET /agent-models", () => {
+  it("returns the allowed models and the default model (and anthropic-only byProvider when Gemini is off) to anyone who may read agents", async () => {
     for (const who of ["viewer", "maintA", "maintB"]) {
       const r = await api().get("/agent-models").set("Cookie", as(who)).expect(200);
-      expect(r.body).toEqual({ provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" });
+      expect(r.body).toEqual({
+        provider: "anthropic",
+        models: ["claude-opus-5-5"],
+        defaultModel: "claude-opus-5-5",
+        byProvider: [{ provider: "anthropic", models: ["claude-opus-5-5"], defaultModel: "claude-opus-5-5" }],
+      });
     }
   });
 
