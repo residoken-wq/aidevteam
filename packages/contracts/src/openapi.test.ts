@@ -94,6 +94,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "PATCH /provider-accounts/{slug}",
       "POST /provider-accounts/{slug}/license",
       "PUT /provider-accounts/{id}/secret",
+      "PUT /provider-accounts/{id}/usage-mode",
       "POST /workers",
       "PATCH /workers/{slug}",
       "POST /agents",

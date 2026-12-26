@@ -25,6 +25,7 @@
 | `provider_account:read` | ✅ | ✅ | ✅ | ❌ | Chỉ thấy `secret_ref`, không bao giờ thấy secret (P1-07) |
 | `provider_account:write` | ✅ | ✅ | ❌ | ❌ | P2-07 |
 | `provider_account:license` | ✅ | ❌ | ❌ | ❌ | P2-09 (REQUIRES_OWNER_APPROVAL) |
+| `provider_account:usage_mode` | ✅ | ❌ | ❌ | ❌ | GEM-5: đổi usageMode, bắt buộc step-up passkey (D-2026-12-26-02) |
 | `provider_secret:write` | ✅ | ❌ | ❌ | ❌ | SEC-3: đặt/thay/xoá API key provider qua UI, chỉ ghi, bắt buộc step-up passkey (ADR-015, D-2026-12-25-03/04) |
 | `worker:read` | ✅ | ✅ | ✅ | ✅ | |
 | `worker:write` | ✅ | ✅ | ❌ | ❌ | P2-08; chỉ worker loại mock ở 0.1 |

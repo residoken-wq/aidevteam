@@ -31,6 +31,7 @@ import {
   ProviderAccountSecretSetResponseSchema,
   ProviderAccountSecretSetSchema,
   ProviderAccountUpdateSchema,
+  ProviderAccountUsageModeChangeSchema,
 } from "./provider-account";
 import {
   WorkerCreateSchema,
@@ -1139,6 +1140,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "provider_secret:write",
     responses: {
       200: ProviderAccountSecretClearResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/provider-accounts/{id}/usage-mode",
+    summary: "Change provider account usageMode (api|assisted, GEM-5, requires passkey step-up)",
+    permission: "provider_account:usage_mode",
+    request: ProviderAccountUsageModeChangeSchema,
+    responses: {
+      200: ProviderAccountSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

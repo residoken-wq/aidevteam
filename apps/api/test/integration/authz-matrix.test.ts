@@ -469,6 +469,9 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     await check404("post", "/provider-accounts/pa-b-tenant/license", {
       licenseStatus: "prohibited",
     });
+    await check404("put", "/provider-accounts/pa-b-tenant/usage-mode", {
+      usageMode: "assisted",
+    });
 
     // Worker routes
     await check404("get", "/workers/worker-b-tenant");
@@ -717,6 +720,13 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       path: "/provider-accounts/00000000-0000-0000-0000-000000000000/secret",
       actor: "admin_a",
       validBody: { apiKey: ["sk", "ant", "strict", "test", "0123456789abcdef"].join("-") },
+    },
+    {
+      name: "PUT /provider-accounts/{id}/usage-mode",
+      method: "put",
+      path: "/provider-accounts/00000000-0000-0000-0000-000000000000/usage-mode",
+      actor: "admin_a",
+      validBody: { usageMode: "api" },
     },
     {
       name: "POST /workers",
