@@ -308,10 +308,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #2 (High): WorkerApiController.authorize compares DB runner_credentials.expires_at
-  // against Node Date.now(). When PG is ahead of Node by 2s, an already-expired token is accepted (fail-open).
-  it.fails(
-    "[High #2] worker-api accepts an expired runner credential when Node clock lags 2s behind PG",
+  // Bug #2 (High) — FIXED in FIX-CLOCK-2: WorkerApiController.authorize now evaluates
+  // (expires_at <= now()) in PostgreSQL rather than comparing against Node Date.now().
+  it(
+    "[High #2] worker-api rejects an expired runner credential even when Node clock lags 2s behind PG",
     async () => {
       const cred = await createRunnerCredential(pool, {
         orgSlug: "org-test-a",
@@ -338,11 +338,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #3 (Med): SupportEmbedService.handshake writes token_expires_at using Node Date.now() + TTL,
-  // while embed-auth.ts checks c.token_expires_at > now() on PostgreSQL.
-  // When Node is 5s ahead of PG, the issued token stays valid 5s past TTL on PG clock (fail-open).
-  it.fails(
-    "[Med #3] support embed handshake writes token_expires_at from Node clock rather than DB now() + TTL",
+  // Bug #3 (Med) — FIXED in FIX-CLOCK-2: SupportEmbedService.handshake now computes
+  // token_expires_at = now() + make_interval(secs => ...) in SQL and returns it via RETURNING.
+  it(
+    "[Med #3] support embed handshake writes token_expires_at from DB now() + TTL",
     async () => {
       const pgNow = await dbNow(pool);
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -369,11 +368,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #4 (Med): SupportEmbedService.handshake verifies JWT exp against Node Date.now() with 30s skew,
-  // writes nonce expires_at = (claims.exp + 30s), and immediately cleans nonces with DB WHERE expires_at < now().
-  // When PG is 35s ahead of Node, the freshly stored nonce is deleted in the same request, allowing JWT replay (fail-open).
-  it.fails(
-    "[Med #4] support embed nonce cleanup deletes still-accepted JWT nonce when PG is 35s ahead of Node",
+  // Bug #4 (Med) — FIXED in FIX-CLOCK-2: SupportEmbedService.handshake nonce cleanup now
+  // bounds deletions by LEAST(verifyNow, now() - skew) so still-accepted nonces cannot be evicted.
+  it(
+    "[Med #4] support embed nonce cleanup keeps still-accepted JWT nonce when PG is 35s ahead of Node",
     async () => {
       const pgNow = await dbNow(pool);
       const pgNowSec = Math.floor(pgNow.getTime() / 1000);
@@ -420,11 +418,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #5 (Med): purgeExpiredRunEvents computes cutoff using Node new Date() instead of DB now().
-  // With retentionDays = 30 and Node 5s ahead of PG, rows aged 29d23h59m58s match Node cutoff
-  // and hit migration 0058 trigger (OLD.created_at < now() - interval '30 days'), crashing the job.
-  it.fails(
-    "[Med #5] purgeExpiredRunEvents fails on 0058 guard trigger when Node clock is 5s ahead of PG",
+  // Bug #5 (Med) — FIXED in FIX-CLOCK-2: purgeExpiredRunEvents computes cutoff in SQL via
+  // now() - make_interval(days => ...) when options.now is omitted.
+  it(
+    "[Med #5] purgeExpiredRunEvents avoids 0058 guard trigger when Node clock is 5s ahead of PG",
     async () => {
       const taskId = await createTask();
       const runId = (
@@ -453,10 +450,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #6 (Med): purgeExpiredSupportData computes cutoff using Node new Date() instead of DB now().
-  // When Node is 5s ahead of PG, a closed ticket 89d23h59m58s old on DB clock is deleted early.
-  it.fails(
-    "[Med #6] purgeExpiredSupportData deletes support ticket before 90d DB retention when Node is 5s ahead of PG",
+  // Bug #6 (Med) — FIXED in FIX-CLOCK-2: purgeExpiredSupportData computes cutoffs in SQL via
+  // now() - make_interval(days => ...) when options.now is omitted.
+  it(
+    "[Med #6] purgeExpiredSupportData preserves support ticket within 90d DB retention when Node is 5s ahead of PG",
     async () => {
       const hs = await api()
         .post("/support/embed/handshake")

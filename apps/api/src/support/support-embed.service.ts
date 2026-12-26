@@ -252,15 +252,16 @@ export class SupportEmbedService {
         throw new UnauthorizedException({ statusCode: 401, message: "unauthorized" });
       }
 
-      // Bounded cleanup of expired nonces on handshake
+      // Bounded cleanup of expired nonces on handshake. Use the same verification clock
+      // (and DB now() minus skew) so a still-accepted nonce is never evicted on clock skew.
       await this.pool.query(
         `DELETE FROM support_token_nonces
           WHERE ctid IN (
             SELECT ctid FROM support_token_nonces
-             WHERE expires_at < now()
+             WHERE expires_at < LEAST($2::timestamptz, now() - make_interval(secs => $3))
              LIMIT $1
           )`,
-        [EXPIRED_NONCE_CLEANUP_LIMIT],
+        [EXPIRED_NONCE_CLEANUP_LIMIT, new Date(nowSeconds * 1000), DEFAULT_CLOCK_SKEW_SECONDS],
       );
 
       verifiedClaims = {
@@ -282,7 +283,6 @@ export class SupportEmbedService {
 
     const conversationToken = randomToken();
     const tokenHash = sha256(conversationToken);
-    const tokenExpiresAt = new Date(Date.now() + SUPPORT_CONVERSATION_TTL_SECONDS * 1000);
 
     const client = await this.pool.connect();
     try {
@@ -325,29 +325,32 @@ export class SupportEmbedService {
         );
 
         let conversationId: string;
+        let tokenExpiresAt: Date;
         let messages: SupportEmbedMessage[] = [];
 
         if (existingConv.rows[0]) {
           conversationId = existingConv.rows[0].id;
-          await client.query(
+          const updatedConv = await client.query<{ token_expires_at: Date }>(
             `UPDATE support_conversations
                 SET token_hash = $3,
-                    token_expires_at = $4,
+                    token_expires_at = now() + make_interval(secs => $4),
                     release_version = $5,
                     release_version_unverified = $6,
                     sdk_version = $7,
                     updated_at = now()
-              WHERE org_id = $1 AND id = $2`,
+              WHERE org_id = $1 AND id = $2
+              RETURNING token_expires_at`,
             [
               registry.org_id,
               conversationId,
               tokenHash,
-              tokenExpiresAt,
+              SUPPORT_CONVERSATION_TTL_SECONDS,
               resolvedRelease.release_version,
               !resolvedRelease.verified,
               input.sdk_version,
             ],
           );
+          tokenExpiresAt = updatedConv.rows[0]!.token_expires_at;
 
           const msgRes = await client.query<MessageRow>(
             `SELECT id, role, body, created_at
@@ -363,13 +366,13 @@ export class SupportEmbedService {
           );
           messages = msgRes.rows.map(toMessageDto);
         } else {
-          const insertedConv = await client.query<{ id: string }>(
+          const insertedConv = await client.query<{ id: string; token_expires_at: Date }>(
             `INSERT INTO support_conversations (
                org_id, project_id, product_env_id, tenant_hash, subject_ref, anonymous,
                release_version, release_version_unverified, sdk_version, token_hash, token_expires_at, status
              )
-             VALUES ($1, $2, $3, $4, $5, false, $6, $7, $8, $9, $10, 'open')
-             RETURNING id`,
+             VALUES ($1, $2, $3, $4, $5, false, $6, $7, $8, $9, now() + make_interval(secs => $10), 'open')
+             RETURNING id, token_expires_at`,
             [
               registry.org_id,
               registry.project_id,
@@ -380,10 +383,11 @@ export class SupportEmbedService {
               !resolvedRelease.verified,
               input.sdk_version,
               tokenHash,
-              tokenExpiresAt,
+              SUPPORT_CONVERSATION_TTL_SECONDS,
             ],
           );
           conversationId = insertedConv.rows[0]!.id;
+          tokenExpiresAt = insertedConv.rows[0]!.token_expires_at;
         }
 
         await client.query("COMMIT");
@@ -404,13 +408,13 @@ export class SupportEmbedService {
       }
 
       // Anonymous: always create a fresh conversation with no history
-      const insertedAnon = await client.query<{ id: string }>(
+      const insertedAnon = await client.query<{ id: string; token_expires_at: Date }>(
         `INSERT INTO support_conversations (
            org_id, project_id, product_env_id, tenant_hash, subject_ref, anonymous,
            release_version, release_version_unverified, sdk_version, token_hash, token_expires_at, status
          )
-         VALUES ($1, $2, $3, NULL, NULL, true, $4, $5, $6, $7, $8, 'open')
-         RETURNING id`,
+         VALUES ($1, $2, $3, NULL, NULL, true, $4, $5, $6, $7, now() + make_interval(secs => $8), 'open')
+         RETURNING id, token_expires_at`,
         [
           registry.org_id,
           registry.project_id,
@@ -419,7 +423,7 @@ export class SupportEmbedService {
           !resolvedRelease.verified,
           input.sdk_version,
           tokenHash,
-          tokenExpiresAt,
+          SUPPORT_CONVERSATION_TTL_SECONDS,
         ],
       );
 
@@ -429,7 +433,7 @@ export class SupportEmbedService {
         body: {
           conversation_id: insertedAnon.rows[0]!.id,
           conversation_token: conversationToken,
-          expires_at: tokenExpiresAt.toISOString(),
+          expires_at: insertedAnon.rows[0]!.token_expires_at.toISOString(),
           anonymous: true,
           product_slug: registry.product_slug,
           environment: registry.environment,
