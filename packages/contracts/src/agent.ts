@@ -77,14 +77,24 @@ export const AgentSchema = z
   .strict();
 
 /**
- * AGT-1: models an agent may be configured with (CODING_MODEL_ALLOWLIST). `defaultModel` runs when the agent's
- * `model` is null. Read-only; the server rejects any other model with 422 `model_not_allowed`.
+ * AGT-1 / GEM-6: models an agent may be configured with. Top-level fields stay Anthropic-only for backward
+ * compatibility; `byProvider` lists each enabled provider's allowlist (`google` only when GEMINI_CODING_ENABLED=true).
+ * Read-only; the server rejects any other model with 422 `model_not_allowed`.
  */
+export const AgentModelsByProviderItemSchema = z
+  .object({
+    provider: z.enum(["anthropic", "google"]),
+    models: z.array(z.string()),
+    defaultModel: z.string().nullable(),
+  })
+  .strict();
+
 export const AgentModelsResponseSchema = z
   .object({
     provider: z.literal("anthropic"),
     models: z.array(z.string()),
     defaultModel: z.string(),
+    byProvider: z.array(AgentModelsByProviderItemSchema),
   })
   .strict();
 
@@ -92,4 +102,5 @@ export const AgentListQuerySchema = ListQuerySchema;
 export type Agent = z.infer<typeof AgentSchema>;
 export type AgentCreate = z.infer<typeof AgentCreateSchema>;
 export type AgentUpdate = z.infer<typeof AgentUpdateSchema>;
+export type AgentModelsByProviderItem = z.infer<typeof AgentModelsByProviderItemSchema>;
 export type AgentModelsResponse = z.infer<typeof AgentModelsResponseSchema>;
