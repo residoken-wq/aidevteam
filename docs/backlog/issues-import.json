@@ -2474,8 +2474,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "IN_PROGRESS",
-      "notes": "approval-queues, budgets, usage-analytics, release-calendar, consent_at; giao agy1 26/12/2026",
+      "status": "MERGED",
+      "notes": "approval-queues, budgets, usage-analytics, release-calendar, consent_at; giao agy1 26/12/2026 · MERGED residoken-wq/aidevteam#415 (27/12/2026), chưa release",
       "source": "docs/reports/CLOCK_SKEW_AUDIT.md",
       "depends_on": "FIX-CLOCK-2",
       "acceptance": "Không chạm admin.ts; test biên tháng và consent_at = created_at"
