@@ -822,11 +822,11 @@ describe("P4-08 Retry/backoff, timeout, circuit breaker, DLQ integration tests",
     }
   });
 
-  // Reproduces src/** clock-skew bug: RunQueue.complete() writes finished_at = PG now(), then
-  // handlePostCompletionRetry() calls isBreakerOpen(recentRuns) with Node new Date(). When Node's
+  // Regression for the clock-skew bug: RunQueue.complete() writes finished_at = PG now(), and
+  // handlePostCompletionRetry() used to call isBreakerOpen(recentRuns) with Node new Date(). When Node's
   // clock lags behind PG's clock (observed -7..-10ms on Windows), age < 0 suppresses the breaker.
-  // Remove .fails once handlePostCompletionRetry() evaluates isBreakerOpen() using DB now().
-  it.fails("FIX-FLAKY-1: circuit breaker opens even when Node clock lags behind PostgreSQL now()", async () => {
+  // Fixed by evaluating isBreakerOpen() against DB now() (FIX-FLAKY-1).
+  it("FIX-FLAKY-1: circuit breaker opens even when Node clock lags behind PostgreSQL now()", async () => {
     const taskId = await createTaskInA(8);
     const instanceId = await queue.registerInstance("worker-inst-ac6-skew", 1);
     const dbNowRes = await pool.query<{ db_now: Date }>("SELECT now() AS db_now");
