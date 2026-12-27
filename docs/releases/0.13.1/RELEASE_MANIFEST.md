@@ -1,5 +1,7 @@
 # Release 0.13.1: Release manifest
 
+> **ĐÃ THAY THẾ — KHÔNG DEPLOY (27/12/2026).** 0.13.1 không chạy ở khung 09:00 ngày 27/12; Owner dời toàn bộ nội dung sang **0.14.0** (`docs/releases/0.14.0/`, khung 17:00 cùng ngày). Không dùng lệnh, digest hay `/approve-*` của bản này. (§6.1 của file này hiển thị sai; bản đúng ở 0.14.0 §6.1.)
+>
 > **Trạng thái: `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`** · Người soạn: Claude (AI, không phải người duyệt).
 > File này **không** phải approval. Owner duyệt bằng comment `/approve-production <digest>` trên PR chứa manifest này (CLAUDE.md §5.5). Đổi SHA, image hay manifest thì approval hết hiệu lực.
 > File này không chứa giá trị secret nào.
