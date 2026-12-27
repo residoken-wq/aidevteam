@@ -2500,8 +2500,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
-      "notes": "Owner duyệt 27/12/2026 (form trong phiên); giao agy1 · PR residoken-wq/aidevteam#418 chờ Owner review/merge (chạm bootstrap.ts)",
+      "status": "MERGED",
+      "notes": "Owner duyệt 27/12/2026 (form trong phiên); giao agy1 · MERGED residoken-wq/aidevteam#418 (27/12/2026, Owner duyệt), chưa release",
       "source": "docs/reports/ABUSE_TEST_REPORT.md",
       "depends_on": "P10-01",
       "acceptance": "POST/PUT/PATCH/DELETE có body sai Content-Type → 415; allowlist đúng method+path (/auth/active-org); request không body không bị ảnh hưởng; test F-05 chuyển sang it"
