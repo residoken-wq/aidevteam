@@ -1844,8 +1844,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "P9-04A residoken-wq/aidevteam#425 MERGED (27/12/2026), chưa release: pipeline FFmpeg cục bộ ảnh → MP4 + phụ đề soft-sub + manifest sha256; chưa có TTS (chờ Owner chọn provider); test chưa vào test:scripts",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-03",
@@ -1930,7 +1930,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -2214,7 +2214,7 @@
         "phase:10"
       ],
       "status": "TODO",
-      "notes": "Giai đoạn MO-2; ADT-011, 015; Owner review: Có",
+      "notes": "Giai đoạn MO-2; ADT-011, 015; Owner review: Có · MO11-PREFLIGHT residoken-wq/aidevteam#422 MERGED (27/12/2026): harness --preflight chỉ GET kiểm G2-1..G2-4; mo11-e2e.test.mjs vào test:scripts (G2-6 Owner duyệt)",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
@@ -2246,8 +2246,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/",
+      "status": "PR_OPEN",
+      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/ · Đề xuất policy 1.0.4 PR residoken-wq/aidevteam#424 (27/12/2026) chờ Owner review; chưa kích hoạt, Q1–Q7 chờ Owner",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
