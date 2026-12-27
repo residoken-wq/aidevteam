@@ -13,6 +13,9 @@ import {
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import {
+  advanceHotfix,
+  attachHotfixManifest,
+  attachReleaseTrainManifest,
   checkReleaseEligibility,
   checkReleaseGate,
   createPool,
@@ -20,8 +23,8 @@ import {
   createRunnerCredential,
   grantRole,
   migrateUp,
+  openHotfix,
   openReleaseTrain,
-  attachReleaseTrainManifest,
   purgeExpiredRunEvents,
   purgeExpiredSupportData,
   seed,
@@ -500,10 +503,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #7a (Med): checkReleaseEligibility uses Node new Date() instead of DB now().
-  // When Node is 5s behind PG, an approval receipt expired 2s ago on DB clock is still reported eligible (fail-open).
-  it.fails(
-    "[Med #7a] checkReleaseEligibility marks expired approval eligible when Node lags 5s behind PG",
+  // Bug #7a (Med) — FIXED in FIX-CLOCK-7: checkReleaseEligibility uses DB SELECT now() AS now
+  // inside its transaction when input.now is omitted.
+  it(
+    "[Med #7a] checkReleaseEligibility rejects expired approval even when Node lags 5s behind PG",
     async () => {
       const manifestObj: ReleaseManifestV1 = {
         manifest_version: 1,
@@ -566,10 +569,10 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
     },
   );
 
-  // Bug #7b (Med): checkReleaseGate uses Node new Date() instead of DB now().
-  // When Node is 5s behind PG, an expired production approval passes the deploy gate (fail-open).
-  it.fails(
-    "[Med #7b] checkReleaseGate passes deploy gate with expired approval when Node lags 5s behind PG",
+  // Bug #7b (Med) — FIXED in FIX-CLOCK-7: checkReleaseGate uses DB SELECT now() AS now
+  // inside its transaction when input.now is omitted.
+  it(
+    "[Med #7b] checkReleaseGate rejects expired approval even when Node lags 5s behind PG",
     async () => {
       const manifestObj: ReleaseManifestV1 = {
         manifest_version: 1,
@@ -649,6 +652,167 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
       expect(outcome.status).toBe("checked");
       if (outcome.status === "checked") {
         expect(outcome.result.ok).toBe(false);
+      }
+    },
+  );
+
+  // Bug #7c (Med) — FIXED in FIX-CLOCK-7: openReleaseTrain uses DB SELECT now() AS now
+  // inside its transaction when input.now is omitted.
+  it(
+    "[Med #7c] openReleaseTrain computes trainDate from DB now() when Node has crossed UTC midnight",
+    async () => {
+      await api()
+        .post("/projects")
+        .set("Origin", ORIGIN)
+        .set("Cookie", adminCookie)
+        .send({ slug: "clock-audit-train", name: "Clock Audit Train Project" })
+        .expect(201);
+
+      const pgNow = await dbNow(pool);
+      const pgTrainDate = pgNow.toISOString().slice(0, 10);
+      const nextUtcMidnightPlus5s = new Date(
+        Date.UTC(pgNow.getUTCFullYear(), pgNow.getUTCMonth(), pgNow.getUTCDate() + 1, 0, 0, 5),
+      );
+
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(nextUtcMidnightPlus5s);
+
+      const opened = await openReleaseTrain(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit-train",
+        githubUserId: APPROVER_GITHUB_ID,
+        window: "00:00",
+        policyFilePath: tmpPolicyFile,
+      });
+
+      expect(opened.status).toBe("opened");
+      if (opened.status === "opened") {
+        expect(opened.trainDate).toBe(pgTrainDate);
+      }
+    },
+  );
+
+  // Bug #7d (Med) — FIXED in FIX-CLOCK-7: advanceHotfix uses DB SELECT now() AS now
+  // inside its transaction when input.now is omitted.
+  it(
+    "[Med #7d] advanceHotfix refuses expired production approval at PRODUCTION_DEPLOY when Node lags 5s behind PG",
+    async () => {
+      const incidentId = "INC-20261227-001";
+      const hfManifestObj: ReleaseManifestV1 = {
+        manifest_version: 1,
+        project_slug: "clock-audit",
+        release_version: "0.1.7",
+        kind: "emergency_hotfix",
+        incident_id: incidentId,
+        target_sha: TARGET_SHA,
+        images: [
+          { name: "api", ref: API_IMAGE_REF },
+          { name: "web", ref: WEB_IMAGE_REF },
+        ],
+        pipeline_runs: [{ workflow: "ci", run_id: "9007" }],
+        pull_requests: [7],
+        migrations: [],
+        rollback_plan: "Roll back hotfix image.",
+        policy_version: "1.0.3",
+      };
+      const createdHf = await createReleaseManifest(
+        pool,
+        "org-test-a",
+        "clock-audit",
+        hfManifestObj,
+        APPROVER_GITHUB_ID,
+      );
+      const hfDigest = computeReleaseManifestDigest(hfManifestObj);
+
+      await openHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        severity: "SEV1",
+        justificationText: "SEV1 clock skew audit hotfix verification incident.",
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+      await advanceHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        toState: "HOTFIX_BRANCH",
+        evidence: { branch_name: `hotfix/${incidentId}-clock-fix` },
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+      await advanceHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        toState: "TARGETED_TESTS",
+        evidence: { ci_run_id: "9007", ci_conclusion: "success" },
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+      await advanceHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        toState: "SECURITY_QA_REVIEW",
+        evidence: { reviewer_github_user_id: 900000011, review_note: "Reviewed hotfix" },
+        githubUserId: 900000011,
+        policyFilePath: tmpPolicyFile,
+      });
+      await attachHotfixManifest(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        manifestDigest: hfDigest,
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+      await advanceHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        toState: "AWAITING_SEPARATE_OWNER_APPROVAL",
+        evidence: { manifest_digest: hfDigest, rollback_plan_confirmed: true },
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+
+      await pool.query(
+        `INSERT INTO release_approvals (
+           org_id, project_id, manifest_id, environment, decision, target_sha,
+           release_manifest_digest, pipeline_run_id, approver_github_user_id,
+           source_comment_id, source_repo_id, source_comment_url, decided_at
+         )
+         VALUES (
+           $1, $2, $3, 'production', 'approved', $4,
+           $5, '9007', $6,
+           900007, 9000000901, 'https://github.com/example-org/example-repo/pull/7#issuecomment-900007',
+           now() - interval '60 minutes' - interval '2 seconds'
+         )`,
+        [orgAId, projectAId, createdHf.id, TARGET_SHA, hfDigest, APPROVER_GITHUB_ID],
+      );
+
+      const pgNow = await dbNow(pool);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(pgNow.getTime() - 5_000));
+
+      const res = await advanceHotfix(pool, {
+        orgSlug: "org-test-a",
+        projectSlug: "clock-audit",
+        incidentId,
+        toState: "PRODUCTION_DEPLOY",
+        evidence: {
+          backup_file: "backup-clock-audit.dump",
+          backup_sha256: "c".repeat(64),
+        },
+        githubUserId: APPROVER_GITHUB_ID,
+        policyFilePath: tmpPolicyFile,
+      });
+
+      expect(res.status).toBe("refused");
+      if (res.status === "refused") {
+        expect(res.reasons).toContain("approval_expired");
       }
     },
   );

@@ -80,6 +80,14 @@ async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> 
   }
 }
 
+async function resolveDbNow(c: PoolClient, override?: Date): Promise<Date> {
+  if (override !== undefined) {
+    return override;
+  }
+  const res = await c.query<{ now: Date }>("SELECT now() AS now");
+  return res.rows[0]!.now;
+}
+
 export async function audit(
   c: PoolClient,
   action: string,
@@ -994,6 +1002,7 @@ export async function checkReleaseEligibility(
       decided_at: r.decided_at,
     }));
 
+    const now = await resolveDbNow(c, input.now);
     const result = evaluateApprovalEligibility({
       policy: policyRes.policy,
       manifest: parsedManifest.manifest,
@@ -1005,7 +1014,7 @@ export async function checkReleaseEligibility(
         projectId,
       },
       receipts,
-      now: input.now ?? new Date(),
+      now,
     });
 
     await audit(c, "release.eligibility_checked", orgId, "release_manifest", manifestRow.id, {
@@ -1191,7 +1200,7 @@ export async function checkReleaseGate(
       decided_at: r.decided_at,
     }));
 
-    const now = input.now ?? new Date();
+    const now = await resolveDbNow(c, input.now);
     let train: DeployGateTrainState | null = null;
     let hotfix: DeployGateHotfixState | null = null;
 
@@ -1464,11 +1473,6 @@ export async function openReleaseTrain(
     return { status: "refused", reason: policyRes.reason };
   }
 
-  const plan = planReleaseTrainWindows({
-    policy: policyRes.policy,
-    now: input.now,
-  });
-
   return tx(pool, async (c) => {
     const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
 
@@ -1484,6 +1488,12 @@ export async function openReleaseTrain(
       projectId,
       orgId,
     ]);
+
+    const now = await resolveDbNow(c, input.now);
+    const plan = planReleaseTrainWindows({
+      policy: policyRes.policy,
+      now,
+    });
 
     if (!plan.ok) {
       await audit(
@@ -2553,6 +2563,7 @@ export async function advanceHotfix(
       }));
     }
 
+    const now = await resolveDbNow(c, input.now);
     const plan = planHotfixTransition({
       policy: policyRes.policy,
       from: hotfix.state,
@@ -2563,7 +2574,7 @@ export async function advanceHotfix(
       manifest,
       manifestDigest,
       receipts,
-      now: input.now,
+      now,
       priorContext,
     });
 
