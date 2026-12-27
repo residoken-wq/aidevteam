@@ -18,6 +18,7 @@ import { createLlmProxyMiddleware } from "./llm-proxy/llm-proxy";
 import { RunQueue } from "./runs/run-queue.service";
 import { DB_POOL } from "./tokens";
 import { RedactingLogger } from "./logger";
+import { jsonOnlyContentTypeMiddleware } from "./json-content-type";
 import { securityHeadersMiddleware } from "./security-headers";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
@@ -46,6 +47,9 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
 
   // Attach security headers before every other middleware (including raw webhook and body parsers).
   app.use(securityHeadersMiddleware);
+
+  // Enforce application/json on write requests with a body before Express body parsers (F-05).
+  app.use(jsonOnlyContentTypeMiddleware);
 
   // Larger JSON limit for the one worker route that sends files; every other route keeps the default limit.
   if (options.config.workerApi?.coding?.enabled) {
