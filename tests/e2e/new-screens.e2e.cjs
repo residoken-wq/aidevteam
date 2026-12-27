@@ -382,6 +382,10 @@ function seedConfiguredSecretAccount() {
       await multiPage.getByTestId("org-budget-anthropic").filter({ hasText: "$45.00" }).waitFor();
       await multiPage.getByTestId("account-budget-qa14-budget-acct-b").waitFor();
       assert.equal(await multiPage.getByTestId("account-budget-qa14-budget-acct-a").count(), 0);
+      // After a client-side switch the document still holds the previous render's inline RSC payload (org A, which this
+      // user may legitimately see). Reload so the raw HTML check covers only the server render for org B.
+      await multiPage.reload();
+      await multiPage.getByRole("heading", { name: /Ngân sách tháng — org-test-b/ }).waitFor();
       assert.ok(!(await multiPage.content()).includes("qa14-budget-acct-a"));
 
       // Passing forged query params targeting org-test-a must be ignored
