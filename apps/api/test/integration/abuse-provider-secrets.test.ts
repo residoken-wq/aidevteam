@@ -355,9 +355,9 @@ describe("P10-01D Group 1 & 2: Payload abuse & zero secret leakage", () => {
     }
   });
 
-  // Finding F-05 (Low): NestJS mounts global express.urlencoded() parser by default (used by /auth/active-org),
-  // so Content-Type: application/x-www-form-urlencoded is parsed and accepted (200) on JSON API routes instead of 4xx/415.
-  it.fails("rejects application/x-www-form-urlencoded body on PUT secret and PUT usage-mode with 4xx (F-05)", async () => {
+  // Finding F-05 (fixed by F05-JSON-ONLY): global jsonOnlyContentTypeMiddleware rejects non-JSON bodies with 415
+  // before Express body parsers (express.urlencoded() only applies to explicit allowlisted form routes like /auth/active-org).
+  it("rejects application/x-www-form-urlencoded body on PUT secret and PUT usage-mode with 415 (F-05)", async () => {
     const acctId = await insertProviderAccount(orgAId, "abuse-payload-form", { provider: "google", usageMode: "api" });
     const { token } = await createSteppedUpSession(adminGhId, orgAId);
 
@@ -367,8 +367,9 @@ describe("P10-01D Group 1 & 2: Payload abuse & zero secret leakage", () => {
       .set("Cookie", sessionCookieHeader(token))
       .set("Content-Type", "application/x-www-form-urlencoded")
       .send(`apiKey=${makeAbuseKey("form")}`);
-    expect(secretRes.status).toBeGreaterThanOrEqual(400);
-    expect(secretRes.status).toBeLessThan(500);
+    expect(secretRes.status).toBe(415);
+    expect(secretRes.body).toEqual({ statusCode: 415, message: "unsupported_media_type" });
+    assertNoInfoLeak(secretRes, [ABUSE_KEY_PREFIX]);
 
     const umRes = await api()
       .put(`/provider-accounts/${acctId}/usage-mode`)
@@ -376,8 +377,62 @@ describe("P10-01D Group 1 & 2: Payload abuse & zero secret leakage", () => {
       .set("Cookie", sessionCookieHeader(token))
       .set("Content-Type", "application/x-www-form-urlencoded")
       .send("usageMode=assisted");
-    expect(umRes.status).toBeGreaterThanOrEqual(400);
-    expect(umRes.status).toBeLessThan(500);
+    expect(umRes.status).toBe(415);
+    expect(umRes.body).toEqual({ statusCode: 415, message: "unsupported_media_type" });
+  });
+
+  it("enforces 415 for text/plain and multipart/form-data on write routes while preserving allowlisted /auth/active-org form and bodyless POST /auth/logout", async () => {
+    const { token } = await createSteppedUpSession(adminGhId, orgAId);
+
+    for (const contentType of ["text/plain", "multipart/form-data; boundary=----AbuseBoundary"]) {
+      const postProject = await api()
+        .post("/projects")
+        .set("Origin", ABUSE_ORIGIN)
+        .set("Cookie", sessionCookieHeader(token))
+        .set("Content-Type", contentType)
+        .send("slug=non-json&name=NonJson");
+      expect(postProject.status, `POST /projects ${contentType}`).toBe(415);
+      expect(postProject.body).toEqual({ statusCode: 415, message: "unsupported_media_type" });
+
+      const postProvider = await api()
+        .post("/provider-accounts")
+        .set("Origin", ABUSE_ORIGIN)
+        .set("Cookie", sessionCookieHeader(token))
+        .set("Content-Type", contentType)
+        .send("slug=non-json&name=NonJson&provider=anthropic");
+      expect(postProvider.status, `POST /provider-accounts ${contentType}`).toBe(415);
+      expect(postProvider.body).toEqual({ statusCode: 415, message: "unsupported_media_type" });
+    }
+
+    // application/json with charset parameter continues to work
+    const jsonCharsetRes = await api()
+      .post("/projects")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(token))
+      .set("Content-Type", "application/json; charset=utf-8")
+      .send(JSON.stringify({ slug: "f05-json-charset", name: "F05 JSON Charset" }));
+    expect(jsonCharsetRes.status).toBe(201);
+
+    // Explicit allowlist: POST /auth/active-org still accepts application/x-www-form-urlencoded
+    const formSwitch = await api()
+      .post("/auth/active-org")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(token))
+      .type("form")
+      .send({ orgSlug: "org-test-a" });
+    expect(formSwitch.status).toBe(303);
+    expect(formSwitch.headers.location).toBe("/");
+
+    // Bodyless POST /auth/logout is unaffected (even when browser sends form Content-Type with Content-Length: 0)
+    const { token: logoutToken } = await createSteppedUpSession(adminGhId, orgAId, { withStepUp: false });
+    const logoutRes = await api()
+      .post("/auth/logout")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(logoutToken))
+      .set("Content-Type", "application/x-www-form-urlencoded")
+      .set("Content-Length", "0");
+    expect(logoutRes.status).toBe(303);
+    expect(logoutRes.headers.location).toBe("/login");
   });
 });
 
