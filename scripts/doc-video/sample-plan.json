@@ -1,0 +1,20 @@
+{
+  "plan_id": "sample-doc-video",
+  "scenes": [
+    {
+      "image": "scene-01.png",
+      "duration_s": 1.5,
+      "caption": "Step 1: Open the seeded Control Center dashboard."
+    },
+    {
+      "image": "scene-02.png",
+      "duration_s": 2.0,
+      "caption": "Step 2: Review project tasks and mock worker runs."
+    },
+    {
+      "image": "scene-03.png",
+      "duration_s": 1.5,
+      "caption": "Step 3: Inspect release calendar & approval status."
+    }
+  ]
+}
