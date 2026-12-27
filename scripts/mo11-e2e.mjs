@@ -13,6 +13,9 @@
  *     [--json] [--timeout-min N] [--approval-wait-min N] [--observe-min N] [--poll-sec N] \
  *     [--task N] [--runner-unit <systemd unit>] [--cancel-retries] [--origin <url>]
  *
+ *   node scripts/mo11-e2e.mjs --preflight --base-url https://<control-center> --session-cookie-file <path> \
+ *     --org <slug> --project <slug> [--worker <slug>] [--task N] [--agent <slug>] [--allow-repo <owner/name>] [--json]
+ *
  * Endpoints used (apps/api, all session-cookie authenticated; GET unless stated):
  *   /auth/me · /workers/:slug · /projects/:slug/github
  *   POST /projects/:p/tasks · PUT /projects/:p/tasks/:n/contract · POST /projects/:p/tasks/:n/transitions
@@ -70,6 +73,7 @@ function intArg(raw, flag, min, max) {
 
 export function parseMo11Args(argv) {
   const out = {
+    preflight: false,
     baseUrl: null,
     cookieFile: null,
     org: null,
@@ -85,6 +89,7 @@ export function parseMo11Args(argv) {
     observeMin: 3,
     pollSec: 5,
     task: null,
+    agent: null,
     runnerUnit: DEFAULT_RUNNER_UNIT,
     cancelRetries: false,
     origin: null,
@@ -104,16 +109,18 @@ export function parseMo11Args(argv) {
     "--observe-min": "observeMin",
     "--poll-sec": "pollSec",
     "--task": "task",
+    "--agent": "agent",
     "--runner-unit": "runnerUnit",
     "--origin": "origin",
   };
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
-    if (flag === "--json" || flag === "--cancel-retries") {
+    if (flag === "--json" || flag === "--cancel-retries" || flag === "--preflight") {
       if (seen.has(flag)) throw new UsageError(`${flag} given twice`);
       seen.add(flag);
-      out[flag === "--json" ? "json" : "cancelRetries"] = true;
+      const key = flag === "--json" ? "json" : flag === "--preflight" ? "preflight" : "cancelRetries";
+      out[key] = true;
       continue;
     }
     const key = valueFlags[flag];
@@ -131,24 +138,40 @@ export function parseMo11Args(argv) {
     ["--session-cookie-file", "cookieFile"],
     ["--org", "org"],
     ["--project", "project"],
-    ["--worker", "worker"],
-    ["--scenario", "scenario"],
-    ["--contract", "contract"],
-    ["--allow-repo", "allowRepo"],
-    ["--out", "out"],
   ]) {
     if (out[key] === null) throw new UsageError(`${flag} is required`);
+  }
+  if (!out.preflight) {
+    for (const [flag, key] of [
+      ["--worker", "worker"],
+      ["--scenario", "scenario"],
+      ["--contract", "contract"],
+      ["--allow-repo", "allowRepo"],
+      ["--out", "out"],
+    ]) {
+      if (out[key] === null) throw new UsageError(`${flag} is required`);
+    }
   }
   for (const [flag, key] of [
     ["--org", "org"],
     ["--project", "project"],
-    ["--worker", "worker"],
   ]) {
     if (!SLUG_RE.test(out[key])) throw new UsageError(`${flag} must be a slug`);
   }
-  if (!SCENARIOS.includes(out.scenario)) throw new UsageError(`--scenario must be one of ${SCENARIOS.join("|")}`);
-  if (!REPO_RE.test(out.allowRepo) || out.allowRepo.split("/").some((p) => p === "." || p === "..")) {
+  for (const [flag, key] of [
+    ["--worker", "worker"],
+    ["--agent", "agent"],
+  ]) {
+    if (out[key] !== null && !SLUG_RE.test(out[key])) throw new UsageError(`${flag} must be a slug`);
+  }
+  if (out.scenario !== null && !SCENARIOS.includes(out.scenario)) {
+    throw new UsageError(`--scenario must be one of ${SCENARIOS.join("|")}`);
+  }
+  if (out.allowRepo !== null && (!REPO_RE.test(out.allowRepo) || out.allowRepo.split("/").some((p) => p === "." || p === ".."))) {
     throw new UsageError("--allow-repo must be owner/name");
+  }
+  if (out.preflight && out.contract !== null && out.allowRepo === null) {
+    throw new UsageError("--allow-repo is required when --contract is given");
   }
   if (!UNIT_RE.test(out.runnerUnit)) throw new UsageError("--runner-unit has invalid characters");
   out.baseUrl = validateBaseUrl(out.baseUrl, "--base-url");
@@ -159,7 +182,10 @@ export function parseMo11Args(argv) {
   out.observeMin = intArg(String(out.observeMin), "--observe-min", 1, 60);
   out.pollSec = intArg(String(out.pollSec), "--poll-sec", 1, 60);
   if (out.task !== null) out.task = intArg(out.task, "--task", 1, 999_999_999);
-  if (out.cancelRetries && (out.scenario === "happy" || out.scenario === "cancel")) {
+  if (out.preflight && out.cancelRetries) {
+    throw new UsageError("--cancel-retries does not apply with --preflight");
+  }
+  if (!out.preflight && out.cancelRetries && (out.scenario === "happy" || out.scenario === "cancel")) {
     throw new UsageError("--cancel-retries only applies to crash-observe and late-callback-observe");
   }
   return out;
@@ -679,6 +705,323 @@ async function preflight(ctx) {
   return { costReadable: perms.has("provider_account:read") };
 }
 
+function preflightApiFailure(err, scrub) {
+  if (err instanceof ApiError && err.status === 403) {
+    return { status: "UNVERIFIED", detail: scrub(`api_403_${err.code} (thiếu quyền đọc)`) };
+  }
+  if (err instanceof ApiError) {
+    return { status: "FAIL", detail: scrub(`api_${err.status}_${err.code}`) };
+  }
+  return { status: "FAIL", detail: "error" };
+}
+
+export function renderPreflightTable(checks, overall, { org, project }) {
+  const cleanCell = (v) => String(v ?? "").replace(/[\r\n|]+/g, " ").trim();
+  const lines = [
+    `MO-11 Preflight (GET-only) — org=${org}, project=${project}`,
+    "| ID | Kiểm tra | Kết quả | Chi tiết |",
+    "|---|---|---|---|",
+  ];
+  for (const c of checks) {
+    lines.push(`| ${cleanCell(c.id)} | ${cleanCell(c.label)} | ${c.status} | ${cleanCell(c.detail)} |`);
+  }
+  lines.push(`Kết quả tổng: ${overall}`);
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Read-only G2 preflight (`--preflight`): issues ONLY GET requests and prints a PASS/FAIL/UNVERIFIED table.
+ * Exit codes: 0 all PASS, 1 any FAIL, 2 bad arguments, 3 any UNVERIFIED (no FAIL).
+ */
+async function runPreflightMode(ctx, stdout) {
+  const get = (route) => ctx.call("GET", route);
+  const p = encodeSeg(ctx.args.project);
+  const checks = [];
+  const pushCheck = (id, label, status, detail) => {
+    checks.push(check(id, label, status, ctx.scrub(String(detail ?? ""))));
+  };
+
+  let me = null;
+  let orgOk = false;
+  try {
+    me = await get("/auth/me");
+    if (!me?.activeOrg || me.activeOrg.slug !== ctx.args.org) {
+      pushCheck("P1", "Session hợp lệ, active org khớp --org", "FAIL", `activeOrg=${me?.activeOrg?.slug ?? "none"}, expected=${ctx.args.org}`);
+    } else {
+      orgOk = true;
+      pushCheck("P1", "Session hợp lệ, active org khớp --org", "PASS", `org=${me.activeOrg.slug}`);
+    }
+  } catch (err) {
+    const detail = err instanceof ApiError ? `api_${err.status}_${err.code}` : "error";
+    pushCheck("P1", "Session hợp lệ, active org khớp --org", "FAIL", detail);
+  }
+
+  if (!me || !orgOk) {
+    pushCheck("P2", "Session có đủ quyền theo runbook §1", "UNVERIFIED", "session hoặc active org chưa khớp --org");
+    for (const [id, label] of [
+      ["P3", "Project và repo thử tồn tại (G2-1)"],
+      ["P4", "Provider account anthropic đã đặt key dạng db: (G2-3)"],
+      ["P5", "Org có trần ngân sách tháng anthropic (G2-2)"],
+      ["P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)"],
+      ["P7", "Có ít nhất 1 worker online cho org"],
+    ]) {
+      pushCheck(id, label, "UNVERIFIED", "bỏ qua vì session/org chưa hợp lệ");
+    }
+  } else {
+    const rawPerms = me.activeOrg?.permissions;
+    if (!Array.isArray(rawPerms)) {
+      pushCheck("P2", "Session có đủ quyền theo runbook §1", "UNVERIFIED", "GET /auth/me không trả permissions");
+    } else {
+      const perms = new Set(rawPerms);
+      const required = ["task:write", "dispatch:execute", "run:read", "worker:read", "project:read"];
+      const missing = required.filter((need) => !perms.has(need));
+      if (missing.length > 0) {
+        pushCheck("P2", "Session có đủ quyền theo runbook §1", "FAIL", `thiếu quyền: ${missing.join(", ")}`);
+      } else {
+        const optMissing = ["provider_account:read", "agent:read"].filter((need) => !perms.has(need));
+        pushCheck(
+          "P2",
+          "Session có đủ quyền theo runbook §1",
+          "PASS",
+          optMissing.length === 0 ? "đủ quyền dispatch và đối soát" : `đủ 5 quyền dispatch; thiếu ${optMissing.join(", ")}`,
+        );
+      }
+    }
+
+    // P3: project and test repository exist
+    try {
+      const proj = await get(`/projects/${p}`);
+      const gh = await get(`/projects/${p}/github`);
+      if (proj?.archivedAt) {
+        pushCheck("P3", "Project và repo thử tồn tại (G2-1)", "FAIL", `project ${ctx.args.project} đã archived`);
+      } else {
+        const linked = (Array.isArray(gh?.repos) ? gh.repos : []).filter((r) => r && !r.removed && !r.archived);
+        if (linked.length !== 1) {
+          pushCheck("P3", "Project và repo thử tồn tại (G2-1)", "FAIL", `project có ${linked.length} repo active, cần đúng 1`);
+        } else {
+          const repoName = String(linked[0].fullName);
+          const shortName = repoName.split("/")[1] ?? "";
+          if (ctx.args.allowRepo && repoName.toLowerCase() !== ctx.args.allowRepo.toLowerCase()) {
+            pushCheck("P3", "Project và repo thử tồn tại (G2-1)", "FAIL", `repo gắn (${repoName}) khác --allow-repo (${ctx.args.allowRepo})`);
+          } else if (!TEST_REPO_NAME_RE.test(shortName)) {
+            pushCheck("P3", "Project và repo thử tồn tại (G2-1)", "FAIL", `repo ${repoName} không mang tên repo thử`);
+          } else {
+            pushCheck("P3", "Project và repo thử tồn tại (G2-1)", "PASS", `project=${ctx.args.project}, repo=${repoName} (ruleset main kiểm bằng pnpm ruleset:evidence)`);
+          }
+        }
+      }
+    } catch (err) {
+      const f = preflightApiFailure(err, ctx.scrub);
+      pushCheck("P3", "Project và repo thử tồn tại (G2-1)", f.status, f.detail);
+    }
+
+    // Resolve optional task/agent upfront so P4 and P6 can both inspect the task's agent if specified.
+    let taskDto = null;
+    let taskErr = null;
+    let targetAgentSlug = ctx.args.agent;
+    if (ctx.args.task !== null) {
+      try {
+        taskDto = await get(`/projects/${p}/tasks/${ctx.args.task}`);
+        if (typeof taskDto?.agentSlug === "string" && taskDto.agentSlug.length > 0) {
+          targetAgentSlug = taskDto.agentSlug;
+        }
+      } catch (err) {
+        taskErr = err;
+      }
+    }
+    let targetAgent = null;
+    let targetAgentErr = null;
+    if (!taskErr && targetAgentSlug) {
+      try {
+        targetAgent = await get(`/agents/${encodeSeg(targetAgentSlug)}`);
+      } catch (err) {
+        targetAgentErr = err;
+      }
+    }
+
+    // P4: anthropic provider account has secretRefStatus=configured and keyHint (db: in provider_secrets)
+    let accounts = null;
+    try {
+      const res = await get("/provider-accounts?limit=100");
+      accounts = Array.isArray(res?.items) ? res.items : [];
+      if (targetAgent?.providerAccountSlug) {
+        const acct = accounts.find((a) => a && a.slug === targetAgent.providerAccountSlug);
+        if (!acct || acct.archivedAt) {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${targetAgent.providerAccountSlug} không tồn tại hoặc đã archived`);
+        } else if (acct.provider !== "anthropic") {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${acct.slug} có provider=${acct.provider}, cần anthropic`);
+        } else if (acct.licenseStatus !== "approved") {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${acct.slug} có licenseStatus=${acct.licenseStatus}`);
+        } else if (acct.usageMode !== "api") {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${acct.slug} có usageMode=${acct.usageMode}, cần api`);
+        } else if (acct.secretRefStatus !== "configured") {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${acct.slug} có secretRefStatus=${acct.secretRefStatus}`);
+        } else if (typeof acct.keyHint !== "string" || acct.keyHint.length !== 4) {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", `account ${acct.slug} có secretRefStatus=configured nhưng keyHint trống (chưa đặt key dạng db:)`);
+        } else {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "PASS", `account=${acct.slug}, secretRefStatus=configured, keyHint=present (db:)`);
+        }
+      } else {
+        const anthropicActive = accounts.filter((a) => a && a.provider === "anthropic" && !a.archivedAt);
+        const ready = anthropicActive.find(
+          (a) =>
+            a.licenseStatus === "approved" &&
+            a.usageMode === "api" &&
+            a.secretRefStatus === "configured" &&
+            typeof a.keyHint === "string" &&
+            a.keyHint.length === 4,
+        );
+        if (ready) {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "PASS", `account=${ready.slug}, secretRefStatus=configured, keyHint=present (db:)`);
+        } else if (anthropicActive.some((a) => a.licenseStatus === "approved" && a.usageMode === "api" && a.secretRefStatus === "configured" && !a.keyHint)) {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", "account anthropic có secretRefStatus=configured nhưng keyHint=null (env:/file:, chưa đặt key dạng db:)");
+        } else if (anthropicActive.length === 0) {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", "org chưa có provider account anthropic");
+        } else {
+          pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", "FAIL", "chưa có account anthropic approved/api với secretRefStatus=configured");
+        }
+      }
+    } catch (err) {
+      const f = preflightApiFailure(err, ctx.scrub);
+      pushCheck("P4", "Provider account anthropic đã đặt key dạng db: (G2-3)", f.status, f.detail);
+    }
+
+    // P5: monthly anthropic budget cap from GET /budgets
+    try {
+      const budgets = await get("/budgets");
+      if (!Array.isArray(budgets?.orgBudgets)) {
+        pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", "FAIL", "unexpected_shape");
+      } else {
+        const b = budgets.orgBudgets.find((item) => item && item.provider === "anthropic");
+        if (!b) {
+          pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", "FAIL", "không có mục anthropic trong orgBudgets");
+        } else if (typeof b.limitUsdMicros !== "string" || !/^\d{1,30}$/.test(b.limitUsdMicros) || BigInt(b.limitUsdMicros) <= 0n) {
+          pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", "FAIL", `trần tháng chưa đặt (limitUsdMicros=${b.limitUsdMicros ?? "null"})`);
+        } else if (b.alertLevel === "exceeded") {
+          pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", "FAIL", `ngân sách anthropic đã vượt trần (alertLevel=exceeded)`);
+        } else {
+          pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", "PASS", `limitUsdMicros=${b.limitUsdMicros}, source=${b.source ?? "—"}, alertLevel=${b.alertLevel ?? "—"}`);
+        }
+      }
+    } catch (err) {
+      const f = preflightApiFailure(err, ctx.scrub);
+      pushCheck("P5", "Org có trần ngân sách tháng anthropic (G2-2)", f.status, f.detail);
+    }
+
+    // P6: task/org agent model is empty or in GET /agent-models
+    try {
+      const modelsRes = await get("/agent-models");
+      const anthropicSet = new Set(Array.isArray(modelsRes?.models) ? modelsRes.models : []);
+      const byProvider = new Map();
+      if (Array.isArray(modelsRes?.byProvider)) {
+        for (const entry of modelsRes.byProvider) {
+          if (entry && typeof entry.provider === "string" && Array.isArray(entry.models)) {
+            byProvider.set(entry.provider, new Set(entry.models));
+          }
+        }
+      }
+      const accountProviderBySlug = new Map();
+      if (Array.isArray(accounts)) {
+        for (const a of accounts) {
+          if (a && typeof a.slug === "string" && typeof a.provider === "string") {
+            accountProviderBySlug.set(a.slug, a.provider);
+          }
+        }
+      }
+      const isModelValid = (model, providerAccountSlug) => {
+        if (model === null || model === undefined || model === "") return true;
+        const provider = providerAccountSlug ? (accountProviderBySlug.get(providerAccountSlug) ?? "anthropic") : "anthropic";
+        if (provider === "google") return byProvider.get("google")?.has(model) ?? false;
+        return anthropicSet.has(model) || (byProvider.get("anthropic")?.has(model) ?? false);
+      };
+
+      if (taskErr) {
+        const f = preflightApiFailure(taskErr, ctx.scrub);
+        pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", f.status, f.detail);
+      } else if (targetAgentErr) {
+        const f = preflightApiFailure(targetAgentErr, ctx.scrub);
+        pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", f.status, f.detail);
+      } else if (ctx.args.task !== null && !taskDto?.agentSlug && !ctx.args.agent) {
+        pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "PASS", `task #${ctx.args.task} chưa gán agent (dùng mặc định ${modelsRes?.defaultModel ?? "default"})`);
+      } else if (targetAgent) {
+        if (targetAgent.archivedAt || targetAgent.enabled !== true) {
+          pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "FAIL", `agent ${targetAgent.slug} đang disabled hoặc archived`);
+        } else if (!isModelValid(targetAgent.model, targetAgent.providerAccountSlug)) {
+          pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "FAIL", `agent=${targetAgent.slug}, model=${targetAgent.model} không có trong GET /agent-models`);
+        } else {
+          pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "PASS", `agent=${targetAgent.slug}, model=${targetAgent.model || "(mặc định)"}`);
+        }
+      } else {
+        const agentsRes = await get("/agents?limit=100");
+        const activeAgents = (Array.isArray(agentsRes?.items) ? agentsRes.items : []).filter((a) => a && a.enabled === true && !a.archivedAt);
+        const bad = activeAgents.filter((a) => !isModelValid(a.model, a.providerAccountSlug));
+        if (bad.length > 0) {
+          pushCheck(
+            "P6",
+            "Model của agent hợp lệ theo GET /agent-models (G2-4)",
+            "FAIL",
+            `model không hợp lệ: ${bad.map((a) => `${a.slug}:${a.model}`).join(", ")}`,
+          );
+        } else if (activeAgents.length === 0) {
+          pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "PASS", `chưa có agent active (mặc định ${modelsRes?.defaultModel ?? "default"})`);
+        } else {
+          pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", "PASS", `${activeAgents.length} agent active có model trống hoặc hợp lệ`);
+        }
+      }
+    } catch (err) {
+      const f = preflightApiFailure(err, ctx.scrub);
+      pushCheck("P6", "Model của agent hợp lệ theo GET /agent-models (G2-4)", f.status, f.detail);
+    }
+
+    // P7: at least one worker online for the org
+    try {
+      const monitor = await get("/agents/monitor");
+      const onlineStatuses = new Set(["idle", "running", "queued"]);
+      const liveInstances = Number(monitor?.live_instance_count ?? 0);
+      const monitorWorkers = Array.isArray(monitor?.workers) ? monitor.workers : [];
+
+      if (ctx.args.worker) {
+        const worker = await get(`/workers/${encodeSeg(ctx.args.worker)}`);
+        if (worker?.type !== "remote_coding" || worker.enabled !== true || worker.archivedAt) {
+          pushCheck("P7", "Có ít nhất 1 worker online cho org", "FAIL", `worker ${ctx.args.worker} không phải remote_coding đang bật`);
+        } else if (worker.projectSlug !== null && worker.projectSlug !== ctx.args.project) {
+          pushCheck("P7", "Có ít nhất 1 worker online cho org", "FAIL", `worker ${ctx.args.worker} gắn project khác (${worker.projectSlug})`);
+        } else {
+          const mw = monitorWorkers.find((w) => w && w.slug === ctx.args.worker);
+          if (liveInstances <= 0 || !mw || !onlineStatuses.has(mw.status)) {
+            pushCheck("P7", "Có ít nhất 1 worker online cho org", "FAIL", `live_instance_count=${liveInstances}, status=${mw?.status ?? "missing"}`);
+          } else {
+            pushCheck("P7", "Có ít nhất 1 worker online cho org", "PASS", `worker=${ctx.args.worker}, status=${mw.status}, live_instance_count=${liveInstances}`);
+          }
+        }
+      } else {
+        const workersRes = await get("/workers?limit=100");
+        const eligible = (Array.isArray(workersRes?.items) ? workersRes.items : []).filter(
+          (w) => w && w.type === "remote_coding" && w.enabled === true && !w.archivedAt && (w.projectSlug === null || w.projectSlug === ctx.args.project),
+        );
+        const eligibleSlugs = new Set(eligible.map((w) => w.slug));
+        const onlineWorkers = monitorWorkers.filter((w) => w && eligibleSlugs.has(w.slug) && onlineStatuses.has(w.status));
+        if (liveInstances <= 0 || onlineWorkers.length === 0) {
+          pushCheck("P7", "Có ít nhất 1 worker online cho org", "FAIL", `live_instance_count=${liveInstances}, online_remote_coding=${onlineWorkers.length}`);
+        } else {
+          pushCheck("P7", "Có ít nhất 1 worker online cho org", "PASS", `${onlineWorkers.length} worker remote_coding online (live_instance_count=${liveInstances})`);
+        }
+      }
+    } catch (err) {
+      const f = preflightApiFailure(err, ctx.scrub);
+      pushCheck("P7", "Có ít nhất 1 worker online cho org", f.status, f.detail);
+    }
+  }
+
+  const overall = overallStatus(checks);
+  if (ctx.args.json) {
+    stdout.write(`${JSON.stringify({ mode: "preflight", overall, org: ctx.args.org, project: ctx.args.project, checks })}\n`);
+  } else {
+    stdout.write(renderPreflightTable(checks, overall, ctx.args));
+  }
+  return overall === "PASS" ? 0 : overall === "FAIL" ? 1 : 3;
+}
+
 async function dispatch(ctx, taskNumber) {
   const key = `mo11-${crypto.randomUUID()}`;
   const run = await ctx.call(
@@ -904,11 +1247,13 @@ export async function runMo11E2e(argv, opts = {}) {
 
   let args;
   let cookie;
-  let input;
+  let input = null;
   try {
     args = parseMo11Args(argv);
     cookie = readSessionCookie(args.cookieFile, { platform });
-    input = readHarnessContract(args.contract, args.allowRepo);
+    if (!args.preflight || args.contract !== null) {
+      input = readHarnessContract(args.contract, args.allowRepo);
+    }
   } catch (err) {
     stderr.write(`Argument error: ${err instanceof Error ? err.message : "invalid arguments"}\n`);
     return 2;
@@ -923,6 +1268,9 @@ export async function runMo11E2e(argv, opts = {}) {
   }
   const scrub = makeScrubber(redact, [cookie]);
   const call = makeClient({ baseUrl: args.baseUrl, origin: args.origin, cookie, fetchImpl, scrub });
+  if (args.preflight) {
+    return runPreflightMode({ args, call, scrub }, stdout);
+  }
   const ev = {
     tool: "mo11-e2e",
     version: 1,

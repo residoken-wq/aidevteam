@@ -35,6 +35,33 @@ File `--contract` (dữ liệu giả, ví dụ):
 
 ## 2. Lệnh theo kịch bản
 
+### Preflight
+
+Trước khi dispatch thật, chạy `--preflight` để kiểm tra điều kiện Gate G2 (G2-1..G2-4) và worker online. Ở chế độ này harness **chỉ gọi GET**, không tạo task, không ghi contract, không dispatch và không ghi file evidence:
+
+```bash
+node scripts/mo11-e2e.mjs --preflight \
+  --base-url $CC --session-cookie-file ~/mo11.cookie \
+  --org default --project <project> \
+  [--worker <worker_remote_coding>] [--task <N>] [--agent <slug>] [--allow-repo <owner>/mo11-sandbox] [--json]
+```
+
+Có thể truyền kèm `$COMMON --preflight` (các cờ `--scenario`, `--contract`, `--out` được bỏ qua ở chế độ preflight). Ý nghĩa từng dòng trong bảng kết quả (`P1`..`P7`):
+
+| Mã | Mục kiểm tra | Endpoint | Ý nghĩa `PASS` / `FAIL` / `UNVERIFIED` |
+|---|---|---|---|
+| `P1` | Session hợp lệ, active org khớp `--org` | `GET /auth/me` | `PASS`: session hợp lệ và `activeOrg.slug` khớp `--org`; `FAIL`: cookie lỗi/401 hoặc org đang chọn khác `--org` |
+| `P2` | Session có đủ quyền theo §1 | `GET /auth/me` | `PASS`: có đủ 5 quyền `task:write`, `dispatch:execute`, `run:read`, `worker:read`, `project:read`; `FAIL`: thiếu quyền bắt buộc; `UNVERIFIED`: không đọc được danh sách quyền |
+| `P3` | Project và repo thử tồn tại (G2-1) | `GET /projects/:slug`, `GET /projects/:slug/github` | `PASS`: project chưa archive, gắn đúng 1 repo active mang tên repo thử (khớp `--allow-repo` nếu truyền); `FAIL`: thiếu project/repo hoặc tên repo không phải repo thử; `UNVERIFIED`: 403. Ruleset `main` kiểm riêng bằng `pnpm ruleset:evidence` |
+| `P4` | Provider account `anthropic` đã đặt key dạng `db:` (G2-3) | `GET /provider-accounts` | `PASS`: có account `anthropic` (`approved`, `usageMode=api`) với `secretRefStatus=configured` và `keyHint` khác rỗng (có bản ghi `provider_secrets` dạng `db:`); `FAIL`: thiếu key hoặc `keyHint=null` (`env:`/`file:`); `UNVERIFIED`: 403 (thiếu `provider_account:read`) |
+| `P5` | Org có trần ngân sách tháng `anthropic` (G2-2) | `GET /budgets` | `PASS`: `orgBudgets` có mục `anthropic` với `limitUsdMicros > 0` và chưa `exceeded`; `FAIL`: chưa đặt trần hoặc đã vượt trần; `UNVERIFIED`: 403 |
+| `P6` | Model của agent hợp lệ theo `GET /agent-models` (G2-4) | `GET /agent-models`, `GET /projects/:p/tasks/:n`, `GET /agents/:slug` hoặc `GET /agents` | `PASS`: task chưa gán agent hoặc `agent.model` trống / nằm trong allowlist của `GET /agent-models`; `FAIL`: model ngoài allowlist hoặc agent disabled/archived; `UNVERIFIED`: 403 |
+| `P7` | Có ít nhất 1 worker online cho org | `GET /agents/monitor`, `GET /workers/:slug` hoặc `GET /workers` | `PASS`: `live_instance_count > 0` và có worker `remote_coding` đang bật ở trạng thái `idle`/`running`/`queued`; `FAIL`: không có worker online hoặc worker sai loại/project; `UNVERIFIED`: 403 |
+
+Exit code: `0` tất cả `PASS`, `1` có ít nhất một `FAIL`, `2` tham số sai, `3` không có `FAIL` nhưng còn `UNVERIFIED`.
+
+### Kịch bản chạy E2E
+
 Phần chung (`$CC` là URL Control Center, https):
 
 ```bash
@@ -61,8 +88,12 @@ Bằng chứng: `./mo11-out/evidence/<run_id>-<kịch bản>.md` và `.json`. Lo
 | Bước | Endpoint | Nguồn |
 |---|---|---|
 | Kiểm org, quyền | `GET /auth/me` | `apps/api/src/auth/auth.controller.ts:88` |
-| Kiểm worker | `GET /workers/:slug` | `apps/api/src/workers/workers.controller.ts:73` |
+| Kiểm project (preflight) | `GET /projects/:slug` | `apps/api/src/projects/projects.controller.ts:97` |
+| Kiểm worker | `GET /workers`, `GET /workers/:slug` | `apps/api/src/workers/workers.controller.ts:62`, `:73` |
+| Kiểm worker online (preflight) | `GET /agents/monitor` | `apps/api/src/agent-monitor/agent-monitor.controller.ts:17` |
 | Kiểm repo của project | `GET /projects/:slug/github` | `apps/api/src/github/project-github.controller.ts:103` |
+| Kiểm provider account (preflight) | `GET /provider-accounts` | `apps/api/src/provider-accounts/provider-accounts.controller.ts:90` |
+| Kiểm model cho phép & agent (preflight) | `GET /agent-models`, `GET /agents`, `GET /agents/:slug` | `apps/api/src/agents/agent-models.controller.ts:14`, `apps/api/src/agents/agents.controller.ts:75`, `:86` |
 | Tạo task | `POST /projects/:p/tasks` | `apps/api/src/tasks/tasks.controller.ts:76` |
 | Đọc task, chuyển `BACKLOG → TODO` | `GET /projects/:p/tasks/:n`, `POST …/transitions` | `apps/api/src/tasks/tasks.controller.ts:68`, `:174` |
 | Ghi / đọc contract (chờ người duyệt) | `PUT`, `GET /projects/:p/tasks/:n/contract` | `apps/api/src/tasks/task-contract.controller.ts:106`, `:83` |
@@ -97,7 +128,7 @@ pnpm build:packages
 node --test scripts/mo11-e2e.test.mjs
 ```
 
-Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test này **chưa** nằm trong `pnpm test:scripts` (sửa `package.json` thuộc danh sách loại trừ tự merge); cần Owner đồng ý thêm vào để CI chạy.
+Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test này đã được thêm vào `test:scripts` trong `package.json` (chờ Owner duyệt merge PR vì chạm `package.json`).
 
 ## Owner cần kiểm tra
 
@@ -111,10 +142,10 @@ Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test
 
 | # | Việc | Ai | Trạng thái |
 |---|---|---|---|
-| G2-1 | Chọn repo thử (tên theo §1) và bật ruleset cho `main` | Owner | `CHƯA CẤU HÌNH` |
-| G2-2 | Đặt trần ngân sách tháng `anthropic` cho org pilot (trang `/budgets`) | Owner | `CHƯA CẤU HÌNH` |
-| G2-3 | Cấu hình KEK + WebAuthn trên VPS, đăng ký passkey, rồi **đặt key Anthropic trên UI** cho account của org pilot (`secret_ref` dạng `db:`), không dùng `env:`/`file:` mới | Owner | Chờ 0.13.1 |
-| G2-4 | Agent của task thử: `model` trống (dùng mặc định) hoặc nằm trong `CODING_MODEL_ALLOWLIST`, nếu không run fail `model_not_allowed` (AGT-1) | Owner | — |
+| G2-1 | Chọn repo thử (tên theo §1) và bật ruleset cho `main` | Owner | `CHƯA CẤU HÌNH` — kiểm phần project/repo bằng `--preflight` (`P3`), ruleset `main` kiểm bằng `pnpm ruleset:evidence` |
+| G2-2 | Đặt trần ngân sách tháng `anthropic` cho org pilot (trang `/budgets`) | Owner | `CHƯA CẤU HÌNH` — kiểm bằng `--preflight` (`P5`) |
+| G2-3 | Cấu hình KEK + WebAuthn trên VPS, đăng ký passkey, rồi **đặt key Anthropic trên UI** cho account của org pilot (`secret_ref` dạng `db:`), không dùng `env:`/`file:` mới | Owner | Chờ 0.13.1 — kiểm bằng `--preflight` (`P4`) |
+| G2-4 | Agent của task thử: `model` trống (dùng mặc định) hoặc nằm trong `CODING_MODEL_ALLOWLIST`, nếu không run fail `model_not_allowed` (AGT-1) | Owner | kiểm bằng `--preflight` (`P6`) |
 | G2-5 | Chốt nghĩa T10, T12 (§4) | Owner | Chưa chốt |
 | G2-6 | Đồng ý thêm `scripts/mo11-e2e.test.mjs` vào `test:scripts` (§5) | Owner | Chưa duyệt |
 | G2-7 | Chạy 4 kịch bản §2, đính kèm bằng chứng `./mo11-out/evidence/` vào PR riêng | Owner chạy, Claude soạn báo cáo | — |

@@ -67,10 +67,51 @@ function createFakeServer(opts = {}) {
     origins: [],
   };
   const activeOrg = opts.activeOrg ?? "default";
-  const perms = opts.perms ?? ["dispatch:execute", "project:read", "provider_account:read", "run:read", "task:read", "task:write", "worker:read"];
+  const perms = opts.perms ?? ["agent:read", "dispatch:execute", "project:read", "provider_account:read", "run:read", "task:read", "task:write", "worker:read"];
   const repos = opts.repos ?? [{ id: 1, fullName: REPO, private: true, archived: false, removed: false }];
   const cost = opts.cost ?? 250000n;
   const budgetsExtra = opts.budgetsExtra ?? 0n;
+  const defaultAgent = {
+    slug: "coder-a",
+    name: "Coder A",
+    title: null,
+    model: null,
+    providerAccountSlug: "anthropic-main",
+    reportsToSlug: null,
+    enabled: true,
+    description: null,
+    capabilities: [],
+    maxActiveTasks: 3,
+    activeTaskCount: 0,
+    createdAt: "x",
+    updatedAt: "x",
+    archivedAt: null,
+  };
+  const defaultWorker = {
+    slug: "runner-a",
+    name: "Runner A",
+    type: opts.workerType ?? "remote_coding",
+    workspacePath: "/w",
+    projectSlug: null,
+    enabled: true,
+    description: null,
+    createdAt: "x",
+    updatedAt: "x",
+    archivedAt: null,
+  };
+  const defaultProviderAccount = {
+    slug: "anthropic-main",
+    name: "Anthropic Main",
+    provider: "anthropic",
+    usageMode: "api",
+    secretRefStatus: "configured",
+    keyHint: "abcd",
+    description: null,
+    licenseStatus: "approved",
+    createdAt: "x",
+    updatedAt: "x",
+    archivedAt: null,
+  };
 
   function runDto() {
     return {
@@ -126,13 +167,62 @@ function createFakeServer(opts = {}) {
           activeOrg: { slug: activeOrg, timezone: "Asia/Ho_Chi_Minh", roles: ["org_admin"], permissions: perms },
         });
       }
+      if (route === "GET /workers") {
+        return send(200, { items: opts.workers ?? [defaultWorker], limit: 100, offset: 0 });
+      }
       if (route === "GET /workers/runner-a") {
-        return send(200, { slug: "runner-a", name: "Runner A", type: opts.workerType ?? "remote_coding", workspacePath: "/w", projectSlug: null, enabled: true, description: null, createdAt: "x", updatedAt: "x", archivedAt: null });
+        return send(200, opts.workerDto ?? defaultWorker);
+      }
+      if (route === "GET /projects/pilot") {
+        if (opts.projectMissing) return send(404, { statusCode: 404, message: "not_found" });
+        return send(200, { slug: "pilot", name: "Pilot", description: null, createdAt: "x", updatedAt: "x", archivedAt: opts.projectArchivedAt ?? null });
       }
       if (route === "GET /projects/pilot/github") return send(200, { repos, pulls: [] });
+      if (route === "GET /provider-accounts") {
+        return send(200, { items: opts.providerAccounts ?? [defaultProviderAccount], limit: 100, offset: 0 });
+      }
+      if (route === "GET /agent-models") {
+        const models = opts.allowedModels ?? ["claude-sonnet-4-20250514"];
+        return send(200, {
+          provider: "anthropic",
+          models,
+          defaultModel: models[0] ?? "claude-sonnet-4-20250514",
+          byProvider: opts.modelsByProvider ?? [{ provider: "anthropic", models, defaultModel: models[0] ?? "claude-sonnet-4-20250514" }],
+        });
+      }
+      if (route === "GET /agents") {
+        return send(200, { items: opts.agents ?? [defaultAgent], limit: 100, offset: 0 });
+      }
+      if (route.startsWith("GET /agents/") && route !== "GET /agents/monitor") {
+        const slug = route.slice("GET /agents/".length);
+        const list = opts.agents ?? [defaultAgent];
+        const found = list.find((a) => a.slug === slug);
+        return found ? send(200, found) : send(404, { statusCode: 404, message: "not_found" });
+      }
+      if (route === "GET /agents/monitor") {
+        return send(200, {
+          generated_at: "x",
+          stale_ms: 90000,
+          live_instance_count: opts.liveInstanceCount ?? 1,
+          workers: opts.monitorWorkers ?? [
+            {
+              slug: "runner-a",
+              name: "Runner A",
+              status: "idle",
+              disabled: false,
+              running_confirmed: 0,
+              running_unconfirmed: 0,
+              queued: 0,
+              oldest_queued_at: null,
+              last_run_finished_at: null,
+            },
+          ],
+          agents: [],
+        });
+      }
       if (route === "POST /projects/pilot/tasks") return send(201, { number: 7, projectSlug: "pilot", status: "BACKLOG", title: "t" });
       if (route === "PUT /projects/pilot/tasks/7/contract") return send(200, { contract: JSON.parse(body) });
-      if (route === "GET /projects/pilot/tasks/7") return send(200, { number: 7, status: state.taskStatus });
+      if (route === "GET /projects/pilot/tasks/7") return send(200, { number: 7, status: state.taskStatus, agentSlug: opts.taskAgentSlug ?? null });
       if (route === "POST /projects/pilot/tasks/7/transitions") {
         state.taskStatus = "TODO";
         return send(200, { number: 7, status: "TODO" });
@@ -177,7 +267,21 @@ function createFakeServer(opts = {}) {
       }
       if (route === "GET /budgets") {
         const used = 1_000_000n + (state.terminal ? cost + budgetsExtra : 0n);
-        return send(200, { orgSlug: "default", month: "2026-12", orgBudgets: [{ provider: "anthropic", usedUsdMicros: used.toString() }], accountBudgets: [] });
+        const orgBudgets = opts.orgBudgets ?? [
+          {
+            provider: "anthropic",
+            limitUsdMicros: "10000000",
+            usedUsdMicros: used.toString(),
+            reservedUsdMicros: "0",
+            totalUsdMicros: used.toString(),
+            remainingUsdMicros: "9000000",
+            percentUsed: 10,
+            alertLevel: "ok",
+            source: "org_budget",
+            updatedAt: "x",
+          },
+        ];
+        return send(200, { orgSlug: "default", month: "2026-12", orgBudgets, accountBudgets: [] });
       }
       return send(404, { statusCode: 404, message: "not_found" });
     });
@@ -617,5 +721,242 @@ describe("mo11-e2e pure helpers", () => {
     assert.equal(overallStatus([{ status: "PASS" }]), "PASS");
     assert.equal(overallStatus([{ status: "PASS" }, { status: "UNVERIFIED" }]), "UNVERIFIED");
     assert.equal(overallStatus([{ status: "UNVERIFIED" }, { status: "FAIL" }]), "FAIL");
+  });
+});
+
+describe("mo11-e2e --preflight mode", () => {
+  function preflightArgv(baseUrl, files, extra = []) {
+    return [
+      "--preflight",
+      "--base-url", baseUrl,
+      "--session-cookie-file", files.cookieFile,
+      "--org", "default",
+      "--project", "pilot",
+      ...extra,
+    ];
+  }
+
+  it("all checks PASS -> exit 0, prints table, sends only GET requests, never echoes cookie", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    await withServer({}, async (baseUrl, fake) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--worker", "runner-a", "--allow-repo", REPO, "--task", "7"]), opts);
+      assert.equal(code, 0, out.stderr + out.stdout);
+      assert.ok(fake.state.requests.length > 0);
+      assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")), `non-GET request: ${fake.state.requests.join(", ")}`);
+      assert.match(out.stdout, /P1/);
+      assert.match(out.stdout, /P7/);
+      assert.match(out.stdout, /PASS/);
+      assert.equal(out.stdout.includes(FAKE_COOKIE) || out.stderr.includes(FAKE_COOKIE), false);
+    });
+  });
+
+  it("missing anthropic key or non-db keyHint -> FAIL (exit 1) and GET-only", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    await withServer(
+      {
+        providerAccounts: [
+          {
+            slug: "anthropic-main",
+            name: "Anthropic Main",
+            provider: "anthropic",
+            usageMode: "api",
+            secretRefStatus: "missing",
+            keyHint: null,
+            description: null,
+            licenseStatus: "approved",
+            createdAt: "x",
+            updatedAt: "x",
+            archivedAt: null,
+          },
+        ],
+      },
+      async (baseUrl, fake) => {
+        const { opts, out } = harnessOpts();
+        const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+        assert.equal(code, 1);
+        const parsed = JSON.parse(out.stdout);
+        assert.equal(parsed.overall, "FAIL");
+        assert.equal(parsed.checks.find((c) => c.id === "P4").status, "FAIL");
+        assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+      },
+    );
+
+    await withServer(
+      {
+        providerAccounts: [
+          {
+            slug: "anthropic-env",
+            name: "Anthropic Env",
+            provider: "anthropic",
+            usageMode: "api",
+            secretRefStatus: "configured",
+            keyHint: null,
+            description: null,
+            licenseStatus: "approved",
+            createdAt: "x",
+            updatedAt: "x",
+            archivedAt: null,
+          },
+        ],
+      },
+      async (baseUrl, fake) => {
+        const { opts, out } = harnessOpts();
+        const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+        assert.equal(code, 1);
+        const parsed = JSON.parse(out.stdout);
+        assert.equal(parsed.checks.find((c) => c.id === "P4").status, "FAIL");
+        assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+      },
+    );
+  });
+
+  it("missing anthropic monthly budget -> FAIL (exit 1)", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    await withServer({ orgBudgets: [] }, async (baseUrl, fake) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+      assert.equal(code, 1);
+      const parsed = JSON.parse(out.stdout);
+      assert.equal(parsed.checks.find((c) => c.id === "P5").status, "FAIL");
+      assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+    });
+  });
+
+  it("invalid agent model -> FAIL (exit 1); valid model -> PASS (exit 0)", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    const badAgent = {
+      slug: "coder-a",
+      name: "Coder A",
+      title: null,
+      model: "claude-disallowed-model",
+      providerAccountSlug: "anthropic-main",
+      reportsToSlug: null,
+      enabled: true,
+      description: null,
+      capabilities: [],
+      maxActiveTasks: 3,
+      activeTaskCount: 0,
+      createdAt: "x",
+      updatedAt: "x",
+      archivedAt: null,
+    };
+    await withServer({ taskAgentSlug: "coder-a", agents: [badAgent] }, async (baseUrl, fake) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--task", "7", "--json"]), opts);
+      assert.equal(code, 1);
+      const parsed = JSON.parse(out.stdout);
+      assert.equal(parsed.checks.find((c) => c.id === "P6").status, "FAIL");
+      assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+    });
+
+    const goodAgent = { ...badAgent, model: "claude-sonnet-4-20250514" };
+    await withServer({ taskAgentSlug: "coder-a", agents: [goodAgent] }, async (baseUrl) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--task", "7", "--json"]), opts);
+      assert.equal(code, 0, out.stdout);
+      const parsed = JSON.parse(out.stdout);
+      assert.equal(parsed.checks.find((c) => c.id === "P6").status, "PASS");
+    });
+  });
+
+  it("endpoint returning 403 -> UNVERIFIED (exit 3) and GET-only", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    await withServer(
+      {
+        override: (route) => (route === "GET /budgets" ? { status: 403, json: { statusCode: 403, message: "forbidden" } } : null),
+      },
+      async (baseUrl, fake) => {
+        const { opts, out } = harnessOpts();
+        const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+        assert.equal(code, 3);
+        const parsed = JSON.parse(out.stdout);
+        assert.equal(parsed.overall, "UNVERIFIED");
+        assert.equal(parsed.checks.find((c) => c.id === "P5").status, "UNVERIFIED");
+        assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+      },
+    );
+  });
+
+  it("no online worker or missing permission or wrong org -> FAIL (exit 1)", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    await withServer({ liveInstanceCount: 0 }, async (baseUrl) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+      assert.equal(code, 1);
+      assert.equal(JSON.parse(out.stdout).checks.find((c) => c.id === "P7").status, "FAIL");
+    });
+
+    await withServer({ perms: ["project:read"] }, async (baseUrl) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+      assert.equal(code, 1);
+      assert.equal(JSON.parse(out.stdout).checks.find((c) => c.id === "P2").status, "FAIL");
+    });
+
+    await withServer({ activeOrg: "other" }, async (baseUrl, fake) => {
+      const { opts, out } = harnessOpts();
+      const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+      assert.equal(code, 1);
+      const parsed = JSON.parse(out.stdout);
+      assert.equal(parsed.checks.find((c) => c.id === "P1").status, "FAIL");
+      assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+    });
+  });
+
+  it("preflight scrubs secrets from error details and checks GET /agents when --task is omitted", async () => {
+    const dir = scratch();
+    const files = writeInputs(dir);
+    const badAgent = {
+      slug: "coder-a",
+      name: "Coder A",
+      title: null,
+      model: "claude-bad",
+      providerAccountSlug: "anthropic-main",
+      reportsToSlug: null,
+      enabled: true,
+      description: null,
+      capabilities: [],
+      maxActiveTasks: 3,
+      activeTaskCount: 0,
+      createdAt: "x",
+      updatedAt: "x",
+      archivedAt: null,
+    };
+    await withServer(
+      {
+        agents: [badAgent],
+        override: (route) =>
+          route === "GET /budgets"
+            ? { status: 500, json: { statusCode: 500, message: `secret ${FAKE_GH_TOKEN} cookie ${FAKE_COOKIE}` } }
+            : null,
+      },
+      async (baseUrl, fake) => {
+        const { opts, out } = harnessOpts();
+        const code = await runMo11E2e(preflightArgv(baseUrl, files, ["--json"]), opts);
+        assert.equal(code, 1);
+        assert.equal(out.stdout.includes(FAKE_GH_TOKEN), false);
+        assert.equal(out.stdout.includes(FAKE_COOKIE), false);
+        const parsed = JSON.parse(out.stdout);
+        assert.equal(parsed.checks.find((c) => c.id === "P5").status, "FAIL");
+        assert.equal(parsed.checks.find((c) => c.id === "P6").status, "FAIL");
+        assert.ok(fake.state.requests.every((r) => r.startsWith("GET ")));
+      },
+    );
+  });
+
+  it("preflight CLI argument validation", () => {
+    const okPre = ["--preflight", "--base-url", "https://cc.example.com", "--session-cookie-file", "c", "--org", "default", "--project", "pilot"];
+    const a = parseMo11Args(okPre);
+    assert.equal(a.preflight, true);
+    assert.equal(a.scenario, null);
+    assert.throws(() => parseMo11Args([...okPre, "--cancel-retries"]), /--cancel-retries/);
+    assert.throws(() => parseMo11Args([...okPre, "--contract", "x.json"]), /--allow-repo/);
   });
 });
