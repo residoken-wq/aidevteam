@@ -79,3 +79,4 @@
 
 ## Xem thêm
 - [Vòng đời hợp đồng task (soạn → duyệt → giao việc)](./CONTRACT_LIFECYCLE.md)
+- [Hướng dẫn sử dụng theo từng màn hình (USER_GUIDE)](../guides/USER_GUIDE.md)
