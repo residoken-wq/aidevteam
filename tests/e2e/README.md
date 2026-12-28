@@ -26,6 +26,7 @@
 | `support-embed.e2e.cjs` | P8-02B: Nhúng `/embed` qua `@aidevteam/support-sdk` từ origin hợp lệ → handshake + chat + system reply + không ghi storage/cookie; origin không hợp lệ bị chặn bởi CSP `frame-ancestors`; `SUPPORT_GATEWAY_ENABLED=false` trả 404 |
 | `support-evidence.e2e.cjs` | P8-06E / QA-E2E-015: Connector Sentry trên `/support/<slug>` (`env:AIDEV_SECRET_SUPPORT_E2E_SENTRY`, không có ô token, viewer/maintainer chỉ đọc), khối "Bằng chứng ngoài" & nút "Lấy bằng chứng" theo quyền + consent (không bấm gọi Sentry), cách ly cross-org |
 | `new-screens.e2e.cjs` | QA-E2E-014: GEM-5 `usageMode` (chặn ở passkey step-up khi chưa đăng ký passkey, ẩn nút với maintainer/viewer), SEC-3 form đặt key chỉ ghi không lộ plaintext, GEM-6 lọc model theo provider khi `GEMINI_CODING_ENABLED=false`, MO-15 `/budgets` đổi org không rò dữ liệu, 415 F-05 form urlencoded đổi org và đăng xuất |
+| `org-timezone.e2e.cjs` | MO-09B / QA-E2E-016: Đổi timezone của org qua `admin-cli`, kiểm tra timestamp trên chi tiết task, `/budgets`, `/metrics` cập nhật theo timezone mới, rồi khôi phục timezone cũ |
 | `passkeys.e2e.cjs` | QA-E2E-017 / SEC-2: đăng ký passkey trên `/profile` qua CDP virtual authenticator → step-up `Đổi chế độ` trên `/provider-accounts` thành công → xoá passkey và vô hiệu hoá step-up phiên |
 
 ## Chạy cục bộ
