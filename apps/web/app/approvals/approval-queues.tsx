@@ -1,4 +1,8 @@
-import type { ApprovalQueuesResponse, ReleaseTrainState } from "@aidevteam/contracts";
+import type {
+  ApprovalQueuesResponse,
+  ProjectTrainOverrideState,
+  ReleaseTrainState,
+} from "@aidevteam/contracts";
 import { TableWrap } from "../components/ui";
 import { ApprovalCountdown } from "./approval-countdown";
 
@@ -6,6 +10,12 @@ const TRAIN_STATE_LABELS: Record<ReleaseTrainState, string> = {
   open: "Đang mở",
   manifest_attached: "Đã gắn manifest",
   cancelled: "Đã huỷ",
+};
+
+const OVERRIDE_STATE_LABELS: Record<ProjectTrainOverrideState, string> = {
+  active: "đang áp dụng",
+  expired: "hết hạn – đang chặn",
+  frozen: "tạm khoá",
 };
 
 const WINDOW_REASON_LABELS: Record<string, string> = {
@@ -66,6 +76,38 @@ export function ApprovalQueuesSections({
             Cửa sổ release train chưa khả dụng ({queues.train_window.reason ?? "unavailable"}).
           </p>
         )}
+
+        {queues.project_train_overrides.length > 0 ? (
+          <div className="stack-sm" data-testid="project-train-overrides-section">
+            <h3>Giới hạn release train theo project</h3>
+            <TableWrap label="Giới hạn release train theo project" responsive>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th>Số lô/ngày</th>
+                    <th>Khung giờ</th>
+                    <th>Hết hạn</th>
+                    <th>Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {queues.project_train_overrides.map((ovr) => (
+                    <tr key={ovr.project_slug}>
+                      <td data-label="Project">{ovr.project_slug}</td>
+                      <td data-label="Số lô/ngày">{ovr.max_batches_per_project_per_day}</td>
+                      <td data-label="Khung giờ">
+                        {ovr.windows.length > 0 ? ovr.windows.join(", ") : "—"}
+                      </td>
+                      <td data-label="Hết hạn">{ovr.expires_on}</td>
+                      <td data-label="Trạng thái">{OVERRIDE_STATE_LABELS[ovr.state]}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+          </div>
+        ) : null}
 
         {queues.trains.length === 0 ? (
           <p>Chưa có train nào trong 14 ngày</p>
