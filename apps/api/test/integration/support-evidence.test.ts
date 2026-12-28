@@ -378,6 +378,17 @@ describe("Sentry Evidence Adapter (P8-06C)", { timeout: 30_000 }, () => {
       .send({ provider: "sentry" })
       .expect(404);
 
+    await disabledApi()
+      .post(`/support/products/${prodA1Id}/tickets/${ticketWithConsentId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({
+        provider: "posthog",
+        external_url: "https://us.posthog.com/project/1/replay/sess-01",
+        external_ref_id: "sess-01",
+      })
+      .expect(404);
+
     expect(disabledFetchSpy).toHaveBeenCalledTimes(0);
   });
 
@@ -772,6 +783,90 @@ describe("Sentry Evidence Adapter (P8-06C)", { timeout: 30_000 }, () => {
     expect(mismatchSlug.body.metadata_redacted).toBeNull();
   });
 
+  it("marks scope_mismatch and stores no summary/link when returned eventID differs from requested sentry_event_id", async () => {
+    const ticketMismatchEventId = await createTicketViaEmbed({
+      pk: stgPkA1,
+      env: "staging",
+      title: "Ticket with Sentry eventID mismatch",
+      evidence: { sentry_event_id: SAMPLE_EVENT_ID },
+      evidenceConsent: true,
+    });
+
+    fetchHandler = async () =>
+      new Response(
+        JSON.stringify({
+          projectID: "42",
+          eventID: SAMPLE_EVENT_ID_2,
+          groupID: "777",
+          title: "Sensitive summary from mismatched event",
+          dateCreated: "2026-12-28T02:00:00Z",
+          platform: "javascript",
+          tags: [{ key: "environment", value: "staging" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const res = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${ticketMismatchEventId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ provider: "sentry" })
+      .expect(201);
+
+    expect(res.body.fetch_status).toBe("scope_mismatch");
+    expect(res.body.last_error_code).toBe("scope_mismatch");
+    expect(res.body.external_ref_id).toBe(SAMPLE_EVENT_ID);
+    expect(res.body.external_url).toBeNull();
+    expect(res.body.summary_redacted).toBeNull();
+    expect(res.body.metadata_redacted).toBeNull();
+
+    const dbRows = await pool.query<{
+      fetch_status: string;
+      last_error_code: string | null;
+      external_url: string | null;
+      summary_redacted: string | null;
+      metadata_redacted: Record<string, unknown> | null;
+    }>(
+      `SELECT fetch_status, last_error_code, external_url, summary_redacted, metadata_redacted
+         FROM support_ticket_evidence_links
+        WHERE org_id = $1 AND ticket_id = $2`,
+      [orgAId, ticketMismatchEventId],
+    );
+    expect(dbRows.rows).toHaveLength(1);
+    expect(dbRows.rows[0]).toEqual({
+      fetch_status: "scope_mismatch",
+      last_error_code: "scope_mismatch",
+      external_url: null,
+      summary_redacted: null,
+      metadata_redacted: null,
+    });
+
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata
+         FROM audit_events
+        WHERE org_id = $1
+          AND action = 'support_ticket.evidence_linked'
+          AND metadata->>'ticket_id' = $2
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId, ticketMismatchEventId],
+    );
+    const meta = auditRes.rows[0]!.metadata;
+    expect(meta).toEqual({
+      org_id: orgAId,
+      product_id: prodA1Id,
+      product_env_id: envA1StgId,
+      ticket_id: ticketMismatchEventId,
+      evidence_link_id: res.body.id,
+      provider: "sentry",
+      external_ref_id: SAMPLE_EVENT_ID,
+      actor_github_user_id: 900000042,
+      outcome: "scope_mismatch",
+      error_code: "scope_mismatch",
+    });
+    expect(JSON.stringify(meta)).not.toContain("Sensitive summary");
+    expect(JSON.stringify(meta)).not.toContain(SAMPLE_EVENT_ID_2);
+  });
+
   it("records failed/not_found when mock HTTP redirects, exceeds 256 KiB, or has disallowed DB host", async () => {
     const ticket3Id = await createTicketViaEmbed({
       pk: stgPkA1,
@@ -824,5 +919,225 @@ describe("Sentry Evidence Adapter (P8-06C)", { timeout: 30_000 }, () => {
     expect(badHostRes.body.fetch_status).toBe("failed");
     expect(badHostRes.body.last_error_code).toBe("disallowed_host");
     expect(fetchSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it("PostHog (P8-06D): validates URL allowlist/scheme/userinfo/port, enforces RBAC/consent/cross-org, upserts idempotently without config/secret/fetch, and audits without URL", async () => {
+    const a2EnvRes = await api()
+      .get(`/projects/ev-proj-a2/support-product`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(a2EnvRes.body.id).toBe(prodA2Id);
+
+    const a2Envs = await api()
+      .get(`/projects/ev-proj-a2/support-product/environments`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const a2StgPk = a2Envs.body.items[0].publishable_key_id as string;
+
+    const hsA2 = await api()
+      .post("/support/embed/handshake")
+      .send({
+        publishable_key_id: a2StgPk,
+        host_origin: "https://app2.example.com",
+        sdk_version: "1.0.0",
+        identity_token: signIdentityToken(
+          validClaims({ product: "ev-prod-a2", env: "staging" }),
+          FAKE_HMAC_SECRET,
+        ),
+      })
+      .expect(200);
+
+    const posthogTicketId = (
+      await api()
+        .post("/support/embed/tickets")
+        .set("Authorization", `Bearer ${hsA2.body.conversation_token}`)
+        .send({
+          kind: "bug",
+          title: "Ticket on prodA2 with zero connector configs",
+          description: "Repro steps for PostHog replay link.",
+          evidence_consent: true,
+        })
+        .expect(201)
+    ).body.id as string;
+
+    // 1. Invalid URLs (wrong scheme, wrong host, userinfo, port, >2048 chars, invalid ref id) -> 422, 0 rows persisted
+    const invalidBodies: Record<string, unknown>[] = [
+      { provider: "posthog" },
+      {
+        provider: "posthog",
+        external_url: "http://us.posthog.com/project/42/replay/ph_01",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "javascript:alert(1)",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "https://app.posthog.com/project/42/replay/ph_01",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com.evil.example/project/42/replay/ph_01",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: ["https://", "u", ":", "p", "@us.posthog.com/project/42/replay/ph_01"].join(""),
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com:8443/project/42/replay/ph_01",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com:443/project/42/replay/ph_01",
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: `https://us.posthog.com/project/42/replay/${"a".repeat(2050)}`,
+        external_ref_id: "ph_01",
+      },
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com/project/42/replay/ph_01",
+        external_ref_id: "bad session id!",
+      },
+    ];
+    for (const badBody of invalidBodies) {
+      await api()
+        .post(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send(badBody)
+        .expect(422);
+    }
+
+    const afterInvalid = await pool.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM support_ticket_evidence_links
+        WHERE org_id = $1 AND ticket_id = $2 AND provider = 'posthog'`,
+      [orgAId, posthogTicketId],
+    );
+    expect(Number(afterInvalid.rows[0]!.count)).toBe(0);
+
+    // 2. RBAC & cross-org & missing consent
+    const validUsPayload = {
+      provider: "posthog",
+      external_url: "https://us.posthog.com/project/42/replay/0190a1b2-c3d4-7e5f-8a9b-0123456789ab?t=15",
+      external_ref_id: "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+    };
+
+    for (const who of ["viewer_a", "pm_a"]) {
+      await api()
+        .post(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(who))
+        .send(validUsPayload)
+        .expect(403);
+    }
+
+    const svc = app.get(SupportEvidenceService);
+    await expect(
+      svc.fetchAndLinkTicketEvidence(
+        orgAId,
+        {
+          userId: "00000000-0000-4000-8000-000000000001",
+          githubUserId: 900000043,
+          permissions: new Set(["support_ticket:read"]),
+        },
+        prodA2Id,
+        posthogTicketId,
+        validUsPayload,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // Cross-org -> 404
+    await api()
+      .post(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send(validUsPayload)
+      .expect(404);
+
+    // Missing consent -> 422
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${ticketNoConsentId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send(validUsPayload)
+      .expect(422);
+
+    // 3. Happy path US host (no connector config, no secret, 0 fetch calls) -> 201
+    const createdRes = await api()
+      .post(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send(validUsPayload)
+      .expect(201);
+
+    const createdLink = SupportTicketEvidenceLinkSchema.parse(createdRes.body);
+    expect(createdLink.provider).toBe("posthog");
+    expect(createdLink.external_ref_id).toBe(validUsPayload.external_ref_id);
+    expect(createdLink.external_url).toBe(validUsPayload.external_url);
+    expect(createdLink.fetch_status).toBe("linked");
+    expect(createdLink.last_error_code).toBeNull();
+    expect(createdLink.summary_redacted).toBeNull();
+    expect(createdLink.metadata_redacted).toEqual({ source: "user_pasted" });
+
+    // 4. Idempotent upsert with EU host -> 200, same id
+    const validEuPayload = {
+      provider: "posthog",
+      external_url: "https://eu.posthog.com/project/42/replay/0190a1b2-c3d4-7e5f-8a9b-0123456789ab?t=30",
+      external_ref_id: "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+    };
+    const updatedRes = await api()
+      .post(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send(validEuPayload)
+      .expect(200);
+    expect(updatedRes.body.id).toBe(createdLink.id);
+    expect(updatedRes.body.external_url).toBe(validEuPayload.external_url);
+    expect(updatedRes.body.fetch_status).toBe("linked");
+    expect(updatedRes.body.summary_redacted).toBeNull();
+    expect(updatedRes.body.metadata_redacted).toEqual({ source: "user_pasted" });
+
+    const listRes = await api()
+      .get(`/support/products/${prodA2Id}/tickets/${posthogTicketId}/evidence-links`)
+      .set("Cookie", as("maintainer_a"))
+      .expect(200);
+    expect(listRes.body.items).toHaveLength(1);
+
+    // 5. Fetch was NEVER called; audit logs IDs & outcome only (no URL)
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata
+         FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.evidence_linked'
+          AND target_id = $2
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId, createdLink.id],
+    );
+    const auditMeta = auditRes.rows[0]!.metadata;
+    expect(auditMeta).toEqual({
+      org_id: orgAId,
+      product_id: prodA2Id,
+      product_env_id: a2Envs.body.items[0].id,
+      ticket_id: posthogTicketId,
+      evidence_link_id: createdLink.id,
+      provider: "posthog",
+      external_ref_id: validEuPayload.external_ref_id,
+      actor_github_user_id: 900000041,
+      outcome: "linked",
+      error_code: null,
+    });
+    expect(JSON.stringify(auditMeta)).not.toContain("posthog.com");
+    expect(JSON.stringify(auditMeta)).not.toContain("replay");
   });
 });

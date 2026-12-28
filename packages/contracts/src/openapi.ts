@@ -2706,7 +2706,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "POST",
     path: "/support/products/{id}/tickets/{ticketId}/evidence-links",
-    summary: "Fetch and attach redacted external evidence for a support ticket (requires support_ticket:read + task:write and consent; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+    summary: "Fetch Sentry event or attach user-pasted PostHog replay link for a support ticket (requires support_ticket:read + task:write and consent; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
     permission: "support_ticket:read",
     request: SupportTicketEvidenceFetchRequestSchema,
     responses: {
