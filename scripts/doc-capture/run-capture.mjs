@@ -19,6 +19,7 @@
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateOutDir } from "../lib/gh.mjs";
@@ -377,12 +378,46 @@ export function buildCaptureManifest({
   };
 }
 
-async function defaultLoadPlaywright() {
+export async function defaultLoadPlaywright(options = {}) {
+  const env = options.env ?? process.env;
+  const importFn = options.importFn ?? ((specifier) => import(specifier));
+  const createRequireFn = options.createRequireFn ?? createRequire;
+
   try {
-    return await import("playwright");
+    return await importFn("playwright");
   } catch (err) {
+    const rawNodePath = typeof env.NODE_PATH === "string" ? env.NODE_PATH : "";
+    const searchPaths = rawNodePath
+      .split(path.delimiter)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+
+    let fallbackErr = null;
+    if (searchPaths.length > 0) {
+      const req = createRequireFn(import.meta.url);
+      for (const dir of searchPaths) {
+        for (const candidate of [
+          () => req.resolve(path.resolve(dir, "playwright")),
+          () => req.resolve("playwright", { paths: [dir] }),
+        ]) {
+          try {
+            const resolved = candidate();
+            return req(resolved);
+          } catch (e) {
+            fallbackErr = e;
+          }
+        }
+      }
+    }
+
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Playwright is not available in this environment: ${msg}`, { cause: err });
+    const fallbackNote =
+      fallbackErr !== null
+        ? ` (NODE_PATH fallback failed: ${fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr)})`
+        : "";
+    throw new Error(`Playwright is not available in this environment: ${msg}${fallbackNote}`, {
+      cause: err,
+    });
   }
 }
 
@@ -491,7 +526,7 @@ export async function runCapture(argv, deps = {}) {
   const cwd = deps.cwd ?? process.cwd();
   const env = deps.env ?? process.env;
   const loadContracts = deps.loadContracts ?? (() => loadDocCaptureContracts(repoRoot));
-  const loadPlaywright = deps.loadPlaywright ?? defaultLoadPlaywright;
+  const loadPlaywright = deps.loadPlaywright ?? (() => defaultLoadPlaywright({ env }));
 
   let args;
   let baseOrigin;
