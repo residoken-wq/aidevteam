@@ -323,18 +323,18 @@ export class SupportEvidenceService {
     }
 
     const input = parseOr422(SupportTicketEvidenceFetchRequestSchema, rawBody);
-    if (input.provider !== "sentry") {
-      throw new UnprocessableEntityException({
-        statusCode: 422,
-        message: "provider_not_supported",
-        issues: [{ path: "provider", message: "only sentry provider is enabled" }],
-      });
-    }
-
     const ticket = await this.requireTicket(orgId, productId, ticketId);
 
     if (ticket.evidence_consent !== true) {
-      await this.auditFailure(orgId, actor, ticket, null, "rejected", "evidence_consent_required");
+      await this.auditFailure(
+        orgId,
+        actor,
+        ticket,
+        input.provider,
+        input.provider === "posthog" ? input.external_ref_id : null,
+        "rejected",
+        "evidence_consent_required",
+      );
       throw new UnprocessableEntityException({
         statusCode: 422,
         message: "evidence_consent_required",
@@ -344,6 +344,18 @@ export class SupportEvidenceService {
             message: "evidence_consent must be true to fetch external evidence",
           },
         ],
+      });
+    }
+
+    if (input.provider === "posthog") {
+      return this.upsertEvidenceLinkAndAudit(orgId, actor, ticket, {
+        provider: "posthog",
+        externalRefId: input.external_ref_id,
+        fetchStatus: "linked",
+        lastErrorCode: null,
+        externalUrl: input.external_url,
+        summaryRedacted: null,
+        metadataRedacted: { source: "user_pasted" },
       });
     }
 
@@ -357,6 +369,7 @@ export class SupportEvidenceService {
         orgId,
         actor,
         ticket,
+        "sentry",
         null,
         "rejected",
         "missing_or_invalid_sentry_event_id",
@@ -383,7 +396,7 @@ export class SupportEvidenceService {
     const cfg = cfgRes.rows[0];
     if (!cfg || !cfg.enabled) {
       const code = !cfg ? "connector_not_configured" : "connector_disabled";
-      await this.auditFailure(orgId, actor, ticket, normalizedEventId, "rejected", code);
+      await this.auditFailure(orgId, actor, ticket, "sentry", normalizedEventId, "rejected", code);
       throw new ConflictException({ statusCode: 409, message: code });
     }
 
@@ -392,6 +405,7 @@ export class SupportEvidenceService {
         orgId,
         actor,
         ticket,
+        "sentry",
         normalizedEventId,
         "rejected",
         "connector_invalid_config",
@@ -406,6 +420,7 @@ export class SupportEvidenceService {
         orgId,
         actor,
         ticket,
+        "sentry",
         normalizedEventId,
         "failed",
         "secret_unavailable",
@@ -421,9 +436,28 @@ export class SupportEvidenceService {
       normalizedEventId,
       token,
     );
-    const { fetchStatus, lastErrorCode, externalUrl, summaryRedacted, metadataRedacted } =
-      fetchOutcome;
 
+    return this.upsertEvidenceLinkAndAudit(orgId, actor, ticket, {
+      provider: "sentry",
+      externalRefId: normalizedEventId,
+      ...fetchOutcome,
+    });
+  }
+
+  private async upsertEvidenceLinkAndAudit(
+    orgId: string,
+    actor: SupportEvidenceActor,
+    ticket: TicketEvidenceSourceRow,
+    params: {
+      provider: "sentry" | "posthog";
+      externalRefId: string;
+      fetchStatus: SupportEvidenceFetchStatus;
+      lastErrorCode: string | null;
+      externalUrl: string | null;
+      summaryRedacted: string | null;
+      metadataRedacted: Record<string, unknown> | null;
+    },
+  ): Promise<{ link: SupportTicketEvidenceLink; created: boolean }> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -444,7 +478,7 @@ export class SupportEvidenceService {
            external_url, summary_redacted, metadata_redacted, fetch_status, last_error_code,
            fetched_by_user_id, fetched_by_github_user_id
          )
-         VALUES ($1, $2, $3, $4, 'sentry', $5, $6, $7, $8::jsonb, $9, $10, $11, $12)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13)
          ON CONFLICT (org_id, ticket_id, provider, external_ref_id) DO UPDATE
            SET product_id = EXCLUDED.product_id,
                product_env_id = EXCLUDED.product_env_id,
@@ -463,12 +497,13 @@ export class SupportEvidenceService {
           ticket.product_id,
           ticket.product_env_id,
           ticket.id,
-          normalizedEventId,
-          externalUrl,
-          summaryRedacted,
-          metadataRedacted === null ? null : JSON.stringify(metadataRedacted),
-          fetchStatus,
-          lastErrorCode,
+          params.provider,
+          params.externalRefId,
+          params.externalUrl,
+          params.summaryRedacted,
+          params.metadataRedacted === null ? null : JSON.stringify(params.metadataRedacted),
+          params.fetchStatus,
+          params.lastErrorCode,
           actor.userId,
           actor.githubUserId,
         ],
@@ -488,8 +523,8 @@ export class SupportEvidenceService {
           product_env_id: ticket.product_env_id,
           ticket_id: ticket.id,
           evidence_link_id: saved.id,
-          provider: "sentry",
-          external_ref_id: normalizedEventId,
+          provider: params.provider,
+          external_ref_id: params.externalRefId,
           actor_github_user_id: actor.githubUserId,
           outcome: saved.fetch_status,
           error_code: saved.last_error_code,
@@ -588,6 +623,7 @@ export class SupportEvidenceService {
     orgId: string,
     actor: SupportEvidenceActor,
     ticket: TicketEvidenceSourceRow,
+    provider: "sentry" | "posthog",
     externalRefId: string | null,
     outcome: string,
     errorCode: string,
@@ -605,7 +641,7 @@ export class SupportEvidenceService {
         product_env_id: ticket.product_env_id,
         ticket_id: ticket.id,
         evidence_link_id: null,
-        provider: "sentry",
+        provider,
         external_ref_id: externalRefId,
         actor_github_user_id: actor.githubUserId,
         outcome,

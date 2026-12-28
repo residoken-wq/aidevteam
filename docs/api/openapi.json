@@ -27148,7 +27148,7 @@
         ]
       },
       "post": {
-        "summary": "Fetch and attach redacted external evidence for a support ticket (requires support_ticket:read + task:write and consent; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+        "summary": "Fetch Sentry event or attach user-pasted PostHog replay link for a support ticket (requires support_ticket:read + task:write and consent; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -27499,20 +27499,43 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "enum": [
-                      "sentry",
-                      "posthog"
-                    ]
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "const": "sentry"
+                      }
+                    },
+                    "required": [
+                      "provider"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "const": "posthog"
+                      },
+                      "external_url": {
+                        "type": "string"
+                      },
+                      "external_ref_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "external_url",
+                      "external_ref_id"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "provider"
-                ],
-                "additionalProperties": false
+                ]
               }
             }
           }
