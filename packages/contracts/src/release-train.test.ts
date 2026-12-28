@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { ReleasePolicyV1_0_2, ReleasePolicyV1_0_3 } from "./release-policy";
+import type {
+  ReleasePolicyV1_0_2,
+  ReleasePolicyV1_0_3,
+  ReleasePolicyV1_0_4,
+} from "./release-policy";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
 } from "./release-policy.fixture";
 import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
@@ -227,5 +232,104 @@ describe("planReleaseTrain (P6-03)", () => {
       currentWindow: { window: "17:00" },
       nextWindow: null,
     });
+  });
+
+  it("plans 1.0.4 per-project train overrides and fails closed on missing context, expiry, or freeze", () => {
+    const policy104 = structuredClone(
+      RELEASE_POLICY_V1_0_4_FIXTURE,
+    ) as unknown as ReleasePolicyV1_0_4;
+    (
+      policy104.release_train as unknown as {
+        project_overrides: Array<{
+          org_slug: string;
+          project_slug: string;
+          max_batches_per_project_per_day: number;
+          windows: string[];
+          reason: string;
+          approved_by: number;
+          expires_on: string;
+        }>;
+      }
+    ).project_overrides = [
+      {
+        org_slug: "org-a",
+        project_slug: "proj-once",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Single window pilot",
+        approved_by: 228839459,
+        expires_on: "2026-12-28",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "Year-end freeze",
+        approved_by: 228839459,
+        expires_on: "2027-01-15",
+      },
+    ];
+
+    const nowOk = new Date("2026-12-28T01:00:00.000Z"); // 08:00 +07 on 2026-12-28
+
+    // Missing orgSlug/projectSlug on 1.0.4 fails closed
+    expect(planReleaseTrainWindows({ policy: policy104, now: nowOk })).toEqual({
+      ok: false,
+      reason: "project_context_missing",
+    });
+
+    // Overridden project gets single window 09:00 while globalWindows stays 2
+    const onceRes = planReleaseTrainWindows({
+      policy: policy104,
+      orgSlug: "org-a",
+      projectSlug: "proj-once",
+      now: nowOk,
+    });
+    expect(onceRes).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-28",
+      maxBatchesPerProjectPerDay: 1,
+      globalMaxBatchesPerProjectPerDay: 2,
+      globalWindows: ["09:00", "17:00"],
+    });
+    if (onceRes.ok) {
+      expect(onceRes.windows.map((w) => w.window)).toEqual(["09:00"]);
+    }
+
+    // Frozen project fails closed with project_train_frozen
+    expect(
+      planReleaseTrainWindows({
+        policy: policy104,
+        orgSlug: "org-a",
+        projectSlug: "proj-frozen",
+        now: nowOk,
+      }),
+    ).toEqual({ ok: false, reason: "project_train_frozen" });
+
+    // Expired override fails closed with project_override_expired
+    expect(
+      planReleaseTrainWindows({
+        policy: policy104,
+        orgSlug: "org-a",
+        projectSlug: "proj-once",
+        now: new Date("2026-12-29T01:00:00.000Z"),
+      }),
+    ).toEqual({ ok: false, reason: "project_override_expired" });
+
+    // Unoverridden project uses global 2 windows
+    const unoverridden = planReleaseTrainWindows({
+      policy: policy104,
+      orgSlug: "org-b",
+      projectSlug: "proj-once",
+      now: nowOk,
+    });
+    expect(unoverridden).toMatchObject({
+      ok: true,
+      maxBatchesPerProjectPerDay: 2,
+    });
+    if (unoverridden.ok) {
+      expect(unoverridden.windows.map((w) => w.window)).toEqual(["09:00", "17:00"]);
+    }
   });
 });

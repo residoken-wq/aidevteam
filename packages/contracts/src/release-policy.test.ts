@@ -8,12 +8,17 @@ import {
   KNOWN_POLICY_VERSIONS,
   parseReleasePolicy,
   parseReleasePolicyV1_0_3,
+  parseReleasePolicyV1_0_4,
+  POLICY_VERSION_1_0_4,
+  resolveProjectTrainConfig,
   type ReleasePolicyV1_0_2,
   type ReleasePolicyV1_0_3,
+  type ReleasePolicyV1_0_4,
 } from "./release-policy";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
 } from "./release-policy.fixture";
 
 type PolicyDraft = Record<
@@ -38,7 +43,7 @@ function cloneFixture(): Record<string, unknown> {
 function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_3 {
   const draft = cloneFixture();
   mutator?.(draft);
-  const res = parseReleasePolicy(draft);
+  const res = parseReleasePolicyV1_0_3(draft);
   expect(res.ok).toBe(true);
   if (!res.ok) throw new Error(`Expected valid policy, got ${res.reason}`);
   return res.policy;
@@ -47,7 +52,8 @@ function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): R
 describe("parseReleasePolicy (v1.0.3)", () => {
   it("1. accepts the v1.0.3 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
     expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.3");
-    expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2", "1.0.3"]);
+    expect(POLICY_VERSION_1_0_4).toBe("1.0.4");
+    expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2", "1.0.3", "1.0.4"]);
     const res = parseReleasePolicy(cloneFixture());
     expect(res.ok).toBe(true);
     if (res.ok) {
@@ -613,6 +619,404 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
     expect(parseReleasePolicyV1_0_3(unknownVer)).toMatchObject({
       ok: false,
       reason: "policy_version_unsupported",
+    });
+  });
+});
+
+describe("ReleasePolicyV1_0_4Schema & resolveProjectTrainConfig (MO-14B)", () => {
+  const TODAY_UTC_FOR_VN_DEC_28 = new Date("2026-12-28T06:00:00.000Z"); // 2026-12-28 13:00 +07
+
+  function clonePolicy104(): Record<string, unknown> {
+    return structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as Record<string, unknown>;
+  }
+
+  function makeOverride(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      org_slug: "org-alpha",
+      project_slug: "proj-alpha",
+      max_batches_per_project_per_day: 1,
+      windows: ["09:00"],
+      reason: "Pilot once daily",
+      approved_by: 228839459,
+      expires_on: "2027-01-31",
+      ...overrides,
+    };
+  }
+
+  it("parses v1.0.4 fixture (default empty overrides) and valid per-project overrides", () => {
+    const base = clonePolicy104();
+    const resDefault = parseReleasePolicy(base);
+    expect(resDefault.ok).toBe(true);
+    if (resDefault.ok) {
+      expect(resDefault.version).toBe("1.0.4");
+      expect(getTrainWindows(resDefault.policy)).toEqual(["09:00", "17:00"]);
+    }
+
+    const omittedOverrides = clonePolicy104();
+    delete (omittedOverrides.release_train as Record<string, unknown>).project_overrides;
+    const resOmitted = parseReleasePolicyV1_0_4(omittedOverrides);
+    expect(resOmitted.ok).toBe(true);
+    if (resOmitted.ok) {
+      expect(resOmitted.policy.release_train.project_overrides).toEqual([]);
+    }
+
+    const withOverrides = clonePolicy104();
+    (withOverrides.release_train as Record<string, unknown>).project_overrides = [
+      makeOverride({ org_slug: "org-alpha", project_slug: "shared-app", windows: ["09:00"] }),
+      makeOverride({
+        org_slug: "org-beta",
+        project_slug: "shared-app",
+        max_batches_per_project_per_day: 2,
+        windows: ["09:00", "17:00"],
+      }),
+      makeOverride({
+        org_slug: "org-alpha",
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+      }),
+    ];
+
+    const resOverrides = parseReleasePolicyV1_0_4(withOverrides, { now: TODAY_UTC_FOR_VN_DEC_28 });
+    expect(resOverrides.ok).toBe(true);
+  });
+
+  it("rejects every invalid project_overrides rule with policy_invalid (never skipping bad entries)", () => {
+    const baseValid = makeOverride({ org_slug: "org-good", project_slug: "proj-good" });
+    const rejections: Array<[string, (d: Record<string, unknown>) => void]> = [
+      [
+        "missing org_slug",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.org_slug;
+          (d.release_train as Record<string, unknown>).project_overrides = [baseValid, entry];
+        },
+      ],
+      [
+        "missing project_slug",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.project_slug;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "missing max_batches_per_project_per_day",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.max_batches_per_project_per_day;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "missing windows",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.windows;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "missing reason",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.reason;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "missing approved_by",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.approved_by;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "missing expires_on",
+        (d) => {
+          const entry = makeOverride();
+          delete entry.expires_on;
+          (d.release_train as Record<string, unknown>).project_overrides = [entry];
+        },
+      ],
+      [
+        "extra unknown key in override entry",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ extra_key: true }),
+          ];
+        },
+      ],
+      [
+        "invalid org_slug",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ org_slug: "Invalid_Org" }),
+          ];
+        },
+      ],
+      [
+        "invalid project_slug (too short)",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ project_slug: "a" }),
+          ];
+        },
+      ],
+      [
+        "max < 0",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: -1, windows: [] }),
+          ];
+        },
+      ],
+      [
+        "max exceeds global max_batches_per_project_per_day (global=1, override=2)",
+        (d) => {
+          (d.release_train as Record<string, unknown>).execution_windows_local = ["09:00"];
+          (d.release_train as Record<string, unknown>).max_batches_per_project_per_day = 1;
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 2, windows: ["09:00", "17:00"] }),
+          ];
+        },
+      ],
+      [
+        "max=0 with non-empty windows",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 0, windows: ["09:00"] }),
+          ];
+        },
+      ],
+      [
+        "max=1 with empty windows",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 1, windows: [] }),
+          ];
+        },
+      ],
+      [
+        "max !== windows.length (max=1, windows=2)",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 1, windows: ["09:00", "17:00"] }),
+          ];
+        },
+      ],
+      [
+        "window not in global execution_windows_local",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ windows: ["14:00"] }),
+          ];
+        },
+      ],
+      [
+        "windows descending order",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 2, windows: ["17:00", "09:00"] }),
+          ];
+        },
+      ],
+      [
+        "duplicate windows",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ max_batches_per_project_per_day: 2, windows: ["09:00", "09:00"] }),
+          ];
+        },
+      ],
+      [
+        "whitespace-only reason",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ reason: "   " }),
+          ];
+        },
+      ],
+      [
+        "duplicate (org_slug, project_slug)",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ windows: ["09:00"] }),
+            makeOverride({ windows: ["17:00"] }),
+          ];
+        },
+      ],
+      [
+        "approved_by not in allowed_approver_user_ids",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ approved_by: 999999999 }),
+          ];
+        },
+      ],
+      [
+        "expires_on invalid calendar date 2026-02-30",
+        (d) => {
+          (d.release_train as Record<string, unknown>).project_overrides = [
+            makeOverride({ expires_on: "2026-02-30" }),
+          ];
+        },
+      ],
+      [
+        "invalid policy timezone",
+        (d) => {
+          d.timezone = "Not/A_Zone";
+        },
+      ],
+      [
+        "weakened defaults.fail_closed=false",
+        (d) => {
+          (d.defaults as Record<string, unknown>).fail_closed = false;
+        },
+      ],
+    ];
+
+    for (const [label, mutate] of rejections) {
+      const draft = clonePolicy104();
+      mutate(draft);
+      const res = parseReleasePolicyV1_0_4(draft, { now: TODAY_UTC_FOR_VN_DEC_28 });
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) {
+        expect(res.reason, label).toBe("policy_invalid");
+      }
+    }
+  });
+
+  it("enforces the 90-day expires_on cap relative to today in policy.timezone (never Date.now)", () => {
+    // 2026-12-28 + 90 days = 2027-03-28 (Dec: 3, Jan: 31, Feb: 28, Mar: 28 -> 90 days)
+    const at90Days = clonePolicy104();
+    (at90Days.release_train as Record<string, unknown>).project_overrides = [
+      makeOverride({ expires_on: "2027-03-28" }),
+    ];
+    expect(parseReleasePolicyV1_0_4(at90Days, { now: TODAY_UTC_FOR_VN_DEC_28 }).ok).toBe(true);
+
+    // 91 days -> policy_invalid at load and evaluation time
+    const at91Days = clonePolicy104();
+    (at91Days.release_train as Record<string, unknown>).project_overrides = [
+      makeOverride({ expires_on: "2027-03-29" }),
+    ];
+    expect(parseReleasePolicyV1_0_4(at91Days, { now: TODAY_UTC_FOR_VN_DEC_28 })).toMatchObject({
+      ok: false,
+      reason: "policy_invalid",
+    });
+
+    const parsedWithoutNow = parseReleasePolicyV1_0_4(at91Days);
+    expect(parsedWithoutNow.ok).toBe(true);
+    if (parsedWithoutNow.ok) {
+      // Even for another project, an invalid >90d override fails closed the entire policy
+      expect(
+        resolveProjectTrainConfig({
+          policy: parsedWithoutNow.policy,
+          orgSlug: "other-org",
+          projectSlug: "other-proj",
+          now: TODAY_UTC_FOR_VN_DEC_28,
+        }),
+      ).toEqual({ ok: false, reason: "policy_invalid" });
+    }
+
+    // Timezone boundary: 2026-12-28T17:30:00Z is 2026-12-29 00:30 +07 -> 2027-03-29 is now 90 days!
+    const vnNextDay = new Date("2026-12-28T17:30:00.000Z");
+    expect(parseReleasePolicyV1_0_4(at91Days, { now: vnNextDay }).ok).toBe(true);
+  });
+
+  it("resolveProjectTrainConfig handles expiry boundary, freeze, unoverridden projects, org isolation, and missing context", () => {
+    const draft = clonePolicy104();
+    (draft.release_train as Record<string, unknown>).project_overrides = [
+      makeOverride({
+        org_slug: "org-alpha",
+        project_slug: "proj-expiring",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        expires_on: "2026-12-28",
+      }),
+      makeOverride({
+        org_slug: "org-alpha",
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        expires_on: "2027-01-31",
+      }),
+    ];
+    const parsed = parseReleasePolicyV1_0_4(draft, { now: TODAY_UTC_FOR_VN_DEC_28 });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error("expected valid 1.0.4 policy");
+    const policy104: ReleasePolicyV1_0_4 = parsed.policy;
+
+    // Missing project context -> fail closed
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "",
+        projectSlug: "proj-expiring",
+        now: TODAY_UTC_FOR_VN_DEC_28,
+      }),
+    ).toEqual({ ok: false, reason: "project_context_missing" });
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "org-alpha",
+        projectSlug: "Invalid_Slug",
+        now: TODAY_UTC_FOR_VN_DEC_28,
+      }),
+    ).toEqual({ ok: false, reason: "project_context_missing" });
+
+    // expires_on == today_local -> ok
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "org-alpha",
+        projectSlug: "proj-expiring",
+        now: new Date("2026-12-28T16:59:59.999Z"), // 23:59:59.999 +07 on 2026-12-28
+      }),
+    ).toMatchObject({
+      ok: true,
+      maxBatchesPerProjectPerDay: 1,
+      windows: ["09:00"],
+      globalWindows: ["09:00", "17:00"],
+    });
+
+    // today_local == expires_on + 1 day -> project_override_expired
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "org-alpha",
+        projectSlug: "proj-expiring",
+        now: new Date("2026-12-28T17:00:00.000Z"), // 00:00:00 +07 on 2026-12-29
+      }),
+    ).toEqual({ ok: false, reason: "project_override_expired" });
+
+    // max = 0 -> project_train_frozen
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "org-alpha",
+        projectSlug: "proj-frozen",
+        now: TODAY_UTC_FOR_VN_DEC_28,
+      }),
+    ).toEqual({ ok: false, reason: "project_train_frozen" });
+
+    // Different org with same project_slug does NOT match org-alpha override -> uses global config
+    expect(
+      resolveProjectTrainConfig({
+        policy: policy104,
+        orgSlug: "org-beta",
+        projectSlug: "proj-frozen",
+        now: TODAY_UTC_FOR_VN_DEC_28,
+      }),
+    ).toEqual({
+      ok: true,
+      policyVersion: "1.0.4",
+      maxBatchesPerProjectPerDay: 2,
+      windows: ["09:00", "17:00"],
+      globalMaxBatchesPerProjectPerDay: 2,
+      globalWindows: ["09:00", "17:00"],
+      override: null,
     });
   });
 });

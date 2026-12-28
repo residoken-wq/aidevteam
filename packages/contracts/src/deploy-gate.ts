@@ -7,7 +7,10 @@ import {
   manifestMatchesEffectivePolicy,
   type ReleaseManifestV1,
 } from "./release-manifest";
-import type { ReleasePolicy } from "./release-policy";
+import {
+  validatePolicy104OverridesAtNow,
+  type ReleasePolicy,
+} from "./release-policy";
 import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
 export interface DeployGateImageRef {
@@ -16,7 +19,9 @@ export interface DeployGateImageRef {
 }
 
 export interface DeployGateRequest {
+  orgSlug?: string;
   projectId: string;
+  projectSlug?: string;
   manifestDigest: string;
   targetSha: string;
   pipelineRunId: string;
@@ -147,9 +152,18 @@ export function evaluateDeployGate(
     reasons.push("pipeline_run_not_in_manifest");
   }
 
-  // 5. Effective policy version match.
+  // 5. Effective policy version match & v1.0.4 policy horizon validation.
   if (!manifestMatchesEffectivePolicy(manifest, policy)) {
     reasons.push("policy_version_mismatch");
+  }
+  if (policy.policy_version === "1.0.4") {
+    const horizon = validatePolicy104OverridesAtNow(policy, now);
+    if (!horizon.ok) {
+      reasons.push("policy_invalid");
+    }
+  }
+  if (request.projectSlug !== undefined && request.projectSlug !== manifest.project_slug) {
+    reasons.push("project_mismatch");
   }
 
   // 6 & 7. Release vehicle state check (release_train vs emergency_hotfix).
@@ -164,7 +178,14 @@ export function evaluateDeployGate(
         reasons.push("train_manifest_mismatch");
       }
     } else {
-      const trainPlan = planReleaseTrainWindows({ policy, now });
+      const resolvedProjectSlug = request.projectSlug ?? manifest.project_slug;
+      const trainPlan = planReleaseTrainWindows({
+        policy,
+        now,
+        ...(policy.policy_version === "1.0.4" || request.orgSlug !== undefined
+          ? { orgSlug: request.orgSlug ?? "", projectSlug: resolvedProjectSlug }
+          : {}),
+      });
       if (!trainPlan.ok) {
         reasons.push(trainPlan.reason);
       } else if (train === null || train.trainDate !== trainPlan.trainDate) {
