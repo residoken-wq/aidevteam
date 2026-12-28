@@ -99,6 +99,9 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
         messagePerConversation: DEFAULT_SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
       },
     },
+    supportEvidenceConnectors: {
+      enabled: false,
+    },
     ...overrides,
   };
 }

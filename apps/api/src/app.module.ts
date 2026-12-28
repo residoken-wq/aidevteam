@@ -79,6 +79,8 @@ import { SupportKbProposalsController } from "./support/kb/support-kb-proposals.
 import { SupportKbProposalsService } from "./support/kb/support-kb-proposals.service";
 import { SupportTicketsController } from "./support/tickets/support-tickets.controller";
 import { SupportTicketsService } from "./support/tickets/support-tickets.service";
+import { SupportEvidenceController } from "./support/evidence/support-evidence.controller";
+import { SupportEvidenceService } from "./support/evidence/support-evidence.service";
 import { resolveSupportSecret, type SupportSecretResolverFn } from "./support/secret-resolver";
 import { RateLimitService } from "./rate-limit";
 import { PolicyModule } from "./policy/policy.module";
@@ -98,6 +100,7 @@ import {
   GITHUB_REPO_SYNC_PRIVATE_KEY,
   MOCK_RUNNER,
   PROVIDER_SECRET_EMAIL_TRANSPORT,
+  SENTRY_EVIDENCE_FETCH,
   SUPPORT_SECRET_RESOLVER,
   WEBAUTHN_VERIFIER,
   WORKER_RUN_DEPS,
@@ -148,6 +151,7 @@ export const APP_CONTROLLERS: Type[] = [
   SupportKbController,
   SupportKbProposalsController,
   SupportTicketsController,
+  SupportEvidenceController,
   SupportEmbedController,
 ];
 
@@ -170,6 +174,8 @@ export interface AppOptions {
   mockRunner?: MockRunner;
   /** Test-only: override support secret resolver (e.g. for file:/run/secrets/support-* on Windows). */
   supportSecretResolver?: SupportSecretResolverFn;
+  /** Test-only: override fetch for Sentry evidence connector (P8-06C). */
+  sentryEvidenceFetch?: typeof fetch;
   /** Tests inject a fake fetch for GitHub App installation repo sync (UXR-16). */
   githubRepoSyncFetch?: typeof fetch;
   /** Tests inject a preloaded PEM key for GitHub App installation repo sync. */
@@ -247,6 +253,10 @@ export class AppModule {
           useValue: options.supportSecretResolver ?? ((ref: string) => resolveSupportSecret(ref)),
         },
         {
+          provide: SENTRY_EVIDENCE_FETCH,
+          useValue: options.sentryEvidenceFetch ?? globalThis.fetch,
+        },
+        {
           provide: WEBAUTHN_VERIFIER,
           useValue: options.webauthnVerifier ?? new SimpleWebAuthnVerifier(),
         },
@@ -283,6 +293,7 @@ export class AppModule {
         KbRetrievalService,
         SupportKbProposalsService,
         SupportTicketsService,
+        SupportEvidenceService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         // Map pg-pool checkout timeout errors to HTTP 503 + Retry-After: 5; all other errors preserve BaseExceptionFilter behavior.

@@ -326,6 +326,28 @@ export const SupportProductConnectorConfigSchema = z
   })
   .strict();
 
+export const SENTRY_DEFAULT_API_BASE_URL = "https://sentry.io";
+
+export const SupportSentryConnectorConfigPutSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    api_base_url: SupportConnectorApiBaseUrlSchema.refine(
+      (v) => v === SENTRY_DEFAULT_API_BASE_URL,
+      `api_base_url must be ${SENTRY_DEFAULT_API_BASE_URL}`,
+    ).default(SENTRY_DEFAULT_API_BASE_URL),
+    provider_org_slug: ProviderOrgSlugSchema,
+    provider_project_ref: ProviderProjectRefSchema,
+    provider_environment: ProviderEnvironmentNameSchema.nullable().optional().default(null),
+    read_token_secret_ref: SupportSecretRefSchema,
+  })
+  .strict();
+
+export const SupportTicketEvidenceFetchRequestSchema = z
+  .object({
+    provider: SupportEvidenceProviderSchema,
+  })
+  .strict();
+
 export const SupportTicketEvidenceLinkRequestSchema = z
   .object({
     provider: SupportEvidenceProviderSchema,
@@ -392,6 +414,8 @@ export type SupportProductConnectorConfigUpdate = z.infer<
   typeof SupportProductConnectorConfigUpdateSchema
 >;
 export type SupportProductConnectorConfig = z.infer<typeof SupportProductConnectorConfigSchema>;
+export type SupportSentryConnectorConfigPut = z.infer<typeof SupportSentryConnectorConfigPutSchema>;
+export type SupportTicketEvidenceFetchRequest = z.infer<typeof SupportTicketEvidenceFetchRequestSchema>;
 export type SupportTicketEvidenceLinkRequest = z.infer<
   typeof SupportTicketEvidenceLinkRequestSchema
 >;
