@@ -1,9 +1,9 @@
-# Báo cáo Pilot Video Tài liệu (`P9-07` / `P9-03C`)
+# Báo cáo Pilot Video Tài liệu (`P9-07` / `P9-03C` / `P9-03D`)
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Task / Milestone | `P9-03C` (bằng chứng pilot cho `P9-07`) |
-| Trạng thái chạy pilot thật | `BLOCKED` trên máy runner Windows headless (xem §2) |
+| Task / Milestone | `P9-03C` & `P9-03D` (bằng chứng pilot cho `P9-07`) |
+| Trạng thái chạy pilot thật | `PASS` cho video `getting-started` (7/7 cảnh); `BLOCKED` chạy trọn bộ `seed_demo_v1` (26/33 bước đạt, 7 bước lỗi — xem §2 & §3) |
 | Trạng thái Owner duyệt nội dung (`P9-05`) | `UNVERIFIED` |
 | Dữ liệu sử dụng | Chỉ dữ liệu seed giả (`seed_demo_v1`, `example-project`, user `900000001`..`900000003`) |
 | Vị trí lưu ảnh/video mục tiêu | Ngoài repo, máy điều phối (không commit ảnh/video vào Git) |
@@ -33,25 +33,25 @@
 
 | Bước | Nội dung chạy | Kết quả | Chi tiết |
 |---|---|---|---|
-| **1. Dựng stack local + seed giả** | PostgreSQL `127.0.0.1:55432` (DB `_test` tạm), migrate + seed giả + allowlist/role, chạy API (`:3911`) + Web standalone (`:3910`), gọi [`seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) | `PASS` | `HEALTH_OK` trên API & Web; `seed-demo-vars.mjs` tạo đủ dữ liệu giả (`taskNumber`, `runId`, `productSlug`, `ticketId`). Đã dừng server và xoá DB tạm sau kiểm tra. |
-| **2. Chụp màn hình Playwright** ([`run-capture.mjs`](../../scripts/doc-capture/run-capture.mjs)) | Thử chạy với `--out` ngoài repo và `--out` trong `artifacts/doc-capture/` | `BLOCKED` (`exit 1`) | Hai điểm nghẽn: **(a)** Máy runner Windows headless chưa cài gói `playwright` cho ESM `import("playwright")` (và bị cấm cài dependency/gọi mạng ngoài); **(b)** `run-capture.mjs` dùng `validateOutDir` yêu cầu `--out` nằm trong repo (`artifacts/doc-capture/...`), từ chối đường dẫn ngoài repo. |
-| **3. Kiểm thử pipeline video (`node --test`)** | `node --test scripts/doc-video/build-video.test.mjs scripts/doc-video/assemble-from-capture.test.mjs` | `PASS` (`12/12`) | 5 test `assemble-from-capture` (dùng `ffmpeg` giả) và 7 test `build-video` (gồm round-trip `ffmpeg` + `ffprobe` `8.1.1` trên ảnh PNG giả: 1 video stream, 1 `mov_text` subtitle stream). |
-| **4. Ghép MP4 thật từ ảnh capture** | Chạy `assemble-from-capture.mjs` / `build-video.mjs` trên bộ ảnh chụp từ Bước 2 | `NOT RUN` (bị chặn bởi Bước 2) | Chưa có bộ ảnh chụp thật từ `run-capture.mjs`; khi chạy đủ trên máy điều phối có `playwright`, đầu ra MP4/SRT/manifest lưu ngoài repo, máy điều phối. |
-| **5. Kiểm tra dữ liệu giả / không lộ secret** | Rà soát plan, seed và output test | `PASS` (cho phần đã chạy) | Chỉ dùng dữ liệu seed giả (`example-project`, user `900000001`..`900000003`); chưa có ảnh capture thật để kiểm tra trực quan. |
+| **1. Dựng stack local + seed giả** | PostgreSQL `127.0.0.1:55432` (DB `_test` tạm), migrate + seed giả + allowlist/role + `platform grant` cho `900000001`, chạy API (`:3911`) + Web standalone (`:3910`), gọi [`seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) | `PASS` | `HEALTH_OK 200 200` trên API & Web; `seed-demo-vars.mjs` tạo đủ dữ liệu giả (`taskNumber`, `runId`, `productSlug`, `ticketId`). Đã dừng server và xoá DB tạm sau kiểm tra. |
+| **2. Chụp màn hình Playwright** ([`run-capture.mjs`](../../scripts/doc-capture/run-capture.mjs)) | Chạy `run-capture.mjs` với `playwright@1.63.0` global qua `NODE_PATH` (Chromium `153.0.8010.12`), plan `seed_demo_v1.json`, xuất ảnh vào `artifacts/doc-capture/p903d/` (gitignore) | `PASS` (7/7 cảnh `getting-started`); `BLOCKED` trọn bộ `seed_demo_v1` (`exit 4`) | Chụp thành công **26/33** bước (đủ **7/7** cảnh cho `getting-started.json` và 5 route nhạy cảm đã có dữ liệu đều mask `#0f172a`). 7/33 bước còn lại bị chặn: (a) `/provider-accounts` có `mask_count=0` vì `apps/web/app/provider-accounts/page.tsx` thiếu `data-capture-mask` sau `MO-06b`; (b) 4 route `/support/example-product*` trả 404 vì `apps/web/app/support/[slug]` nhận `projectSlug` (`example-project`); (c) `/approvals` và `/projects/example-project/members` có `mask_count=0` do chưa seed manifest/member. |
+| **3. Kiểm thử pipeline video (`node --test`)** | `node --test scripts/doc-capture/run-capture.test.mjs scripts/doc-video/build-video.test.mjs scripts/doc-video/assemble-from-capture.test.mjs` | `PASS` (`23/23`) | 11 test `run-capture` (gồm resolve `NODE_PATH` bằng module giả), 5 test `assemble-from-capture` (dùng `ffmpeg` giả) và 7 test `build-video` (gồm round-trip `ffmpeg` + `ffprobe` `8.1.1`). |
+| **4. Ghép MP4 thật từ ảnh capture** | Chạy `assemble-from-capture.mjs` với `getting-started.json`, `--capture-dir` từ Bước 2, `--out` ngoài repo, máy điều phối | `PASS` | Đã ghép **7 cảnh**, tổng thời lượng **`25s`** (`manifest.total_duration_s: 25`), lưu ngoài repo, máy điều phối. `video.mp4` (`112,752` bytes, `sha256:521a27c27ddf3f1d1ec2ee3b0aac4649fa50eb452202898a0009d54e6de0d5d9`, ffprobe: stream 0 `h264` `1280x800`, stream 1 `mov_text` `25.0s`); `subtitles.srt` (`815` bytes, `sha256:9a60f820161eaf5b4d6f55dc895fdd8ea164c39b93a1386cbe9f61b1a9ee87c1`); `manifest.json` (`2,030` bytes, `sha256:01fad92e3d5c5dad28657a326d8688bbc351b6e395a40eb597648ece5a5750d0`). |
+| **5. Kiểm tra dữ liệu giả / không lộ secret** | Tự kiểm tra trực quan toàn bộ 26 ảnh PNG chụp thật từ Bước 2 | `PASS` | Toàn bộ 26 ảnh chỉ chứa dữ liệu seed giả (`org-test-a`, `test-user-01`, `example-project`, `mock-demo-worker`), các route nhạy cảm (`audit`, `inbox`, `members`, `platform-orgs`, `profile`) đều được che bằng `#0f172a`, không lộ token, cookie hay đường dẫn máy điều phối. |
 
 ---
 
 ## 3. Giới hạn hiện tại
 
 - **Không TTS (Text-to-Speech):** Video chỉ hỗ trợ phụ đề mềm (`subtitles.srt` + track `mov_text`), chưa có thuyết minh âm thanh.
-- **Chưa có nơi lưu artifact chính thức:** Hiện dự kiến đặt ảnh chụp và video đầu ra ngoài repo, máy điều phối; chưa tích hợp tải lên GitHub Release hoặc object storage.
-- **Capture Playwright chưa chạy được trên Windows headless hiện tại:** Do thiếu gói `playwright` trong môi trường Node local và `tests/e2e/run-local.sh` không chạy trực tiếp trên Windows; đồng thời `run-capture.mjs` hiện chặn `--out` ngoài repo.
+- **Chưa có nơi lưu artifact chính thức:** Ảnh chụp và video đầu ra hiện lưu ngoài repo, máy điều phối; chưa tích hợp tải lên GitHub Release hoặc object storage.
+- **7/33 bước của `seed_demo_v1.json` chưa đạt `exit 0` trong `P9-03D`:** Do `apps/web/app/provider-accounts/page.tsx` thiếu `data-capture-mask` sau thay đổi `MO-06b`, `seed-demo-vars.mjs` truyền `productSlug=example-product` thay vì `example-project` cho `/support/[slug]`, và chưa seed sẵn release manifest / project member cho `/approvals` và `/projects/:slug/members`.
 
 ---
 
 ## 4. Việc chờ Owner quyết định
 
-1. **Chạy capture pilot trên máy điều phối / Linux CI có `playwright`:** Xác nhận chạy `run-capture.mjs` tại môi trường có `playwright` (dùng `artifacts/doc-capture/` đã gitignore rồi chuyển ra ngoài repo, máy điều phối, hoặc cho phép `--out` ngoài repo trong `run-capture.mjs`) để hoàn tất Bước 2 và Bước 4.
+1. **Khắc phục 7 bước còn lại của `seed_demo_v1.json`:** Quyết định có khôi phục `data-capture-mask` trên `apps/web/app/provider-accounts/page.tsx` (hoặc cập nhật danh sách route nhạy cảm ở `DOC_CAPTURE_PLAN.md` §4.3), sửa `seed-demo-vars.mjs` trả `projectSlug` (`example-project`) cho route `/support/[slug]`, và bổ sung seed giả manifest/member.
 2. **TTS provider (`P9-04B`):** Chốt engine TTS (cục bộ/offline hay dịch vụ ngoài), giọng đọc chuẩn và quy tắc xử lý thời lượng cảnh khi audio dài hơn `duration_s`.
 3. **Nơi publish & lưu trữ:** Chốt vị trí lưu `video.mp4`, `subtitles.srt`, `manifest.json` đã duyệt (ví dụ GitHub Release asset theo quyết định `D-2026-12-20-14` hay object storage riêng).
 4. **Duyệt nội dung theo `P9-05`:** **`UNVERIFIED`** — Chờ Owner kiểm tra trực quan toàn bộ ảnh chụp (đảm bảo dữ liệu nhạy cảm đã được mask và không có dữ liệu thật) và duyệt manifest video theo quy trình `P9-05A`/`P9-05B` trước khi xuất bản.
