@@ -553,6 +553,15 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/evidence-links`,
       { provider: "sentry" },
     );
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/evidence-links`,
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com/project/1/replay/sess-01",
+        external_ref_id: "sess-01",
+      },
+    );
 
     // Support KB proposal routes
     await check404("get", `/support/products/${supportProdBId}/kb/proposals`);

@@ -74,6 +74,23 @@ describe("SUPPORT_EVIDENCE_CONNECTORS_ENABLED flag (P8-06C)", () => {
         { provider: "sentry" },
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      service.fetchAndLinkTicketEvidence(
+        orgId,
+        {
+          userId: orgId,
+          githubUserId: 900000001,
+          permissions: new Set(["support_ticket:read", "task:write"]),
+        },
+        prodId,
+        ticketId,
+        {
+          provider: "posthog",
+          external_url: "https://us.posthog.com/project/1/replay/sess-01",
+          external_ref_id: "sess-01",
+        },
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(querySpy).toHaveBeenCalledTimes(0);
     expect(secretSpy).toHaveBeenCalledTimes(0);

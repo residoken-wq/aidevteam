@@ -37,8 +37,9 @@ Hành vi gọi mạng (theo code `sentry-client.ts`):
 
 ## 2. Điều kiện trước khi bật trên production
 
-Thiếu một mục → giữ tắt. Chỉ bật Sentry; PostHog (`P8-06D`) **chưa triển khai** vì endpoint lấy một session recording
-chưa xác minh được trong tài liệu chính thức (KI-028). Code chỉ nhận `provider = sentry`.
+Thiếu một mục → giữ tắt. PostHog (`P8-06D`) chỉ hỗ trợ **gắn link replay do nhân sự dán**: không gọi API PostHog, không
+cần secret, vì endpoint lấy một session recording chưa xác minh được trong tài liệu chính thức (KI-028). Link PostHog
+dùng chung cờ `SUPPORT_EVIDENCE_CONNECTORS_ENABLED` với Sentry.
 
 1. **Owner xác nhận gói dịch vụ và điều khoản Sentry (Q6)** và ghi vào [DECISION_LOG.md](../governance/DECISION_LOG.md).
    Tại ngày 28/12/2026 chưa có quyết định này (KI-028).
@@ -114,4 +115,4 @@ Thu hồi token: xoá/đổi token trên Sentry, rồi xoá biến khỏi `app.e
 - [ ] Ghi quyết định Q6 (gói dịch vụ, điều khoản Sentry) vào `DECISION_LOG.md` trước khi bật.
 - [ ] Chọn dạng `secret_ref` (`env:` qua `app.env`, hay `file:` kèm PR mount compose).
 - [ ] Xác nhận phạm vi pentest connector trên staging (P10-01E) trước production.
-- [ ] PostHog (`P8-06D`) tiếp tục chờ xác minh endpoint (KI-028).
+- [ ] PostHog: lấy dữ liệu replay tự động vẫn chờ xác minh endpoint (KI-028); hiện chỉ gắn link thủ công.

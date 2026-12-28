@@ -247,7 +247,7 @@ AI chỉ **gợi ý**; mức độ nghiêm trọng, phản hồi gửi người 
 | Tài liệu KB | `/support/:slug/kb` | đọc `support_product:read`; ghi `support_product:write` | Tài liệu mới nhất theo `doc_key`, lọc trạng thái, xem nội dung văn bản thuần, xem trước tra cứu; org_admin tạo bản nháp, **Duyệt**, **Lưu trữ** (có xác nhận) |
 | Đề xuất sửa KB | `/support/:slug/kb/proposals` | xem `support_kb_proposal:read` (org_admin, maintainer); duyệt `support_kb_proposal:review` (org_admin) | Danh sách đề xuất theo trạng thái; **Duyệt đề xuất** / **Từ chối**. Không tự duyệt hay tự từ chối đề xuất của chính mình (nguyên tắc bốn mắt) |
 | Ticket | `/support/:slug/tickets` | `support_ticket:read` (org_admin, maintainer) | Lọc trạng thái, phân trang |
-| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB, bằng chứng ngoài từ Sentry (mục 6.1) |
+| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB, bằng chứng ngoài từ Sentry / link PostHog (mục 6.1) |
 | Widget chat nhúng | `/embed` | Công khai, giới hạn theo `publishable_key_id` + `allowed_origins` | Khung chat CSKH nhúng vào sản phẩm qua `iframe` |
 
 Lưu ý:
@@ -258,7 +258,7 @@ Lưu ý:
 - `viewer` không xem được ticket vì ticket có thể chứa dữ liệu của người dùng cuối.
 - Gateway CSKH tắt mặc định (`SUPPORT_GATEWAY_ENABLED`); trạng thái bật trên môi trường thật `UNVERIFIED`.
 
-### 6.1 Bằng chứng ngoài từ Sentry (P8-06)
+### 6.1 Bằng chứng ngoài: Sentry và link PostHog (P8-06)
 
 Tính năng **tắt mặc định**. Chỉ hoạt động khi máy chủ đặt `SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true`; khi tắt, trang
 hiển thị banner "chưa bật trên máy chủ" và không có form hay nút nào. Trạng thái bật trên production: `UNVERIFIED`
@@ -287,7 +287,14 @@ hiển thị banner "chưa bật trên máy chủ" và không có form hay nút 
   stacktrace hay thông tin người dùng của sự kiện.
 - Sự kiện không thuộc đúng project/môi trường đã cấu hình → `scope_mismatch`, không lưu tóm tắt và link.
 - Link "Xem chi tiết trên Sentry" chỉ hiện khi là `https://`; link khác bị chặn và ghi "Liên kết ngoài bị chặn".
-- PostHog chưa hỗ trợ (`P8-06D` chờ xác minh tài liệu, KI-028).
+
+**Gắn link PostHog** (P8-06D, gắn thủ công; cùng khối **Bằng chứng ngoài**, cùng 4 điều kiện như nút **Lấy bằng chứng**):
+
+- Không cần cấu hình connector hay secret và **không gọi API PostHog**. Nhân sự dán **Link replay PostHog** (chỉ chấp
+  nhận `https://us.posthog.com` hoặc `https://eu.posthog.com`, không chứa userinfo/port, tối đa 2048 ký tự) kèm
+  **PostHog Session ID** (`[A-Za-z0-9_-]{1,128}`).
+- Link được lưu với trạng thái `linked` (`metadata_redacted: { source: "user_pasted" }`) và mở bằng
+  `rel="noopener noreferrer"`. Control Center không tự kiểm tra nội dung replay.
 
 ---
 

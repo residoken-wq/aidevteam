@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as barrel from "./index";
 import {
+  POSTHOG_ALLOWED_ORIGINS,
+  PosthogReplayUrlSchema,
   PosthogSessionIdSchema,
   SUPPORT_EVIDENCE_API_BASE_URL_MAX_CHARS,
   SUPPORT_EVIDENCE_EXTERNAL_URL_MAX_CHARS,
@@ -17,9 +19,12 @@ import {
   SupportProductConnectorConfigCreateSchema,
   SupportProductConnectorConfigSchema,
   SupportProductConnectorConfigUpdateSchema,
+  SupportTicketEvidenceFetchRequestSchema,
   SupportTicketEvidenceLinkRequestSchema,
   SupportTicketEvidenceLinkSchema,
   SupportTicketEvidenceRefsSchema,
+  SupportTicketPosthogEvidenceLinkRequestSchema,
+  SupportTicketSentryEvidenceFetchRequestSchema,
 } from "./support-evidence";
 
 describe("support-evidence contracts (P8-06B)", () => {
@@ -295,9 +300,98 @@ describe("support-evidence contracts (P8-06B)", () => {
       ).toBe(false);
     });
 
+    it("validates discriminated union SupportTicketEvidenceFetchRequestSchema for sentry and posthog", () => {
+      expect(POSTHOG_ALLOWED_ORIGINS).toEqual(["https://us.posthog.com", "https://eu.posthog.com"]);
+
+      expect(SupportTicketEvidenceFetchRequestSchema.safeParse({ provider: "sentry" }).success).toBe(true);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "sentry",
+          external_url: "https://sentry.io",
+        }).success,
+      ).toBe(false);
+
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://us.posthog.com/project/42/replay/0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+          external_ref_id: "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+        }).success,
+      ).toBe(true);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://eu.posthog.com/replay/ph_sess_01?t=12",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(true);
+
+      // Missing required fields or wrong host/scheme/userinfo/port/length
+      expect(SupportTicketEvidenceFetchRequestSchema.safeParse({ provider: "posthog" }).success).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "http://us.posthog.com/replay/ph_sess_01",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://evil.posthog.com/replay/ph_sess_01",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://us.posthog.com:8443/replay/ph_sess_01",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://us.posthog.com:443/replay/ph_sess_01",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(false);
+      const userinfoUrl = ["https://", "u", ":", "p", "@us.posthog.com/replay/1"].join("");
+      expect(PosthogReplayUrlSchema.safeParse(userinfoUrl).success).toBe(false);
+      expect(
+        PosthogReplayUrlSchema.safeParse(
+          `https://us.posthog.com/replay/${"x".repeat(SUPPORT_EVIDENCE_EXTERNAL_URL_MAX_CHARS)}`,
+        ).success,
+      ).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "posthog",
+          external_url: "https://us.posthog.com/replay/ph_sess_01",
+          external_ref_id: "bad session id!",
+        }).success,
+      ).toBe(false);
+      expect(
+        SupportTicketEvidenceFetchRequestSchema.safeParse({
+          provider: "datadog",
+          external_url: "https://us.posthog.com/replay/ph_sess_01",
+          external_ref_id: "ph_sess_01",
+        }).success,
+      ).toBe(false);
+    });
+
     it("exports schemas from barrel index", () => {
       expect(barrel.SentryEventIdSchema).toBe(SentryEventIdSchema);
       expect(barrel.PosthogSessionIdSchema).toBe(PosthogSessionIdSchema);
+      expect(barrel.PosthogReplayUrlSchema).toBe(PosthogReplayUrlSchema);
+      expect(barrel.SupportTicketSentryEvidenceFetchRequestSchema).toBe(
+        SupportTicketSentryEvidenceFetchRequestSchema,
+      );
+      expect(barrel.SupportTicketPosthogEvidenceLinkRequestSchema).toBe(
+        SupportTicketPosthogEvidenceLinkRequestSchema,
+      );
+      expect(barrel.SupportTicketEvidenceFetchRequestSchema).toBe(
+        SupportTicketEvidenceFetchRequestSchema,
+      );
       expect(barrel.SupportEvidenceExternalRefIdSchema).toBe(SupportEvidenceExternalRefIdSchema);
       expect(barrel.SupportProductConnectorConfigCreateSchema).toBe(SupportProductConnectorConfigCreateSchema);
       expect(barrel.SupportProductConnectorConfigSchema).toBe(SupportProductConnectorConfigSchema);
