@@ -178,4 +178,17 @@ expect "A5 accepts GEMINI_CODING_ENABLED when listed in --expected-flags" 0 "$rc
   "OK   A5 CLAUDE_MANAGER_ENABLED,GEMINI_CODING_ENABLED,WORKER_API_ENABLED"
 printf '%s\n' "$orig_app_env" > "$ETC/app.env"
 
+# 17. REL-0150: SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m17_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)"
+printf "%s\nSUPPORT_EVIDENCE_CONNECTORS_ENABLED=true\n" "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m17_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,SUPPORT_EVIDENCE_CONNECTORS_ENABLED,WORKER_API_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m17_sha" FLAGS=SUPPORT_EVIDENCE_CONNECTORS_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts SUPPORT_EVIDENCE_CONNECTORS_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,SUPPORT_EVIDENCE_CONNECTORS_ENABLED,WORKER_API_ENABLED"
+printf "%s\n" "$orig_app_env" > "$ETC/app.env"
+
 finish
