@@ -1021,6 +1021,10 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  SUPPORT_EVIDENCE_CONNECTORS_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
   ...workerApiEnvShape,
   ...sdkAgentEnvShape,
   ...codingModelEnvShape,
@@ -1297,6 +1301,9 @@ export interface AppConfig {
   };
   runMetricsRowLimit?: number;
   supportGateway?: SupportGatewayConfig;
+  supportEvidenceConnectors?: {
+    enabled: boolean;
+  };
   workerApi?: WorkerApiConfig;
   sdkAgent?: SdkAgentConfig;
   /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
@@ -1399,6 +1406,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
         messagePerIp: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_IP,
         messagePerConversation: e.SUPPORT_RATE_LIMIT_MESSAGE_PER_CONV,
       },
+    },
+    supportEvidenceConnectors: {
+      enabled: e.SUPPORT_EVIDENCE_CONNECTORS_ENABLED ?? false,
     },
     workerApi: buildWorkerApiConfig(e),
     sdkAgent: buildSdkAgentConfig(e),
