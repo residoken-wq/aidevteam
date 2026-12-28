@@ -1,4 +1,4 @@
-# Bài học kinh nghiệm sau Release 0.1–0.14.0
+# Bài học kinh nghiệm sau Release 0.1–0.15.0
 
 > Tổng hợp thuần tuý từ các báo cáo sau release, manifest, runbook, báo cáo diễn tập và nhật ký quyết định đã có trong repo. Không bổ sung sự kiện ngoài nguồn; không có secret, mật khẩu, IP nội bộ mới hay thông tin cá nhân người thật (người duyệt chỉ ghi bằng GitHub user ID số).
 >
@@ -9,7 +9,7 @@
 
 ---
 
-## 1. Bảng bài học theo Release (0.1 → 0.14.0)
+## 1. Bảng bài học theo Release (0.1 → 0.15.0)
 
 ### 1.1. Release 0.1 (`0.1.0`, `699365c`, 02/12/2026)
 
@@ -173,6 +173,17 @@
 | **Đồng hồ Node `Date.now()` lệch so với PostgreSQL `now()`** (ảnh hưởng circuit breaker, runner credential, support embed, retention, release gate/train/hotfix, hiển thị) | `docs/reports/CLOCK_SKEW_AUDIT.md` (`AUDIT-CLOCK-1` **PR #412**); `docs/releases/0.14.0/RELEASE_MANIFEST.md` §2–§3; commits `FIX-FLAKY-1` (**PR #411**), `FIX-CLOCK-2` (**PR #413**), `FIX-CLOCK-3` (**PR #415**), `FIX-CLOCK-7` (**PR #417**) | Nhiều chỗ ghi/so bằng `now()` của PostgreSQL nhưng lại đối chiếu với `new Date()`/`Date.now()` của Node (có thể lệch ms tới vài giây trên Windows/host khác nhau), gây fail-open hoặc lỗi trigger retention | Rà toàn repo trong `AUDIT-CLOCK-1` (**PR #412**); chuyển toàn bộ 11 điểm phát hiện sang dùng `now()` trong SQL hoặc `SELECT now()` làm mốc chuẩn ở **PR #411, #413, #415, #417**, lên production trong `0.14.0` | **ĐÃ SỬA** (PR #411, #413, #415, #417) |
 | **`F-05`: API JSON còn nhận body `application/x-www-form-urlencoded` (trả `200` thay vì `415`)** | `docs/reports/ABUSE_TEST_REPORT.md` (P10-01D **PR #410**, `F05-JSON-ONLY` **PR #418**); `docs/releases/0.14.0/RELEASE_MANIFEST.md` §2; `P10-02D` (**PR #433**) | NestJS tự bật `express.urlencoded` toàn cục khiến route ghi chấp nhận body không phải `application/json` | Bổ sung `jsonOnlyContentTypeMiddleware` chặn body non-JSON trên `POST`/`PUT`/`PATCH`/`DELETE` với `415`, giữ allowlist tường minh `POST /auth/active-org` (`F05-JSON-ONLY` **PR #418**, lên production `0.14.0`; test hồi quy toàn bề mặt ở `P10-02D` **PR #433**) | **ĐÃ SỬA** (PR #418, #433) |
 
+### 1.17. Release 0.15.0 (`0.15.0`, `9582215`, 28/12/2026)
+
+> **Điều chạy tốt & bài học (`0.15.0/RELEASE_MANIFEST.md` §1, §6.3; `0.15.0/POST_RELEASE_REPORT.md` §1–§4; `0.15.0/APPROVAL_RECORD.md` §1):** Đóng băng phạm vi lúc `16:30`, PR hồ sơ **#458** merge lúc `17:11` (`10:11Z`); Owner (`228839459`) comment `/approve-production` lúc `21:13` (`14:13:21Z`, trước bước 1); bước 1 `release-prepare.sh` chạy lúc `~21:15` (`~14:15Z`) cần `--install-changed-scripts` do PR **#443** (`REL-0150`) sửa `release.sh` và `release-prepare.sh` — `RELEASE_MANIFEST.md` §6.3 đã nêu rõ từ đầu nên chạy đạt ngay lần đầu; deploy hoàn tất lúc `21:19` (`14:19:08Z`, trong TTL `120 phút` của approval). Policy `1.0.3` chỉ giới hạn deploy sớm (`15 phút`), không giới hạn deploy muộn.
+
+| Sự cố / Vướng mắc | Nguồn (file + mục) | Nguyên nhân | Hành động đã làm (PR nếu có) | Trạng thái |
+|---|---|---|---|---|
+| **Comment `/approve-uat` gửi `17 giây` sau deploy, trước checklist UAT 10 ca** | `docs/releases/0.15.0/POST_RELEASE_REPORT.md` §2–§4, §6; `docs/releases/0.15.0/APPROVAL_RECORD.md` §2 | Owner (`228839459`) gửi `/approve-uat` (`14:19:25Z`) ngay sau khi deploy xong (`14:19:08Z`), trước khi chạy checklist UAT 10 ca (`docs/reports/UAT_015_AUTOMATION_COVERAGE.md` §3) — lặp lại bài học `0.14.0` | Ghi nhận lặp lại bài học `0.14.0` ở `0.15.0/POST_RELEASE_REPORT.md` §6; checklist UAT 10 ca còn `UNVERIFIED`, hồ sơ `DRAFT` chờ Owner xác nhận | **MỞ** (lặp lại từ `0.14.0`; UAT `UNVERIFIED`) |
+| **A9 báo `24` worker instance đã đăng ký nhưng D4 chỉ có `3` heartbeat** | `docs/releases/0.15.0/POST_RELEASE_REPORT.md` §3, §6; `docs/reports/KNOWN_ISSUES.md` `KI-031` | Bảng `worker_instances` chỉ tăng khi runner khởi động và bước A9 đếm toàn bộ dòng, trong khi D4 đếm worker có heartbeat sau deploy | Ghi nhận `KI-031`; đề xuất sửa trong `OPS-20` (**PR #465**) | **MỞ** (`KI-031`; đề xuất sửa ở `OPS-20` #465) |
+| **Kiểm tra ngân sách org chỉ chạy lúc gọi provider, không chạy lúc dispatch** | `docs/reports/KNOWN_ISSUES.md` `KI-030`; `docs/governance/DECISION_LOG.md` `D-2026-12-28-09`; PR #452 | Kiểm tra `org_budget_not_configured` nằm ở `apps/api/src/providers/budget.ts` (lúc gọi provider), nên org chưa cấu hình ngân sách vẫn đưa được run vào hàng đợi | Ghi nhận `KI-030`; Owner (`228839459`) quyết định giữ như hiện tại (`D-2026-12-28-09`) | **ĐÃ ĐÓNG / GIỮ NGUYÊN** (`D-2026-12-28-09`, `KI-030`) |
+| **Test chập chờn trên CI ở script OPS-03 (`ENOENT mkdtemp …/.tmp-test-ops03/...`)** | PR #455; PR #448 (CI); `docs/reports/FLAKY_TESTS.md` §7 | Hai file `scripts/post-release-report.test.mjs` và `scripts/release-dossier.test.mjs` dùng chung và xoá cùng thư mục tạm `.tmp-test-ops03` trong `afterEach` khi `node --test` chạy song song | Tách thư mục tạm riêng cho mỗi file trong **PR #455** (`.tmp-test-ops03-report` và `.tmp-test-ops03-dossier`) | **ĐÃ SỬA** (PR #455) |
+
 ---
 
 ## 2. Mẫu lặp lại được ghi nhận từ các nguồn
@@ -234,5 +245,5 @@
 
 - [ ] Xác nhận các mục đánh dấu `UNVERIFIED` ở 0.1 và 0.2 (các lần sửa runbook/cấu hình VPS/NPM không gắn số PR riêng trong báo cáo sau release) đã phản ánh đúng thực tế vận hành.
 - [ ] Xem xét kích hoạt các chốt tự động đang tắt (approval verify + email notification + `admin release gate`) để giảm lệ thuộc thao tác tay.
-- [ ] Xác nhận các bản ghi `DRAFT` (`POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md`) từ `0.5` đến `0.14.0` (trừ `0.7` và `0.13.1` không deploy) và bổ sung các mục còn `UNVERIFIED` (mục §6.4 của `0.11.0`, kết quả `curl /health/ready` sau bước D và checklist UAT chi tiết của `0.14.0`).
+- [ ] Xác nhận các bản ghi `DRAFT` (`POST_RELEASE_REPORT.md`, `APPROVAL_RECORD.md`) từ `0.5` đến `0.15.0` (trừ `0.7` và `0.13.1` không deploy) và bổ sung các mục còn `UNVERIFIED` (mục §6.4 của `0.11.0`, kết quả `curl /health/ready` sau bước D và checklist UAT chi tiết của `0.14.0`, checklist UAT 10 ca của `0.15.0`).
 - [ ] Cập nhật `docs/operations/KEK_ROTATION.md` (và mẫu hướng dẫn sau deploy) ghi rõ cần `sudo` khi chạy `docker compose --env-file /opt/aidevteam/release.env` trên VPS (`0.14.0/POST_RELEASE_REPORT.md` §6).
