@@ -1,13 +1,17 @@
 /**
- * P8-06E / QA-E2E-015 — Browser E2E for Support Evidence Connector UI (Sentry):
+ * P8-06E / QA-E2E-015 & P8-06D / QA-E2E-018 — Browser E2E for Support Evidence Connector UI (Sentry & PostHog):
  * - org_admin opens /support/<project-slug>, sees "Connector Sentry" section, saves config with
  *   fake secret_ref (env:AIDEV_SECRET_SUPPORT_E2E_SENTRY), api_base_url https://sentry.io, and
  *   numeric fake project ref; after reload, secret_ref displays accurately and no token input exists;
  * - viewer and maintainer can view /support/<project-slug> (read-only) without edit form/submit,
  *   and direct PUT to connector config API returns 403;
- * - ticket detail page shows "Bằng chứng ngoài"; "Lấy bằng chứng" button appears only when caller
- *   has permission (support_ticket:read + task:write) AND ticket has evidence_consent=true;
- *   NEVER clicks "Lấy bằng chứng" (would trigger real outbound call to sentry.io);
+ * - ticket detail page shows "Bằng chứng ngoài"; "Lấy bằng chứng" button and "Gắn link PostHog" form
+ *   appear only when caller has permission (support_ticket:read + task:write) AND ticket has
+ *   evidence_consent=true; NEVER clicks "Lấy bằng chứng" (would trigger real outbound call to sentry.io);
+ * - org_admin and maintainer can attach a fake PostHog replay link (https://us.posthog.com/...) with
+ *   session id, see a `linked` row with provider `posthog` and `rel="noopener noreferrer"`; invalid
+ *   host or `http://` URLs are rejected with a Vietnamese error and nothing is added;
+ * - viewer does not see the PostHog form; ticket without consent shows consent message and no form;
  * - cross-org user (org-test-b) opening /support/<project-slug> or ticket detail gets 404 and sees
  *   no org-test-a connector/ticket data.
  *
@@ -28,6 +32,14 @@ const FAKE_SENTRY_SECRET_REF = "env:AIDEV_SECRET_SUPPORT_E2E_SENTRY";
 const FAKE_SENTRY_ORG_SLUG = "e2e-sentry-org";
 const FAKE_SENTRY_PROJECT_REF = "4500000000000001";
 const SENTRY_API_BASE_URL = "https://sentry.io";
+const FAKE_POSTHOG_SESSION_ID = "fake-session-01";
+const FAKE_POSTHOG_REPLAY_URL = `https://us.posthog.com/project/1/replay/${FAKE_POSTHOG_SESSION_ID}`;
+const FORBIDDEN_OUTBOUND_HOSTS = [
+  "sentry.io",
+  "us.posthog.com",
+  "eu.posthog.com",
+  "evil.example.com",
+];
 
 function signIdentityToken(payload, secret) {
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -183,7 +195,7 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
   try {
     const adminCtx = await contextFor(browser, process.env.ADMIN_TOKEN);
     const adminPage = await adminCtx.newPage();
-    attachOutboundGuard(adminPage, ["sentry.io"], outboundViolations);
+    attachOutboundGuard(adminPage, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
 
     await step("seed fake project, support product, staging env, release, and 2 tickets (with/without consent)", async () => {
       const headers = {
@@ -338,7 +350,7 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
         const ctx = await contextFor(browser, token);
         try {
           const page = await ctx.newPage();
-          attachOutboundGuard(page, ["sentry.io"], outboundViolations);
+          attachOutboundGuard(page, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
           await page.goto(`${BASE}/support/${PROJECT_SLUG}`);
           await page.getByTestId("support-connectors-section").waitFor();
           await page.getByTestId("support-sentry-connector-staging").waitFor();
@@ -392,7 +404,7 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
         const ctx = await contextFor(browser, token);
         try {
           const page = await ctx.newPage();
-          attachOutboundGuard(page, ["sentry.io"], outboundViolations);
+          attachOutboundGuard(page, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
 
           // Consent = true -> section + button visible (DO NOT CLICK)
           await page.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${consentTicketId}`);
@@ -406,13 +418,23 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
           assert.equal(await fetchBtn.isDisabled(), false, `${roleLabel} fetch button should be enabled`);
           await page.getByTestId("evidence-links-empty").waitFor();
 
-          // Consent = false -> section visible, button hidden, missing-consent notice visible
+          // Consent = false -> section visible, button & PostHog form hidden, missing-consent notice visible
           await page.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${noConsentTicketId}`);
           await page.getByTestId("ticket-external-evidence-section").waitFor();
           assert.equal(
             await page.getByTestId("fetch-sentry-evidence-btn").count(),
             0,
             `${roleLabel} must not see fetch button when evidence_consent is false`,
+          );
+          assert.equal(
+            await page.getByTestId("posthog-evidence-form").count(),
+            0,
+            `${roleLabel} must not see PostHog form when evidence_consent is false`,
+          );
+          assert.equal(
+            await page.getByTestId("attach-posthog-evidence-btn").count(),
+            0,
+            `${roleLabel} must not see PostHog submit button when evidence_consent is false`,
           );
           await page.getByTestId("evidence-consent-missing").waitFor();
         } finally {
@@ -428,7 +450,7 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
         const ctx = await contextFor(browser, token);
         try {
           const page = await ctx.newPage();
-          attachOutboundGuard(page, ["sentry.io"], outboundViolations);
+          attachOutboundGuard(page, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
           const res = await page.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${consentTicketId}`);
           if (res.status() !== 403 && res.status() !== 404) {
             await page.getByTestId("tickets-forbidden-message").waitFor();
@@ -442,6 +464,11 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
             await page.getByTestId("fetch-sentry-evidence-btn").count(),
             0,
             `${roleLabel} must not see fetch button`,
+          );
+          assert.equal(
+            await page.getByTestId("posthog-evidence-form").count(),
+            0,
+            `${roleLabel} must not see PostHog form`,
           );
 
           const postRes = await fetch(
@@ -463,12 +490,102 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
       }
     });
 
+    await step("PostHog replay link form: rejects invalid host and http://, attaches valid link as org_admin and maintainer", async () => {
+      // Negative cases as org_admin before any link is attached
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${consentTicketId}`);
+      const form = adminPage.getByTestId("posthog-evidence-form");
+      await form.waitFor();
+      await adminPage.getByTestId("evidence-links-empty").waitFor();
+
+      for (const [label, badUrl] of [
+        ["disallowed host", "https://evil.example.com/replay/x"],
+        ["http scheme", `http://us.posthog.com/project/1/replay/${FAKE_POSTHOG_SESSION_ID}`],
+      ]) {
+        await form.getByTestId("posthog-external-url-input").fill(badUrl);
+        await form.getByTestId("posthog-external-ref-input").fill(FAKE_POSTHOG_SESSION_ID);
+        await form.getByTestId("attach-posthog-evidence-btn").click();
+
+        const errEl = adminPage.getByTestId("fetch-evidence-error");
+        await errEl.waitFor();
+        const errText = (await errEl.innerText()).trim();
+        assert.match(
+          errText,
+          /Link PostHog phải bắt đầu bằng https:\/\/us\.posthog\.com/,
+          `${label} should show Vietnamese validation error`,
+        );
+        assert.equal(
+          await adminPage.getByTestId("evidence-links-list").count(),
+          0,
+          `${label} must not add an evidence link`,
+        );
+        await adminPage.getByTestId("evidence-links-empty").waitFor();
+      }
+
+      // Positive cases: org_admin and maintainer attach valid PostHog replay link
+      for (const [roleLabel, token] of [
+        ["org_admin", process.env.ADMIN_TOKEN],
+        ["maintainer", process.env.MAINT_TOKEN],
+      ]) {
+        const ctx = await contextFor(browser, token);
+        try {
+          const page = await ctx.newPage();
+          attachOutboundGuard(page, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
+          await page.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${consentTicketId}`);
+          const roleForm = page.getByTestId("posthog-evidence-form");
+          await roleForm.waitFor();
+
+          await roleForm.getByTestId("posthog-external-url-input").fill(FAKE_POSTHOG_REPLAY_URL);
+          await roleForm.getByTestId("posthog-external-ref-input").fill(FAKE_POSTHOG_SESSION_ID);
+          await roleForm.getByTestId("attach-posthog-evidence-btn").click();
+
+          const list = page.getByTestId("evidence-links-list");
+          await list.waitFor();
+          assert.equal(await page.getByTestId("fetch-evidence-error").count(), 0);
+
+          const posthogRow = list
+            .locator('article[data-testid^="evidence-link-"]')
+            .filter({ has: page.locator('code[data-testid^="evidence-link-provider-"]', { hasText: "posthog" }) });
+          await posthogRow.waitFor();
+          assert.equal(
+            (await posthogRow.locator('code[data-testid^="evidence-link-ref-"]').innerText()).trim(),
+            FAKE_POSTHOG_SESSION_ID,
+            `${roleLabel}: session id must match`,
+          );
+          assert.equal(
+            (await posthogRow.locator('span[data-testid^="evidence-link-status-"]').innerText()).trim(),
+            "Đã liên kết (linked)",
+            `${roleLabel}: status must be linked`,
+          );
+
+          const anchor = posthogRow.locator('a[data-testid^="evidence-link-url-"]');
+          await anchor.waitFor();
+          assert.equal(await anchor.getAttribute("href"), FAKE_POSTHOG_REPLAY_URL);
+          assert.equal(await anchor.getAttribute("rel"), "noopener noreferrer");
+          assert.equal(await anchor.getAttribute("target"), "_blank");
+
+          await page.reload();
+          const listAfterReload = page.getByTestId("evidence-links-list");
+          await listAfterReload.waitFor();
+          const rowAfterReload = listAfterReload
+            .locator('article[data-testid^="evidence-link-"]')
+            .filter({ has: page.locator('code[data-testid^="evidence-link-provider-"]', { hasText: "posthog" }) });
+          await rowAfterReload.waitFor();
+          assert.equal(
+            await rowAfterReload.locator('a[data-testid^="evidence-link-url-"]').getAttribute("rel"),
+            "noopener noreferrer",
+          );
+        } finally {
+          await ctx.close();
+        }
+      }
+    });
+
     await step("cross-org user (org-test-b) receives 404 and sees no org-test-a connector or ticket data", async () => {
       const orgBToken = createOtherOrgUserSession();
       const orgBCtx = await contextFor(browser, orgBToken);
       try {
         const orgBPage = await orgBCtx.newPage();
-        attachOutboundGuard(orgBPage, ["sentry.io"], outboundViolations);
+        attachOutboundGuard(orgBPage, FORBIDDEN_OUTBOUND_HOSTS, outboundViolations);
 
         const detailRes = await orgBPage.goto(`${BASE}/support/${PROJECT_SLUG}`);
         assert.equal(detailRes.status(), 404, "Cross-org /support/<slug> must return 404");
@@ -502,7 +619,7 @@ function attachOutboundGuard(page, forbiddenHosts, violations) {
         await orgBCtx.close();
       }
     });
-    await step("no outbound browser requests were made to sentry.io", async () => {
+    await step("no outbound browser requests were made to sentry.io, posthog.com, or evil.example.com", async () => {
       assert.deepEqual(outboundViolations, []);
     });
   } finally {
