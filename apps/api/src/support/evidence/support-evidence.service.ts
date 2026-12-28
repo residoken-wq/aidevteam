@@ -568,6 +568,7 @@ export class SupportEvidenceService {
         {
           providerProjectRef: cfg.provider_project_ref,
           providerEnvironment: cfg.provider_environment,
+          expectedEventId: normalizedEventId,
         },
         event,
       );

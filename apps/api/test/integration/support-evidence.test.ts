@@ -783,6 +783,90 @@ describe("Sentry Evidence Adapter (P8-06C)", { timeout: 30_000 }, () => {
     expect(mismatchSlug.body.metadata_redacted).toBeNull();
   });
 
+  it("marks scope_mismatch and stores no summary/link when returned eventID differs from requested sentry_event_id", async () => {
+    const ticketMismatchEventId = await createTicketViaEmbed({
+      pk: stgPkA1,
+      env: "staging",
+      title: "Ticket with Sentry eventID mismatch",
+      evidence: { sentry_event_id: SAMPLE_EVENT_ID },
+      evidenceConsent: true,
+    });
+
+    fetchHandler = async () =>
+      new Response(
+        JSON.stringify({
+          projectID: "42",
+          eventID: SAMPLE_EVENT_ID_2,
+          groupID: "777",
+          title: "Sensitive summary from mismatched event",
+          dateCreated: "2026-12-28T02:00:00Z",
+          platform: "javascript",
+          tags: [{ key: "environment", value: "staging" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const res = await api()
+      .post(`/support/products/${prodA1Id}/tickets/${ticketMismatchEventId}/evidence-links`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ provider: "sentry" })
+      .expect(201);
+
+    expect(res.body.fetch_status).toBe("scope_mismatch");
+    expect(res.body.last_error_code).toBe("scope_mismatch");
+    expect(res.body.external_ref_id).toBe(SAMPLE_EVENT_ID);
+    expect(res.body.external_url).toBeNull();
+    expect(res.body.summary_redacted).toBeNull();
+    expect(res.body.metadata_redacted).toBeNull();
+
+    const dbRows = await pool.query<{
+      fetch_status: string;
+      last_error_code: string | null;
+      external_url: string | null;
+      summary_redacted: string | null;
+      metadata_redacted: Record<string, unknown> | null;
+    }>(
+      `SELECT fetch_status, last_error_code, external_url, summary_redacted, metadata_redacted
+         FROM support_ticket_evidence_links
+        WHERE org_id = $1 AND ticket_id = $2`,
+      [orgAId, ticketMismatchEventId],
+    );
+    expect(dbRows.rows).toHaveLength(1);
+    expect(dbRows.rows[0]).toEqual({
+      fetch_status: "scope_mismatch",
+      last_error_code: "scope_mismatch",
+      external_url: null,
+      summary_redacted: null,
+      metadata_redacted: null,
+    });
+
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata
+         FROM audit_events
+        WHERE org_id = $1
+          AND action = 'support_ticket.evidence_linked'
+          AND metadata->>'ticket_id' = $2
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId, ticketMismatchEventId],
+    );
+    const meta = auditRes.rows[0]!.metadata;
+    expect(meta).toEqual({
+      org_id: orgAId,
+      product_id: prodA1Id,
+      product_env_id: envA1StgId,
+      ticket_id: ticketMismatchEventId,
+      evidence_link_id: res.body.id,
+      provider: "sentry",
+      external_ref_id: SAMPLE_EVENT_ID,
+      actor_github_user_id: 900000042,
+      outcome: "scope_mismatch",
+      error_code: "scope_mismatch",
+    });
+    expect(JSON.stringify(meta)).not.toContain("Sensitive summary");
+    expect(JSON.stringify(meta)).not.toContain(SAMPLE_EVENT_ID_2);
+  });
+
   it("records failed/not_found when mock HTTP redirects, exceeds 256 KiB, or has disallowed DB host", async () => {
     const ticket3Id = await createTicketViaEmbed({
       pk: stgPkA1,

@@ -258,30 +258,39 @@ describe("SentryHttpClient & helpers (P8-06C)", () => {
     };
 
     expect(
-      checkSentryScope({ providerProjectRef: "42", providerEnvironment: "staging" }, baseEvent),
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        baseEvent,
+      ),
     ).toEqual({ ok: true, environment: "staging" });
 
     expect(
-      checkSentryScope({ providerProjectRef: "42", providerEnvironment: null }, baseEvent),
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: null, expectedEventId: VALID_EVENT_ID },
+        baseEvent,
+      ),
     ).toEqual({ ok: true, environment: "staging" });
 
     // Slug config cannot be verified against numeric projectID -> fail closed
     expect(
       checkSentryScope(
-        { providerProjectRef: "web-app", providerEnvironment: "staging" },
+        { providerProjectRef: "web-app", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
         baseEvent,
       ).ok,
     ).toBe(false);
 
     // Different projectID -> scope_mismatch
     expect(
-      checkSentryScope({ providerProjectRef: "99", providerEnvironment: "staging" }, baseEvent).ok,
+      checkSentryScope(
+        { providerProjectRef: "99", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        baseEvent,
+      ).ok,
     ).toBe(false);
 
     // Different environment tag -> scope_mismatch
     expect(
       checkSentryScope(
-        { providerProjectRef: "42", providerEnvironment: "production" },
+        { providerProjectRef: "42", providerEnvironment: "production", expectedEventId: VALID_EVENT_ID },
         baseEvent,
       ).ok,
     ).toBe(false);
@@ -289,10 +298,67 @@ describe("SentryHttpClient & helpers (P8-06C)", () => {
     // Missing environment tag when providerEnvironment is set -> scope_mismatch
     expect(
       checkSentryScope(
-        { providerProjectRef: "42", providerEnvironment: "staging" },
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
         { ...baseEvent, tags: [] },
       ).ok,
     ).toBe(false);
+  });
+
+  it("compares normalized eventID against requested sentry_event_id (case/dash match vs event_id_mismatch)", () => {
+    const baseEvent = {
+      projectID: "42",
+      eventID: VALID_EVENT_ID,
+      groupID: "999",
+      title: "Error",
+      dateCreated: "2026-12-28T01:00:00Z",
+      platform: "node",
+      tags: [{ key: "environment", value: "staging" }],
+    };
+    const dashedUpperEventId = "01234567-89AB-CDEF-0123-456789ABCDEF";
+
+    // Uppercase 32-hex response matches lowercase normalized request
+    expect(
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        { ...baseEvent, eventID: VALID_EVENT_ID.toUpperCase() },
+      ),
+    ).toEqual({ ok: true, environment: "staging" });
+
+    // Dashed uppercase UUID response matches lowercase 32-hex request
+    expect(
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        { ...baseEvent, eventID: dashedUpperEventId },
+      ),
+    ).toEqual({ ok: true, environment: "staging" });
+
+    // Dashed UUID request matches lowercase 32-hex response
+    expect(
+      checkSentryScope(
+        {
+          providerProjectRef: "42",
+          providerEnvironment: "staging",
+          expectedEventId: dashedUpperEventId,
+        },
+        baseEvent,
+      ),
+    ).toEqual({ ok: true, environment: "staging" });
+
+    // Different 32-hex eventID -> event_id_mismatch
+    expect(
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        { ...baseEvent, eventID: "fedcba9876543210fedcba9876543210" },
+      ),
+    ).toEqual({ ok: false, environment: "staging", reason: "event_id_mismatch" });
+
+    // Non-hex / malformed eventID -> event_id_mismatch
+    expect(
+      checkSentryScope(
+        { providerProjectRef: "42", providerEnvironment: "staging", expectedEventId: VALID_EVENT_ID },
+        { ...baseEvent, eventID: "not-a-sentry-event-id" },
+      ),
+    ).toEqual({ ok: false, environment: "staging", reason: "event_id_mismatch" });
   });
 
   it("redacts email, phone, and bearer token in title & metadata and validates external_url against allowlist", () => {
