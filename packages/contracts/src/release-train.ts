@@ -1,4 +1,9 @@
-import { getTrainWindows, type ReleasePolicy } from "./release-policy";
+import {
+  getTrainWindows,
+  resolveProjectTrainConfig,
+  type ProjectTrainOverride,
+  type ReleasePolicy,
+} from "./release-policy";
 
 export const RELEASE_TRAIN_STATES = ["open", "manifest_attached", "cancelled"] as const;
 export type ReleaseTrainState = (typeof RELEASE_TRAIN_STATES)[number];
@@ -7,6 +12,10 @@ export const RELEASE_TRAIN_PLAN_FAILURE_REASONS = [
   "train_disabled",
   "train_execution_time_unset",
   "train_config_invalid",
+  "policy_invalid",
+  "project_context_missing",
+  "project_override_expired",
+  "project_train_frozen",
 ] as const;
 export type ReleaseTrainPlanFailureReason = (typeof RELEASE_TRAIN_PLAN_FAILURE_REASONS)[number];
 
@@ -14,6 +23,8 @@ export interface PlanReleaseTrainInput {
   policy: ReleasePolicy;
   now?: Date;
   timezone?: string;
+  orgSlug?: string;
+  projectSlug?: string;
 }
 
 export interface PlannedTrainWindow {
@@ -29,6 +40,10 @@ export type PlanReleaseTrainWindowsResult =
       readonly trainDate: string;
       readonly timezone: string;
       readonly earlyDeployToleranceMinutes: number;
+      readonly maxBatchesPerProjectPerDay: number;
+      readonly globalMaxBatchesPerProjectPerDay: number;
+      readonly globalWindows: readonly string[];
+      readonly override: ProjectTrainOverride | null;
       readonly windows: readonly PlannedTrainWindow[];
       readonly currentWindow: PlannedTrainWindow | null;
       readonly nextWindow: PlannedTrainWindow | null;
@@ -124,8 +139,8 @@ function resolveLocalWallClockToUtc(
 }
 
 /**
- * Pure multi-window planner for daily release trains across v1.0.2 and v1.0.3 (P6-03B).
- * Uses `Intl.DateTimeFormat` with the policy's configured timezone and fails closed when disabled or unset.
+ * Pure multi-window planner for daily release trains across v1.0.2, v1.0.3, and v1.0.4 (P6-03B / MO-14B).
+ * Uses `Intl.DateTimeFormat` with the policy's configured timezone and fails closed when disabled, unset, or overridden to blocked.
  */
 export function planReleaseTrainWindows(
   input: PlanReleaseTrainInput,
@@ -133,45 +148,6 @@ export function planReleaseTrainWindows(
   const { policy } = input;
   if (policy.release_train.enabled !== true) {
     return { ok: false, reason: "train_disabled" };
-  }
-
-  const rawWindows = getTrainWindows(policy);
-  if (rawWindows === null) {
-    return { ok: false, reason: "train_execution_time_unset" };
-  }
-  if (rawWindows.length === 0) {
-    return { ok: false, reason: "train_config_invalid" };
-  }
-
-  const parsedTimes: Array<{ window: string; hour: number; minute: number; totalMinutes: number }> = [];
-  for (const w of rawWindows) {
-    const match = LOCAL_TIME_HH_MM_RE.exec(w);
-    if (!match) {
-      return { ok: false, reason: "train_config_invalid" };
-    }
-    const hour = Number(match[1]);
-    const minute = Number(match[2]);
-    const totalMinutes = hour * 60 + minute;
-    if (
-      parsedTimes.length > 0 &&
-      totalMinutes <= parsedTimes[parsedTimes.length - 1]!.totalMinutes
-    ) {
-      return { ok: false, reason: "train_config_invalid" };
-    }
-    parsedTimes.push({ window: w, hour, minute, totalMinutes });
-  }
-
-  const toleranceRaw =
-    policy.policy_version === "1.0.3"
-      ? (policy.release_train.early_deploy_tolerance_minutes ?? 0)
-      : 0;
-  if (
-    typeof toleranceRaw !== "number" ||
-    !Number.isInteger(toleranceRaw) ||
-    toleranceRaw < 0 ||
-    toleranceRaw > 15
-  ) {
-    return { ok: false, reason: "train_config_invalid" };
   }
 
   const now = input.now ?? new Date();
@@ -197,6 +173,77 @@ export function planReleaseTrainWindows(
       second: "2-digit",
     });
   } catch {
+    return { ok: false, reason: "train_config_invalid" };
+  }
+
+  const globalRawWindows = getTrainWindows(policy);
+  if (globalRawWindows === null) {
+    return { ok: false, reason: "train_execution_time_unset" };
+  }
+  if (globalRawWindows.length === 0) {
+    return { ok: false, reason: "train_config_invalid" };
+  }
+
+  let rawWindows: readonly string[] = globalRawWindows;
+  let globalWindows: readonly string[] = globalRawWindows;
+  let maxBatchesPerProjectPerDay =
+    policy.policy_version === "1.0.2" ? 1 : policy.release_train.max_batches_per_project_per_day;
+  let globalMaxBatchesPerProjectPerDay = maxBatchesPerProjectPerDay;
+  let override: ProjectTrainOverride | null = null;
+
+  if (
+    policy.policy_version === "1.0.4" ||
+    input.orgSlug !== undefined ||
+    input.projectSlug !== undefined
+  ) {
+    const resolved = resolveProjectTrainConfig({
+      policy,
+      orgSlug: input.orgSlug ?? "",
+      projectSlug: input.projectSlug ?? "",
+      now,
+    });
+    if (!resolved.ok) {
+      return { ok: false, reason: resolved.reason };
+    }
+    rawWindows = resolved.windows;
+    globalWindows = resolved.globalWindows;
+    maxBatchesPerProjectPerDay = resolved.maxBatchesPerProjectPerDay;
+    globalMaxBatchesPerProjectPerDay = resolved.globalMaxBatchesPerProjectPerDay;
+    override = resolved.override;
+  }
+
+  if (rawWindows.length === 0) {
+    return { ok: false, reason: "train_config_invalid" };
+  }
+
+  const parsedTimes: Array<{ window: string; hour: number; minute: number; totalMinutes: number }> = [];
+  for (const w of rawWindows) {
+    const match = LOCAL_TIME_HH_MM_RE.exec(w);
+    if (!match) {
+      return { ok: false, reason: "train_config_invalid" };
+    }
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const totalMinutes = hour * 60 + minute;
+    if (
+      parsedTimes.length > 0 &&
+      totalMinutes <= parsedTimes[parsedTimes.length - 1]!.totalMinutes
+    ) {
+      return { ok: false, reason: "train_config_invalid" };
+    }
+    parsedTimes.push({ window: w, hour, minute, totalMinutes });
+  }
+
+  const toleranceRaw =
+    policy.policy_version === "1.0.3" || policy.policy_version === "1.0.4"
+      ? (policy.release_train.early_deploy_tolerance_minutes ?? 0)
+      : 0;
+  if (
+    typeof toleranceRaw !== "number" ||
+    !Number.isInteger(toleranceRaw) ||
+    toleranceRaw < 0 ||
+    toleranceRaw > 15
+  ) {
     return { ok: false, reason: "train_config_invalid" };
   }
 
@@ -235,6 +282,10 @@ export function planReleaseTrainWindows(
     trainDate,
     timezone,
     earlyDeployToleranceMinutes: toleranceRaw,
+    maxBatchesPerProjectPerDay,
+    globalMaxBatchesPerProjectPerDay,
+    globalWindows,
+    override,
     windows,
     currentWindow,
     nextWindow,
