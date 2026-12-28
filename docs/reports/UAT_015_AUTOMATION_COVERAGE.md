@@ -52,7 +52,8 @@ Các tính năng sau hiện chưa có test E2E trình duyệt hoặc còn thiế
    - Đề xuất thêm: `apps/web/app/tool-approvals/tool-approval-inbox.test.ts`, `apps/web/app/runs/[id]/agent-timeline.test.ts`, `tests/e2e/tool-approvals.e2e.cjs`.
 2. **`P8-06B/C/E` (Support Evidence Connector & UI)**:
    - Đã có contracts test, migration test, API integration (`support-evidence.test.ts`) và web unit test (`support-views.test.ts`, `tickets-views.test.ts`), nhưng **chưa có** E2E trình duyệt.
-   - Đề xuất thêm: `tests/e2e/support-evidence.e2e.cjs` (kiểm tra cả 2 trạng thái: cờ tắt ẩn nút/báo chưa bật, và cờ bật cho phép gắn/xem evidence).
+   - **Cập nhật 28/12 (Claude):** đã có `tests/e2e/support-evidence.e2e.cjs` (QA-E2E-015, #445) cho trạng thái cờ bật; trạng thái cờ tắt vẫn chỉ có ở unit test web.
+   - Đề xuất ban đầu: `tests/e2e/support-evidence.e2e.cjs` (kiểm tra cả 2 trạng thái: cờ tắt ẩn nút/báo chưa bật, và cờ bật cho phép gắn/xem evidence).
 3. **`SEC-2` (Passkey đăng ký & xác thực step-up WebAuthn thật)**:
    - E2E hiện mới kiểm tra sự tồn tại của `passkeys-section` trên `/profile` (`a11y.e2e.cjs`) và thông báo chặn khi chưa cấu hình WebAuthn (`new-screens.e2e.cjs`). **Chưa có** E2E mô phỏng WebAuthn authenticator.
    - Đề xuất thêm: `tests/e2e/passkeys.e2e.cjs` (dùng CDP virtual authenticator của Playwright khi cấu hình `WEBAUTHN_*`).
