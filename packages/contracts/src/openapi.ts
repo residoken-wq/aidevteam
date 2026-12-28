@@ -246,6 +246,13 @@ import {
   SupportTicketTaskCreateResponseSchema,
   SupportTicketTaskCreateSchema,
 } from "./support-ticket-task";
+import {
+  SupportProductConnectorConfigSchema,
+  SupportSentryConnectorConfigPutSchema,
+  SupportTicketEvidenceFetchRequestSchema,
+  SupportTicketEvidenceLinkListResponseSchema,
+  SupportTicketEvidenceLinkSchema,
+} from "./support-evidence";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -2653,6 +2660,64 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+
+  // SupportEvidenceController (/support/products/:id/environments/:envId/connectors/sentry, /support/products/:id/tickets/:ticketId/evidence-links)
+  {
+    method: "GET",
+    path: "/support/products/{id}/environments/{envId}/connectors/sentry",
+    summary: "Get Sentry evidence connector configuration for a product environment (secret_ref only, never secret; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+    permission: "support_product:read",
+    responses: {
+      200: SupportProductConnectorConfigSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "PUT",
+    path: "/support/products/{id}/environments/{envId}/connectors/sentry",
+    summary: "Create or update Sentry evidence connector configuration for a product environment (secret_ref only; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+    permission: "support_product:write",
+    request: SupportSentryConnectorConfigPutSchema,
+    responses: {
+      200: SupportProductConnectorConfigSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}/evidence-links",
+    summary: "List redacted external evidence links attached to a support ticket (disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketEvidenceLinkListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/evidence-links",
+    summary: "Fetch and attach redacted external evidence for a support ticket (requires support_ticket:read + task:write and consent; disabled unless SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true)",
+    permission: "support_ticket:read",
+    request: SupportTicketEvidenceFetchRequestSchema,
+    responses: {
+      200: SupportTicketEvidenceLinkSchema,
+      201: SupportTicketEvidenceLinkSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      503: ErrorResponseSchema,
     },
   },
 

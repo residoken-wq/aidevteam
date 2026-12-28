@@ -54,6 +54,7 @@ export interface OrgResources {
   supportProductSlug: string;
   supportProductName: string;
   supportEnv: "staging";
+  supportEnvId: string;
   kbDocId: string;
   kbDocKey: string;
   kbDocTitle: string;
@@ -1134,6 +1135,38 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) =>
       `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
+  },
+  "GET /support/products/{id}/environments/{envId}/connectors/sentry": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/environments/${b.supportEnvId}/connectors/sentry`,
+  },
+  "PUT /support/products/{id}/environments/{envId}/connectors/sentry": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/environments/${b.supportEnvId}/connectors/sentry`,
+    body: () => ({
+      enabled: false,
+      api_base_url: "https://sentry.io",
+      provider_org_slug: "tamper-org",
+      provider_project_ref: "12345",
+      read_token_secret_ref: "env:AIDEV_SECRET_SUPPORT_TAMPER_SENTRY",
+    }),
+  },
+  "GET /support/products/{id}/tickets/{ticketId}/evidence-links": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/evidence-links`,
+  },
+  "POST /support/products/{id}/tickets/{ticketId}/evidence-links": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/evidence-links`,
+    body: () => ({ provider: "sentry" }),
   },
 };
 
