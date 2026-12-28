@@ -1691,8 +1691,8 @@
         "post-0.1",
         "phase:8"
       ],
-      "status": "TODO",
-      "notes": "P8-06A residoken-wq/aidevteam#317 MERGED (21/12/2026), chưa release: đề xuất evidence connectors Sentry và PostHog",
+      "status": "IN_PROGRESS",
+      "notes": "P8-06A residoken-wq/aidevteam#317 MERGED (21/12/2026), chưa release: đề xuất evidence connectors Sentry và PostHog · P8-06B residoken-wq/aidevteam#431 MERGED (28/12/2026), chưa release: contracts evidence + migration 0062 (2 bảng, enabled mặc định false) · P8-06C PR residoken-wq/aidevteam#436 (chờ Owner): adapter Sentry sau cờ SUPPORT_EVIDENCE_CONNECTORS_ENABLED, test bằng fetch giả, tài liệu Sentry đối chiếu 28/12 · P8-06E PR residoken-wq/aidevteam#437 (chờ Owner, xếp chồng #436): UI cấu hình + khối \"Bằng chứng ngoài\" · P8-06D (PostHog) chưa làm: endpoint session recording chưa xác minh (KI-028)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-04",
@@ -1811,7 +1811,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-02A residoken-wq/aidevteam#170 MERGED: pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01",
+      "notes": "P9-02A residoken-wq/aidevteam#170 MERGED: pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01 · P9-02B residoken-wq/aidevteam#432 MERGED (28/12/2026), chưa release: docs/guides/USER_GUIDE.md + mẫu RELEASE_FAQ/USER_DOC_CHANGE",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-01,P6-02",
@@ -1828,7 +1828,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner · P9-03C MERGED residoken-wq/aidevteam#291: thuộc tính data-capture-mask trên các trang nhạy cảm (D-2026-12-20); danh sách route P9-03B chờ Owner · P9-03B residoken-wq/aidevteam#329 MERGED (21/12/2026), chưa release: runner chụp màn hình Playwright theo plan seed_demo_v1 (chưa chạy chụp thật)",
+      "notes": "P9-03A MERGED residoken-wq/aidevteam#194: DocCapturePlanSchema + evaluateCapturePlanSafety thuần (route cấm, mask bắt buộc, giá trị giả, dataset demo). P9-03B (chạy Playwright thật) chờ Owner · P9-03C MERGED residoken-wq/aidevteam#291: thuộc tính data-capture-mask trên các trang nhạy cảm (D-2026-12-20); danh sách route P9-03B chờ Owner · P9-03B residoken-wq/aidevteam#329 MERGED (21/12/2026), chưa release: runner chụp màn hình Playwright theo plan seed_demo_v1 (chưa chạy chụp thật) · P9-03C residoken-wq/aidevteam#428 MERGED (27/12/2026): plan getting-started + assemble-from-capture · P9-03D residoken-wq/aidevteam#434 MERGED (28/12/2026): resolve playwright global qua NODE_PATH, chụp thật 26/33 bước · P9-03E PR residoken-wq/aidevteam#435 (chờ Owner): gỡ 3 lỗi chặn (mask provider-accounts, slug /support, seed member/manifest), chụp thật 33/33",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P5-09,P9-02",
@@ -1845,7 +1845,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-04A residoken-wq/aidevteam#425 MERGED (27/12/2026), chưa release: pipeline FFmpeg cục bộ ảnh → MP4 + phụ đề soft-sub + manifest sha256; chưa có TTS (chờ Owner chọn provider); test chưa vào test:scripts",
+      "notes": "P9-04A residoken-wq/aidevteam#425 MERGED (27/12/2026), chưa release: pipeline FFmpeg cục bộ ảnh → MP4 + phụ đề soft-sub + manifest sha256; chưa có TTS (chờ Owner chọn provider); test chưa vào test:scripts · CI-TIDY-1 residoken-wq/aidevteam#430 MERGED (28/12/2026): test doc-video vào test:scripts; eslint bỏ qua .claude/**",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-03",
@@ -1895,8 +1895,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": "",
+      "status": "IN_PROGRESS",
+      "notes": "Pilot: video getting-started 7 cảnh, 25 s, H.264 + phụ đề dựng thật trên máy điều phối với dữ liệu giả (P9-03D residoken-wq/aidevteam#434); báo cáo docs/reports/P9-07_PILOT_DOC_VIDEO.md; chưa có TTS, chưa xuất bản (P9-05)",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-05,P9-04",
@@ -1930,7 +1930,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ · P10-02D residoken-wq/aidevteam#433 MERGED (28/12/2026): JSON-only regression trên 93 mutating operation, 185 request, không ghi DB/audit · P10-02E residoken-wq/aidevteam#438 MERGED (28/12/2026): 35 test lạm dụng /llm-proxy (token, giới hạn, upstream fail closed, header, redact); không phát hiện bug",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -1964,7 +1964,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-04A residoken-wq/aidevteam#171 MERGED: docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT · Release 0.5: Owner UAT 7/7 trên production và ký /approve-uat 12/12/2026 (#209)",
+      "notes": "P10-04A residoken-wq/aidevteam#171 MERGED: docs/releases/next/ bản nháp checklist UAT, kịch bản demo, phạm vi từ 0.3; version/target_sha CHƯA CẤU HÌNH; Claude/agent không thực hiện hay ký UAT · Release 0.5: Owner UAT 7/7 trên production và ký /approve-uat 12/12/2026 (#209) · Release 0.14.0: Owner xác nhận UAT sau bước D–E (28/12/2026), /approve-uat trên residoken-wq/aidevteam#421",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-01,P10-02,P10-03",
@@ -1981,7 +1981,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472 · Release 0.9.1 (docs/releases/0.9.1, residoken-wq/aidevteam#311, #313) và 0.9.2 (docs/releases/0.9.2, residoken-wq/aidevteam#314, #315) theo quy trình 3 bước OPS-15; FIX-06 residoken-wq/aidevteam#312",
+      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472 · Release 0.9.1 (docs/releases/0.9.1, residoken-wq/aidevteam#311, #313) và 0.9.2 (docs/releases/0.9.2, residoken-wq/aidevteam#314, #315) theo quy trình 3 bước OPS-15; FIX-06 residoken-wq/aidevteam#312 · Release 0.14.0 (docs/releases/0.14.0, residoken-wq/aidevteam#421) deploy 27/12/2026 khung 17:00; 0.13.1 bị thay thế, không deploy",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-04",
@@ -2032,7 +2032,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-08A PR residoken-wq/aidevteam#190 (chờ Owner): LESSONS_LEARNED.md (0.1–0.4), POST_RELEASE_MONITORING.md (T+0..T+7d), KNOWN_ISSUES.md KI-001..019 · #190 MERGED. Release 0.5: POST_RELEASE_REPORT.md + APPROVAL_RECORD.md (#210), bài học S-1..S-5",
+      "notes": "P10-08A PR residoken-wq/aidevteam#190 (chờ Owner): LESSONS_LEARNED.md (0.1–0.4), POST_RELEASE_MONITORING.md (T+0..T+7d), KNOWN_ISSUES.md KI-001..019 · #190 MERGED. Release 0.5: POST_RELEASE_REPORT.md + APPROVAL_RECORD.md (#210), bài học S-1..S-5 · Release 0.14.0: POST_RELEASE_REPORT + APPROVAL_RECORD residoken-wq/aidevteam#429; /health/ready ok (database, migrations) Owner xác nhận 28/12/2026 · P10-08B residoken-wq/aidevteam#439 MERGED (28/12/2026): LESSONS_LEARNED 0.6–0.14.0, KNOWN_ISSUES đóng 5, thêm KI-026..KI-029",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-07",
