@@ -64,6 +64,9 @@ const CONFLICTS: Record<string, string> = {
   support_product_environment_already_exists: "Môi trường này đã được cấu hình cho sản phẩm.",
   environment_in_use: "Không xoá được: môi trường đã có release hoặc hội thoại hỗ trợ.",
   support_product_release_already_exists: "Release với phiên bản này đã được đăng ký cho môi trường.",
+  connector_not_configured: "Connector Sentry chưa được cấu hình cho môi trường này.",
+  connector_disabled: "Connector Sentry đang tắt trên môi trường này.",
+  connector_invalid_config: "Cấu hình connector Sentry chưa đầy đủ (thiếu org slug).",
   kb_document_superseded: "Không thể duyệt: đã có phiên bản (revision) mới hơn của tài liệu này được duyệt.",
   kb_document_already_approved: "Tài liệu KB này đã được duyệt trước đó.",
   kb_document_archived: "Tài liệu KB này đã được lưu trữ.",
@@ -100,6 +103,9 @@ const SPECIFIC_422: Record<string, string> = {
   license_not_approved: "Tài khoản provider phải ở trạng thái giấy phép Đã duyệt trước khi đặt API key.",
   account_archived: "Tài khoản provider đã lưu trữ, không thể thay đổi.",
   invalid_api_key: "API key không hợp lệ (độ dài 16–512 ký tự ASCII in được, không chứa khoảng trắng).",
+  evidence_consent_required: "Ticket chưa có chấp thuận gửi bằng chứng (evidence_consent).",
+  invalid_sentry_event_id: "Ticket không có mã sentry_event_id hợp lệ trong evidence.",
+  provider_not_supported: "Nhà cung cấp bằng chứng này chưa được hỗ trợ.",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
@@ -137,6 +143,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 503 && typeof b.message === "string" && b.message === "secret_store_unavailable") {
     return "Máy chủ chưa cấu hình khoá mã hoá (KEK); liên hệ Platform Operator.";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "connector_secret_unavailable") {
+    return "Không đọc được secret của connector trên máy chủ (kiểm tra secret_ref).";
   }
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";

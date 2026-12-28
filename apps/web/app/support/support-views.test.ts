@@ -1,16 +1,36 @@
+import fs from "node:fs";
+import path from "node:path";
 import type {
   SupportProduct,
+  SupportProductConnectorConfig,
   SupportProductEnvironment,
   SupportProductRelease,
 } from "@aidevteam/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Me } from "../../lib/server-api";
+
+const { mockApiGet, mockApiGetDetailed } = vi.hoisted(() => ({
+  mockApiGet: vi.fn(),
+  mockApiGetDetailed: vi.fn(),
+}));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: () => undefined }),
 }));
 
+vi.mock("../../lib/server-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/server-api")>();
+  return {
+    ...actual,
+    apiGet: mockApiGet,
+    apiGetDetailed: mockApiGetDetailed,
+  };
+});
+
+import SupportProductDetailPage from "./[slug]/page";
+import { putSentryConnectorConfig } from "./support-config-forms";
 import { SupportCreateView, SupportDetailView, SupportListView } from "./support-views";
 
 const SECRET_REF_FIXTURE = "env:AIDEV_SECRET_SUPPORT_TEST_ONLY";
@@ -302,5 +322,230 @@ describe("Support config forms (P8-UI-02)", () => {
     expect(htmlUtc).toContain("30/11/2026");
     expect(htmlUtc).toContain("UTC)");
     expect(htmlUtc).not.toContain("UTC+7");
+  });
+});
+
+describe("Sentry connector config UI (P8-06E)", () => {
+  const SENTRY_SECRET_REF = "env:AIDEV_SECRET_SUPPORT_SENTRY_STG";
+
+  const sampleSentryConfig: SupportProductConnectorConfig = {
+    id: "44444444-4444-4444-8444-444444444441",
+    product_id: sampleProduct.id,
+    product_env_id: sampleEnvs[0]!.id,
+    provider: "sentry",
+    enabled: true,
+    api_base_url: "https://sentry.io",
+    provider_org_slug: "acme-org",
+    provider_project_ref: "4500000000000001",
+    provider_environment: "staging",
+    read_token_secret_ref: SENTRY_SECRET_REF,
+    created_at: "2026-12-28T01:00:00.000Z",
+    updated_at: "2026-12-28T02:00:00.000Z",
+  };
+
+  beforeEach(() => {
+    mockApiGet.mockReset();
+    mockApiGetDetailed.mockReset();
+  });
+
+  it("shows disabled message and hides connector forms when feature flag is off", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: sampleEnvs,
+        releasesByEnv: sampleReleases,
+        canWrite: true,
+        sentryConnectorsEnabled: false,
+      }),
+    );
+
+    expect(html).toContain('data-testid="support-sentry-connectors-disabled"');
+    expect(html).toContain("Connector chưa bật trên máy chủ");
+    expect(html).not.toContain('data-testid="sentry-connector-form-staging"');
+    expect(html).not.toContain('data-testid="sentry-connector-form-production"');
+  });
+
+  it("renders connector config fields (ref only) for reader without edit forms", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: sampleEnvs,
+        releasesByEnv: sampleReleases,
+        canWrite: false,
+        sentryConnectorsEnabled: true,
+        sentryConnectorByEnv: {
+          staging: sampleSentryConfig,
+          production: null,
+        },
+      }),
+    );
+
+    expect(html).toContain('data-testid="support-sentry-connector-staging"');
+    expect(html).toContain('data-testid="support-sentry-connector-production"');
+    expect(html).toContain("https://sentry.io");
+    expect(html).toContain("acme-org");
+    expect(html).toContain("4500000000000001");
+    expect(html).toContain(SENTRY_SECRET_REF);
+    expect(html).toContain('data-testid="support-sentry-unconfigured-production"');
+    expect(html).not.toContain('data-testid="sentry-connector-form-staging"');
+    expect(html).not.toContain('data-testid="sentry-connector-form-production"');
+    expect(html).not.toContain("<form");
+  });
+
+  it("renders Sentry connector form for writer with no token input and no prefilled secret_ref", () => {
+    const html = renderToStaticMarkup(
+      createElement(SupportDetailView, {
+        product: sampleProduct,
+        environments: sampleEnvs,
+        releasesByEnv: sampleReleases,
+        canWrite: true,
+        sentryConnectorsEnabled: true,
+        sentryConnectorByEnv: {
+          staging: sampleSentryConfig,
+          production: null,
+        },
+      }),
+    );
+
+    expect(html).toContain('data-testid="sentry-connector-form-staging"');
+    expect(html).toContain('data-testid="sentry-connector-form-production"');
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toMatch(/name="(token|api_token|secret)"/);
+    expect(html).not.toMatch(/name="read_token_secret_ref"[^>]*value=/);
+    expect(html).not.toMatch(/data-testid="sentry-connector-secret-ref-input-staging"[^>]*value=/);
+  });
+
+  it("sends PUT JSON with credentials and surfaces API validation error messages", async () => {
+    const originalFetch = globalThis.fetch;
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => sampleSentryConfig,
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          message: "validation_failed",
+          issues: [{ path: "read_token_secret_ref", problem: "secret_like" }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 422,
+        json: async () => ({
+          message: "validation_failed",
+          issues: [{ path: "api_base_url", message: "api_base_url must be https://sentry.io" }],
+        }),
+      });
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+    try {
+      const okRes = await putSentryConnectorConfig(sampleProduct.id, sampleEnvs[0]!.id, {
+        enabled: true,
+        api_base_url: "https://sentry.io",
+        provider_org_slug: "acme-org",
+        provider_project_ref: "4500000000000001",
+        provider_environment: "staging",
+        read_token_secret_ref: SENTRY_SECRET_REF,
+      });
+      expect(okRes.ok).toBe(true);
+      expect(mockFetch).toHaveBeenNthCalledWith(
+        1,
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/environments/${encodeURIComponent(sampleEnvs[0]!.id)}/connectors/sentry`,
+        expect.objectContaining({
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        }),
+      );
+
+      const secretLikeRes = await putSentryConnectorConfig(sampleProduct.id, sampleEnvs[0]!.id, {
+        enabled: true,
+        api_base_url: "https://sentry.io",
+        provider_org_slug: "acme-org",
+        provider_project_ref: "4500000000000001",
+        provider_environment: null,
+        read_token_secret_ref: "not-a-ref",
+      });
+      expect(secretLikeRes.ok).toBe(false);
+      if (!secretLikeRes.ok) {
+        expect(secretLikeRes.error).toContain("Không dán secret vào đây");
+      }
+
+      const urlErrRes = await putSentryConnectorConfig(sampleProduct.id, sampleEnvs[0]!.id, {
+        enabled: true,
+        api_base_url: "https://sentry.io",
+        provider_org_slug: "acme-org",
+        provider_project_ref: "4500000000000001",
+        provider_environment: null,
+        read_token_secret_ref: SENTRY_SECRET_REF,
+      });
+      expect(urlErrRes.ok).toBe(false);
+      if (!urlErrRes.ok) {
+        expect(urlErrRes.error).toContain("api_base_url must be https://sentry.io");
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("loads connector state on /support/[slug] page and distinguishes flag-off 404 from connector_not_configured", async () => {
+    const adminMe: Me = {
+      githubUserId: 900000001,
+      githubLogin: "test-admin",
+      orgs: [{ slug: "org-test-a", roles: ["org_admin"] }],
+      activeOrg: {
+        slug: "org-test-a",
+        roles: ["org_admin"],
+        permissions: ["support_product:read", "support_product:write"],
+      },
+      platformPermissions: [],
+    };
+
+    // Flag off: 404 { message: "not_found" }
+    mockApiGet
+      .mockResolvedValueOnce(adminMe)
+      .mockResolvedValueOnce(sampleProduct)
+      .mockResolvedValueOnce({ items: sampleEnvs })
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [] });
+    mockApiGetDetailed
+      .mockResolvedValueOnce({ ok: false, status: 404, message: "not_found" })
+      .mockResolvedValueOnce({ ok: false, status: 404, message: "not_found" });
+
+    const offHtml = renderToStaticMarkup(
+      await SupportProductDetailPage({ params: Promise.resolve({ slug: "demo-project" }) }),
+    );
+    expect(offHtml).toContain('data-testid="support-sentry-connectors-disabled"');
+    expect(offHtml).not.toContain('data-testid="sentry-connector-form-staging"');
+
+    // Flag on: staging configured, production connector_not_configured
+    mockApiGet
+      .mockResolvedValueOnce(adminMe)
+      .mockResolvedValueOnce(sampleProduct)
+      .mockResolvedValueOnce({ items: sampleEnvs })
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [] });
+    mockApiGetDetailed
+      .mockResolvedValueOnce({ ok: true, data: sampleSentryConfig })
+      .mockResolvedValueOnce({ ok: false, status: 404, message: "connector_not_configured" });
+
+    const onHtml = renderToStaticMarkup(
+      await SupportProductDetailPage({ params: Promise.resolve({ slug: "demo-project" }) }),
+    );
+    expect(onHtml).not.toContain('data-testid="support-sentry-connectors-disabled"');
+    expect(onHtml).toContain('data-testid="sentry-connector-form-staging"');
+    expect(onHtml).toContain('data-testid="sentry-connector-form-production"');
+    expect(onHtml).toContain(SENTRY_SECRET_REF);
+    expect(onHtml).toContain('data-testid="support-sentry-unconfigured-production"');
+  });
+
+  it("never uses dangerouslySetInnerHTML in support views or config forms", () => {
+    const viewsSrc = fs.readFileSync(path.resolve(__dirname, "support-views.tsx"), "utf-8");
+    const formsSrc = fs.readFileSync(path.resolve(__dirname, "support-config-forms.tsx"), "utf-8");
+    expect(viewsSrc).not.toContain("dangerouslySetInnerHTML");
+    expect(formsSrc).not.toContain("dangerouslySetInnerHTML");
   });
 });
