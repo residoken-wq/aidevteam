@@ -247,7 +247,7 @@ AI chỉ **gợi ý**; mức độ nghiêm trọng, phản hồi gửi người 
 | Tài liệu KB | `/support/:slug/kb` | đọc `support_product:read`; ghi `support_product:write` | Tài liệu mới nhất theo `doc_key`, lọc trạng thái, xem nội dung văn bản thuần, xem trước tra cứu; org_admin tạo bản nháp, **Duyệt**, **Lưu trữ** (có xác nhận) |
 | Đề xuất sửa KB | `/support/:slug/kb/proposals` | xem `support_kb_proposal:read` (org_admin, maintainer); duyệt `support_kb_proposal:review` (org_admin) | Danh sách đề xuất theo trạng thái; **Duyệt đề xuất** / **Từ chối**. Không tự duyệt hay tự từ chối đề xuất của chính mình (nguyên tắc bốn mắt) |
 | Ticket | `/support/:slug/tickets` | `support_ticket:read` (org_admin, maintainer) | Lọc trạng thái, phân trang |
-| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB |
+| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB, bằng chứng ngoài từ Sentry (mục 6.1) |
 | Widget chat nhúng | `/embed` | Công khai, giới hạn theo `publishable_key_id` + `allowed_origins` | Khung chat CSKH nhúng vào sản phẩm qua `iframe` |
 
 Lưu ý:
@@ -257,6 +257,37 @@ Lưu ý:
 - Mã tenant và mã người dùng cuối chỉ hiển thị 8 ký tự đầu kèm `…`.
 - `viewer` không xem được ticket vì ticket có thể chứa dữ liệu của người dùng cuối.
 - Gateway CSKH tắt mặc định (`SUPPORT_GATEWAY_ENABLED`); trạng thái bật trên môi trường thật `UNVERIFIED`.
+
+### 6.1 Bằng chứng ngoài từ Sentry (P8-06)
+
+Tính năng **tắt mặc định**. Chỉ hoạt động khi máy chủ đặt `SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true`; khi tắt, trang
+hiển thị banner "chưa bật trên máy chủ" và không có form hay nút nào. Trạng thái bật trên production: `UNVERIFIED`
+(điều kiện bật xem [SUPPORT_EVIDENCE_CONNECTORS.md](../operations/SUPPORT_EVIDENCE_CONNECTORS.md)).
+
+**Cấu hình connector theo môi trường** (`/support/:slug`, mục **Connector Sentry**):
+
+- Ai xem: mọi người có `support_product:read` (org_admin, maintainer, viewer) xem trạng thái bật/tắt, API Base URL,
+  Org Slug, Project Ref, Sentry Environment và tham chiếu secret của từng môi trường.
+- Ai sửa: chỉ org_admin (`support_product:write`), khi sản phẩm chưa lưu trữ.
+- API Base URL chỉ nhận `https://sentry.io`. Project Ref là ID số của project trên Sentry. Sentry Environment để trống
+  nghĩa là không lọc theo môi trường.
+- Ô token chỉ nhận **tham chiếu** `env:AIDEV_SECRET_SUPPORT_<NAME>` hoặc `file:/run/secrets/support-<name>`, **không
+  bao giờ** nhập token. Dán giá trị giống token sẽ bị từ chối và ghi audit (không ghi giá trị). Ô này luôn để trống,
+  phải nhập lại tham chiếu mỗi lần lưu.
+
+**Lấy bằng chứng cho ticket** (`/support/:slug/tickets/:ticketId`, khối **Bằng chứng ngoài**):
+
+- Nút **Lấy bằng chứng** chỉ hiện khi đủ 4 điều kiện: tính năng đã bật trên máy chủ, có `support_ticket:read`, có
+  `task:write` (org_admin, maintainer), và ticket có chấp thuận gửi bằng chứng (`evidence_consent`). Thiếu chấp thuận
+  thì khối ghi "Ticket chưa có chấp thuận gửi bằng chứng".
+- Hệ thống lấy sự kiện theo `sentry_event_id` trong evidence của ticket, dùng connector của đúng môi trường ticket.
+  Môi trường chưa cấu hình hoặc connector đang tắt sẽ báo lỗi.
+- Kết quả hiển thị trạng thái (`linked`, `scope_mismatch`, `not_found`, `failed`) kèm thông báo lỗi tiếng Việt, thời
+  điểm lấy, **tóm tắt dạng văn bản thuần** (tiêu đề sự kiện đã che PII) và metadata đã che PII. Hệ thống không lưu
+  stacktrace hay thông tin người dùng của sự kiện.
+- Sự kiện không thuộc đúng project/môi trường đã cấu hình → `scope_mismatch`, không lưu tóm tắt và link.
+- Link "Xem chi tiết trên Sentry" chỉ hiện khi là `https://`; link khác bị chặn và ghi "Liên kết ngoài bị chặn".
+- PostHog chưa hỗ trợ (`P8-06D` chờ xác minh tài liệu, KI-028).
 
 ---
 
