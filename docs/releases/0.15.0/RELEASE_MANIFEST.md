@@ -90,13 +90,11 @@
 - Backup DB chạy tự động ở `[4/8]`, trước khi migrate `0062`.
 - Test tự động cho phạm vi: CI `ci` 52265447135 (gồm job `e2e`: support evidence #445, passkey #454) đều success trên `target_sha`.
 
-### 6.1 Kiểm tra trước bước 1 (operator, chỉ đọc)
+### 6.1 Kiểm tra trước bước 1
 
-```bash
-sudo grep -c '^SUPPORT_EVIDENCE_CONNECTORS_ENABLED=' /etc/aidevteam/app.env
-```
-
-- Phải ra `0`: cờ evidence **không** đặt trên production (D-2026-12-28-05). Lệnh chỉ đếm dòng, không in giá trị.
+- Không cần lệnh riêng. Bước 1 A5 tự in **tên** các cờ đang bật và so với `--expected-flags`. Nếu A5 thấy
+  `SUPPORT_EVIDENCE_CONNECTORS_ENABLED` thì dừng lại: cờ này phải tắt trên production (D-2026-12-28-05).
+- Merge PR hồ sơ này vào `main` **trước** bước 1. A1 clone `main` và dừng nếu chưa có `docs/releases/0.15.0/manifest.json`.
 
 ### 6.2 Biến cấu hình
 
