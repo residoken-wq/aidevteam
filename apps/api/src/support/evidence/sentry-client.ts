@@ -101,7 +101,10 @@ export interface SentryHttpClientOptions {
 export interface SentryScopeCheckResult {
   readonly ok: boolean;
   readonly environment: string | null;
-  readonly reason?: "project_scope_mismatch" | "environment_scope_mismatch";
+  readonly reason?:
+    | "project_scope_mismatch"
+    | "environment_scope_mismatch"
+    | "event_id_mismatch";
 }
 
 export interface RedactedSentryEvidence {
@@ -205,17 +208,36 @@ function validatePathRef(value: string, label: string): string {
   return value;
 }
 
+function canonicalizeEventId(rawEventId: string): string {
+  return rawEventId.toLowerCase().replace(/-/g, "");
+}
+
+function eventIdsMatch(expectedEventId: string, actualEventId: string): boolean {
+  if (typeof expectedEventId !== "string" || typeof actualEventId !== "string") {
+    return false;
+  }
+  const expected = canonicalizeEventId(expectedEventId);
+  const actual = canonicalizeEventId(actualEventId);
+  return SENTRY_HEX_32_RE.test(expected) && SENTRY_HEX_32_RE.test(actual) && expected === actual;
+}
+
 /**
- * Scope verification rule (P8-06C):
+ * Scope verification rule (P8-06C, P8-06G):
  * 1. `provider_project_ref`: Sentry's event response only includes numeric `projectID` (top-level string),
  *    not the project slug. Therefore, if the connector config stores a non-numeric slug, we CANNOT verify
  *    that the returned event belongs to the configured project and MUST fail closed (`scope_mismatch`),
  *    unless `provider_project_ref` is numeric (`/^\d+$/`) and strictly equals `event.projectID`.
  * 2. `provider_environment`: When configured (non-null), Sentry's `tags` array must include
  *    `{ key: "environment", value }` and every `environment` tag value must strictly equal `provider_environment`.
+ * 3. `expectedEventId`: Normalized (lowercase, dashes stripped, 32-char hex) requested `sentry_event_id`
+ *    must strictly equal normalized `event.eventID`; otherwise fail closed (`event_id_mismatch`).
  */
 export function checkSentryScope(
-  config: { providerProjectRef: string; providerEnvironment: string | null },
+  config: {
+    providerProjectRef: string;
+    providerEnvironment: string | null;
+    expectedEventId: string;
+  },
   event: SentryEventApiResponse,
 ): SentryScopeCheckResult {
   const envTags = event.tags.filter((t) => t.key === "environment");
@@ -246,6 +268,14 @@ export function checkSentryScope(
         reason: "environment_scope_mismatch",
       };
     }
+  }
+
+  if (!eventIdsMatch(config.expectedEventId, event.eventID)) {
+    return {
+      ok: false,
+      environment,
+      reason: "event_id_mismatch",
+    };
   }
 
   return { ok: true, environment };
