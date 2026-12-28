@@ -27,7 +27,7 @@ const WRONG_DIGEST = `sha256:${"f".repeat(64)}`;
 const tempDirs = [];
 
 function makeScratchDir(prefix = "ops03-report-") {
-  const base = path.join(ROOT, ".tmp-test-ops03");
+  const base = path.join(ROOT, ".tmp-test-ops03-report");
   fs.mkdirSync(base, { recursive: true });
   const dir = fs.mkdtempSync(path.join(base, prefix));
   tempDirs.push(dir);
@@ -39,7 +39,7 @@ afterEach(() => {
     const dir = tempDirs.pop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  const base = path.join(ROOT, ".tmp-test-ops03");
+  const base = path.join(ROOT, ".tmp-test-ops03-report");
   if (fs.existsSync(base) && fs.readdirSync(base).length === 0) {
     fs.rmdirSync(base);
   }
