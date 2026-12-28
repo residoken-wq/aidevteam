@@ -191,4 +191,20 @@ expect "A5 accepts SUPPORT_EVIDENCE_CONNECTORS_ENABLED when listed in --expected
   "OK   A5 CLAUDE_MANAGER_ENABLED,SUPPORT_EVIDENCE_CONNECTORS_ENABLED,WORKER_API_ENABLED"
 printf "%s\n" "$orig_app_env" > "$ETC/app.env"
 
+# 18. OPS-20: A9 reports active (heartbeat < 15 min) vs total registered workers and writes active count to REMOTE_WORKERS
+reset_vps
+m18_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+out="$(M_SHA="$m18_sha" FAKE_WORKERS=24 FAKE_ACTIVE_WORKERS=3 run_prepare)"; rc=$?
+expect "A9 reports 3 active of 24 registered workers" 0 "$rc" "$out" \
+  "OK   A9 0 runs in flight; 3 active remote worker instance(s) (heartbeat < 15 min), 24 registered"
+grep -qxF "REMOTE_WORKERS=3" "$STATE/$VERSION.state" \
+  && pass "state has REMOTE_WORKERS=3" || fail "state lacks REMOTE_WORKERS=3"
+
+reset_vps
+out="$(M_SHA="$m18_sha" FAKE_WORKERS=24 FAKE_ACTIVE_WORKERS=0 run_prepare)"; rc=$?
+expect "A9 reports 0 active of 24 registered workers" 0 "$rc" "$out" \
+  "OK   A9 0 runs in flight; 0 active remote worker instance(s) (heartbeat < 15 min), 24 registered"
+grep -qxF "REMOTE_WORKERS=0" "$STATE/$VERSION.state" \
+  && pass "state has REMOTE_WORKERS=0" || fail "state lacks REMOTE_WORKERS=0"
+
 finish
