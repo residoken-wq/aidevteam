@@ -6,6 +6,7 @@ import {
   type SupportAdminTicket,
   type SupportAdminTicketDetail,
   type SupportProduct,
+  type SupportTicketEvidenceLink,
   type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -39,6 +40,12 @@ import {
   linkDuplicateTicket,
   unlinkDuplicateTicket,
 } from "./duplicate-link-actions";
+import {
+  ExternalEvidenceSection,
+  fetchTicketSentryEvidence,
+  formatEvidenceFetchError,
+  isSafeExternalHttpsUrl,
+} from "./external-evidence-section";
 import SupportTicketsPage from "./page";
 import { severityOptionsFor } from "./severity-decision-form";
 import {
@@ -1002,6 +1009,287 @@ describe("Severity decision UI (P8-09B)", () => {
       const html = renderToStaticMarkup(element);
       expect(html).toContain("Đánh dấu trùng với ticket này");
       expect(html).toContain("Gỡ đánh dấu");
+    });
+  });
+
+  describe("External evidence section (P8-06E)", () => {
+    const sampleEvidenceLink: SupportTicketEvidenceLink = {
+      id: "88888888-8888-4888-8888-888888888881",
+      product_id: sampleProduct.id,
+      product_env_id: sampleTicket.product_env_id,
+      ticket_id: sampleTicket.id,
+      provider: "sentry",
+      external_ref_id: "0123456789abcdef0123456789abcdef",
+      external_url:
+        "https://sentry.io/organizations/acme-org/issues/123/events/0123456789abcdef0123456789abcdef/",
+      summary_redacted: "TypeError: Cannot read properties of null <script>alert(1)</script>",
+      metadata_redacted: {
+        eventID: "0123456789abcdef0123456789abcdef",
+        platform: "javascript",
+        environment: "staging",
+      },
+      fetch_status: "linked",
+      last_error_code: null,
+      fetched_by_user_id: "99999999-9999-4999-8999-999999999991",
+      fetched_by_github_user_id: 900000003,
+      fetched_at: "2026-11-30T17:30:00.000Z",
+      created_at: "2026-11-30T17:30:00.000Z",
+      updated_at: "2026-11-30T17:30:00.000Z",
+    };
+
+    it("hides the fetch button when feature flag is off, permission is missing, or ticket lacks consent", () => {
+      const flagOff = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          evidenceFeatureEnabled: false,
+          canFetchEvidence: true,
+        }),
+      );
+      expect(flagOff).toContain('data-testid="ticket-external-evidence-disabled"');
+      expect(flagOff).not.toContain('data-testid="fetch-sentry-evidence-btn"');
+      expect(flagOff).not.toContain("Lấy bằng chứng");
+
+      const noPerm = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          evidenceFeatureEnabled: true,
+          canFetchEvidence: false,
+        }),
+      );
+      expect(noPerm).not.toContain('data-testid="fetch-sentry-evidence-btn"');
+      expect(noPerm).not.toContain("Lấy bằng chứng");
+
+      const noConsent = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: { ...sampleTicket, evidence_consent: false },
+          evidenceFeatureEnabled: true,
+          canFetchEvidence: true,
+        }),
+      );
+      expect(noConsent).toContain('data-testid="evidence-consent-missing"');
+      expect(noConsent).not.toContain('data-testid="fetch-sentry-evidence-btn"');
+      expect(noConsent).not.toContain("Lấy bằng chứng");
+
+      const allowed = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: { ...sampleTicket, evidence_consent: true },
+          evidenceFeatureEnabled: true,
+          canFetchEvidence: true,
+        }),
+      );
+      expect(allowed).toContain('data-testid="fetch-sentry-evidence-btn"');
+      expect(allowed).toContain("Lấy bằng chứng");
+    });
+
+    it("renders summary_redacted as escaped plain text, masks summary/metadata, and formats fetched_at in org timezone", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          evidenceFeatureEnabled: true,
+          evidenceLinks: [sampleEvidenceLink],
+          canFetchEvidence: true,
+          timezone: "UTC",
+        }),
+      );
+
+      expect(html).not.toContain("<script>");
+      expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+      expect(html).toMatch(/data-capture-mask=""[^>]*data-testid="evidence-link-masked-/);
+      expect(html).toMatch(/data-testid="evidence-link-summary-[^"]*"[^>]*data-capture-mask=""/);
+      expect(html).toMatch(/data-testid="evidence-link-metadata-[^"]*"[^>]*data-capture-mask=""/);
+      expect(html).toContain("30/11/2026");
+      expect(html).toContain("UTC)");
+      expect(html).not.toContain("UTC+7");
+      expect(html).toContain(
+        `<a href="${sampleEvidenceLink.external_url}" target="_blank" rel="noopener noreferrer"`,
+      );
+    });
+
+    it("blocks javascript:, http:, data:, and userinfo URLs from rendering as <a>", () => {
+      expect(isSafeExternalHttpsUrl("https://sentry.io/org/issues/1/")).toBe(true);
+      expect(isSafeExternalHttpsUrl("javascript:alert(1)")).toBe(false);
+      expect(isSafeExternalHttpsUrl("http://sentry.io/org/issues/1/")).toBe(false);
+      expect(isSafeExternalHttpsUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
+      expect(isSafeExternalHttpsUrl("https://user:pass@sentry.io/org/issues/1/")).toBe(false);
+
+      const unsafeLinks: SupportTicketEvidenceLink[] = [
+        {
+          ...sampleEvidenceLink,
+          id: "88888888-8888-4888-8888-888888888882",
+          external_url: "javascript:alert(1)",
+        },
+        {
+          ...sampleEvidenceLink,
+          id: "88888888-8888-4888-8888-888888888883",
+          external_url: "http://sentry.io/organizations/acme/issues/1/",
+        },
+      ];
+      const html = renderToStaticMarkup(
+        createElement(ExternalEvidenceSection, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          evidenceFeatureEnabled: true,
+          initialLinks: unsafeLinks,
+          canFetchEvidence: false,
+          hasConsent: true,
+        }),
+      );
+
+      expect(html).not.toContain("<a ");
+      expect(html).not.toContain('href="javascript:');
+      expect(html).not.toContain('href="http://');
+      expect(html).toContain('data-testid="evidence-link-unsafe-url-88888888-8888-4888-8888-888888888882"');
+      expect(html).toContain('data-testid="evidence-link-unsafe-url-88888888-8888-4888-8888-888888888883"');
+    });
+
+    it("renders Vietnamese error messages for scope_mismatch, not_found, and failed statuses", () => {
+      expect(formatEvidenceFetchError("scope_mismatch", "scope_mismatch")).toContain("scope_mismatch");
+      expect(formatEvidenceFetchError("not_found", "sentry_not_found")).toContain("not_found");
+      expect(formatEvidenceFetchError("failed", "timeout")).toContain("quá thời gian");
+      expect(formatEvidenceFetchError("linked", null)).toBeNull();
+
+      const errorLinks: SupportTicketEvidenceLink[] = [
+        {
+          ...sampleEvidenceLink,
+          id: "88888888-8888-4888-8888-888888888884",
+          external_url: null,
+          summary_redacted: null,
+          metadata_redacted: null,
+          fetch_status: "scope_mismatch",
+          last_error_code: "scope_mismatch",
+        },
+        {
+          ...sampleEvidenceLink,
+          id: "88888888-8888-4888-8888-888888888885",
+          external_url: null,
+          summary_redacted: null,
+          metadata_redacted: null,
+          fetch_status: "not_found",
+          last_error_code: "sentry_not_found",
+        },
+        {
+          ...sampleEvidenceLink,
+          id: "88888888-8888-4888-8888-888888888886",
+          external_url: null,
+          summary_redacted: null,
+          metadata_redacted: null,
+          fetch_status: "failed",
+          last_error_code: "unauthorized",
+        },
+      ];
+
+      const html = renderToStaticMarkup(
+        createElement(ExternalEvidenceSection, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          evidenceFeatureEnabled: true,
+          initialLinks: errorLinks,
+          canFetchEvidence: true,
+          hasConsent: true,
+        }),
+      );
+
+      expect(html).toContain("không khớp project hoặc môi trường");
+      expect(html).toContain("Không tìm thấy sự kiện tương ứng trên Sentry");
+      expect(html).toContain("Xác thực với Sentry thất bại");
+    });
+
+    it("posts { provider: 'sentry' } using session credentials and translates API errors", async () => {
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 201,
+          json: async () => sampleEvidenceLink,
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "connector_disabled" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 503,
+          json: async () => ({ message: "connector_secret_unavailable" }),
+        });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const okRes = await fetchTicketSentryEvidence(sampleProduct.id, sampleTicket.id);
+        expect(okRes.ok).toBe(true);
+        expect(mockFetch).toHaveBeenNthCalledWith(
+          1,
+          `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/evidence-links`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider: "sentry" }),
+            credentials: "same-origin",
+          },
+        );
+
+        const disabledRes = await fetchTicketSentryEvidence(sampleProduct.id, sampleTicket.id);
+        expect(disabledRes.ok).toBe(false);
+        if (!disabledRes.ok) {
+          expect(disabledRes.error).toContain("Connector Sentry đang tắt");
+        }
+
+        const secretRes = await fetchTicketSentryEvidence(sampleProduct.id, sampleTicket.id);
+        expect(secretRes.ok).toBe(false);
+        if (!secretRes.ok) {
+          expect(secretRes.error).toContain("Không đọc được secret");
+        }
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("passes evidenceFeatureEnabled and evidenceLinks on SupportTicketDetailPage", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce({ items: [sampleEvidenceLink] });
+
+      const htmlOn = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(htmlOn).toContain('data-testid="fetch-sentry-evidence-btn"');
+      expect(htmlOn).toContain(sampleEvidenceLink.external_ref_id);
+
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const htmlOff = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(htmlOff).toContain('data-testid="ticket-external-evidence-disabled"');
+      expect(htmlOff).not.toContain('data-testid="fetch-sentry-evidence-btn"');
+
+      const extSrc = fs.readFileSync(
+        path.resolve(__dirname, "./external-evidence-section.tsx"),
+        "utf8",
+      );
+      expect(extSrc).not.toContain("dangerouslySetInnerHTML");
+      expect(extSrc).not.toContain("innerHTML");
     });
   });
 });

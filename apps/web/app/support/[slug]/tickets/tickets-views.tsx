@@ -4,6 +4,7 @@ import type {
   SupportAdminTicketListResponse,
   SupportKbDocument,
   SupportProduct,
+  SupportTicketEvidenceLink,
   SupportTicketKind,
   SupportTicketStatus,
   SupportTicketStatusFeedbackResponse,
@@ -14,6 +15,7 @@ import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
 import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
+import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
@@ -42,6 +44,10 @@ export interface SupportTicketDetailViewProps {
   kbDocuments?: readonly SupportKbDocument[];
   /** Caller may publish an approved status feedback draft to the widget (support_ticket:read + task:write, P8-10C). */
   canPublishStatusFeedback?: boolean;
+  /** External evidence links & feature flag state (P8-06E). */
+  evidenceFeatureEnabled?: boolean;
+  evidenceLinks?: readonly SupportTicketEvidenceLink[];
+  canFetchEvidence?: boolean;
   timezone?: string | null;
 }
 
@@ -290,6 +296,9 @@ export function SupportTicketDetailView({
   canProposeKbEdit = false,
   kbDocuments = [],
   canPublishStatusFeedback = false,
+  evidenceFeatureEnabled = false,
+  evidenceLinks = [],
+  canFetchEvidence = false,
   timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -363,7 +372,7 @@ export function SupportTicketDetailView({
         </pre>
       </section>
 
-      <section className="section-block card stack-sm">
+        <section className="section-block card stack-sm">
         <h2>Evidence (JSON đã che PII)</h2>
         {ticket.evidence === null ? (
           <p data-testid="ticket-evidence-empty">Không có dữ liệu evidence đính kèm.</p>
@@ -373,6 +382,16 @@ export function SupportTicketDetailView({
           </pre>
         )}
       </section>
+
+      <ExternalEvidenceSection
+        productId={product.id}
+        ticketId={ticket.id}
+        evidenceFeatureEnabled={evidenceFeatureEnabled}
+        initialLinks={evidenceLinks}
+        canFetchEvidence={canFetchEvidence}
+        hasConsent={ticket.evidence_consent === true}
+        timezone={timezone}
+      />
 
       {suggestionsUnavailable ? (
         <p role="status" className="banner-info" data-testid="ticket-suggestions-unavailable">

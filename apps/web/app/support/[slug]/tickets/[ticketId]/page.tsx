@@ -3,6 +3,8 @@ import type {
   SupportKbDocument,
   SupportKbDocumentListResponse,
   SupportProduct,
+  SupportTicketEvidenceLink,
+  SupportTicketEvidenceLinkListResponse,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
@@ -63,6 +65,7 @@ export default async function SupportTicketDetailPage({
   }
 
   const canWriteTicket = can(me, "task:write");
+  const canFetchEvidence = can(me, "support_ticket:read") && canWriteTicket;
   const canProposeKbEdit = can(me, "support_kb_proposal:create");
   let kbDocuments: SupportKbDocument[] = [];
   if (canProposeKbEdit) {
@@ -74,6 +77,20 @@ export default async function SupportTicketDetailPage({
     } catch {
       kbDocuments = [];
     }
+  }
+
+  let evidenceFeatureEnabled = false;
+  let evidenceLinks: SupportTicketEvidenceLink[] = [];
+  try {
+    const evRes = await apiGet<SupportTicketEvidenceLinkListResponse>(
+      `/support/products/${encodeURIComponent(product.id)}/tickets/${encodeURIComponent(ticketId)}/evidence-links`,
+    );
+    if (evRes !== null && evRes !== undefined) {
+      evidenceFeatureEnabled = true;
+      evidenceLinks = evRes.items;
+    }
+  } catch {
+    evidenceFeatureEnabled = false;
   }
 
   return (
@@ -89,6 +106,9 @@ export default async function SupportTicketDetailPage({
       canProposeKbEdit={canProposeKbEdit}
       kbDocuments={kbDocuments}
       canPublishStatusFeedback={canWriteTicket}
+      evidenceFeatureEnabled={evidenceFeatureEnabled}
+      evidenceLinks={evidenceLinks}
+      canFetchEvidence={canFetchEvidence}
       timezone={me?.activeOrg?.timezone}
     />
   );
