@@ -1,0 +1,23 @@
+{
+  "manifest_version": 1,
+  "project_slug": "example-project",
+  "release_version": "0.1.0",
+  "kind": "release_train",
+  "target_sha": "1111111111111111111111111111111111111111",
+  "images": [
+    {
+      "name": "api",
+      "ref": "ghcr.io/example-org/api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "pipeline_runs": [
+    {
+      "workflow": "ci",
+      "run_id": "900000001"
+    }
+  ],
+  "pull_requests": [1],
+  "migrations": ["0036_agent_runs_metrics_idx"],
+  "rollback_plan": "Fake demo manifest for documentation capture; roll back to the previous approved digest.",
+  "policy_version": "1.0.3"
+}

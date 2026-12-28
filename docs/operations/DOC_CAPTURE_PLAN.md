@@ -123,7 +123,7 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
    ```bash
    DOC_CAPTURE_OUT=artifacts/doc-capture/seed-demo-v1 bash tests/e2e/run-local.sh
    ```
-   (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; trước khi chạy runner, [`scripts/doc-capture/seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) tạo task, mock run, support product và ticket giả qua API local rồi truyền vào runner bằng `--var`; có thể ghi đè kế hoạch bằng `DOC_CAPTURE_PLAN=...`.)
+   (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; trước khi chạy runner, [`scripts/doc-capture/seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) tạo task, mock run, support product, ticket, provider account và gán project member giả qua API local rồi truyền vào runner bằng `--var` (route `/support/[slug]` nhận **slug dự án** `example-project`, P9-03E); `run-local.sh` tạo thêm release manifest giả bằng admin CLI từ [`demo-release-manifest.json`](../../scripts/doc-capture/demo-release-manifest.json); có thể ghi đè kế hoạch bằng `DOC_CAPTURE_PLAN=...`.)
 
 2. **Chạy trực tiếp runner khi stack local đã bật:**
    ```bash
@@ -134,7 +134,6 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
      --session-cookie-from-env ADMIN_TOKEN \
      --var taskNumber=1 \
      --var runId=<run-uuid> \
-     --var productSlug=example-product \
      --var ticketId=<ticket-uuid>
    ```
    Giá trị `--var name=value` chỉ chấp nhận ký tự `[A-Za-z0-9-]`; mọi route sau khi thay `{{name}}` đều được kiểm tra lại qua `DocCapturePlanSchema` và `evaluateCapturePlanSafety`.

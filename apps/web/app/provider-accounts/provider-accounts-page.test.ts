@@ -203,6 +203,18 @@ describe("ProviderAccountsPage write-only secret UI (SEC-3, GEM-3, GEM-5)", () =
     expect(html).not.toContain('data-testid="change-usage-mode-');
   });
 
+  it("marks every secret status cell with data-capture-mask so doc capture masks key hints (P9-03E)", async () => {
+    mockApiGet.mockResolvedValueOnce(adminMe);
+    mockApiGet.mockResolvedValueOnce({ items: sampleAccounts });
+
+    const html = renderToStaticMarkup(
+      await ProviderAccountsPage({ searchParams: Promise.resolve({}) }),
+    );
+    const masks = html.match(/data-capture-mask=""/g) ?? [];
+    expect(masks.length).toBe(sampleAccounts.length);
+    expect(html).toMatch(/<div class="stack-xs" data-capture-mask="">\s*<span data-testid="secret-ref-status"[^>]*>Đã cấu hình · …abcd/);
+  });
+
   it("secret form uses password input with autocomplete=off and never renders secretRef inputs", () => {
     const formHtml = renderToStaticMarkup(
       createElement(ProviderSecretActions, {
