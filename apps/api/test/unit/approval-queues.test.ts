@@ -1,10 +1,12 @@
 import {
   ApprovalQueuesResponseSchema,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
   computeReleaseManifestDigest,
   type ParseReleasePolicyResult,
   type ReleaseManifestV1,
   type ReleasePolicyV1_0_3,
+  type ReleasePolicyV1_0_4,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import { describe, expect, it } from "vitest";
@@ -152,9 +154,126 @@ describe("ApprovalQueuesService (unit)", () => {
 
     const res = await svc.getQueuesForOrg(orgId, now);
     expect(ApprovalQueuesResponseSchema.safeParse(res).success).toBe(true);
+    expect(res.project_train_overrides).toEqual([]);
     expect(res.approval_windows).toHaveLength(1);
     expect(res.approval_windows[0]!.eligible).toBe(false);
     expect(res.approval_windows[0]!.expires_at).toBeNull();
     expect(res.approval_windows[0]!.reasons).toEqual(["ttl_not_configured"]);
+  });
+
+  it("returns global train_window and org-scoped project_train_overrides under 1.0.4 without leaking other orgs or reason", async () => {
+    const policy104 = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4 & {
+      release_train: {
+        project_overrides: Array<{
+          org_slug: string;
+          project_slug: string;
+          max_batches_per_project_per_day: number;
+          windows: string[];
+          reason: string;
+          approved_by: number;
+          expires_on: string;
+        }>;
+      };
+    };
+    policy104.release_train.project_overrides = [
+      {
+        org_slug: "org-a",
+        project_slug: "proj-a-active",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "SECRET_REASON_ORG_A",
+        approved_by: 228839459,
+        expires_on: "2027-01-15",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-a-expired",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        reason: "SECRET_REASON_EXPIRED",
+        approved_by: 228839459,
+        expires_on: "2026-12-28",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-a-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "SECRET_REASON_FROZEN",
+        approved_by: 228839459,
+        expires_on: "2027-01-20",
+      },
+      {
+        org_slug: "org-b",
+        project_slug: "proj-b-only",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "SECRET_REASON_ORG_B",
+        approved_by: 228839459,
+        expires_on: "2027-01-20",
+      },
+    ];
+
+    const atDec29 = new Date("2026-12-29T01:00:00.000Z");
+
+    const poolA = makeMockPool([
+      { rows: [] },
+      { rows: [] },
+      { rows: [] },
+      { rows: [{ slug: "org-a" }] },
+    ]);
+    const svcA = new ApprovalQueuesService(
+      poolA,
+      testConfig(),
+      makePolicyService({ ok: true, policy: policy104, version: "1.0.4" }),
+    );
+    const resA = await svcA.getQueuesForOrg(orgId, atDec29);
+    expect(ApprovalQueuesResponseSchema.safeParse(resA).success).toBe(true);
+    expect(resA.train_window.available).toBe(true);
+    expect(resA.train_window.windows?.map((w) => w.execution_time_local)).toEqual([
+      "09:00",
+      "17:00",
+    ]);
+    expect(resA.project_train_overrides).toEqual([
+      {
+        project_slug: "proj-a-active",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        expires_on: "2027-01-15",
+        state: "active",
+      },
+      {
+        project_slug: "proj-a-expired",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        expires_on: "2026-12-28",
+        state: "expired",
+      },
+      {
+        project_slug: "proj-a-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        expires_on: "2027-01-20",
+        state: "frozen",
+      },
+    ]);
+    const serializedA = JSON.stringify(resA);
+    expect(serializedA).not.toContain("proj-b-only");
+    expect(serializedA).not.toContain("SECRET_REASON");
+    expect(serializedA).not.toContain("approved_by");
+
+    const poolMissingOrg = makeMockPool([
+      { rows: [] },
+      { rows: [] },
+      { rows: [] },
+      { rows: [] },
+    ]);
+    const svcMissing = new ApprovalQueuesService(
+      poolMissingOrg,
+      testConfig(),
+      makePolicyService({ ok: true, policy: policy104, version: "1.0.4" }),
+    );
+    const resMissing = await svcMissing.getQueuesForOrg(orgId, atDec29);
+    expect(resMissing.project_train_overrides).toEqual([]);
   });
 });
