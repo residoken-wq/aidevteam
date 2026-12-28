@@ -1,6 +1,6 @@
 /**
  * QA-E2E-014 — Browser E2E for 0.10–0.14 screens and F-05 hardening:
- * 1. usageMode (GEM-5): org_admin switches mode (blocked at passkey step-up when unconfigured/not stepped-up);
+ * 1. usageMode (GEM-5): org_admin switches mode (blocked at passkey step-up when no passkey is registered / not stepped-up);
  *    maintainer/viewer do not see the button; direct API without step-up returns 403 step_up_required.
  * 2. Provider API key (SEC-3): write-only password form, never reveals saved value, clears input and requires step-up,
  *    no plaintext key in DOM or API responses; configured row shows masked hint only and hides buttons for maintainer/viewer.
@@ -189,7 +189,8 @@ function seedConfiguredSecretAccount() {
       const alert = row.getByTestId("usage-mode-actions-qa14-gem5-google").getByRole("alert");
       await alert.waitFor();
       const alertText = await alert.innerText();
-      assert.match(alertText, /passkey/i);
+      assert.match(alertText, /chưa đăng ký passkey/i);
+      assert.doesNotMatch(alertText, /chưa được cấu hình/i);
 
       // Mode must remain unchanged ("Hỗ trợ") after blocked step-up
       await row.getByTestId("usage-mode").filter({ hasText: "Hỗ trợ" }).waitFor();
@@ -261,7 +262,9 @@ function seedConfiguredSecretAccount() {
 
       const secretAlert = row.getByTestId("secret-actions-qa14-sec3-claude").getByRole("alert");
       await secretAlert.waitFor();
-      assert.match(await secretAlert.innerText(), /passkey/i);
+      const secretAlertText = await secretAlert.innerText();
+      assert.match(secretAlertText, /chưa đăng ký passkey/i);
+      assert.doesNotMatch(secretAlertText, /chưa được cấu hình/i);
 
       // Input state is cleared immediately and plaintext never appears in DOM
       assert.equal(await keyInput.inputValue(), "");
