@@ -67,3 +67,4 @@ export * from "./support-ticket-duplicate-link";
 export * from "./support-ticket-severity-decision";
 export * from "./support-ticket-suggestions";
 export * from "./support-ticket-task";
+export * from "./support-evidence";
