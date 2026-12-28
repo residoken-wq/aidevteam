@@ -181,6 +181,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       trainWindow: "00:00",
       manifestDigest: trainManifestDigest,
       githubUserId: OWNER_ID,
+      policyFilePath: policyPath,
     });
 
     await pool.query(
@@ -222,6 +223,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       trainWindow: "00:00",
       manifestDigest: unapprovedTrainDigest,
       githubUserId: OWNER_ID,
+      policyFilePath: policyPath,
     });
 
     const incNoApp = "INC-20261206-901";

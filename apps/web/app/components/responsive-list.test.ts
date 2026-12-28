@@ -104,6 +104,7 @@ describe("No duplicate data-testid or href in list views (UX-03B)", () => {
         is_before_cutoff: false,
         reason: null,
       },
+      project_train_overrides: [],
       trains: [
         {
           project_slug: "proj-a",

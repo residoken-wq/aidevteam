@@ -7,8 +7,11 @@ import {
 } from "./deploy-gate";
 import type { ApprovalReceiptRow } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_3 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_3, ReleasePolicyV1_0_4 } from "./release-policy";
+import {
+  RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
+} from "./release-policy.fixture";
 
 const APPROVER_ID = 900000001;
 const PROJECT_ID = "00000000-0000-4000-8000-000000000101";
@@ -510,5 +513,199 @@ describe("evaluateDeployGate (P6-08)", () => {
     if (!badWin.ok) {
       expect(badWin.reasons).toContain("train_window_invalid");
     }
+  });
+
+  it("11. enforces v1.0.4 per-project train overrides, expiry, freeze, hotfix exemption, and no 1.0.3 grace period", () => {
+    function makePolicy104(
+      overrides: Array<{
+        org_slug: string;
+        project_slug: string;
+        max_batches_per_project_per_day: number;
+        windows: string[];
+        reason: string;
+        approved_by: number;
+        expires_on: string;
+      }>,
+    ): ReleasePolicyV1_0_4 {
+      const cloned = structuredClone(
+        RELEASE_POLICY_V1_0_4_FIXTURE,
+      ) as unknown as ReleasePolicyV1_0_4;
+      const mutable = cloned as unknown as {
+        owner_decision: { github_owner_user_id: number; github_owner_username: string };
+        approval_channel: { allowed_approver_user_ids: number[] };
+        release_train: { project_overrides: typeof overrides };
+      };
+      mutable.owner_decision.github_owner_user_id = APPROVER_ID;
+      mutable.owner_decision.github_owner_username = "test-user-01";
+      mutable.approval_channel.allowed_approver_user_ids = [APPROVER_ID];
+      mutable.release_train.project_overrides = overrides;
+      return cloned;
+    }
+
+    const m104 = makeManifest({ policy_version: "1.0.4" });
+    const d104 = computeReleaseManifestDigest(m104);
+    const gateNow = new Date("2026-12-28T02:30:00.000Z"); // 09:30 +07 on 2026-12-28
+    const decidedAt = new Date("2026-12-28T02:00:00.000Z");
+
+    const base104Input = (
+      policy: ReleasePolicyV1_0_4,
+      extra: Partial<EvaluateDeployGateInput> = {},
+    ): EvaluateDeployGateInput => ({
+      policy,
+      manifest: m104,
+      storedDigest: d104,
+      request: {
+        orgSlug: "org-alpha",
+        projectId: PROJECT_ID,
+        projectSlug: "aidevteam",
+        manifestDigest: d104,
+        targetSha: TARGET_SHA,
+        pipelineRunId: PIPELINE_RUN_ID,
+        images: [
+          { name: "api", ref: API_REF },
+          { name: "web", ref: WEB_REF },
+        ],
+      },
+      receipts: [makeReceipt({ release_manifest_digest: d104, decided_at: decidedAt })],
+      train: makeTrain({ trainDate: "2026-12-28", trainWindow: "09:00" }),
+      hotfix: null,
+      manifestId: MANIFEST_ID,
+      now: gateNow,
+      ...extra,
+    });
+
+    const policyWithOverride = makePolicy104([
+      {
+        org_slug: "org-alpha",
+        project_slug: "aidevteam",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Pilot once daily",
+        approved_by: APPROVER_ID,
+        expires_on: "2026-12-28",
+      },
+    ]);
+
+    // Passes on 09:00 when expires_on == today_local
+    expect(evaluateDeployGate(base104Input(policyWithOverride)).ok).toBe(true);
+
+    // Blocks 17:00 window excluded by project override -> train_window_invalid
+    expect(
+      evaluateDeployGate(
+        base104Input(policyWithOverride, {
+          train: makeTrain({ trainDate: "2026-12-28", trainWindow: "17:00" }),
+        }),
+      ),
+    ).toEqual({ ok: false, reasons: ["train_window_invalid"] });
+
+    // Missing orgSlug -> project_context_missing
+    expect(
+      evaluateDeployGate(
+        base104Input(policyWithOverride, {
+          request: {
+            projectId: PROJECT_ID,
+            manifestDigest: d104,
+            targetSha: TARGET_SHA,
+            pipelineRunId: PIPELINE_RUN_ID,
+            images: [
+              { name: "api", ref: API_REF },
+              { name: "web", ref: WEB_REF },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({ ok: false, reasons: ["project_context_missing"] });
+
+    // Expired override -> project_override_expired
+    const expiredPolicy = makePolicy104([
+      {
+        org_slug: "org-alpha",
+        project_slug: "aidevteam",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Expired",
+        approved_by: APPROVER_ID,
+        expires_on: "2026-12-27",
+      },
+    ]);
+    expect(evaluateDeployGate(base104Input(expiredPolicy))).toEqual({
+      ok: false,
+      reasons: ["project_override_expired"],
+    });
+
+    // Frozen project -> project_train_frozen for release_train
+    const frozenPolicy = makePolicy104([
+      {
+        org_slug: "org-alpha",
+        project_slug: "aidevteam",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "Freeze",
+        approved_by: APPROVER_ID,
+        expires_on: "2027-01-15",
+      },
+    ]);
+    expect(evaluateDeployGate(base104Input(frozenPolicy))).toEqual({
+      ok: false,
+      reasons: ["project_train_frozen"],
+    });
+
+    // Emergency hotfix is NOT affected by project_train_frozen (Q4)
+    const hf104 = makeManifest({
+      kind: "emergency_hotfix",
+      incident_id: "INC-20261228-001",
+      policy_version: "1.0.4",
+    });
+    const hf104Digest = computeReleaseManifestDigest(hf104);
+    expect(
+      evaluateDeployGate({
+        policy: frozenPolicy,
+        manifest: hf104,
+        storedDigest: hf104Digest,
+        request: {
+          orgSlug: "org-alpha",
+          projectId: PROJECT_ID,
+          projectSlug: "aidevteam",
+          manifestDigest: hf104Digest,
+          targetSha: TARGET_SHA,
+          pipelineRunId: PIPELINE_RUN_ID,
+          images: [
+            { name: "api", ref: API_REF },
+            { name: "web", ref: WEB_REF },
+          ],
+        },
+        receipts: [makeReceipt({ release_manifest_digest: hf104Digest, decided_at: decidedAt })],
+        train: null,
+        hotfix: makeHotfix(),
+        manifestId: MANIFEST_ID,
+        now: gateNow,
+      }).ok,
+    ).toBe(true);
+
+    // No grace period (Q6): 1.0.3 manifest rejected under 1.0.4 policy
+    expect(
+      evaluateDeployGate(
+        base104Input(policyWithOverride, {
+          manifest: BASE_MANIFEST,
+          storedDigest: BASE_DIGEST,
+          request: {
+            orgSlug: "org-alpha",
+            projectId: PROJECT_ID,
+            projectSlug: "aidevteam",
+            manifestDigest: BASE_DIGEST,
+            targetSha: TARGET_SHA,
+            pipelineRunId: PIPELINE_RUN_ID,
+            images: [
+              { name: "api", ref: API_REF },
+              { name: "web", ref: WEB_REF },
+            ],
+          },
+          receipts: [makeReceipt({ release_manifest_digest: BASE_DIGEST, decided_at: decidedAt })],
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      reasons: ["approval:policy_version_mismatch", "policy_version_mismatch"],
+    });
   });
 });

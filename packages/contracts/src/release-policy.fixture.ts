@@ -321,3 +321,28 @@ export const RELEASE_POLICY_V1_0_3_FIXTURE = {
       "Draft 1.0.3 composed by Claude from 1.0.2 and Owner decisions D-2026-12-06-01, D-2026-12-06-02. Not effective until approved and activated; not enforced until policy acceptance tests (P6-12) pass.",
   },
 } as const;
+
+/**
+ * Exact object mirror of `policies/proposals/approval-policy-v1.0.4.yaml` (proposed v1.0.4).
+ */
+export const RELEASE_POLICY_V1_0_4_FIXTURE = {
+  ...RELEASE_POLICY_V1_0_3_FIXTURE,
+  policy_version: "1.0.4",
+  supersedes: "1.0.3",
+  effective_date: null,
+  owner_decision: {
+    ...RELEASE_POLICY_V1_0_3_FIXTURE.owner_decision,
+    confirmed: false,
+    confirmed_on: null,
+  },
+  release_train: {
+    ...RELEASE_POLICY_V1_0_3_FIXTURE.release_train,
+    project_overrides: [],
+  },
+  implementation: {
+    policy_document_approved: false,
+    automation_enforced: false,
+    notes:
+      "Proposal 1.0.4 (MO-14 / ADT-016) drafted from 1.0.3 to add optional per-project release_train.project_overrides (default []). Not effective until approved and activated; evaluator stays on 1.0.3 until a separate implementation + activation PR.",
+  },
+} as const;

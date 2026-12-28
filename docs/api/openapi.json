@@ -1753,6 +1753,47 @@
                       ],
                       "additionalProperties": false
                     },
+                    "project_train_overrides": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "project_slug": {
+                            "type": "string"
+                          },
+                          "max_batches_per_project_per_day": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2
+                          },
+                          "windows": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "expires_on": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "expired",
+                              "frozen"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "project_slug",
+                          "max_batches_per_project_per_day",
+                          "windows",
+                          "expires_on",
+                          "state"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "trains": {
                       "type": "array",
                       "items": {
@@ -1987,6 +2028,7 @@
                     "display_only",
                     "note",
                     "train_window",
+                    "project_train_overrides",
                     "trains",
                     "hotfixes",
                     "approval_windows"
