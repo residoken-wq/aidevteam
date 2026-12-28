@@ -569,7 +569,7 @@ async function seedFullProjectResources(params: {
   }).expect(201);
   const supportProductId = spRes.body.id as string;
 
-  await sendReq(
+  const envRes = await sendReq(
     "post",
     `/projects/${params.projectSlug}/support-product/environments`,
     params.who,
@@ -581,6 +581,7 @@ async function seedFullProjectResources(params: {
       },
     },
   ).expect(201);
+  const supportEnvId = envRes.body.id as string;
 
   await sendReq(
     "post",
@@ -658,6 +659,7 @@ async function seedFullProjectResources(params: {
     supportProductSlug: params.supportProductSlug,
     supportProductName: params.supportProductName,
     supportEnv: "staging",
+    supportEnvId,
     kbDocId,
     kbDocKey: params.kbDocKey,
     kbDocTitle: params.kbDocTitle,
