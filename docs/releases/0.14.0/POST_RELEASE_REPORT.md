@@ -43,7 +43,7 @@
 | Mục | Kết quả | Ghi chú |
 |---|---|---|
 | Smoke `smoke_result` | PASS | Public smoke bị bỏ qua |
-| UAT | Owner comment `/approve-uat` (cùng digest) | Comment gửi 13 giây sau khi deploy xong, **trước** bước D–E. Checklist UAT chi tiết: `UNVERIFIED` |
+| UAT | Owner comment `/approve-uat` (cùng digest) | Comment gửi 13 giây sau khi deploy xong, trước bước D–E. **Owner xác nhận trong phiên ngày 28/12/2026: UAT đạt sau bước D–E.** Checklist UAT chi tiết: `UNVERIFIED` |
 | Gate lúc deploy (P6-08) | `manual` | Như các bản trước (giai đoạn 1) |
 | `curl /health/ready` sau bước D | `UNVERIFIED` | Owner chưa dán kết quả; log khởi động không có lỗi |
 
@@ -64,6 +64,6 @@
 ## 7. Owner cần kiểm tra
 
 - [ ] Xác nhận `APPROVAL_RECORD.md` và các giá trị `UNVERIFIED`.
-- [ ] Xác nhận UAT sau bước D–E (comment `/approve-uat` gửi trước khi bật KEK).
+- [x] Xác nhận UAT sau bước D–E: Owner xác nhận trong phiên ngày 28/12/2026.
 - [ ] Kết quả `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/health/ready` trên VPS.
 - [ ] Tình trạng file backup trên VPS và bản sao ngoài VPS.
