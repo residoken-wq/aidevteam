@@ -24,7 +24,7 @@ const WEB_REF = `ghcr.io/test-owner/aidevteam-web@${WEB_DIGEST}`;
 const tempDirs = [];
 
 function makeScratchDir(prefix = "ops03-dossier-") {
-  const base = path.join(ROOT, ".tmp-test-ops03");
+  const base = path.join(ROOT, ".tmp-test-ops03-dossier");
   fs.mkdirSync(base, { recursive: true });
   const dir = fs.mkdtempSync(path.join(base, prefix));
   tempDirs.push(dir);
@@ -36,7 +36,7 @@ afterEach(() => {
     const dir = tempDirs.pop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  const base = path.join(ROOT, ".tmp-test-ops03");
+  const base = path.join(ROOT, ".tmp-test-ops03-dossier");
   if (fs.existsSync(base) && fs.readdirSync(base).length === 0) {
     fs.rmdirSync(base);
   }
