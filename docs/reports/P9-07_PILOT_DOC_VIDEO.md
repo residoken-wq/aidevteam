@@ -2,10 +2,10 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Task / Milestone | `P9-03C` & `P9-03D` (bằng chứng pilot cho `P9-07`) |
-| Trạng thái chạy pilot thật | `PASS` cho video `getting-started` (7/7 cảnh); `BLOCKED` chạy trọn bộ `seed_demo_v1` (26/33 bước đạt, 7 bước lỗi — xem §2 & §3) |
+| Task / Milestone | `P9-03C`, `P9-03D` & `P9-03E` (bằng chứng pilot cho `P9-07`) |
+| Trạng thái chạy pilot thật | `PASS` cho video `getting-started` (7/7 cảnh); `P9-03D`: 26/33 bước; `P9-03E` (28/12/2026): **33/33 bước, exit 0** — xem §2 bước 6 |
 | Trạng thái Owner duyệt nội dung (`P9-05`) | `UNVERIFIED` |
-| Dữ liệu sử dụng | Chỉ dữ liệu seed giả (`seed_demo_v1`, `example-project`, user `900000001`..`900000003`) |
+| Dữ liệu sử dụng | Chỉ dữ liệu seed giả (`seed_demo_v1`, `example-project`, user `900000001`..`900000003`, `900000006`; provider account `demo-claude-test-01`; manifest giả `scripts/doc-capture/demo-release-manifest.json`) |
 | Vị trí lưu ảnh/video mục tiêu | Ngoài repo, máy điều phối (không commit ảnh/video vào Git) |
 
 ---
@@ -38,6 +38,7 @@
 | **3. Kiểm thử pipeline video (`node --test`)** | `node --test scripts/doc-capture/run-capture.test.mjs scripts/doc-video/build-video.test.mjs scripts/doc-video/assemble-from-capture.test.mjs` | `PASS` (`23/23`) | 11 test `run-capture` (gồm resolve `NODE_PATH` bằng module giả), 5 test `assemble-from-capture` (dùng `ffmpeg` giả) và 7 test `build-video` (gồm round-trip `ffmpeg` + `ffprobe` `8.1.1`). |
 | **4. Ghép MP4 thật từ ảnh capture** | Chạy `assemble-from-capture.mjs` với `getting-started.json`, `--capture-dir` từ Bước 2, `--out` ngoài repo, máy điều phối | `PASS` | Đã ghép **7 cảnh**, tổng thời lượng **`25s`** (`manifest.total_duration_s: 25`), lưu ngoài repo, máy điều phối. `video.mp4` (`112,752` bytes, `sha256:521a27c27ddf3f1d1ec2ee3b0aac4649fa50eb452202898a0009d54e6de0d5d9`, ffprobe: stream 0 `h264` `1280x800`, stream 1 `mov_text` `25.0s`); `subtitles.srt` (`815` bytes, `sha256:9a60f820161eaf5b4d6f55dc895fdd8ea164c39b93a1386cbe9f61b1a9ee87c1`); `manifest.json` (`2,030` bytes, `sha256:01fad92e3d5c5dad28657a326d8688bbc351b6e395a40eb597648ece5a5750d0`). |
 | **5. Kiểm tra dữ liệu giả / không lộ secret** | Tự kiểm tra trực quan toàn bộ 26 ảnh PNG chụp thật từ Bước 2 | `PASS` | Toàn bộ 26 ảnh chỉ chứa dữ liệu seed giả (`org-test-a`, `test-user-01`, `example-project`, `mock-demo-worker`), các route nhạy cảm (`audit`, `inbox`, `members`, `platform-orgs`, `profile`) đều được che bằng `#0f172a`, không lộ token, cookie hay đường dẫn máy điều phối. |
+| **6. `P9-03E`: gỡ 3 nhóm lỗi rồi chạy lại** | (a) Gắn `data-capture-mask` vào ô "Cấu hình secret" trên `apps/web/app/provider-accounts/page.tsx` (chỉ thêm thuộc tính, có test). (b) `seed_demo_v1.json` dùng `/support/example-project…`: route `/support/[slug]` nhận **slug dự án**, không phải slug sản phẩm (báo cáo `P9-03D` ghi ngược). (c) `seed-demo-vars.mjs` tạo provider account giả và gán project member giả `900000006` qua API; `run-local.sh` tạo release manifest giả bằng admin CLI có sẵn (`release manifest create`). Không sửa `admin.ts`, seed hay migration. Chạy lại với Playwright `1.63.0` global, PostgreSQL `127.0.0.1:55432` (DB tạm `p903e_capture_test`), API `:3911`, Web `:3910`, đầu ra `artifacts/doc-capture/p903e/` (gitignore) | `PASS` (**33/33**, `CAPTURE_EXIT 0`, `warnings: []`) | `mask_count`: `/approvals` 1, `/projects/example-project/members` 2, `/provider-accounts` 1, `/support/example-project/tickets` 1, ticket detail 4, `/audit` 36, `/inbox` 2, `/members` 4, `/platform/orgs` 4, `/profile` 3. Đã dừng server và xoá DB tạm. **Phát hiện thêm:** trên `/approvals`, dòng "Lệnh duyệt" (`/approve-production sha256:…`) vẫn hiện digest đầy đủ, không có mask (dữ liệu trong ảnh là giả). Runner chỉ kiểm `mask_count > 0` nên không bắt được lỗi này. Cần Owner quyết định có mask dòng này không. |
 
 ---
 
@@ -45,13 +46,13 @@
 
 - **Không TTS (Text-to-Speech):** Video chỉ hỗ trợ phụ đề mềm (`subtitles.srt` + track `mov_text`), chưa có thuyết minh âm thanh.
 - **Chưa có nơi lưu artifact chính thức:** Ảnh chụp và video đầu ra hiện lưu ngoài repo, máy điều phối; chưa tích hợp tải lên GitHub Release hoặc object storage.
-- **7/33 bước của `seed_demo_v1.json` chưa đạt `exit 0` trong `P9-03D`:** Do `apps/web/app/provider-accounts/page.tsx` thiếu `data-capture-mask` sau thay đổi `MO-06b`, `seed-demo-vars.mjs` truyền `productSlug=example-product` thay vì `example-project` cho `/support/[slug]`, và chưa seed sẵn release manifest / project member cho `/approvals` và `/projects/:slug/members`.
+- **`P9-03D` đạt 26/33 bước; `P9-03E` đã sửa 7 bước lỗi và đạt 33/33** (xem §2 bước 6). Runner chỉ kiểm tra có ít nhất một vùng mask (`mask_count > 0`), không kiểm tra mọi giá trị nhạy cảm đều đã được che. Vì vậy ảnh vẫn phải được người xem trực quan (`P9-05`).
 
 ---
 
 ## 4. Việc chờ Owner quyết định
 
-1. **Khắc phục 7 bước còn lại của `seed_demo_v1.json`:** Quyết định có khôi phục `data-capture-mask` trên `apps/web/app/provider-accounts/page.tsx` (hoặc cập nhật danh sách route nhạy cảm ở `DOC_CAPTURE_PLAN.md` §4.3), sửa `seed-demo-vars.mjs` trả `projectSlug` (`example-project`) cho route `/support/[slug]`, và bổ sung seed giả manifest/member.
+1. **Duyệt PR `P9-03E`** (chạm `apps/web/app/provider-accounts/page.tsx`, chỉ thêm thuộc tính `data-capture-mask`). Quyết định có mask thêm dòng "Lệnh duyệt" trên `/approvals` (digest đầy đủ) hay không.
 2. **TTS provider (`P9-04B`):** Chốt engine TTS (cục bộ/offline hay dịch vụ ngoài), giọng đọc chuẩn và quy tắc xử lý thời lượng cảnh khi audio dài hơn `duration_s`.
 3. **Nơi publish & lưu trữ:** Chốt vị trí lưu `video.mp4`, `subtitles.srt`, `manifest.json` đã duyệt (ví dụ GitHub Release asset theo quyết định `D-2026-12-20-14` hay object storage riêng).
 4. **Duyệt nội dung theo `P9-05`:** **`UNVERIFIED`** — Chờ Owner kiểm tra trực quan toàn bộ ảnh chụp (đảm bảo dữ liệu nhạy cảm đã được mask và không có dữ liệu thật) và duyệt manifest video theo quy trình `P9-05A`/`P9-05B` trước khi xuất bản.
