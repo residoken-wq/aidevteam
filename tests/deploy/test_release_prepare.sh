@@ -207,4 +207,17 @@ expect "A9 reports 0 active of 24 registered workers" 0 "$rc" "$out" \
 grep -qxF "REMOTE_WORKERS=0" "$STATE/$VERSION.state" \
   && pass "state has REMOTE_WORKERS=0" || fail "state lacks REMOTE_WORKERS=0"
 
+# 19. OPS-21: WORKER_INSTANCE_RETENTION_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m19_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+printf '%s\nWORKER_INSTANCE_RETENTION_ENABLED=true\n' "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m19_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected WORKER_INSTANCE_RETENTION_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED,WORKER_INSTANCE_RETENTION_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m19_sha" FLAGS=WORKER_INSTANCE_RETENTION_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts WORKER_INSTANCE_RETENTION_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED,WORKER_INSTANCE_RETENTION_ENABLED"
+printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
 finish

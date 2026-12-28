@@ -179,7 +179,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 1. **Preflight**: kiểm tra digest image theo `IMAGE_RE`, `--approval-ref`, chế độ gate (`gate` đủ 5 khoá hoặc `manual` với `--manual-approval`), danh tính stack (`DEPLOY_DIR`, `COMPOSE_PROJECT`, `.compose-project`) và giữ lock file `.release.lock`.
 2. **Pull**: `docker pull` cho cả `API_IMAGE` và `WEB_IMAGE`.
    **2b. Deploy gate**: chạy `docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/admin-cli.js release gate …` (kể cả khi `--dry-run`). Nếu exit khác 0 → dừng ngay trước kiểm tra cờ, backup, migrate và deploy; không có cờ nào bỏ qua được khi đã cấu hình đủ khoá gate. Khi chạy `--manual-approval` (và thiếu khoá gate), in `MANUAL APPROVAL MODE: gate not run (policy phase 1)` và ghi `gate: manual`.
-3. **Kiểm tra cờ tính năng**: chỉ in *tên* các cờ đang đặt `true` trong `APP_ENV_FILE` (`GITHUB_ISSUES_ENABLED`, `CLAUDE_PR_REVIEW_ENABLED`, `GITHUB_CHECKS_PUBLISH_ENABLED`, `GITHUB_RECONCILE_ENABLED`, `CLAUDE_MANAGER_ENABLED`, `MOCK_WORKER_ENABLED`, `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_RETENTION_ENABLED` (bật job xoá dữ liệu D-3), `WORKER_API_ENABLED` (mở Worker API cho VPS runner, D6-4a), `WORKER_API_CODING_ENABLED` và `WORKER_API_PUBLISH_ENABLED` (token repo, gọi Claude, PR draft cho runner, D6-4b), `CODING_RUNNER_ENABLED`, `CODING_RUNNER_REPO_SYNC_ENABLED`, `CODING_RUNNER_PUBLISH_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`, `SDK_AGENT_ENABLED` (bật SDK agent và endpoint `/llm-proxy/v1/messages`, SDK-1)). Nếu có cờ bật, yêu cầu xác nhận `yes` trên TTY tương tác; không phải TTY sẽ dừng.
+3. **Kiểm tra cờ tính năng**: chỉ in *tên* các cờ đang đặt `true` trong `APP_ENV_FILE` (`GITHUB_ISSUES_ENABLED`, `CLAUDE_PR_REVIEW_ENABLED`, `GITHUB_CHECKS_PUBLISH_ENABLED`, `GITHUB_RECONCILE_ENABLED`, `CLAUDE_MANAGER_ENABLED`, `MOCK_WORKER_ENABLED`, `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_RETENTION_ENABLED` (bật job xoá dữ liệu D-3), `WORKER_API_ENABLED` (mở Worker API cho VPS runner, D6-4a), `WORKER_API_CODING_ENABLED` và `WORKER_API_PUBLISH_ENABLED` (token repo, gọi Claude, PR draft cho runner, D6-4b), `CODING_RUNNER_ENABLED`, `CODING_RUNNER_REPO_SYNC_ENABLED`, `CODING_RUNNER_PUBLISH_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`, `SDK_AGENT_ENABLED` (bật SDK agent và endpoint `/llm-proxy/v1/messages`, SDK-1), `GEMINI_CODING_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED`, `WORKER_INSTANCE_RETENTION_ENABLED` (bật job dọn `worker_instances` quá hạn heartbeat 30 ngày, `D-2026-12-29-04`)). Nếu có cờ bật, yêu cầu xác nhận `yes` trên TTY tương tác; không phải TTY sẽ dừng.
 4. **Backup**: gọi `backup.sh` và in tên file backup cùng SHA-256.
 5. **Migrate**: chạy `cli.js status` bằng `API_IMAGE`; nếu có pending thì chạy `cli.js up` rồi `cli.js status` lại và xác nhận còn `0` pending.
 6. **Deploy**: gọi `deploy.sh` với từng `--health-url`. Nếu `deploy.sh` fail, `deploy.sh` tự rollback container; `release.sh` dừng và in hướng dẫn khôi phục dữ liệu bằng `restore.sh` (**không** chạy `migrate down`).
@@ -225,3 +225,18 @@ Chi tiết bảng quyết định cho từng tình huống sự cố sau deploy 
    ```
    - Sinh bản nháp theo mẫu [POSTMORTEM_TEMPLATE.md](./POSTMORTEM_TEMPLATE.md) gồm tóm tắt, mốc thời gian UTC, ảnh hưởng, nguyên nhân (`CHƯA XÁC ĐỊNH`), rollback đã làm, bảng đường dẫn + SHA-256 từng file bằng chứng, và việc tiếp theo.
    - Chỉ đọc file, không gọi mạng, từ chối ghi đè nếu `--out` đã tồn tại. Đường dẫn dưới `docs/` dùng được làm `incident_report_ref` cho bước `INCIDENT_POSTMORTEM` (`P6-04`).
+
+---
+
+## 7. Dọn bản ghi `worker_instances` cũ (`OPS-21`, `KI-031`, `D-2026-12-29-04`)
+
+Job nền trong `worker` giữ mặc định **tắt**; bật qua `app.env` với `WORKER_INSTANCE_RETENTION_ENABLED=true` (chỉ bật khi khớp đúng `"true"`). Mỗi giờ một lần (sau 60 giây khởi động), job xoá theo lô các dòng `worker_instances` có `last_heartbeat_at < now() - interval '30 days'` (theo đồng hồ DB) và **không** còn bị `agent_runs.lease_owner` hoặc `run_llm_tokens.worker_instance_id` tham chiếu (dòng còn tham chiếu được giữ lại và đếm vào `skipped`), rồi ghi một audit `worker_instance.retention_run` chỉ chứa số lượng (`deleted`, `skipped`, `retentionDays`, `cutoff`, `source`), không chứa label.
+
+**Chạy tay trên VPS** (operator; nên chạy `--dry-run` trước):
+
+```bash
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js worker-instances retention run --dry-run [--days N]
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js worker-instances retention run --yes-delete-data [--days N]
+```
+
+Phải truyền đúng một trong `--dry-run` hoặc `--yes-delete-data`; `--days N` (`7..3650`, mặc định `30`) tuỳ chọn. Exit `0` thành công, `2` tham số sai, `1` lỗi khác.
