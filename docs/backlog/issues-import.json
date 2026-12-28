@@ -1930,7 +1930,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ · P10-02D residoken-wq/aidevteam#433 MERGED (28/12/2026): JSON-only regression trên 93 mutating operation, 185 request, không ghi DB/audit · P10-02E residoken-wq/aidevteam#438 MERGED (28/12/2026): 35 test lạm dụng /llm-proxy (token, giới hạn, upstream fail closed, header, redact); không phát hiện bug · P10-02F PR residoken-wq/aidevteam#448 (PR open, chờ Owner): test cách ly multi-org cho support evidence 0.15",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ · P10-02D residoken-wq/aidevteam#433 MERGED (28/12/2026): JSON-only regression trên 93 mutating operation, 185 request, không ghi DB/audit · P10-02E residoken-wq/aidevteam#438 MERGED (28/12/2026): 35 test lạm dụng /llm-proxy (token, giới hạn, upstream fail closed, header, redact); không phát hiện bug · P10-02F PR residoken-wq/aidevteam#448 (PR open, chờ CI chạy lại): test cách ly multi-org cho support evidence 0.15",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -2015,7 +2015,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-07A MERGED residoken-wq/aidevteam#200: docs/operations/RC_EVALUATION.md (mẫu đánh giá pilot). Release 0.5 lên production 12/12/2026 (khung 09:00), Owner ký UAT; pilot project thật tdcx theo docs/operations/PROJECT_ONBOARDING.md (#202) · P10-07B PR residoken-wq/aidevteam#456 (PR open, chờ Owner): đánh giá RC 0.14.0",
+      "notes": "P10-07A MERGED residoken-wq/aidevteam#200: docs/operations/RC_EVALUATION.md (mẫu đánh giá pilot). Release 0.5 lên production 12/12/2026 (khung 09:00), Owner ký UAT; pilot project thật tdcx theo docs/operations/PROJECT_ONBOARDING.md (#202) · P10-07B residoken-wq/aidevteam#456 MERGED (28/12/2026): đánh giá RC 0.14.0",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-06",
