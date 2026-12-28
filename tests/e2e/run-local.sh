@@ -58,11 +58,12 @@ for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$API_PORT/health/ready" >/de
 status=0
 if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
   echo "== doc-capture (${DOC_CAPTURE_PLAN:-docs/operations/capture-plans/seed_demo_v1.json})"
-  DOC_CAPTURE_VARS_JSON="$(node "$ROOT/scripts/doc-capture/seed-demo-vars.mjs" --base-url "$BASE_URL" --session-cookie-from-env ADMIN_TOKEN)"
+  # P9-03E: fake release manifest so /approvals renders masked digests (existing admin CLI, fake data only).
+  node "$ROOT/packages/db/dist/admin-cli.js" release manifest create org-test-a example-project "$ROOT/scripts/doc-capture/demo-release-manifest.json" 900000001 >/dev/null
+  DOC_CAPTURE_VARS_JSON="$(node "$ROOT/scripts/doc-capture/seed-demo-vars.mjs" --base-url "$BASE_URL" --session-cookie-from-env ADMIN_TOKEN --project-member-github-id 900000006)"
   read_var() { printf '%s' "$DOC_CAPTURE_VARS_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(d[process.argv[1]] || ''))" "$1"; }
   CAP_TASK_NUMBER="$(read_var taskNumber)"
   CAP_RUN_ID="$(read_var runId)"
-  CAP_PRODUCT_SLUG="$(read_var productSlug)"
   CAP_TICKET_ID="$(read_var ticketId)"
   node "$ROOT/scripts/doc-capture/run-capture.mjs" \
     --plan "${DOC_CAPTURE_PLAN:-$ROOT/docs/operations/capture-plans/seed_demo_v1.json}" \
@@ -71,7 +72,6 @@ if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
     --session-cookie-from-env ADMIN_TOKEN \
     --var "taskNumber=$CAP_TASK_NUMBER" \
     --var "runId=$CAP_RUN_ID" \
-    --var "productSlug=$CAP_PRODUCT_SLUG" \
     --var "ticketId=$CAP_TICKET_ID" || status=$?
   exit $status
 fi

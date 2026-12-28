@@ -2,6 +2,17 @@
 /**
  * Creates fake demo entities via local API for DOC_CAPTURE_OUT mode in tests/e2e/run-local.sh.
  * Outputs JSON: { taskNumber, runId, productSlug, ticketId }.
+ *
+ * Note: /support/[slug] routes take the PROJECT slug (example-project), not the support product slug;
+ * seed_demo_v1.json therefore uses /support/example-project literally (P9-03E). productSlug stays in the
+ * output for callers that need the product identity.
+ *
+ * P9-03E also seeds the fake rows that sensitive routes need so their data-capture-mask regions render:
+ * - /provider-accounts: one fake anthropic provider account (no key is ever set);
+ * - /projects/example-project/members: assigns the fake project_member user (default 900000006, which
+ *   tests/e2e/run-local.sh allowlists and grants role project_member before this script runs).
+ * The release manifest for /approvals is created by run-local.sh with the existing admin CLI
+ * (`release manifest create`) from scripts/doc-capture/demo-release-manifest.json.
  */
 import crypto from "node:crypto";
 import path from "node:path";
@@ -14,6 +25,8 @@ const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;
 const HOST_ORIGIN = "https://support-host.example.com";
 const PROJECT_SLUG = "example-project";
 const PRODUCT_SLUG = "example-product";
+const PROVIDER_ACCOUNT_SLUG = "demo-claude-test-01";
+export const DEFAULT_PROJECT_MEMBER_GITHUB_USER_ID = 900000006;
 
 function signIdentityToken(payload, secret) {
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -37,13 +50,21 @@ async function postJson(url, body, headers, allowedStatuses = [200, 201]) {
   return text ? JSON.parse(text) : {};
 }
 
-export async function seedDemoVars({ baseUrl, adminToken, supportSecret }) {
+export async function seedDemoVars({
+  baseUrl,
+  adminToken,
+  supportSecret,
+  projectMemberGithubUserId = DEFAULT_PROJECT_MEMBER_GITHUB_USER_ID,
+}) {
   const origin = validateLocalBaseUrl(baseUrl);
   if (!adminToken || typeof adminToken !== "string") {
     throw new Error("Missing admin session token");
   }
   if (!supportSecret || typeof supportSecret !== "string") {
     throw new Error("Missing support HMAC secret");
+  }
+  if (!Number.isSafeInteger(projectMemberGithubUserId) || projectMemberGithubUserId <= 0) {
+    throw new Error("Invalid project member GitHub user id");
   }
 
   const authHeaders = {
@@ -166,6 +187,27 @@ export async function seedDemoVars({ baseUrl, adminToken, supportSecret }) {
   );
   const ticketId = String(ticket.id);
 
+  // 4. Fake provider account (P9-03E): gives /provider-accounts a masked "Cấu hình secret" cell.
+  await postJson(
+    `${origin}/api/provider-accounts`,
+    {
+      slug: PROVIDER_ACCOUNT_SLUG,
+      name: "Claude Test 01",
+      provider: "anthropic",
+      description: "Fake provider account for documentation capture.",
+    },
+    authHeaders,
+    [201, 409],
+  );
+
+  // 5. Assign the fake project_member user (P9-03E): gives /projects/:slug/members a masked row.
+  await postJson(
+    `${origin}/api/projects/${PROJECT_SLUG}/members`,
+    { githubUserId: projectMemberGithubUserId, access: "read" },
+    authHeaders,
+    [200],
+  );
+
   const result = {
     taskNumber,
     runId,
@@ -184,9 +226,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const argv = process.argv.slice(2);
   let baseUrl = null;
   let envName = "ADMIN_TOKEN";
+  let projectMemberGithubUserId = DEFAULT_PROJECT_MEMBER_GITHUB_USER_ID;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--base-url") baseUrl = argv[++i];
     else if (argv[i] === "--session-cookie-from-env") envName = argv[++i];
+    else if (argv[i] === "--project-member-github-id") projectMemberGithubUserId = Number(argv[++i]);
     else throw new Error(`Unknown argument: ${argv[i]}`);
   }
   if (!ENV_NAME_RE.test(envName)) {
@@ -196,6 +240,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     baseUrl,
     adminToken: process.env[envName],
     supportSecret: process.env.AIDEV_SECRET_SUPPORT_E2E,
+    projectMemberGithubUserId,
   })
     .then((vars) => {
       process.stdout.write(`${JSON.stringify(vars)}\n`);

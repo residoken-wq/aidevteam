@@ -173,7 +173,7 @@ export default async function ProviderAccountsPage({
                           </div>
                         </td>
                         <td data-label="Cấu hình secret" className="col-secondary">
-                          <div className="stack-xs">
+                          <div className="stack-xs" data-capture-mask="">
                             {renderSecretStatus(a, orgTimezone)}
                           </div>
                         </td>
