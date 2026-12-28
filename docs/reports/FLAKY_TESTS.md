@@ -130,3 +130,13 @@ Chạy tuần tự từng file (`--no-file-parallelism`) với `TEST_DATABASE_UR
     5. `support-retention.test.ts`: `45.47s` (`45,473 ms`)
   - File `*-migration.test.ts` chậm nhất sau khi sửa là `support-ticket-severity-decisions-migration.test.ts` (`37.32s`, giảm từ `75.15s`); `task-contract-approval-issue-migration.test.ts` giảm từ `145.71s` xuống `13.43s`.
 
+---
+
+## 7. CI flake ở test script OPS-03 (`PR #455`)
+
+- **File test:** `scripts/post-release-report.test.mjs`, `scripts/release-dossier.test.mjs`.
+- **Triệu chứng:** Lỗi `ENOENT mkdtemp …/.tmp-test-ops03/...` trên lần chạy CI của PR #448.
+- **Nguyên nhân gốc:** Cả hai file dùng chung và tự xoá cùng một thư mục gốc `.tmp-test-ops03` trong `afterEach` (`fs.rmdirSync`), trong khi `node --test` chạy các file song song nên một file xoá thư mục gốc đúng lúc file kia gọi `fs.mkdtempSync`.
+- **Cách sửa:** PR #455 tách riêng thư mục gốc cho từng file (`.tmp-test-ops03-report` cho `scripts/post-release-report.test.mjs` và `.tmp-test-ops03-dossier` cho `scripts/release-dossier.test.mjs`).
+- **Trạng thái:** Đã sửa (`PR #455`).
+
