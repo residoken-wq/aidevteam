@@ -150,6 +150,37 @@ export const SupportConnectorApiBaseUrlSchema = rejectNullBytes(
     ),
 );
 
+export const POSTHOG_ALLOWED_ORIGINS = [
+  "https://us.posthog.com",
+  "https://eu.posthog.com",
+] as const;
+
+export function isValidPosthogReplayUrl(value: string): boolean {
+  if (typeof value !== "string") return false;
+  if (value.length === 0 || value.length > SUPPORT_EVIDENCE_EXTERNAL_URL_MAX_CHARS) return false;
+  if (hasWhitespaceOrControlChar(value)) return false;
+  if (!value.startsWith("https://")) return false;
+
+  const afterScheme = value.slice("https://".length);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (authority.includes("@") || authority.includes(":")) return false;
+
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+
+  if (url.protocol !== "https:") return false;
+  if (url.username !== "" || url.password !== "") return false;
+  if (url.port !== "") return false;
+  if (!(POSTHOG_ALLOWED_ORIGINS as readonly string[]).includes(url.origin)) return false;
+  if (authorityEnd !== -1 && afterScheme[authorityEnd] !== "/") return false;
+  return true;
+}
+
 /**
  * External HTTPS deep-link URL to Sentry/PostHog detail pages (no userinfo, no non-HTTPS schemes, no local/IP hosts).
  */
@@ -159,6 +190,19 @@ export const SupportEvidenceExternalUrlSchema = rejectNullBytes(
     .refine(
       isValidExternalHttpsUrl,
       `external_url must be an https:// URL (${SUPPORT_EVIDENCE_EXTERNAL_URL_MAX_CHARS} chars max) without userinfo or local/IP host`,
+    ),
+);
+
+/**
+ * User-pasted PostHog replay URL (P8-06D): strict allowlist of https://us.posthog.com and https://eu.posthog.com
+ * without userinfo or explicit port.
+ */
+export const PosthogReplayUrlSchema = rejectNullBytes(
+  z
+    .string()
+    .refine(
+      isValidPosthogReplayUrl,
+      `external_url must be an https:// URL on us.posthog.com or eu.posthog.com (${SUPPORT_EVIDENCE_EXTERNAL_URL_MAX_CHARS} chars max) without userinfo or port`,
     ),
 );
 
@@ -342,11 +386,24 @@ export const SupportSentryConnectorConfigPutSchema = z
   })
   .strict();
 
-export const SupportTicketEvidenceFetchRequestSchema = z
+export const SupportTicketSentryEvidenceFetchRequestSchema = z
   .object({
-    provider: SupportEvidenceProviderSchema,
+    provider: z.literal("sentry"),
   })
   .strict();
+
+export const SupportTicketPosthogEvidenceLinkRequestSchema = z
+  .object({
+    provider: z.literal("posthog"),
+    external_url: PosthogReplayUrlSchema,
+    external_ref_id: PosthogSessionIdSchema,
+  })
+  .strict();
+
+export const SupportTicketEvidenceFetchRequestSchema = z.discriminatedUnion("provider", [
+  SupportTicketSentryEvidenceFetchRequestSchema,
+  SupportTicketPosthogEvidenceLinkRequestSchema,
+]);
 
 export const SupportTicketEvidenceLinkRequestSchema = z
   .object({
@@ -415,6 +472,12 @@ export type SupportProductConnectorConfigUpdate = z.infer<
 >;
 export type SupportProductConnectorConfig = z.infer<typeof SupportProductConnectorConfigSchema>;
 export type SupportSentryConnectorConfigPut = z.infer<typeof SupportSentryConnectorConfigPutSchema>;
+export type SupportTicketSentryEvidenceFetchRequest = z.infer<
+  typeof SupportTicketSentryEvidenceFetchRequestSchema
+>;
+export type SupportTicketPosthogEvidenceLinkRequest = z.infer<
+  typeof SupportTicketPosthogEvidenceLinkRequestSchema
+>;
 export type SupportTicketEvidenceFetchRequest = z.infer<typeof SupportTicketEvidenceFetchRequestSchema>;
 export type SupportTicketEvidenceLinkRequest = z.infer<
   typeof SupportTicketEvidenceLinkRequestSchema

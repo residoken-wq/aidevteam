@@ -45,6 +45,8 @@ import {
   fetchTicketSentryEvidence,
   formatEvidenceFetchError,
   isSafeExternalHttpsUrl,
+  linkTicketPosthogEvidence,
+  POSTHOG_USER_PASTED_NOTE,
 } from "./external-evidence-section";
 import SupportTicketsPage from "./page";
 import { severityOptionsFor } from "./severity-decision-form";
@@ -1049,6 +1051,7 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(flagOff).toContain('data-testid="ticket-external-evidence-disabled"');
       expect(flagOff).not.toContain('data-testid="fetch-sentry-evidence-btn"');
       expect(flagOff).not.toContain("Lấy bằng chứng");
+      expect(flagOff).not.toContain('data-testid="posthog-evidence-form"');
 
       const noPerm = renderToStaticMarkup(
         createElement(SupportTicketDetailView, {
@@ -1060,6 +1063,7 @@ describe("Severity decision UI (P8-09B)", () => {
       );
       expect(noPerm).not.toContain('data-testid="fetch-sentry-evidence-btn"');
       expect(noPerm).not.toContain("Lấy bằng chứng");
+      expect(noPerm).not.toContain('data-testid="posthog-evidence-form"');
 
       const noConsent = renderToStaticMarkup(
         createElement(SupportTicketDetailView, {
@@ -1072,6 +1076,7 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(noConsent).toContain('data-testid="evidence-consent-missing"');
       expect(noConsent).not.toContain('data-testid="fetch-sentry-evidence-btn"');
       expect(noConsent).not.toContain("Lấy bằng chứng");
+      expect(noConsent).not.toContain('data-testid="posthog-evidence-form"');
 
       const allowed = renderToStaticMarkup(
         createElement(SupportTicketDetailView, {
@@ -1083,6 +1088,9 @@ describe("Severity decision UI (P8-09B)", () => {
       );
       expect(allowed).toContain('data-testid="fetch-sentry-evidence-btn"');
       expect(allowed).toContain("Lấy bằng chứng");
+      expect(allowed).toContain('data-testid="posthog-evidence-form"');
+      expect(allowed).toContain("Gắn link PostHog");
+      expect(allowed).toContain(POSTHOG_USER_PASTED_NOTE);
     });
 
     it("renders summary_redacted as escaped plain text, masks summary/metadata, and formats fetched_at in org timezone", () => {
@@ -1290,6 +1298,84 @@ describe("Severity decision UI (P8-09B)", () => {
       );
       expect(extSrc).not.toContain("dangerouslySetInnerHTML");
       expect(extSrc).not.toContain("innerHTML");
+    });
+
+    it("renders PostHog user-pasted link with rel='noopener noreferrer', note, and blocks javascript:/http: URLs (P8-06D)", async () => {
+      const posthogLink: SupportTicketEvidenceLink = {
+        ...sampleEvidenceLink,
+        id: "88888888-8888-4888-8888-888888888890",
+        provider: "posthog",
+        external_ref_id: "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+        external_url: "https://us.posthog.com/project/42/replay/0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+        summary_redacted: null,
+        metadata_redacted: { source: "user_pasted" },
+        fetch_status: "linked",
+        last_error_code: null,
+      };
+      const unsafePosthogLinks: SupportTicketEvidenceLink[] = [
+        posthogLink,
+        {
+          ...posthogLink,
+          id: "88888888-8888-4888-8888-888888888891",
+          external_url: "javascript:alert(1)",
+        },
+        {
+          ...posthogLink,
+          id: "88888888-8888-4888-8888-888888888892",
+          external_url: "http://us.posthog.com/project/42/replay/unsafe",
+        },
+      ];
+
+      const html = renderToStaticMarkup(
+        createElement(ExternalEvidenceSection, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          evidenceFeatureEnabled: true,
+          initialLinks: unsafePosthogLinks,
+          canFetchEvidence: false,
+          hasConsent: true,
+        }),
+      );
+
+      expect(html).toContain(
+        `<a href="${posthogLink.external_url}" target="_blank" rel="noopener noreferrer"`,
+      );
+      expect(html).toContain("Xem chi tiết trên PostHog");
+      expect(html).toContain(POSTHOG_USER_PASTED_NOTE);
+      expect(html).not.toContain('href="javascript:');
+      expect(html).not.toContain('href="http://');
+      expect(html).toContain('data-testid="evidence-link-unsafe-url-88888888-8888-4888-8888-888888888891"');
+      expect(html).toContain('data-testid="evidence-link-unsafe-url-88888888-8888-4888-8888-888888888892"');
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => posthogLink,
+      });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const res = await linkTicketPosthogEvidence(sampleProduct.id, sampleTicket.id, {
+          external_url: posthogLink.external_url!,
+          external_ref_id: posthogLink.external_ref_id,
+        });
+        expect(res.ok).toBe(true);
+        expect(mockFetch).toHaveBeenCalledWith(
+          `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/evidence-links`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              provider: "posthog",
+              external_url: posthogLink.external_url,
+              external_ref_id: posthogLink.external_ref_id,
+            }),
+            credentials: "same-origin",
+          },
+        );
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
   });
 });

@@ -1,10 +1,17 @@
 "use client";
 
-import type { SupportEvidenceFetchStatus, SupportTicketEvidenceLink } from "@aidevteam/contracts";
+import {
+  SupportTicketPosthogEvidenceLinkRequestSchema,
+  type SupportEvidenceFetchStatus,
+  type SupportTicketEvidenceLink,
+} from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { sendJson } from "../../../../lib/api-errors";
 import { formatUtcAndVn } from "../../support-views";
+
+export const POSTHOG_USER_PASTED_NOTE =
+  "Link do người dùng dán, Control Center không kiểm tra nội dung replay";
 
 const FETCH_STATUS_LABELS: Record<SupportEvidenceFetchStatus, string> = {
   linked: "Đã liên kết (linked)",
@@ -86,6 +93,22 @@ export async function fetchTicketSentryEvidence(productId: string, ticketId: str
   );
 }
 
+export async function linkTicketPosthogEvidence(
+  productId: string,
+  ticketId: string,
+  payload: { external_url: string; external_ref_id: string },
+) {
+  return sendJson<SupportTicketEvidenceLink>(
+    "POST",
+    `/api/support/products/${encodeURIComponent(productId)}/tickets/${encodeURIComponent(ticketId)}/evidence-links`,
+    {
+      provider: "posthog",
+      external_url: payload.external_url,
+      external_ref_id: payload.external_ref_id,
+    },
+  );
+}
+
 export interface ExternalEvidenceSectionProps {
   productId: string;
   ticketId: string;
@@ -108,9 +131,22 @@ export function ExternalEvidenceSection({
   const router = useRouter();
   const [links, setLinks] = useState<readonly SupportTicketEvidenceLink[]>(initialLinks);
   const [fetching, setFetching] = useState(false);
+  const [linkingPosthog, setLinkingPosthog] = useState(false);
+  const [posthogUrl, setPosthogUrl] = useState("");
+  const [posthogSessionId, setPosthogSessionId] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
   const showFetchButton = evidenceFeatureEnabled && canFetchEvidence && hasConsent;
+
+  function upsertLink(updatedLink: SupportTicketEvidenceLink) {
+    setLinks((prev) => {
+      const idx = prev.findIndex((item) => item.id === updatedLink.id);
+      if (idx === -1) return [updatedLink, ...prev];
+      const next = [...prev];
+      next[idx] = updatedLink;
+      return next;
+    });
+  }
 
   async function onFetchEvidence() {
     if (!showFetchButton || fetching) return;
@@ -126,13 +162,7 @@ export function ExternalEvidenceSection({
     }
 
     const updatedLink = res.data;
-    setLinks((prev) => {
-      const idx = prev.findIndex((item) => item.id === updatedLink.id);
-      if (idx === -1) return [updatedLink, ...prev];
-      const next = [...prev];
-      next[idx] = updatedLink;
-      return next;
-    });
+    upsertLink(updatedLink);
 
     const statusErr = formatEvidenceFetchError(
       updatedLink.fetch_status,
@@ -141,6 +171,44 @@ export function ExternalEvidenceSection({
     if (statusErr) {
       setActionError(statusErr);
     }
+    router.refresh();
+  }
+
+  async function onAttachPosthog(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!showFetchButton || linkingPosthog) return;
+
+    const trimmedUrl = posthogUrl.trim();
+    const trimmedRefId = posthogSessionId.trim();
+    const parsed = SupportTicketPosthogEvidenceLinkRequestSchema.safeParse({
+      provider: "posthog",
+      external_url: trimmedUrl,
+      external_ref_id: trimmedRefId,
+    });
+    if (!parsed.success) {
+      setActionError(
+        "Link PostHog phải bắt đầu bằng https://us.posthog.com hoặc https://eu.posthog.com (tối đa 2048 ký tự, không userinfo/port) và Session ID chỉ gồm [A-Za-z0-9_-] (1–128 ký tự).",
+      );
+      return;
+    }
+
+    setLinkingPosthog(true);
+    setActionError(null);
+
+    const res = await linkTicketPosthogEvidence(productId, ticketId, {
+      external_url: parsed.data.external_url,
+      external_ref_id: parsed.data.external_ref_id,
+    });
+    setLinkingPosthog(false);
+
+    if (!res.ok) {
+      setActionError(res.error);
+      return;
+    }
+
+    upsertLink(res.data);
+    setPosthogUrl("");
+    setPosthogSessionId("");
     router.refresh();
   }
 
@@ -163,16 +231,67 @@ export function ExternalEvidenceSection({
       ) : (
         <>
           {showFetchButton ? (
-            <div className="cluster">
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={fetching}
-                onClick={onFetchEvidence}
-                data-testid="fetch-sentry-evidence-btn"
+            <div className="stack-sm">
+              <div className="cluster">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={fetching}
+                  onClick={onFetchEvidence}
+                  data-testid="fetch-sentry-evidence-btn"
+                >
+                  {fetching ? "Đang lấy bằng chứng..." : "Lấy bằng chứng"}
+                </button>
+              </div>
+
+              <form
+                onSubmit={onAttachPosthog}
+                aria-label="Gắn link PostHog"
+                className="card stack-xs"
+                data-testid="posthog-evidence-form"
               >
-                {fetching ? "Đang lấy bằng chứng..." : "Lấy bằng chứng"}
-              </button>
+                <h3>Gắn link PostHog</h3>
+                <p className="text-sm muted" data-testid="posthog-evidence-note">
+                  {POSTHOG_USER_PASTED_NOTE}. Chỉ chấp nhận{" "}
+                  <code>https://us.posthog.com</code> hoặc <code>https://eu.posthog.com</code>.
+                </p>
+                <label className="field">
+                  Link replay PostHog{" "}
+                  <input
+                    type="url"
+                    name="external_url"
+                    required
+                    maxLength={2048}
+                    value={posthogUrl}
+                    onChange={(e) => setPosthogUrl(e.target.value)}
+                    placeholder="https://us.posthog.com/project/42/replay/..."
+                    data-testid="posthog-external-url-input"
+                  />
+                </label>
+                <label className="field">
+                  PostHog Session ID{" "}
+                  <input
+                    type="text"
+                    name="external_ref_id"
+                    required
+                    maxLength={128}
+                    value={posthogSessionId}
+                    onChange={(e) => setPosthogSessionId(e.target.value)}
+                    placeholder="0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
+                    data-testid="posthog-external-ref-input"
+                  />
+                </label>
+                <div className="cluster">
+                  <button
+                    type="submit"
+                    className="btn-secondary"
+                    disabled={linkingPosthog}
+                    data-testid="attach-posthog-evidence-btn"
+                  >
+                    {linkingPosthog ? "Đang gắn link..." : "Gắn link PostHog"}
+                  </button>
+                </div>
+              </form>
             </div>
           ) : !hasConsent ? (
             <p className="text-sm muted" data-testid="evidence-consent-missing">
@@ -238,6 +357,15 @@ export function ExternalEvidenceSection({
                       </p>
                     ) : null}
 
+                    {link.provider === "posthog" ? (
+                      <p
+                        className="text-sm muted"
+                        data-testid={`evidence-link-posthog-note-${link.id}`}
+                      >
+                        {POSTHOG_USER_PASTED_NOTE}.
+                      </p>
+                    ) : null}
+
                     {safeUrl ? (
                       <p>
                         <a
@@ -246,7 +374,12 @@ export function ExternalEvidenceSection({
                           rel="noopener noreferrer"
                           data-testid={`evidence-link-url-${link.id}`}
                         >
-                          Xem chi tiết trên {link.provider === "sentry" ? "Sentry" : link.provider}
+                          Xem chi tiết trên{" "}
+                          {link.provider === "sentry"
+                            ? "Sentry"
+                            : link.provider === "posthog"
+                              ? "PostHog"
+                              : link.provider}
                         </a>
                       </p>
                     ) : link.external_url !== null ? (

@@ -247,7 +247,7 @@ AI chỉ **gợi ý**; mức độ nghiêm trọng, phản hồi gửi người 
 | Tài liệu KB | `/support/:slug/kb` | đọc `support_product:read`; ghi `support_product:write` | Tài liệu mới nhất theo `doc_key`, lọc trạng thái, xem nội dung văn bản thuần, xem trước tra cứu; org_admin tạo bản nháp, **Duyệt**, **Lưu trữ** (có xác nhận) |
 | Đề xuất sửa KB | `/support/:slug/kb/proposals` | xem `support_kb_proposal:read` (org_admin, maintainer); duyệt `support_kb_proposal:review` (org_admin) | Danh sách đề xuất theo trạng thái; **Duyệt đề xuất** / **Từ chối**. Không tự duyệt hay tự từ chối đề xuất của chính mình (nguyên tắc bốn mắt) |
 | Ticket | `/support/:slug/tickets` | `support_ticket:read` (org_admin, maintainer) | Lọc trạng thái, phân trang |
-| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB |
+| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, bằng chứng ngoài (Sentry / link PostHog), gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB |
 | Widget chat nhúng | `/embed` | Công khai, giới hạn theo `publishable_key_id` + `allowed_origins` | Khung chat CSKH nhúng vào sản phẩm qua `iframe` |
 
 Lưu ý:
@@ -257,6 +257,20 @@ Lưu ý:
 - Mã tenant và mã người dùng cuối chỉ hiển thị 8 ký tự đầu kèm `…`.
 - `viewer` không xem được ticket vì ticket có thể chứa dữ liệu của người dùng cuối.
 - Gateway CSKH tắt mặc định (`SUPPORT_GATEWAY_ENABLED`); trạng thái bật trên môi trường thật `UNVERIFIED`.
+
+### 6.1 Bằng chứng ngoài trên ticket (P8-06)
+
+- **Bật tính năng:** tắt mặc định; chỉ hoạt động khi máy chủ bật `SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true`.
+- **Quyền và điều kiện:** xem bằng chứng cần `support_ticket:read`; lấy bằng chứng Sentry hoặc gắn link PostHog cần thêm
+  `task:write` và ticket phải có chấp thuận gửi bằng chứng (`evidence_consent = true`).
+- **Sentry:** `org_admin` cấu hình connector Sentry theo từng môi trường ở `/support/:slug` (chỉ lưu `secret_ref`,
+  không lưu token dạng rõ). Trên chi tiết ticket, nhân sự bấm **Lấy bằng chứng** để đối chiếu `sentry_event_id` theo
+  đúng project/môi trường và lưu tóm tắt đã che PII.
+- **PostHog (P8-06D — gắn link thủ công):** không cần cấu hình connector hay secret và **không gọi API PostHog**. Nhân sự
+  dán trực tiếp **Link replay PostHog** (chỉ chấp nhận `https://us.posthog.com` hoặc `https://eu.posthog.com`, không
+  chứa userinfo/port, tối đa 2048 ký tự) kèm **PostHog Session ID** (`[A-Za-z0-9_-]{1,128}`). Link được lưu với trạng
+  thái `linked` (`metadata_redacted: { source: "user_pasted" }`) và mở bằng `rel="noopener noreferrer"`; Control Center
+  không tự động kiểm tra nội dung replay.
 
 ---
 
