@@ -103,7 +103,7 @@ Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục ki�
 | A6 | Migration hiện tại phải nhỏ hơn migration đầu tiên của manifest; ghi migration mong đợi sau release |
 | A7 | `release.sh --dry-run --manifest`: có `Manifest OK`, `MANUAL APPROVAL MODE`, tới `[8/8]`, không có `ERROR` |
 | A8 | Đăng ký manifest bằng image api **đang chạy**; digest phải bằng `--manifest-digest` |
-| A9 | Không còn lượt chạy `remote_coding` `QUEUED`/`RUNNING` |
+| A9 | Không còn lượt chạy `remote_coding` `QUEUED`/`RUNNING`; đếm worker hoạt động (heartbeat < 15 phút) |
 
 Truy vấn DB (A6, A9, D4, D5) chạy bằng `root` với `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` lấy từ file release-env (cùng thiết lập `backup.sh` dùng) và `psql -w` nên không bao giờ hỏi mật khẩu; script chỉ truyền đường dẫn file mật khẩu, không mở file. Release-env thiếu 3 khoá đầu thì dừng ở A3. Mã nguồn clone vào `/tmp/aidevteam-src-<X.Y>` (thư mục riêng theo release, thuộc user vận hành); nếu thư mục mặc định này do `root` để lại từ lần trước thì script xoá bằng `sudo` (chỉ đúng đường dẫn đó).
 
