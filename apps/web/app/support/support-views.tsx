@@ -1,6 +1,7 @@
 import type {
   SupportEnvironment,
   SupportProduct,
+  SupportProductConnectorConfig,
   SupportProductEnvironment,
   SupportProductRelease,
   SupportProductStatus,
@@ -15,6 +16,7 @@ import {
   EditSupportEnvironmentForm,
   EditSupportProductForm,
   RegisterSupportReleaseForm,
+  SentryConnectorConfigForm,
 } from "./support-config-forms";
 
 export interface SupportProductWithEnvCount {
@@ -38,6 +40,8 @@ export interface SupportDetailViewProps {
   canWrite?: boolean;
   canViewTickets?: boolean;
   timezone?: string | null;
+  sentryConnectorsEnabled?: boolean;
+  sentryConnectorByEnv?: Partial<Record<SupportEnvironment, SupportProductConnectorConfig | null>>;
 }
 
 const PRODUCT_STATUS_LABELS: Record<SupportProductStatus, string> = {
@@ -265,6 +269,8 @@ export function SupportDetailView({
   canWrite = false,
   canViewTickets = false,
   timezone,
+  sentryConnectorsEnabled = false,
+  sentryConnectorByEnv = {},
 }: SupportDetailViewProps) {
   const showForms = canWrite && product.status !== "archived";
   const configured = new Set(environments.map((e) => e.environment));
@@ -428,6 +434,86 @@ export function SupportDetailView({
                 )}
                 {showForms ? (
                   <RegisterSupportReleaseForm projectSlug={product.project_slug} environment={env.environment} />
+                ) : null}
+              </div>
+            );
+          })
+        )}
+      </section>
+
+      <section className="section-block stack" data-testid="support-connectors-section">
+        <h2>Connector Sentry</h2>
+        {!sentryConnectorsEnabled ? (
+          <p role="status" className="banner-info" data-testid="support-sentry-connectors-disabled">
+            Connector chưa bật trên máy chủ (<code>SUPPORT_EVIDENCE_CONNECTORS_ENABLED</code>).
+          </p>
+        ) : environments.length === 0 ? (
+          <p>Chưa có môi trường để cấu hình connector.</p>
+        ) : (
+          environments.map((env) => {
+            const cfg = sentryConnectorByEnv[env.environment] ?? null;
+            return (
+              <div
+                key={env.id}
+                className="card stack-sm"
+                data-testid={`support-sentry-connector-${env.environment}`}
+              >
+                <h3>Connector Sentry — {env.environment}</h3>
+                {cfg === null ? (
+                  <p className="text-sm muted" data-testid={`support-sentry-unconfigured-${env.environment}`}>
+                    Chưa cấu hình Connector Sentry cho môi trường {env.environment}.
+                  </p>
+                ) : (
+                  <dl className="detail-dl">
+                    <dt>Trạng thái (enabled)</dt>
+                    <dd>
+                      <span
+                        className={cfg.enabled ? "badge badge-success" : "badge badge-neutral"}
+                        data-testid={`support-sentry-enabled-${env.environment}`}
+                      >
+                        {cfg.enabled ? "Đang bật (true)" : "Đang tắt (false)"}
+                      </span>
+                    </dd>
+                    <dt>API Base URL</dt>
+                    <dd>
+                      <code data-testid={`support-sentry-api-base-url-${env.environment}`}>
+                        {cfg.api_base_url}
+                      </code>
+                    </dd>
+                    <dt>Sentry Org Slug</dt>
+                    <dd>
+                      <code data-testid={`support-sentry-org-slug-${env.environment}`}>
+                        {cfg.provider_org_slug ?? "—"}
+                      </code>
+                    </dd>
+                    <dt>Sentry Project Ref</dt>
+                    <dd>
+                      <code data-testid={`support-sentry-project-ref-${env.environment}`}>
+                        {cfg.provider_project_ref}
+                      </code>
+                    </dd>
+                    <dt>Sentry Environment</dt>
+                    <dd>
+                      <code data-testid={`support-sentry-provider-env-${env.environment}`}>
+                        {cfg.provider_environment ?? "—"}
+                      </code>
+                    </dd>
+                    <dt>Read Token Secret Ref</dt>
+                    <dd>
+                      <code data-testid={`support-sentry-secret-ref-${env.environment}`}>
+                        {cfg.read_token_secret_ref}
+                      </code>
+                    </dd>
+                    <dt>Cập nhật lần cuối</dt>
+                    <dd>{formatUtcAndVn(cfg.updated_at, timezone)}</dd>
+                  </dl>
+                )}
+                {showForms ? (
+                  <SentryConnectorConfigForm
+                    productId={product.id}
+                    environment={env}
+                    currentConfig={cfg}
+                  />
                 ) : null}
               </div>
             );

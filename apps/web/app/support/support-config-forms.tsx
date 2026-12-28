@@ -1,10 +1,12 @@
 "use client";
 
-import type {
-  SupportEnvironment,
-  SupportProduct,
-  SupportProductEnvironment,
-  SupportProductRelease,
+import {
+  SENTRY_DEFAULT_API_BASE_URL,
+  type SupportEnvironment,
+  type SupportProduct,
+  type SupportProductConnectorConfig,
+  type SupportProductEnvironment,
+  type SupportProductRelease,
 } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
@@ -563,6 +565,182 @@ export function RegisterSupportReleaseForm({
         error={error}
         success={success}
         testIdPrefix={`support-release-create-${environment}`}
+      />
+    </form>
+  );
+}
+
+export interface SentryConnectorConfigFormPayload {
+  enabled: boolean;
+  api_base_url: string;
+  provider_org_slug: string;
+  provider_project_ref: string;
+  provider_environment: string | null;
+  read_token_secret_ref: string;
+}
+
+export async function putSentryConnectorConfig(
+  productId: string,
+  envId: string,
+  payload: SentryConnectorConfigFormPayload,
+) {
+  return sendJson<SupportProductConnectorConfig>(
+    "PUT",
+    `/api/support/products/${encodeURIComponent(productId)}/environments/${encodeURIComponent(envId)}/connectors/sentry`,
+    payload,
+  );
+}
+
+export function SentryConnectorConfigForm({
+  productId,
+  environment,
+  currentConfig,
+}: {
+  productId: string;
+  environment: SupportProductEnvironment;
+  currentConfig: SupportProductConnectorConfig | null;
+}) {
+  const router = useRouter();
+  const errorId = useId();
+  const hintId = useId();
+  const env = environment.environment;
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const d = new FormData(form);
+    const providerEnv = String(d.get("provider_environment") ?? "").trim();
+    const payload: SentryConnectorConfigFormPayload = {
+      enabled: d.get("enabled") === "on",
+      api_base_url: String(d.get("api_base_url") ?? "").trim(),
+      provider_org_slug: String(d.get("provider_org_slug") ?? "").trim(),
+      provider_project_ref: String(d.get("provider_project_ref") ?? "").trim(),
+      provider_environment: providerEnv.length > 0 ? providerEnv : null,
+      read_token_secret_ref: String(d.get("read_token_secret_ref") ?? "").trim(),
+    };
+
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    const r = await putSentryConnectorConfig(productId, environment.id, payload);
+    setSubmitting(false);
+    if (!r.ok) {
+      setError(r.error);
+      return;
+    }
+
+    const secretInput = form.elements.namedItem("read_token_secret_ref");
+    if (secretInput instanceof HTMLInputElement) secretInput.value = "";
+    setSuccess(`Đã lưu cấu hình Connector Sentry cho môi trường ${env}.`);
+    router.refresh();
+  }
+
+  return (
+    <form
+      onSubmit={onSubmit}
+      aria-label={`Cấu hình Connector Sentry cho ${env}`}
+      className="card stack"
+      data-testid={`sentry-connector-form-${env}`}
+    >
+      <h4>Cấu hình Connector Sentry ({env})</h4>
+      <label className="cluster">
+        <input
+          type="checkbox"
+          name="enabled"
+          defaultChecked={currentConfig?.enabled ?? false}
+          data-testid={`sentry-connector-enabled-input-${env}`}
+        />
+        <span>Bật Connector Sentry cho môi trường {env}</span>
+      </label>
+      <div className="form-inline">
+        <label className="field">
+          API Base URL{" "}
+          <input
+            type="text"
+            name="api_base_url"
+            required
+            maxLength={255}
+            defaultValue={currentConfig?.api_base_url ?? SENTRY_DEFAULT_API_BASE_URL}
+            spellCheck={false}
+            placeholder={SENTRY_DEFAULT_API_BASE_URL}
+            aria-describedby={error ? errorId : undefined}
+            data-testid={`sentry-connector-api-base-url-${env}`}
+          />
+        </label>
+        <label className="field">
+          Sentry Org Slug{" "}
+          <input
+            type="text"
+            name="provider_org_slug"
+            required
+            maxLength={128}
+            defaultValue={currentConfig?.provider_org_slug ?? ""}
+            spellCheck={false}
+            placeholder="vd: my-sentry-org"
+            data-testid={`sentry-connector-org-slug-${env}`}
+          />
+        </label>
+        <label className="field">
+          Sentry Project Ref (ID số){" "}
+          <input
+            type="text"
+            name="provider_project_ref"
+            required
+            maxLength={128}
+            defaultValue={currentConfig?.provider_project_ref ?? ""}
+            spellCheck={false}
+            placeholder="vd: 4500000000000001"
+            data-testid={`sentry-connector-project-ref-${env}`}
+          />
+        </label>
+        <label className="field">
+          Sentry Environment (tuỳ chọn){" "}
+          <input
+            type="text"
+            name="provider_environment"
+            maxLength={64}
+            defaultValue={currentConfig?.provider_environment ?? ""}
+            spellCheck={false}
+            placeholder={`vd: ${env}`}
+            data-testid={`sentry-connector-provider-env-${env}`}
+          />
+        </label>
+      </div>
+      <label className="field">
+        Tham chiếu secret chỉ đọc (<code>read_token_secret_ref</code>){" "}
+        <input
+          type="text"
+          name="read_token_secret_ref"
+          required
+          maxLength={128}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="env:AIDEV_SECRET_SUPPORT_… hoặc file:/run/secrets/support-…"
+          aria-describedby={hintId}
+          data-testid={`sentry-connector-secret-ref-input-${env}`}
+        />
+      </label>
+      <p id={hintId} className="muted">
+        {SECRET_REF_HINT}
+      </p>
+      <div className="cluster">
+        <button
+          type="submit"
+          className="btn-primary"
+          disabled={submitting}
+          data-testid={`sentry-connector-submit-${env}`}
+        >
+          {submitting ? "Đang lưu..." : "Lưu cấu hình Sentry"}
+        </button>
+      </div>
+      <FormFeedback
+        errorId={errorId}
+        error={error}
+        success={success}
+        testIdPrefix={`sentry-connector-${env}`}
       />
     </form>
   );
