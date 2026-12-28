@@ -159,6 +159,7 @@ sql="${@: -1}"
 case "$sql" in
   *schema_migrations*) echo "${FAKE_MIG:-0046|fake_previous}" ;;
   *agent_runs*) echo "${FAKE_INFLIGHT:-0}" ;;
+  *"15 minutes"*) echo "${FAKE_ACTIVE_WORKERS:-1}" ;;
   *last_heartbeat_at*) echo "${FAKE_HB:-1}" ;;
   *worker_instances*) echo "${FAKE_WORKERS:-1}" ;;
 esac
