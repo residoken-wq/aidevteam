@@ -4,6 +4,7 @@ import {
   ApprovalQueuesResponseSchema,
   ApprovalSchema,
   buildApproveLink,
+  buildApprovalQueueProjectTrainOverrides,
   buildApprovalQueueTrainWindow,
   derivePendingReleaseStatus,
   evaluateApprovalWindow,
@@ -12,8 +13,11 @@ import {
   safePipelineRunUrl,
   safePullRequestUrl,
 } from "./approval";
-import type { ReleasePolicyV1_0_3 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_3, ReleasePolicyV1_0_4 } from "./release-policy";
+import {
+  RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
+} from "./release-policy.fixture";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
 
 function makePolicy(ttlMinutes: number | null = 120): ReleasePolicyV1_0_3 {
@@ -273,6 +277,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
       is_before_cutoff: false,
       reason: null,
     },
+    project_train_overrides: [],
     trains: [
       {
         project_slug: "proj-a",
@@ -489,5 +494,195 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     );
     expect(badWin.available).toBe(false);
     expect(badWin.reason).toBe("policy_missing");
+  });
+
+  it("buildApprovalQueueTrainWindow computes global windows under 1.0.4 even with overrides", () => {
+    const policy104 = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4 & {
+      release_train: {
+        project_overrides: Array<{
+          org_slug: string;
+          project_slug: string;
+          max_batches_per_project_per_day: number;
+          windows: string[];
+          reason: string;
+          approved_by: number;
+          expires_on: string;
+        }>;
+      };
+    };
+    policy104.release_train.project_overrides = [
+      {
+        org_slug: "org-a",
+        project_slug: "proj-once",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Single batch pilot",
+        approved_by: 228839459,
+        expires_on: "2026-12-28",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "Frozen",
+        approved_by: 228839459,
+        expires_on: "2027-01-15",
+      },
+    ];
+
+    const atDec29 = new Date("2026-12-29T01:00:00.000Z"); // 08:00 +07; proj-once expired, proj-frozen frozen
+    const win104 = buildApprovalQueueTrainWindow(
+      { ok: true, policy: policy104, version: "1.0.4" },
+      atDec29,
+    );
+    expect(win104).toEqual({
+      available: true,
+      train_date: "2026-12-29",
+      timezone: "Asia/Ho_Chi_Minh",
+      execution_time_local: "09:00",
+      cutoff_at: "2026-12-29T02:00:00.000Z",
+      is_before_cutoff: true,
+      reason: null,
+      windows: [
+        {
+          execution_time_local: "09:00",
+          cutoff_at: "2026-12-29T02:00:00.000Z",
+          is_before_cutoff: true,
+        },
+        {
+          execution_time_local: "17:00",
+          cutoff_at: "2026-12-29T10:00:00.000Z",
+          is_before_cutoff: true,
+        },
+      ],
+    });
+  });
+
+  it("buildApprovalQueueProjectTrainOverrides scopes by org, derives states, omits reason/approved_by, and returns [] under 1.0.3", () => {
+    expect(
+      buildApprovalQueueProjectTrainOverrides({
+        policyResult: { ok: true, policy: makePolicy(120), version: "1.0.3" },
+        orgSlug: "org-a",
+        now,
+      }),
+    ).toEqual([]);
+
+    const policy104 = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4 & {
+      release_train: {
+        project_overrides: Array<{
+          org_slug: string;
+          project_slug: string;
+          max_batches_per_project_per_day: number;
+          windows: string[];
+          reason: string;
+          approved_by: number;
+          expires_on: string;
+        }>;
+      };
+    };
+    policy104.release_train.project_overrides = [
+      {
+        org_slug: "org-a",
+        project_slug: "proj-active",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Internal pilot reason text",
+        approved_by: 228839459,
+        expires_on: "2027-01-15",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-expired",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        reason: "Expired reason text",
+        approved_by: 228839459,
+        expires_on: "2026-12-28",
+      },
+      {
+        org_slug: "org-a",
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "Freeze reason text",
+        approved_by: 228839459,
+        expires_on: "2027-01-20",
+      },
+      {
+        org_slug: "org-b",
+        project_slug: "proj-secret-b",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "Org B only",
+        approved_by: 228839459,
+        expires_on: "2027-01-20",
+      },
+    ];
+
+    const atDec29 = new Date("2026-12-29T01:00:00.000Z");
+    const orgAOverrides = buildApprovalQueueProjectTrainOverrides({
+      policyResult: { ok: true, policy: policy104, version: "1.0.4" },
+      orgSlug: "org-a",
+      now: atDec29,
+    });
+    expect(orgAOverrides).toEqual([
+      {
+        project_slug: "proj-active",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        expires_on: "2027-01-15",
+        state: "active",
+      },
+      {
+        project_slug: "proj-expired",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        expires_on: "2026-12-28",
+        state: "expired",
+      },
+      {
+        project_slug: "proj-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        expires_on: "2027-01-20",
+        state: "frozen",
+      },
+    ]);
+    expect(JSON.stringify(orgAOverrides)).not.toContain("proj-secret-b");
+    expect(JSON.stringify(orgAOverrides)).not.toContain("reason");
+    expect(JSON.stringify(orgAOverrides)).not.toContain("approved_by");
+
+    expect(
+      buildApprovalQueueProjectTrainOverrides({
+        policyResult: { ok: true, policy: policy104, version: "1.0.4" },
+        orgSlug: null,
+        now: atDec29,
+      }),
+    ).toEqual([]);
+
+    // Horizon > 90 days fails closed for both global train window and overrides list
+    const tooFarPolicy = structuredClone(policy104);
+    tooFarPolicy.release_train.project_overrides[0]!.expires_on = "2027-06-01";
+    const tooFarWin = buildApprovalQueueTrainWindow(
+      { ok: true, policy: tooFarPolicy, version: "1.0.4" },
+      atDec29,
+    );
+    expect(tooFarWin).toEqual({
+      available: false,
+      train_date: null,
+      timezone: null,
+      execution_time_local: null,
+      cutoff_at: null,
+      is_before_cutoff: null,
+      reason: "policy_invalid",
+    });
+    expect(
+      buildApprovalQueueProjectTrainOverrides({
+        policyResult: { ok: true, policy: tooFarPolicy, version: "1.0.4" },
+        orgSlug: "org-a",
+        now: atDec29,
+      }),
+    ).toEqual([]);
   });
 });
