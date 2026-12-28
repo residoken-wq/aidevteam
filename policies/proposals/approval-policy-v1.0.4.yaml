@@ -39,12 +39,12 @@ release_train:
   # Cấu trúc mỗi entry khi Owner cấp override (tất cả trường đều bắt buộc; không trùng cặp org_slug + project_slug):
   # - org_slug: <org-slug>                # slug của org (^[a-z0-9][a-z0-9-]{1,62}$)
   #   project_slug: <project-slug>        # slug của project thuộc org đó (^[a-z0-9][a-z0-9-]{1,62}$)
-  #   max_trains_per_day: 1             # số nguyên: 1 <= max_trains_per_day <= max_batches_per_project_per_day, bằng windows.length
-  #   windows:                          # tập con không rỗng của execution_windows_local, tăng dần, không thêm giờ mới
+  #   max_batches_per_project_per_day: 1  # số nguyên: 0 <= giá trị <= release_train.max_batches_per_project_per_day, bằng windows.length; 0 = tạm khoá train (Q4)
+  #   windows:                          # tập con của execution_windows_local, tăng dần, không thêm giờ mới; [] chỉ khi giá trị trên là 0
   #   - '09:00'
   #   reason: '<lý do nghiệp vụ>'        # chuỗi không rỗng
   #   approved_by: 228839459            # GitHub numeric user ID của Owner (thuộc allowed_approver_user_ids)
-  #   expires_on: 'YYYY-MM-DD'          # ngày hết hạn override (bắt buộc; quá hạn -> fail closed)
+  #   expires_on: 'YYYY-MM-DD'          # bắt buộc; tối đa 90 ngày kể từ hôm nay (Q7); quá hạn -> fail closed (Q3)
   project_overrides: []  # CHƯA CẤU HÌNH — mặc định rỗng
   applicable_severities:
   - SEV3

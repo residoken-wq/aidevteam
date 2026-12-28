@@ -48,7 +48,7 @@ release_train:
   project_overrides:
   - org_slug: example-org
     project_slug: example-project
-    max_trains_per_day: 1
+    max_batches_per_project_per_day: 1
     windows:
     - '09:00'
     reason: 'Giảm tần suất deploy production xuống 1 lô/ngày trong giai đoạn pilot'
@@ -58,11 +58,11 @@ release_train:
 
 Ý nghĩa từng trường:
 - `org_slug` + `project_slug`: khoá định danh project theo cặp `(org_slug, project_slug)` (khớp định dạng slug `^[a-z0-9][a-z0-9-]{1,62}$` trong `packages/contracts/src/common.ts` và `packages/db/src/admin.ts`). Dùng cả `org_slug` lẫn `project_slug` để tránh nhầm giữa hai org có cùng `project_slug`.
-- `max_trains_per_day`: số lô release train tối đa mỗi ngày của project đó (`packages/contracts/src/release-policy.ts` hiện dùng tên trường toàn cục là `max_batches_per_project_per_day`; xem câu hỏi Q2 về thống nhất tên trường).
+- `max_batches_per_project_per_day`: số lô release train tối đa mỗi ngày của project đó. Cùng tên với trường toàn cục `release_train.max_batches_per_project_per_day` (Owner chọn ở Q2). Giá trị `0` kèm `windows: []` nghĩa là **tạm khoá release train** của project (Q4).
 - `windows`: danh sách khung giờ (`HH:MM`) áp dụng riêng cho project.
 - `reason`: lý do nghiệp vụ/kỹ thuật của override (chuỗi không rỗng).
 - `approved_by`: GitHub numeric user ID của Owner đã phê duyệt override đó.
-- `expires_on`: ngày hết hạn (`YYYY-MM-DD`, tính theo `policy.timezone`).
+- `expires_on`: ngày hết hạn (`YYYY-MM-DD`, tính theo `policy.timezone`). Không được xa hơn **90 ngày** so với ngày hiện tại (Q7).
 
 Khi `project_overrides` là `[]`, hoặc project không có entry nào trong `project_overrides`, hệ thống dùng nguyên `release_train.max_batches_per_project_per_day` (`2`) và `release_train.execution_windows_local` (`['09:00', '17:00']`) — **tương đương hoàn toàn `1.0.3`**.
 
@@ -71,9 +71,10 @@ Khi `project_overrides` là `[]`, hoặc project không có entry nào trong `pr
 ## 3. Ràng buộc an toàn và quản trị
 
 1. **Chỉ được giảm hoặc giữ tối đa bằng trần toàn cục:**
-   - `1 <= max_trains_per_day <= release_train.max_batches_per_project_per_day` (hiện trần toàn cục là `2`).
-   - `max_trains_per_day` phải bằng `windows.length` (giữ nguyên nguyên tắc `one_manifest_per_project_per_window` của `1.0.3`, không tách 2 lô vào cùng 1 khung).
-   - Override **không được** dùng để tăng số lô/ngày vượt quá `max_batches_per_project_per_day`.
+   - `0 <= max_batches_per_project_per_day <= release_train.max_batches_per_project_per_day` (hiện trần toàn cục là `2`).
+   - `0` chỉ hợp lệ khi `windows: []`: project bị **tạm khoá release train**, mọi lệnh mở train và deploy gate cho lô `release_train` của project đó bị từ chối với mã `project_train_frozen` (Q4). Hotfix SEV1/SEV2 đi luồng riêng theo `emergency_hotfix`, không bị khoá.
+   - `max_batches_per_project_per_day` phải bằng `windows.length` (giữ nguyên nguyên tắc `one_manifest_per_project_per_window` của `1.0.3`, không tách 2 lô vào cùng 1 khung).
+   - Override **không được** dùng để tăng số lô/ngày vượt quá `release_train.max_batches_per_project_per_day`.
 2. **Tập con của khung giờ toàn cục, không thêm giờ mới:**
    - Mọi phần tử trong `windows` phải thuộc `release_train.execution_windows_local` (hiện chỉ có `'09:00'` và `'17:00'`).
    - Các phần tử trong `windows` phải theo thứ tự tăng dần nghiêm ngặt và không trùng lặp.
@@ -82,7 +83,7 @@ Khi `project_overrides` là `[]`, hoặc project không có entry nào trong `pr
    - Mọi PR sửa `policies/approval-policy.yaml` đều phải do Owner review và merge theo `SELF_MERGE_POLICY.md`.
    - Giá trị `approved_by` phải là GitHub numeric user ID nằm trong `allowed_approver_user_ids` (và khớp `owner_decision.github_owner_user_id`, hiện là `228839459`). Không chấp nhận ID của bot/AI hoặc thành viên khác.
 4. **Bắt buộc có hạn dùng (`expires_on`):**
-   - Không có override vô thời hạn. Khi gần hết hạn, nếu vẫn cần duy trì thì Owner phải duyệt PR gia hạn `expires_on` mới hoặc gỡ entry để quay về mặc định toàn cục.
+   - Không có override vô thời hạn. `expires_on` không được xa hơn 90 ngày so với ngày hiện tại theo `policy.timezone` tại lúc nạp policy; vi phạm → `policy_invalid` (fail closed, Q7). Khi gần hết hạn, nếu vẫn cần duy trì thì Owner phải duyệt PR gia hạn `expires_on` mới hoặc gỡ entry để quay về mặc định toàn cục.
 5. **Duy nhất theo `(org_slug, project_slug)`:**
    - Không cho phép 2 entry trùng cặp `(org_slug, project_slug)` trong `project_overrides`.
 
@@ -99,8 +100,8 @@ Parser (`parseReleasePolicy`) và các evaluator (`planReleaseTrainWindows`, `ev
 | Tình huống | Hành vi fail closed đề xuất |
 |---|---|
 | **`policy_version` lạ / không khớp phiên bản hiệu lực** | Trả `policy_version_unsupported`. `openReleaseTrain` từ chối mở train; `evaluateDeployGate` trả `policy_version_mismatch` và chặn deploy. |
-| **Schema `project_overrides` sai** (thiếu `org_slug`, `project_slug`, `max_trains_per_day`, `windows`, `reason`, `approved_by`, `expires_on`; `windows` chứa giờ ngoài `execution_windows_local`; không tăng dần; `max_trains_per_day !== windows.length`; trùng `(org_slug, project_slug)`; `approved_by` không phải Owner hợp lệ) | Toàn bộ file policy trả `policy_invalid` — **không** bỏ qua entry lỗi để chạy tiếp. Mọi lệnh mở train và deploy gate đều bị chặn. |
-| **Override hết hạn (`today_local > expires_on`)** | **Fail closed** (không âm thầm fallback về 2 lô/ngày của mặc định toàn cục, tránh tự động nới giới hạn khi Owner chưa gia hạn hoặc chưa gỡ override). Đề xuất mã lý do riêng, ví dụ `project_override_expired`, chặn `openReleaseTrain` và `evaluateDeployGate`, ghi audit. *(Xem câu hỏi Q3 để Owner xác nhận lựa chọn này so với fallback.)* |
+| **Schema `project_overrides` sai** (thiếu `org_slug`, `project_slug`, `max_batches_per_project_per_day`, `windows`, `reason`, `approved_by`, `expires_on`; `windows` chứa giờ ngoài `execution_windows_local`; không tăng dần; `max_batches_per_project_per_day !== windows.length`; trùng `(org_slug, project_slug)`; `approved_by` không phải Owner hợp lệ) | Toàn bộ file policy trả `policy_invalid` — **không** bỏ qua entry lỗi để chạy tiếp. Mọi lệnh mở train và deploy gate đều bị chặn. |
+| **Override hết hạn (`today_local > expires_on`)** | **Fail closed** (không âm thầm fallback về 2 lô/ngày của mặc định toàn cục, tránh tự động nới giới hạn khi Owner chưa gia hạn hoặc chưa gỡ override). Đề xuất mã lý do riêng, ví dụ `project_override_expired`, chặn `openReleaseTrain` và `evaluateDeployGate`, ghi audit. *(Owner chọn fail closed ở Q3, 28/12/2026.)* |
 | **Project không khớp trong runtime / thiếu ngữ cảnh project** | - Nếu project không có entry trong `project_overrides`: dùng cấu hình toàn cục (`max_batches_per_project_per_day`, `execution_windows_local`).<br>- Nếu caller gọi hàm giải quyết policy theo project nhưng thiếu `org_slug` hoặc `project_slug` (hoặc `manifest.project_slug` không khớp project trong DB): fail closed (`project_context_missing` / `project_mismatch`), tuyệt đối không chỉ so khớp `project_slug` mà bỏ qua `org_slug`.<br>- Nếu trong file policy có entry trỏ tới `(org_slug, project_slug)` không tồn tại trong DB: có thể thêm check cảnh báo/chặn trong admin CLI hoặc CI kiểm tra policy; tại runtime không tự áp dụng nhầm cho project khác. |
 | **Train đã mở trước khi override siết lại** | Nếu một train đã mở hoặc gắn manifest ở khung `17:00` nhưng override hiệu lực của project chỉ còn `['09:00']`, `evaluateDeployGate` kiểm tra `train.trainWindow` đối chiếu tập `windows` hiệu lực của chính project đó và chặn với `train_window_invalid`. |
 
@@ -159,14 +160,18 @@ Việc đưa `1.0.4` vào áp dụng phải tách thành các bước rõ ràng,
 
 ---
 
-## 7. Danh sách câu hỏi Owner cần chốt
+## 7. Quyết định của Owner (28/12/2026, form trong phiên)
 
-| # | Câu hỏi | Các phương án | Đề xuất | Trạng thái |
-|---|---|---|---|---|
-| **Q1** | Khi nào triển khai và kích hoạt `1.0.4`? (D-2026-12-21-24 ghi nhận chưa cần ở thời điểm 21/12/2026; 27/12/2026 yêu cầu soạn sẵn đề xuất) | **A.** Giữ ở trạng thái đề xuất cho tới khi có project pilot thật sự cần giới hạn 1 lô/ngày<br>**B.** Triển khai code hỗ trợ ngay để sẵn sàng kích hoạt | **A** (tránh đổi evaluator khi chưa có nhu cầu thực tế) | `CHƯA CẤU HÌNH` |
-| **Q2** | Thống nhất tên trường số lô tối đa trong `project_overrides`? | **A.** Dùng `max_trains_per_day` (như mô tả bài toán MO-14)<br>**B.** Dùng `max_batches_per_project_per_day` (trùng tên trường toàn cục trong `release_train`) | **B** nếu ưu tiên đồng nhất schema `1.0.3`, hoặc **A** nếu giữ đúng tên ngắn gọn trong đề xuất MO-14 — cần Owner chọn dứt điểm trước khi viết Zod schema | `CHƯA CẤU HÌNH` |
-| **Q3** | Hành vi khi một entry trong `project_overrides` bị quá hạn `expires_on`? | **A.** **Fail closed hoàn toàn**: từ chối mở train và chặn deploy cho project đó cho tới khi Owner gia hạn hoặc gỡ override<br>**B.** Tự động quay về mặc định toàn cục (`2` lô/ngày) và chỉ ghi cảnh báo | **A** (fail closed, không tự nới giới hạn khi Owner chưa xác nhận) | `CHƯA CẤU HÌNH` |
-| **Q4** | Có cho phép đặt `max_trains_per_day: 0` (với `windows: []`) để tạm khoá release train của một project không? | **A.** Không — tối thiểu `1` (muốn dừng hẳn thì không mở train hoặc tắt theo cơ chế khác)<br>**B.** Cho phép `0` để tạm đóng băng release train theo project | **A** (giữ invariant `windows` không rỗng giống `1.0.3`; tạm dừng vẫn kiểm soát bằng `openReleaseTrain` thủ công) | `CHƯA CẤU HÌNH` |
-| **Q5** | Khi project bị override chỉ còn 1 khung giờ (ví dụ `['09:00']`), lệnh `admin release train open` có bắt buộc truyền `--window` không? | **A.** Vẫn bắt buộc `--window HH:MM` (tránh nhầm lẫn vận hành)<br>**B.** Cho phép tự chọn khung duy nhất giống logic `1.0.2` trong `openReleaseTrain` | **A** (rõ ràng, tránh mở nhầm khung khi cấu hình thay đổi) | `CHƯA CẤU HÌNH` |
-| **Q6** | Xử lý chuyển tiếp các `release_manifest` đang gắn `policy_version: "1.0.3"` tại thời điểm chuyển sang `1.0.4`? | **A.** Manifest mở mới sau giờ kích hoạt phải dùng `1.0.4`; manifest `1.0.3` đã tạo trước đó phải tạo lại hoặc phát hành xong trước khi merge PR kích hoạt<br>**B.** Cho phép evaluator chấp nhận manifest `1.0.3` trong thời gian ân hạn | **A** (đơn giản, nhất quán với `manifestMatchesEffectivePolicy` hiện tại) | `CHƯA CẤU HÌNH` |
-| **Q7** | Có đặt trần thời hạn tối đa cho mỗi lần cấp `expires_on` (ví dụ tối đa 30 hoặc 90 ngày) và danh sách project cụ thể cần override ngay khi kích hoạt? | **A.** Đặt trần (vd 90 ngày) và điền danh sách project khi kích hoạt<br>**B.** Không giới hạn cứng số ngày trong schema, chỉ bắt buộc có `expires_on` | **A** (đặc biệt danh sách project cần override hiện là `CHƯA CẤU HÌNH`) | `CHƯA CẤU HÌNH` |
+| # | Câu hỏi | Owner chọn |
+|---|---|---|
+| **Q1** | Khi nào triển khai và kích hoạt `1.0.4`? | **Triển khai code hỗ trợ ngay** để sẵn sàng kích hoạt. Việc **kích hoạt** (copy file vào `policies/approval-policy.yaml`, điền `effective_date`, `owner_decision`) vẫn là PR riêng do Owner merge |
+| **Q2** | Tên trường số lô tối đa trong `project_overrides` | **`max_batches_per_project_per_day`** (trùng tên trường toàn cục) |
+| **Q3** | Override quá hạn `expires_on` | **Fail closed**: chặn mở train và deploy gate của project đó (`project_override_expired`) tới khi Owner gia hạn hoặc gỡ override |
+| **Q4** | Cho phép `0` lô/ngày với `windows: []`? | **Cho phép**: tạm khoá release train của project (`project_train_frozen`) |
+| **Q5** | `--window` bắt buộc khi project chỉ còn 1 khung? | **Vẫn bắt buộc** |
+| **Q6** | Manifest `1.0.3` đang mở lúc chuyển sang `1.0.4` | **Không có thời gian ân hạn**: manifest `1.0.3` phải phát hành xong hoặc tạo lại trước khi merge PR kích hoạt |
+| **Q7** | Trần thời hạn override | **90 ngày** |
+
+Ghi chú diễn giải của Claude (Owner xác nhận khi review):
+- Q4: hotfix SEV1/SEV2 không bị khoá vì đi luồng `emergency_hotfix` riêng, Owner duyệt từng lần.
+- Q7: trần 90 ngày tính từ ngày hiện tại lúc nạp policy (file không có ngày cấp override).
