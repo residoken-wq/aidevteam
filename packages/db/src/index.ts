@@ -25,6 +25,17 @@ export {
   type RunEventsRetentionOptions,
   type RunEventsRetentionResult,
 } from "./run-events-retention";
+export {
+  DEFAULT_WORKER_INSTANCE_RETENTION_BATCH_SIZE,
+  DEFAULT_WORKER_INSTANCE_RETENTION_DAYS,
+  MAX_WORKER_INSTANCE_RETENTION_DAYS,
+  MIN_WORKER_INSTANCE_RETENTION_DAYS,
+  parseWorkerInstanceRetentionArgs,
+  purgeExpiredWorkerInstances,
+  validateWorkerInstanceRetentionDays,
+  type WorkerInstanceRetentionOptions,
+  type WorkerInstanceRetentionResult,
+} from "./worker-instance-retention";
 export type { Pool, PoolClient } from "pg";
 export {
   DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,
