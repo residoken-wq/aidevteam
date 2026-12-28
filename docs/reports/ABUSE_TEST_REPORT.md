@@ -229,3 +229,52 @@ Mỗi chốt `org_id` được tạm bỏ cục bộ, chạy `vitest run test/in
 ### Owner cần kiểm tra (P10-02C)
 
 - Không phát hiện lỗ hổng cách ly tenant mới nào trên bề mặt API `0.10–0.13` (`0` ca `it.fails`). Tiếp tục giữ `multi-org-regression-2.test.ts` trong CI `test:integration` và bổ sung ca mới khi phát sinh endpoint sau `0.14`.
+
+---
+
+## P10-01F (Evidence connector Sentry — P8-06C)
+
+- **File test mới:**
+  - [abuse-support-evidence.test.ts](../../apps/api/test/integration/abuse-support-evidence.test.ts) (13 ca tích hợp, `fetch` luôn bị stub, không gọi mạng thật)
+- **Phạm vi route (P8-06C, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true`):**
+  - `support/products/:id/environments/:envId/connectors/sentry` (`GET`, `PUT`)
+  - `support/products/:id/tickets/:ticketId/evidence-links` (`GET`, `POST`)
+- Không lặp lại các ca đã có ở `support-evidence.test.ts` (7 ca) và `sentry-client.test.ts` (unit).
+
+### Bảng ca test → kết quả thật (`13/13 PASS`, 0 `it.fails`)
+
+| # | Nhóm / Ca kiểm thử | Kỳ vọng | Kết quả thật |
+|---|---|---|---|
+| 1 | **PUT — `api_base_url` kiểu SSRF** (26 biến thể: `http:`, `localhost`, `127.0.0.1`, `169.254.169.254`, `10.x`, `[::1]`, userinfo, wildcard, path/query/fragment, `/` cuối, punycode, ký tự Cyrillic giống `y`, `sentry.io.evil…`, `de.sentry.io`, `HTTPS://SENTRY.IO`, `:443`, `:8443`, khoảng trắng/xuống dòng, `file:`, `javascript:`, `//sentry.io`, rỗng, > 255 ký tự) | `422`, không có dòng config, `fetch` 0 lần | **PASS** |
+| 2 | **PUT — `secret_ref` injection** (18 biến thể: `env:AIDEV_SECRET_FOO` thiếu `SUPPORT_`, chữ thường, `env:PATH`, `file:/run/secrets/../etc/passwd`, `support-../..`, `file:/etc/shadow`, `db:`, khoảng trắng/xuống dòng/null byte/`;`, token giả dạng plaintext, rỗng, number/null/array/object) | `422`, response không echo token hay `/etc/`, không có dòng | **PASS** |
+| 3 | **PUT — field quá dài/thừa, sai kiểu body, non-JSON** | slug/ref/env vượt biên hoặc có `../`, `/`, `%2F`, null byte; `org_id`/`product_id`/`id`/`provider`/`read_token` thừa; body mảng; `__proto__` → `422`; body > 100 KB → `413`; `text/plain`, form, XML → `415` | **PASS** (không có dòng, không ô nhiễm prototype) |
+| 4 | **PUT — xác thực, CSRF, RBAC** | không session `401`; thiếu/sai `Origin` `403`; `viewer`/`maintainer` `403` | **PASS** (không có dòng) |
+| 5 | **PUT/GET — cross-org, lệch cặp product/env, ID không phải UUID** | `404` cho cả 8 tổ hợp (Org A ↔ Org B, product A2 + env A1, `not-a-uuid`, `..%2F..%2Fetc`, UUID không tồn tại) | **PASS** (không có dòng ở cả 3 env) |
+| 6 | **PUT — product `archived`** | `409 support_product_archived`, dòng cũ giữ nguyên, `GET` vẫn đọc được | **PASS** |
+| 7 | **POST — `sentry_event_id` sai dạng trong evidence của ticket** (16 biến thể ghi thẳng vào DB, bỏ qua schema embed: `../`, `%2F`, `/../`, không phải hex, 33/31 ký tự, `{uuid}`, khoảng trắng, `\n`, `?x=1`, rỗng, number/null/array/object) | `422 invalid_sentry_event_id`, `fetch` 0 lần, 0 evidence link, audit `evidence_fetch_failed` với `external_ref_id = null` | **PASS** |
+| 8 | **POST — giả mạo body** (`posthog`, thêm `sentry_event_id`, `external_ref_id`, `api_base_url`, `org_id`, `{}`, mảng; `text/plain`) | `422` / `415`, `fetch` 0 lần | **PASS** |
+| 9 | **POST — chuẩn hoá & idempotent** (chữ hoa, dạng UUID, 4 POST đồng thời) | cùng 1 dòng (`external_ref_id` hex thường), lần đầu `201`, sau đó `200`, URL gọi luôn là `https://sentry.io/api/0/projects/<org>/<project>/events/<hex>/` | **PASS** (1 dòng, 8 lần gọi đúng URL, không `500`) |
+| 10 | **POST — lệch scope** (`projectID` có số 0 đầu, có khoảng trắng, project khác; tag `environment` khác hoa thường, khác giá trị, trùng 2 giá trị, `null`, thiếu, key `Environment`) | `scope_mismatch`, `summary`/`metadata`/`external_url` = `null`, xoá cả evidence đã link trước đó, không lưu tiêu đề/PII; `projectID` dạng number → `failed`/`invalid_response` | **PASS** |
+| 11 | **POST — payload upstream độc** | tiêu đề ~9 KB kèm email/SĐT/CCCD/token GitHub/JWT/URL có mật khẩu → cắt ≤ 2000 ký tự và redact; tiêu đề > 10 000 ký tự, null byte ở title/platform/tag, 201 tag, tag value là object, `projectID` 65 ký tự → `failed`/`invalid_response`; JSON lồng 60 tầng, `user`/`entries`/`contexts` bị loại, `metadata_redacted` đúng 6 key, `groupID` chứa email → không tạo `external_url`; HTML/script giữ dạng text trong JSON | **PASS** (không có null byte trong DB) |
+| 12 | **POST — upstream 3xx** (`301/302/303/307/308` có `Location` tới `169.254.169.254`) và lỗi `fetch` kiểu undici "unexpected redirect" | `failed`/`redirect_blocked`, `fetch` 1 lần với `redirect: "error"`, không đi theo `Location`, dòng đã `linked` trước đó bị ghi đè, không còn tiêu đề cũ | **PASS** |
+| 13 | **Audit chỉ chứa ID** (`support_connector.configured`, `support_ticket.evidence_linked`, `support_ticket.evidence_fetch_failed`, `security.secret_like_rejected`) | key metadata nằm trong allowlist ID/mã lỗi; không có `sentry.io`, `http`, token, `secret_ref`, `Bearer`, tiêu đề, PII, `<script`, `etc/passwd`, org slug Sentry | **PASS** |
+
+### Kiểm tra ngược (Mutation checks — P10-01F)
+
+Sửa tạm `apps/api/src/support/evidence/sentry-client.ts`, chạy lại file test, rồi khôi phục bằng `git checkout -- <file>`:
+
+1. **Bỏ `redact()` trên tiêu đề** (`buildRedactedSentryEvidence`): **FAIL** ca 11. Đã khôi phục.
+2. **Bỏ chặn status 3xx** (`fetchEvent`): **FAIL** ca 12. Đã khôi phục.
+3. **Nới so khớp `projectID`** (trim và bỏ số 0 đầu): **FAIL** ca 10. Đã khôi phục.
+
+### Ghi nhận (P10-01F)
+
+*(Không phát hiện lỗi Critical/High/Medium; 0 `it.fails`; không sửa `src`.)*
+
+- **O-03 (Info):** `checkSentryScope` không so `eventID` trong response với event ID đã yêu cầu. Response vẫn phải khớp `projectID` và `environment`, và `metadata_redacted.eventID` được lưu theo giá trị upstream trả về. Rủi ro thấp vì nguồn là Sentry trong allowlist. Có thể thêm phép so khớp ở một task cải tiến riêng nếu Owner muốn.
+- **O-04 (Info):** Một lần fetch lỗi (`redirect_blocked`, `invalid_response`, `scope_mismatch`) ghi đè dòng đã `linked` trước đó và xoá `summary`/`metadata`. Hành vi này fail closed và đúng thiết kế upsert hiện tại.
+- **O-05 (Info):** Tiêu đề chứa HTML/script được lưu nguyên dạng text (đã redact PII). UI phải render như text (React mặc định escape). Đã grep `apps/web`: không có `dangerouslySetInnerHTML`; `external-evidence-section.tsx` hiển thị trường này bằng JSX text.
+
+### Owner cần kiểm tra (P10-01F)
+
+- Xem O-03: có cần bắt buộc `eventID` trong response trùng event ID đã yêu cầu không.
