@@ -144,6 +144,26 @@ describe("loadWorkerConfig (AC-7)", () => {
     }
   });
 
+  it("OPS-21 (D-2026-12-29-04): worker_instances retention defaults to off/30d and is enabled only for exact 'true'", () => {
+    expect(loadWorkerConfig(validEnv).workerInstanceRetention).toEqual({
+      enabled: false,
+      retentionDays: 30,
+      intervalSeconds: 3600,
+    });
+    for (const falsy of ["false", "TRUE", "1", "yes", ""]) {
+      expect(
+        loadWorkerConfig({ ...validEnv, WORKER_INSTANCE_RETENTION_ENABLED: falsy }).workerInstanceRetention?.enabled,
+      ).toBe(false);
+    }
+    expect(
+      loadWorkerConfig({ ...validEnv, WORKER_INSTANCE_RETENTION_ENABLED: "true" }).workerInstanceRetention,
+    ).toEqual({
+      enabled: true,
+      retentionDays: 30,
+      intervalSeconds: 3600,
+    });
+  });
+
   it("fails closed when DATABASE_URL is missing or empty, naming the variable", () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({ DATABASE_URL: "" })).toThrow(/DATABASE_URL/);
