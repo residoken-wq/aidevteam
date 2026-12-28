@@ -24,6 +24,7 @@
 | `project-github.e2e.cjs` | P5-11: GitHub PR & checks chỉ đọc trong project từ seed — SHA 7 ký tự, tổng hợp "Lỗi", lọc "Tất cả" thấy PR #2 Merged, viewer xem được, project_member không được giao bị 404 |
 | `project-hub.e2e.cjs` | UXR-1: Trang chủ dự án (hub) — click tên dự án vào `/projects/<slug>`, tab dùng chung với `aria-current="page"`, checklist 4 bước, bấm nút bước 2 sang tab Worker tạo worker gắn sẵn dự án, phân quyền viewer/project_member |
 | `support-embed.e2e.cjs` | P8-02B: Nhúng `/embed` qua `@aidevteam/support-sdk` từ origin hợp lệ → handshake + chat + system reply + không ghi storage/cookie; origin không hợp lệ bị chặn bởi CSP `frame-ancestors`; `SUPPORT_GATEWAY_ENABLED=false` trả 404 |
+| `support-evidence.e2e.cjs` | P8-06E / QA-E2E-015: Connector Sentry trên `/support/<slug>` (`env:AIDEV_SECRET_SUPPORT_E2E_SENTRY`, không có ô token, viewer/maintainer chỉ đọc), khối "Bằng chứng ngoài" & nút "Lấy bằng chứng" theo quyền + consent (không bấm gọi Sentry), cách ly cross-org |
 | `new-screens.e2e.cjs` | QA-E2E-014: GEM-5 `usageMode` (chặn ở passkey step-up, ẩn nút với maintainer/viewer), SEC-3 form đặt key chỉ ghi không lộ plaintext, GEM-6 lọc model theo provider khi `GEMINI_CODING_ENABLED=false`, MO-15 `/budgets` đổi org không rò dữ liệu, 415 F-05 form urlencoded đổi org và đăng xuất |
 
 ## Chạy cục bộ
