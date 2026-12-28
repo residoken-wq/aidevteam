@@ -132,7 +132,7 @@ Bước 3: `/opt/aidevteam/release-run.sh --version 0.15.0 --approval-ref <URL c
 ### 6.4 Sau deploy (operator)
 
 1. `curl -s http://127.0.0.1:3001/health/ready` → `status: ok`, `database: ok`, `migrations: ok`.
-2. `release-run.sh` bước D5 phải báo `D5 0062|support_evidence_connectors` (bước 3 tự chạy, không cần lệnh thêm). Mọi lệnh `docker compose … --env-file /opt/aidevteam/release.env` chạy tay phải có `sudo` (KI-029).
+2. `release-run.sh` bước D5 phải báo `ok` với migration mới nhất là `0062_support_evidence_connectors` (bước 3 tự chạy, không cần lệnh thêm). Mọi lệnh `docker compose … --env-file /opt/aidevteam/release.env` chạy tay phải có `sudo` (KI-029).
 3. Mở `/support/<slug>` và một ticket: khối evidence hiện banner "chưa bật trên máy chủ", không có form hay nút.
 4. Chạy checklist UAT 10 ca ở `docs/reports/UAT_015_AUTOMATION_COVERAGE.md` §3.
 5. Sau khi UAT đạt mới comment `/approve-uat sha256:82143f7a94e58691aa38fe8779e539362bae4c073f33ce5cb2fec39a726b3e7f` (bài học 0.14.0: gửi `/approve-uat` sau hậu kiểm) → Approval Center thấy biên nhận.
