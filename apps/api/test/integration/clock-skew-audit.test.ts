@@ -635,6 +635,7 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
           trainWindow: opened.trainWindow,
           manifestDigest: digest,
           githubUserId: APPROVER_GITHUB_ID,
+          policyFilePath: tmpPolicyFile,
         });
       }
 

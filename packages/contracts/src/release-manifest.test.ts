@@ -183,7 +183,7 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     expect(unknownNestedKey.ok).toBe(false);
     if (!unknownNestedKey.ok) expect(unknownNestedKey.reason).toBe("manifest_invalid");
 
-    const unsupportedPolicy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.4" }));
+    const unsupportedPolicy = parseReleaseManifest(makeValidManifest({ policy_version: "2.0.0" }));
     expect(unsupportedPolicy.ok).toBe(false);
     if (!unsupportedPolicy.ok) {
       expect(unsupportedPolicy.reason).toBe("manifest_invalid");
@@ -195,6 +195,9 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
 
     const v103Policy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.3" }));
     expect(v103Policy.ok).toBe(true);
+
+    const v104Policy = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.4" }));
+    expect(v104Policy.ok).toBe(true);
   });
 
   it("matches effective policy 1.0.3 only when manifest policy_version is 1.0.3, while keeping 1.0.1 and 1.0.2 digests intact", () => {
@@ -219,6 +222,13 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     expect(m103.ok).toBe(true);
     if (!m103.ok) throw new Error("expected valid 1.0.3 manifest");
     expect(manifestMatchesEffectivePolicy(m103.manifest, parsedPolicy.policy)).toBe(true);
+
+    const m104 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.4" }));
+    expect(m104.ok).toBe(true);
+    if (!m104.ok) throw new Error("expected valid 1.0.4 manifest");
+    expect(manifestMatchesEffectivePolicy(m104.manifest, parsedPolicy.policy)).toBe(false);
+    expect(manifestMatchesEffectivePolicy(m104.manifest, { policy_version: "1.0.4" })).toBe(true);
+    expect(manifestMatchesEffectivePolicy(m103.manifest, { policy_version: "1.0.4" })).toBe(false);
   });
 
   it("5. enforces incident_id presence for emergency_hotfix and absence for release_train", () => {

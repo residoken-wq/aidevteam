@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   RELEASE_POLICY_V1_0_2_FIXTURE,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import type { Pool } from "pg";
@@ -356,6 +357,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
   });
 
   it("5. rejects attach for emergency_hotfix manifest and manifests from another project/org", async () => {
+    const validPolicyPath = writeTempPolicy("policy-attach-neg.yaml");
     const existing = await pool.query<{ train_date: string }>(
       "SELECT train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
       [projAId],
@@ -370,6 +372,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         trainDate,
         manifestDigest: hotfixManifestA.digest,
         githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: validPolicyPath,
       }),
     ).rejects.toThrow(/release_train/);
 
@@ -396,6 +399,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         trainDate,
         manifestDigest: trainManifestA2.digest,
         githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: validPolicyPath,
       }),
     ).rejects.toThrow(/manifest not found in project/);
 
@@ -407,6 +411,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         trainDate,
         manifestDigest: trainManifestB.digest,
         githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: validPolicyPath,
       }),
     ).rejects.toThrow(/manifest not found in project/);
 
@@ -427,20 +432,24 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
   });
 
   it("6. attaches valid release_train manifest via CLI, audits, and blocks backward transition and DELETE in SQL", async () => {
+    const validPolicyPath = writeTempPolicy("policy-attach-ok.yaml");
     const existing = await pool.query<{ id: string; train_date: string }>(
       "SELECT id, train_date::text FROM release_trains WHERE project_id = $1 LIMIT 1",
       [projAId],
     );
     const { id: trainId, train_date: trainDate } = existing.rows[0]!;
 
-    const attachRes = runTrainCli([
-      "attach",
-      "org-train-a",
-      "proj-train-a",
-      trainDate,
-      trainManifestA.digest,
-      String(ALLOWLISTED_USER_ID),
-    ]);
+    const attachRes = runTrainCli(
+      [
+        "attach",
+        "org-train-a",
+        "proj-train-a",
+        trainDate,
+        trainManifestA.digest,
+        String(ALLOWLISTED_USER_ID),
+      ],
+      { APPROVAL_POLICY_FILE: validPolicyPath },
+    );
     expect(attachRes.status).toBe(0);
     expect(attachRes.stdout.trim()).toBe(
       `attached train=${trainId} date=${trainDate} window=17:00 state=manifest_attached manifest=${trainManifestA.digest}`,
@@ -481,6 +490,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         trainDate,
         manifestDigest: trainManifestA.digest,
         githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: validPolicyPath,
       }),
     ).rejects.toThrow(/not open/);
 
@@ -654,26 +664,32 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(thirdBatch.stdout.trim()).toBe("refused reason=train_daily_limit_exceeded");
 
     // Ambiguous attach without --window fails when 2 trains exist on the same date; --window succeeds
-    const ambigAttach = runTrainCli([
-      "attach",
-      "org-train-b",
-      "proj-train-b",
-      trainDateB,
-      trainManifestB.digest,
-      String(ALLOWLISTED_USER_ID),
-    ]);
+    const ambigAttach = runTrainCli(
+      [
+        "attach",
+        "org-train-b",
+        "proj-train-b",
+        trainDateB,
+        trainManifestB.digest,
+        String(ALLOWLISTED_USER_ID),
+      ],
+      { APPROVAL_POLICY_FILE: policy103Path },
+    );
     expect(ambigAttach.status).toBe(1);
 
-    const attach1400 = runTrainCli([
-      "attach",
-      "org-train-b",
-      "proj-train-b",
-      trainDateB,
-      trainManifestB.digest,
-      String(ALLOWLISTED_USER_ID),
-      "--window",
-      "17:00",
-    ]);
+    const attach1400 = runTrainCli(
+      [
+        "attach",
+        "org-train-b",
+        "proj-train-b",
+        trainDateB,
+        trainManifestB.digest,
+        String(ALLOWLISTED_USER_ID),
+        "--window",
+        "17:00",
+      ],
+      { APPROVAL_POLICY_FILE: policy103Path },
+    );
     expect(attach1400.status).toBe(0);
     expect(attach1400.stdout.trim()).toContain("window=17:00 state=manifest_attached");
 
@@ -687,6 +703,262 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       immutableErr = err;
     }
     expect(pgCode(immutableErr)).toBe("23514");
+  });
+
+  it("9. enforces v1.0.4 per-project train overrides (frozen, expired, excluded window, daily limit 1, Q5 --window, attach checks, unoverridden unchanged)", async () => {
+    const dbDates = await pool.query<{ yesterday: string; today: string; plus10: string }>(
+      `SELECT to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 1, 'YYYY-MM-DD') AS yesterday,
+              to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD') AS today,
+              to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 10, 'YYYY-MM-DD') AS plus10`,
+    );
+    const { yesterday, today, plus10 } = dbDates.rows[0]!;
+
+    // Create dedicated projects in org-train-a and org-train-b (same slug to verify org scoping)
+    const projFrozen = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-104-frozen', 'Frozen 104') RETURNING id",
+        [orgAId],
+      )
+    ).rows[0]!.id;
+    const projExpired = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-104-expired', 'Expired 104') RETURNING id",
+        [orgAId],
+      )
+    ).rows[0]!.id;
+    const projLimited = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-104-once', 'Once 104') RETURNING id",
+        [orgAId],
+      )
+    ).rows[0]!.id;
+    await pool.query(
+      "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-104-once', 'Once 104 Org B')",
+      [orgBId],
+    );
+
+    const manifestLimited104 = await createReleaseManifest(
+      pool,
+      "org-train-a",
+      "proj-104-once",
+      makeManifest({
+        project_slug: "proj-104-once",
+        release_version: "1.0.4",
+        policy_version: "1.0.4",
+      }),
+      ALLOWLISTED_USER_ID,
+    );
+    const manifestExpired104 = await createReleaseManifest(
+      pool,
+      "org-train-a",
+      "proj-104-expired",
+      makeManifest({
+        project_slug: "proj-104-expired",
+        release_version: "1.0.4",
+        policy_version: "1.0.4",
+      }),
+      ALLOWLISTED_USER_ID,
+    );
+
+    const policy104Path = writeTempPolicy(
+      "policy-104-overrides.yaml",
+      (draft) => {
+        (draft.release_train as Record<string, unknown>).project_overrides = [
+          {
+            org_slug: "org-train-a",
+            project_slug: "proj-104-frozen",
+            max_batches_per_project_per_day: 0,
+            windows: [],
+            reason: "Frozen for audit",
+            approved_by: ALLOWLISTED_USER_ID,
+            expires_on: plus10,
+          },
+          {
+            org_slug: "org-train-a",
+            project_slug: "proj-104-expired",
+            max_batches_per_project_per_day: 1,
+            windows: ["09:00"],
+            reason: "Expired pilot",
+            approved_by: ALLOWLISTED_USER_ID,
+            expires_on: yesterday,
+          },
+          {
+            org_slug: "org-train-a",
+            project_slug: "proj-104-once",
+            max_batches_per_project_per_day: 1,
+            windows: ["09:00"],
+            reason: "Once daily",
+            approved_by: ALLOWLISTED_USER_ID,
+            expires_on: today,
+          },
+        ];
+      },
+      RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
+    );
+
+    // 1. Frozen project refused & audited
+    const frozenRes = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-frozen",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "09:00",
+      policyFilePath: policy104Path,
+    });
+    expect(frozenRes).toEqual({ status: "refused", reason: "project_train_frozen" });
+
+    // 2. Expired override refused & audited
+    const expiredRes = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-expired",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "09:00",
+      policyFilePath: policy104Path,
+    });
+    expect(expiredRes).toEqual({ status: "refused", reason: "project_override_expired" });
+
+    // 3. Q5: --window remains mandatory even when override has 1 window
+    const noWinRes = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      policyFilePath: policy104Path,
+    });
+    expect(noWinRes).toEqual({ status: "refused", reason: "train_window_required" });
+
+    // 4. Window in global policy but excluded by project override -> train_window_excluded_by_project_override
+    const excludedWinRes = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "17:00",
+      policyFilePath: policy104Path,
+    });
+    expect(excludedWinRes).toEqual({
+      status: "refused",
+      reason: "train_window_excluded_by_project_override",
+    });
+
+    // 5. Allowed window opens cleanly
+    const openedOnce = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "09:00",
+      policyFilePath: policy104Path,
+    });
+    expect(openedOnce.status).toBe("opened");
+    if (openedOnce.status !== "opened") throw new Error("expected opened");
+
+    // 6. Daily limit 1 enforced even if override later shifts allowed window to 17:00
+    const shiftedPolicy104Path = writeTempPolicy(
+      "policy-104-shifted.yaml",
+      (draft) => {
+        (draft.release_train as Record<string, unknown>).project_overrides = [
+          {
+            org_slug: "org-train-a",
+            project_slug: "proj-104-once",
+            max_batches_per_project_per_day: 1,
+            windows: ["17:00"],
+            reason: "Shifted window still max 1",
+            approved_by: ALLOWLISTED_USER_ID,
+            expires_on: plus10,
+          },
+          {
+            org_slug: "org-train-a",
+            project_slug: "proj-104-expired",
+            max_batches_per_project_per_day: 1,
+            windows: ["09:00"],
+            reason: "Active at open time",
+            approved_by: ALLOWLISTED_USER_ID,
+            expires_on: plus10,
+          },
+        ];
+      },
+      RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
+    );
+
+    const dailyLimitRes = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "17:00",
+      policyFilePath: shiftedPolicy104Path,
+    });
+    expect(dailyLimitRes).toEqual({ status: "refused", reason: "train_daily_limit_exceeded" });
+
+    // 7. Attach refused & audited if override tightened to exclude already-open 09:00 window
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-104-once",
+        trainDate: openedOnce.trainDate,
+        trainWindow: "09:00",
+        manifestDigest: manifestLimited104.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: shiftedPolicy104Path,
+      }),
+    ).rejects.toThrow(/train_window_excluded_by_project_override/);
+
+    // 8. Attach refused & audited when override expired after open
+    const openedExp = await openReleaseTrain(pool, {
+      orgSlug: "org-train-a",
+      projectSlug: "proj-104-expired",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "09:00",
+      policyFilePath: shiftedPolicy104Path,
+    });
+    expect(openedExp.status).toBe("opened");
+    if (openedExp.status !== "opened") throw new Error("expected opened");
+
+    await expect(
+      attachReleaseTrainManifest(pool, {
+        orgSlug: "org-train-a",
+        projectSlug: "proj-104-expired",
+        trainDate: openedExp.trainDate,
+        trainWindow: "09:00",
+        manifestDigest: manifestExpired104.digest,
+        githubUserId: ALLOWLISTED_USER_ID,
+        policyFilePath: policy104Path,
+      }),
+    ).rejects.toThrow(/project_override_expired/);
+
+    // Verify refusal audits recorded IDs and reason codes only
+    const refusalAudits = await pool.query<{ action: string; target_id: string; reason: string }>(
+      `SELECT action, target_id, metadata->>'reason' AS reason
+         FROM audit_events
+        WHERE org_id = $1
+          AND action IN ('release.train_open_refused', 'release.train_manifest_attach_refused')
+          AND target_id IN ($2, $3, $4, $5)
+        ORDER BY id ASC`,
+      [orgAId, projFrozen, projExpired, projLimited, openedExp.id],
+    );
+    expect(refusalAudits.rows.map((r) => r.reason)).toEqual(
+      expect.arrayContaining([
+        "project_train_frozen",
+        "project_override_expired",
+        "train_window_required",
+        "train_window_excluded_by_project_override",
+        "train_daily_limit_exceeded",
+      ]),
+    );
+
+    // 9. Project in org-train-b with SAME project_slug ('proj-104-once') has NO override -> both 09:00 & 17:00 allowed
+    const orgB0900 = await openReleaseTrain(pool, {
+      orgSlug: "org-train-b",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "09:00",
+      policyFilePath: policy104Path,
+    });
+    const orgB1700 = await openReleaseTrain(pool, {
+      orgSlug: "org-train-b",
+      projectSlug: "proj-104-once",
+      githubUserId: ALLOWLISTED_USER_ID,
+      window: "17:00",
+      policyFilePath: policy104Path,
+    });
+    expect(orgB0900.status).toBe("opened");
+    expect(orgB1700.status).toBe("opened");
   });
 });
 
