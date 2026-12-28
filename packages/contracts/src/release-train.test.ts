@@ -9,7 +9,7 @@ import {
   RELEASE_POLICY_V1_0_3_FIXTURE,
   RELEASE_POLICY_V1_0_4_FIXTURE,
 } from "./release-policy.fixture";
-import { planReleaseTrain, planReleaseTrainWindows } from "./release-train";
+import { planGlobalReleaseTrainWindows, planReleaseTrain, planReleaseTrainWindows } from "./release-train";
 
 function makePolicy(overrides?: {
   enabled?: boolean;
@@ -331,5 +331,38 @@ describe("planReleaseTrain (P6-03)", () => {
     if (unoverridden.ok) {
       expect(unoverridden.windows.map((w) => w.window)).toEqual(["09:00", "17:00"]);
     }
+
+    // Explicit global plan succeeds under 1.0.4 even when overrides include active, frozen, and expired entries
+    const globalPlan = planGlobalReleaseTrainWindows({
+      policy: policy104,
+      now: new Date("2026-12-29T01:00:00.000Z"),
+    });
+    expect(globalPlan).toMatchObject({
+      ok: true,
+      trainDate: "2026-12-29",
+      maxBatchesPerProjectPerDay: 2,
+      globalMaxBatchesPerProjectPerDay: 2,
+      globalWindows: ["09:00", "17:00"],
+      override: null,
+    });
+    if (globalPlan.ok) {
+      expect(globalPlan.windows.map((w) => w.window)).toEqual(["09:00", "17:00"]);
+    }
+
+    // Global plan rejects mixing with project slugs
+    expect(
+      planReleaseTrainWindows({
+        policy: policy104,
+        global: true,
+        orgSlug: "org-a",
+        now: nowOk,
+      }),
+    ).toEqual({ ok: false, reason: "train_config_invalid" });
+
+    // Global plan under 1.0.3 stays identical to planReleaseTrainWindows({ policy, now })
+    const policy103 = RELEASE_POLICY_V1_0_3_FIXTURE as unknown as ReleasePolicyV1_0_3;
+    expect(planGlobalReleaseTrainWindows({ policy: policy103, now: nowOk })).toEqual(
+      planReleaseTrainWindows({ policy: policy103, now: nowOk }),
+    );
   });
 });

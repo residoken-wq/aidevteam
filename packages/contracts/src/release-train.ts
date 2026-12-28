@@ -1,6 +1,7 @@
 import {
   getTrainWindows,
   resolveProjectTrainConfig,
+  validatePolicy104OverridesAtNow,
   type ProjectTrainOverride,
   type ReleasePolicy,
 } from "./release-policy";
@@ -25,7 +26,13 @@ export interface PlanReleaseTrainInput {
   timezone?: string;
   orgSlug?: string;
   projectSlug?: string;
+  global?: boolean;
 }
+
+export type PlanGlobalReleaseTrainInput = Omit<
+  PlanReleaseTrainInput,
+  "orgSlug" | "projectSlug" | "global"
+>;
 
 export interface PlannedTrainWindow {
   readonly window: string;
@@ -150,6 +157,10 @@ export function planReleaseTrainWindows(
     return { ok: false, reason: "train_disabled" };
   }
 
+  if (input.global === true && (input.orgSlug !== undefined || input.projectSlug !== undefined)) {
+    return { ok: false, reason: "train_config_invalid" };
+  }
+
   const now = input.now ?? new Date();
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
     return { ok: false, reason: "train_config_invalid" };
@@ -191,7 +202,14 @@ export function planReleaseTrainWindows(
   let globalMaxBatchesPerProjectPerDay = maxBatchesPerProjectPerDay;
   let override: ProjectTrainOverride | null = null;
 
-  if (
+  if (input.global === true) {
+    if (policy.policy_version === "1.0.4") {
+      const validated = validatePolicy104OverridesAtNow(policy, now);
+      if (!validated.ok) {
+        return { ok: false, reason: "policy_invalid" };
+      }
+    }
+  } else if (
     policy.policy_version === "1.0.4" ||
     input.orgSlug !== undefined ||
     input.projectSlug !== undefined
@@ -327,4 +345,20 @@ export function planReleaseTrain(input: PlanReleaseTrainInput): PlanReleaseTrain
     nextWindow: planned.nextWindow,
     earlyDeployToleranceMinutes: planned.earlyDeployToleranceMinutes,
   };
+}
+
+/**
+ * Pure planner for global daily release train windows without project context (MO-14C).
+ * Under v1.0.4, validates the 90-day override horizon and fails closed on invalid policy,
+ * while computing the global windows regardless of per-project overrides.
+ */
+export function planGlobalReleaseTrainWindows(
+  input: PlanGlobalReleaseTrainInput,
+): PlanReleaseTrainWindowsResult {
+  return planReleaseTrainWindows({
+    policy: input.policy,
+    ...(input.now !== undefined ? { now: input.now } : {}),
+    ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+    global: true,
+  });
 }

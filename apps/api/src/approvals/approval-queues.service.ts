@@ -4,6 +4,7 @@ import {
   APPROVAL_QUEUES_MAX_ITEMS,
   APPROVAL_QUEUES_MAX_RECEIPTS,
   APPROVAL_QUEUES_TRAIN_DAYS,
+  buildApprovalQueueProjectTrainOverrides,
   buildApprovalQueueTrainWindow,
   evaluateApprovalWindow,
   safeManifestPrUrl,
@@ -87,8 +88,12 @@ export class ApprovalQueuesService {
       now ?? (await this.pool.query<{ now: Date }>("SELECT now() AS now")).rows[0]!.now;
     const policyResult = this.policyService.getActivePolicy();
     const policyTz = policyResult.ok ? policyResult.policy.timezone : "UTC";
+    const shouldLoadOrgSlug =
+      policyResult.ok &&
+      policyResult.policy.policy_version === "1.0.4" &&
+      policyResult.policy.release_train.project_overrides.length > 0;
 
-    const [trainsRes, hotfixesRes, manifestsRes] = await Promise.all([
+    const [trainsRes, hotfixesRes, manifestsRes, orgRes] = await Promise.all([
       this.pool.query<TrainRow>(
         `SELECT p.slug AS project_slug,
                 rt.train_date::text AS train_date,
@@ -177,6 +182,9 @@ export class ApprovalQueuesService {
           LIMIT $2`,
         [orgId, APPROVAL_QUEUES_MAX_ITEMS],
       ),
+      shouldLoadOrgSlug
+        ? this.pool.query<{ slug: string }>("SELECT slug FROM orgs WHERE id = $1", [orgId])
+        : Promise.resolve({ rows: [] as Array<{ slug: string }> }),
     ]);
 
     const trains: ApprovalQueueTrain[] = trainsRes.rows.map((row) => ({
@@ -208,6 +216,11 @@ export class ApprovalQueuesService {
     }));
 
     const trainWindow = buildApprovalQueueTrainWindow(policyResult, effectiveNow);
+    const projectTrainOverrides = buildApprovalQueueProjectTrainOverrides({
+      policyResult,
+      orgSlug: orgRes.rows[0]?.slug ?? null,
+      now: effectiveNow,
+    });
     const approvalWindows: ApprovalQueueWindow[] = [];
 
     if (manifestsRes.rows.length > 0) {
@@ -290,6 +303,7 @@ export class ApprovalQueuesService {
       display_only: true,
       note: APPROVAL_QUEUES_DISPLAY_ONLY_NOTE,
       train_window: trainWindow,
+      project_train_overrides: projectTrainOverrides,
       trains,
       hotfixes,
       approval_windows: approvalWindows,
