@@ -135,6 +135,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "release_approval_verifications", orgCol: "org_id", hasUpdatedAt: true },
   { table: "notification_outbox", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_products", orgCol: "org_id", hasUpdatedAt: true },
+  { table: "support_product_connector_configs", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_product_environments", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_product_releases", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_tenants", orgCol: "org_id", hasUpdatedAt: false },
@@ -144,6 +145,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "support_kb_documents", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_kb_edit_proposals", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_tickets", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "support_ticket_evidence_links", orgCol: "org_id", hasUpdatedAt: true },
   { table: "support_ticket_task_links", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_ticket_severity_decisions", orgCol: "org_id", hasUpdatedAt: false },
   { table: "support_ticket_duplicate_links", orgCol: "org_id", hasUpdatedAt: false },
@@ -567,7 +569,7 @@ async function seedFullProjectResources(params: {
   }).expect(201);
   const supportProductId = spRes.body.id as string;
 
-  await sendReq(
+  const envRes = await sendReq(
     "post",
     `/projects/${params.projectSlug}/support-product/environments`,
     params.who,
@@ -579,6 +581,7 @@ async function seedFullProjectResources(params: {
       },
     },
   ).expect(201);
+  const supportEnvId = envRes.body.id as string;
 
   await sendReq(
     "post",
@@ -656,6 +659,7 @@ async function seedFullProjectResources(params: {
     supportProductSlug: params.supportProductSlug,
     supportProductName: params.supportProductName,
     supportEnv: "staging",
+    supportEnvId,
     kbDocId,
     kbDocKey: params.kbDocKey,
     kbDocTitle: params.kbDocTitle,

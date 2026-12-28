@@ -156,14 +156,14 @@
     },
     {
       "id": "support-product",
-      "route": "/support/{{productSlug}}",
+      "route": "/support/example-project",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
     },
     {
       "id": "support-product-kb",
-      "route": "/support/{{productSlug}}/kb",
+      "route": "/support/example-project/kb",
       "action": "visit",
       "capture": "screenshot",
       "masks": []
@@ -242,7 +242,7 @@
     },
     {
       "id": "support-tickets",
-      "route": "/support/{{productSlug}}/tickets",
+      "route": "/support/example-project/tickets",
       "action": "visit",
       "capture": "screenshot",
       "masks": [
@@ -251,7 +251,7 @@
     },
     {
       "id": "support-ticket-detail",
-      "route": "/support/{{productSlug}}/tickets/{{ticketId}}",
+      "route": "/support/example-project/tickets/{{ticketId}}",
       "action": "visit",
       "capture": "screenshot",
       "masks": [

@@ -46,7 +46,7 @@ Trong `/etc/aidevteam/app.env` (quyền `0600`), bảo đảm các biến sau tr
 Cập nhật `PROVIDER_SECRET_KEK_CURRENT=<N>` xong, tạo lại các container sử dụng khoá (`UNVERIFIED` trên VPS thực tế) — `restart` không nạp lại `app.env` (`env_file` chỉ đọc khi tạo container):
 
 ```sh
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
 ```
 
 Từ thời điểm này, key mới tạo trên UI/API sẽ được mã hoá bằng `aidev-kek-v<N>`, còn key cũ vẫn giải mã được bằng `aidev-kek-v<OLD>`.
@@ -54,7 +54,7 @@ Từ thời điểm này, key mới tạo trên UI/API sẽ được mã hoá b�
 ### Bước 4 — Chạy `rewrap --dry-run` để kiểm tra số bản ghi
 
 ```sh
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id> --dry-run
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id> --dry-run
 ```
 
 Kiểm tra kết quả in ra:
@@ -65,7 +65,7 @@ Kiểm tra kết quả in ra:
 ### Bước 5 — Chạy `rewrap` thật
 
 ```sh
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id>
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id>
 ```
 
 Tuỳ chọn: thêm `--batch <n>` (mặc định `100`, tối đa `10000`) nếu cần điều chỉnh kích thước lô transaction.
@@ -81,7 +81,7 @@ Hành vi an toàn của lệnh:
 Chạy lại `--dry-run`:
 
 ```sh
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id> --dry-run
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret rewrap --to-kek <N> <actor_github_user_id> --dry-run
 ```
 
 **Chỉ tiếp tục Bước 7 khi output xác nhận `remaining=0` và `remaining_by_version=none`** (tức `0` bản ghi còn ở phiên bản KEK cũ).
@@ -92,7 +92,7 @@ Sau khi `--dry-run` báo `0` bản ghi dùng phiên bản cũ (`UNVERIFIED` trê
 
 ```sh
 sudo rm /etc/aidevteam/kek/aidev-kek-v<OLD>
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
 ```
 
 Tạo lại container để xoá bản sao KEK cũ khỏi bộ nhớ của các tiến trình đang chạy.

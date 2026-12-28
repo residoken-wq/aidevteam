@@ -1546,6 +1546,49 @@ export const supportProductEnvironments = pgTable(
   ],
 );
 
+export const supportProductConnectorConfigs = pgTable(
+  "support_product_connector_configs",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    productEnvId: uuid("product_env_id").notNull(),
+    provider: text("provider", { enum: ["sentry", "posthog"] }).notNull(),
+    enabled: boolean("enabled").notNull().default(false),
+    apiBaseUrl: text("api_base_url").notNull(),
+    providerOrgSlug: text("provider_org_slug"),
+    providerProjectRef: text("provider_project_ref").notNull(),
+    providerEnvironment: text("provider_environment"),
+    readTokenSecretRef: text("read_token_secret_ref").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_product_connector_configs_id_org_unique").on(t.id, t.orgId),
+    unique("support_product_connector_configs_org_env_provider_unique").on(
+      t.orgId,
+      t.productEnvId,
+      t.provider,
+    ),
+    foreignKey({
+      name: "support_product_connector_configs_env_same_org_fk",
+      columns: [t.productEnvId, t.orgId, t.productId],
+      foreignColumns: [
+        supportProductEnvironments.id,
+        supportProductEnvironments.orgId,
+        supportProductEnvironments.productId,
+      ],
+    }).onDelete("cascade"),
+    index("support_product_connector_configs_org_product_idx").on(
+      t.orgId,
+      t.productId,
+      t.productEnvId,
+    ),
+  ],
+);
+
 export const supportProductReleases = pgTable(
   "support_product_releases",
   {
@@ -1875,6 +1918,63 @@ export const supportTicketDuplicateLinks = pgTable(
   ],
 );
 
+export const supportTicketEvidenceLinks = pgTable(
+  "support_ticket_evidence_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    productId: uuid("product_id").notNull(),
+    productEnvId: uuid("product_env_id").notNull(),
+    ticketId: uuid("ticket_id").notNull(),
+    provider: text("provider", { enum: ["sentry", "posthog"] }).notNull(),
+    externalRefId: text("external_ref_id").notNull(),
+    externalUrl: text("external_url"),
+    summaryRedacted: text("summary_redacted"),
+    metadataRedacted: jsonb("metadata_redacted").$type<Record<string, unknown> | null>(),
+    fetchStatus: text("fetch_status", {
+      enum: ["linked", "failed", "scope_mismatch", "not_found"],
+    }).notNull(),
+    lastErrorCode: text("last_error_code"),
+    fetchedByUserId: uuid("fetched_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    fetchedByGithubUserId: bigint("fetched_by_github_user_id", { mode: "number" }).notNull(),
+    fetchedAt: ts("fetched_at").notNull().defaultNow(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_ticket_evidence_links_ticket_same_org_product_fk",
+      columns: [t.ticketId, t.orgId, t.productId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.productId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_ticket_evidence_links_env_same_org_product_fk",
+      columns: [t.productEnvId, t.orgId, t.productId],
+      foreignColumns: [
+        supportProductEnvironments.id,
+        supportProductEnvironments.orgId,
+        supportProductEnvironments.productId,
+      ],
+    }),
+    unique("support_ticket_evidence_links_idempotency_unique").on(
+      t.orgId,
+      t.ticketId,
+      t.provider,
+      t.externalRefId,
+    ),
+    index("support_ticket_evidence_links_org_ticket_created_idx").on(
+      t.orgId,
+      t.ticketId,
+      t.createdAt,
+      t.id,
+    ),
+  ],
+);
+
 export const supportTicketTaskLinks = pgTable(
   "support_ticket_task_links",
   {
@@ -2039,11 +2139,13 @@ export const allTables = {
   support_kb_documents: supportKbDocuments,
   support_kb_edit_proposals: supportKbEditProposals,
   support_messages: supportMessages,
+  support_product_connector_configs: supportProductConnectorConfigs,
   support_product_environments: supportProductEnvironments,
   support_product_releases: supportProductReleases,
   support_products: supportProducts,
   support_tenants: supportTenants,
   support_ticket_duplicate_links: supportTicketDuplicateLinks,
+  support_ticket_evidence_links: supportTicketEvidenceLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,

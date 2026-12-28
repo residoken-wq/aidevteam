@@ -89,6 +89,7 @@ function resolvePath(pathTemplate: string): string {
     .replace(/\{epicSlug\}/g, "does-not-exist")
     .replace(/\{milestoneSlug\}/g, "does-not-exist")
     .replace(/\{env\}/g, "staging")
+    .replace(/\{envId\}/g, "00000000-0000-0000-0000-000000000000")
     .replace(/\{docId\}/g, "00000000-0000-0000-0000-000000000000")
     .replace(/\{ticketId\}/g, "00000000-0000-0000-0000-000000000000")
     .replace(/\{number\}/g, "999999")
@@ -527,6 +528,39 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
     await check404(
       "delete",
       `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/duplicate-of`,
+    );
+    await check404(
+      "get",
+      `/support/products/${supportProdBId}/environments/00000000-0000-0000-0000-000000000000/connectors/sentry`,
+    );
+    await check404(
+      "put",
+      `/support/products/${supportProdBId}/environments/00000000-0000-0000-0000-000000000000/connectors/sentry`,
+      {
+        enabled: false,
+        api_base_url: "https://sentry.io",
+        provider_org_slug: "cross-org",
+        provider_project_ref: "123",
+        read_token_secret_ref: "env:AIDEV_SECRET_SUPPORT_CROSS_ORG",
+      },
+    );
+    await check404(
+      "get",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/evidence-links`,
+    );
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/evidence-links`,
+      { provider: "sentry" },
+    );
+    await check404(
+      "post",
+      `/support/products/${supportProdBId}/tickets/00000000-0000-0000-0000-000000000000/evidence-links`,
+      {
+        provider: "posthog",
+        external_url: "https://us.posthog.com/project/1/replay/sess-01",
+        external_ref_id: "sess-01",
+      },
     );
 
     // Support KB proposal routes

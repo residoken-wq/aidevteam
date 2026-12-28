@@ -189,3 +189,92 @@ Mỗi nhóm chốt bảo mật được tạm gỡ trên local, chạy `TEST_DAT
 
 1. **Quyết định xử lý F-05 (`application/x-www-form-urlencoded` trên API JSON):**
    - **ĐÃ SỬA (F05-JSON-ONLY):** Owner duyệt ngày 27/12/2026; đã chặn body non-JSON trên các route ghi có body (trả `415`), giữ allowlist tường minh cho `POST /auth/active-org` (`application/x-www-form-urlencoded`).
+
+---
+
+## P10-02C (Cách ly tenant 0.10–0.13)
+
+- **File test mới:**
+  - [multi-org-regression-2.test.ts](../../apps/api/test/integration/multi-org-regression-2.test.ts) (9 ca tích hợp phủ 8 nhóm endpoint thêm/đổi từ sau P10-02B `#357`).
+- **Kết quả chạy:** **9/9 PASS** trên cả 3 lần chạy liên tiếp (`vitest run test/integration/multi-org-regression-2.test.ts --no-file-parallelism --reporter=dot`, `0` `it.fails`, không phát hiện lỗ hổng cách ly tenant mới).
+
+### Bảng kiểm kê endpoint 0.10–0.13 & kết quả kiểm thử
+
+| # | Nhóm (Task) | Endpoint / Bề mặt kiểm kê | Kiểm tra cách ly đã chạy | Kết quả thật |
+|---|---|---|---|---|
+| 1 | **Provider secret org/platform** (`SEC-3`, `GEM-3`) | `PUT /provider-accounts/:id/secret`, `DELETE /provider-accounts/:id/secret`, `PUT /platform/orgs/:orgSlug/provider-accounts/:id/secret`, `DELETE /platform/orgs/:orgSlug/provider-accounts/:id/secret`, `GET /provider-accounts`, `GET /provider-accounts/:slug` | Org A + step-up gọi UUID/slug của Org B → `404`; slug trùng tên chỉ tác động Org A; query `org_id` bị bỏ qua/chặn `422`; body `org_id`/`project_id` → `422`; `org_admin` gọi `/platform/orgs/...` → `403`; platform admin lệch `:orgSlug` vs `:id` → `404`; FK `provider_secrets_account_same_org_fk` (`23503`) | **2/2 PASS** |
+| 2 | **Usage mode** (`GEM-3`, `GEM-5`) | `PUT /provider-accounts/:id/usage-mode`, `POST /provider-accounts` | Org A + step-up đổi UUID/slug Org B → `404`; slug `google` trùng tên chỉ đổi Org A (Org B giữ `assisted`); `POST` bỏ qua query `org_id`; body `org_id`/`project_id` → `422` | **1/1 PASS** |
+| 3 | **Passkey / WebAuthn & step-up** (`SEC-2`) | `GET /auth/passkeys`, `POST /auth/passkeys/registration/options`, `POST /auth/passkeys/registration/verify`, `DELETE /auth/passkeys/:id`, `POST /auth/step-up/options`, `POST /auth/step-up/verify`, `@RequireRecentStepUp()` | User B không liệt kê được passkey User A, không dùng được challenge/credential của User A (`400`), có step-up riêng vẫn nhận `404` khi `DELETE` passkey User A; session khác của User A nhận `403 step_up_required`; session đã step-up ở Org A không sửa được tài nguyên Org B (`404`, hoặc `403` nếu multi-org chỉ có quyền `viewer` ở Org B); body `org_id` → `422` | **1/1 PASS** |
+| 4 | **Model agent** (`GEM-6`, `AGT-1`) | `GET /agent-models`, `POST /agents`, `PATCH /agents/:slug` | `GET /agent-models` từ chối `401`/`403` khi thiếu phiên/role, bỏ qua `?org_id`/`?project_id`; `POST`/`PATCH /agents` gắn `providerAccountSlug` của Org B → `422 provider_account_not_licensed`; body `org_id` → `422` | **1/1 PASS** |
+| 5 | **Ngân sách & chuyển org** (`MO-15`) | `GET /budgets`, `GET /auth/me` (`memberships`), `POST /auth/active-org` | `GET /budgets?org_id=<beta>` chỉ trả `orgBudgets`/`accountBudgets` của Org A; `project_member` → `403`; `GET /auth/me` không lộ Org B; `POST /auth/active-org` sang Org B không có quyền → `403` + audit `rbac.denied`; tài khoản multi-org chuyển org cập nhật đúng phạm vi | **1/1 PASS** |
+| 6 | **LLM proxy / `sdk_agent` run token** (`SDK-1`) | `POST /worker-api/v1/instances/:instanceId/claim` (`sdk_agent`), `POST /llm-proxy/v1/messages` | Runner Org B claim trên instance Org A → `404`; Org B ngoài `DEFAULT_BUDGET_ORG` claim `sdk_agent` → `{ run: null }`; `runToken` Org B gọi proxy → `403 sdk_agent_disabled_for_org`; `runToken` Org A gửi `?org_id=` (`400`) hoặc header/body giả `org_id`/`run_id` chỉ tính vào `provider_usage` Org A và không chạm key Org B; dùng chéo token runner/proxy/Bearer → `401`; Org B complete/cancel run Org A → `404`; FK `run_llm_tokens_run_same_org_fk` & `provider_usage_run_same_org_fk` (`23503`) | **1/1 PASS** |
+| 7 | **Tool approvals & run events** (`SDK-2a`) | `POST /worker-api/v1/runs/:runId/tool-approvals`, `GET /worker-api/v1/runs/:runId/tool-approvals/:approvalId`, `POST /worker-api/v1/runs/:runId/events`, `GET /runs/:id/tool-approvals`, `GET /tool-approvals`, `POST /runs/:id/tool-approvals/:approvalId/decision`, `GET /runs/:id/events`, `GET /runs/:id/events/stream` | Worker API chéo org/instance/approval → `404` + `worker_api.cross_org_denied`; Session API đọc/duyệt/SSE trên run hoặc approval Org B → `404`; inbox `GET /tool-approvals?org_id=<beta>` lọc đúng Org A; query/body `org_id`/`project_id` trên schema `.strict()` → `422`; FK `run_tool_approvals_run_same_org_fk` & `run_events_run_same_org_fk` (`23503`) | **1/1 PASS** |
+| 8 | **Múi giờ theo org** (`MO-09`) | `GET /auth/me`, `GET /usage`, `GET /budgets`, `GET /releases/calendar` | Org A (`Asia/Ho_Chi_Minh`) và Org B (`UTC`) đọc đúng múi giờ của org trong session tại mốc chuyển tháng `2026-11-30T17:30:00Z`; query `?org_id=`/`?timezone=` bị bỏ qua (`/auth/me`, `/budgets`) hoặc bị từ chối bởi schema `.strict()` (`/usage` `400`, `/releases/calendar` `422`) | **1/1 PASS** |
+
+### Kiểm tra ngược (Mutation checks — P10-02C)
+
+Mỗi chốt `org_id` được tạm bỏ cục bộ, chạy `vitest run test/integration/multi-org-regression-2.test.ts --no-file-parallelism --reporter=dot` để xác nhận bộ test phát hiện lỗi (`exit_code: 1`), sau đó khôi phục hoàn toàn bằng `git checkout -- <file>`:
+
+1. **Bỏ `org_id = $1` trong `ProviderAccountSecretService.resolveAccount`** (`apps/api/src/provider-accounts/provider-account-secret.service.ts`):
+   - Kết quả: **FAIL** (`exit_code: 1`, Group 1 lỗi ở `DELETE /provider-accounts/shared-sec3-acct/secret`: trả `404` thay vì `200` do tìm nhầm bản ghi Org B). Đã khôi phục.
+2. **Bỏ `org_id = $1` trong `ProviderAccountsController.findByIdOrSlug`** (`apps/api/src/provider-accounts/provider-accounts.controller.ts`):
+   - Kết quả: **FAIL** (`exit_code: 1`, Group 2 `PUT /provider-accounts/:betaSharedId/usage-mode` trả `422` thay vì `404`). Đã khôi phục.
+3. **Bỏ `org_id = $1` trên truy vấn `provider_accounts` trong `BudgetsService.getOrgBudgets`** (`apps/api/src/budgets/budgets.service.ts`):
+   - Kết quả: **FAIL** (`exit_code: 1`, Group 5 `GET /budgets` làm lộ `beta-secret-budget-acct` sang Org A). Đã khôi phục.
+4. **Bỏ `a.org_id = $1` trong `RunAgentController.inbox`** (`apps/api/src/runs/run-agent.controller.ts`):
+   - Kết quả: **FAIL** (`exit_code: 1`, Group 7 `GET /tool-approvals` làm lộ `betaApprovalId` vào inbox Org A). *(Ghi chú: riêng `loadRunInOrg` tại `run-agent.service.ts` có lớp phòng thủ kép `verifyProjectScope`, nên bỏ `r.org_id = $1` đơn lẻ ở `loadRunInOrg` vẫn bị `verifyProjectScope` chặn ở `404`.)* Đã khôi phục.
+5. **Bỏ `org_id = $2` trong `WorkerApiController.requireRunInOrg`** (`apps/api/src/runs/worker-api.controller.ts`):
+   - Kết quả: **FAIL** (`exit_code: 1`, Group 6 runner Org B hoàn thành được run Org A với `200` thay vì `404`, và Group 7 thiếu sự kiện audit `worker_api.cross_org_denied`). Đã khôi phục.
+
+### Owner cần kiểm tra (P10-02C)
+
+- Không phát hiện lỗ hổng cách ly tenant mới nào trên bề mặt API `0.10–0.13` (`0` ca `it.fails`). Tiếp tục giữ `multi-org-regression-2.test.ts` trong CI `test:integration` và bổ sung ca mới khi phát sinh endpoint sau `0.14`.
+
+---
+
+## P10-01F (Evidence connector Sentry — P8-06C)
+
+- **File test mới:**
+  - [abuse-support-evidence.test.ts](../../apps/api/test/integration/abuse-support-evidence.test.ts) (13 ca tích hợp, `fetch` luôn bị stub, không gọi mạng thật)
+- **Phạm vi route (P8-06C, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true`):**
+  - `support/products/:id/environments/:envId/connectors/sentry` (`GET`, `PUT`)
+  - `support/products/:id/tickets/:ticketId/evidence-links` (`GET`, `POST`)
+- Không lặp lại các ca đã có ở `support-evidence.test.ts` (7 ca) và `sentry-client.test.ts` (unit).
+
+### Bảng ca test → kết quả thật (`13/13 PASS`, 0 `it.fails`)
+
+| # | Nhóm / Ca kiểm thử | Kỳ vọng | Kết quả thật |
+|---|---|---|---|
+| 1 | **PUT — `api_base_url` kiểu SSRF** (26 biến thể: `http:`, `localhost`, `127.0.0.1`, `169.254.169.254`, `10.x`, `[::1]`, userinfo, wildcard, path/query/fragment, `/` cuối, punycode, ký tự Cyrillic giống `y`, `sentry.io.evil…`, `de.sentry.io`, `HTTPS://SENTRY.IO`, `:443`, `:8443`, khoảng trắng/xuống dòng, `file:`, `javascript:`, `//sentry.io`, rỗng, > 255 ký tự) | `422`, không có dòng config, `fetch` 0 lần | **PASS** |
+| 2 | **PUT — `secret_ref` injection** (18 biến thể: `env:AIDEV_SECRET_FOO` thiếu `SUPPORT_`, chữ thường, `env:PATH`, `file:/run/secrets/../etc/passwd`, `support-../..`, `file:/etc/shadow`, `db:`, khoảng trắng/xuống dòng/null byte/`;`, token giả dạng plaintext, rỗng, number/null/array/object) | `422`, response không echo token hay `/etc/`, không có dòng | **PASS** |
+| 3 | **PUT — field quá dài/thừa, sai kiểu body, non-JSON** | slug/ref/env vượt biên hoặc có `../`, `/`, `%2F`, null byte; `org_id`/`product_id`/`id`/`provider`/`read_token` thừa; body mảng; `__proto__` → `422`; body > 100 KB → `413`; `text/plain`, form, XML → `415` | **PASS** (không có dòng, không ô nhiễm prototype) |
+| 4 | **PUT — xác thực, CSRF, RBAC** | không session `401`; thiếu/sai `Origin` `403`; `viewer`/`maintainer` `403` | **PASS** (không có dòng) |
+| 5 | **PUT/GET — cross-org, lệch cặp product/env, ID không phải UUID** | `404` cho cả 8 tổ hợp (Org A ↔ Org B, product A2 + env A1, `not-a-uuid`, `..%2F..%2Fetc`, UUID không tồn tại) | **PASS** (không có dòng ở cả 3 env) |
+| 6 | **PUT — product `archived`** | `409 support_product_archived`, dòng cũ giữ nguyên, `GET` vẫn đọc được | **PASS** |
+| 7 | **POST — `sentry_event_id` sai dạng trong evidence của ticket** (16 biến thể ghi thẳng vào DB, bỏ qua schema embed: `../`, `%2F`, `/../`, không phải hex, 33/31 ký tự, `{uuid}`, khoảng trắng, `\n`, `?x=1`, rỗng, number/null/array/object) | `422 invalid_sentry_event_id`, `fetch` 0 lần, 0 evidence link, audit `evidence_fetch_failed` với `external_ref_id = null` | **PASS** |
+| 8 | **POST — giả mạo body** (`posthog`, thêm `sentry_event_id`, `external_ref_id`, `api_base_url`, `org_id`, `{}`, mảng; `text/plain`) | `422` / `415`, `fetch` 0 lần | **PASS** |
+| 9 | **POST — chuẩn hoá & idempotent** (chữ hoa, dạng UUID, 4 POST đồng thời) | cùng 1 dòng (`external_ref_id` hex thường), lần đầu `201`, sau đó `200`, URL gọi luôn là `https://sentry.io/api/0/projects/<org>/<project>/events/<hex>/` | **PASS** (1 dòng, 8 lần gọi đúng URL, không `500`) |
+| 10 | **POST — lệch scope** (`projectID` có số 0 đầu, có khoảng trắng, project khác; tag `environment` khác hoa thường, khác giá trị, trùng 2 giá trị, `null`, thiếu, key `Environment`) | `scope_mismatch`, `summary`/`metadata`/`external_url` = `null`, xoá cả evidence đã link trước đó, không lưu tiêu đề/PII; `projectID` dạng number → `failed`/`invalid_response` | **PASS** |
+| 11 | **POST — payload upstream độc** | tiêu đề ~9 KB kèm email/SĐT/CCCD/token GitHub/JWT/URL có mật khẩu → cắt ≤ 2000 ký tự và redact; tiêu đề > 10 000 ký tự, null byte ở title/platform/tag, 201 tag, tag value là object, `projectID` 65 ký tự → `failed`/`invalid_response`; JSON lồng 60 tầng, `user`/`entries`/`contexts` bị loại, `metadata_redacted` đúng 6 key, `groupID` chứa email → không tạo `external_url`; HTML/script giữ dạng text trong JSON | **PASS** (không có null byte trong DB) |
+| 12 | **POST — upstream 3xx** (`301/302/303/307/308` có `Location` tới `169.254.169.254`) và lỗi `fetch` kiểu undici "unexpected redirect" | `failed`/`redirect_blocked`, `fetch` 1 lần với `redirect: "error"`, không đi theo `Location`, dòng đã `linked` trước đó bị ghi đè, không còn tiêu đề cũ | **PASS** |
+| 13 | **Audit chỉ chứa ID** (`support_connector.configured`, `support_ticket.evidence_linked`, `support_ticket.evidence_fetch_failed`, `security.secret_like_rejected`) | key metadata nằm trong allowlist ID/mã lỗi; không có `sentry.io`, `http`, token, `secret_ref`, `Bearer`, tiêu đề, PII, `<script`, `etc/passwd`, org slug Sentry | **PASS** |
+
+### Kiểm tra ngược (Mutation checks — P10-01F)
+
+Sửa tạm `apps/api/src/support/evidence/sentry-client.ts`, chạy lại file test, rồi khôi phục bằng `git checkout -- <file>`:
+
+1. **Bỏ `redact()` trên tiêu đề** (`buildRedactedSentryEvidence`): **FAIL** ca 11. Đã khôi phục.
+2. **Bỏ chặn status 3xx** (`fetchEvent`): **FAIL** ca 12. Đã khôi phục.
+3. **Nới so khớp `projectID`** (trim và bỏ số 0 đầu): **FAIL** ca 10. Đã khôi phục.
+
+### Ghi nhận (P10-01F)
+
+*(Không phát hiện lỗi Critical/High/Medium; 0 `it.fails`; không sửa `src`.)*
+
+- **O-03 (Info):** `checkSentryScope` không so `eventID` trong response với event ID đã yêu cầu. Response vẫn phải khớp `projectID` và `environment`, và `metadata_redacted.eventID` được lưu theo giá trị upstream trả về. Rủi ro thấp vì nguồn là Sentry trong allowlist. Có thể thêm phép so khớp ở một task cải tiến riêng nếu Owner muốn.
+- **O-04 (Info):** Một lần fetch lỗi (`redirect_blocked`, `invalid_response`, `scope_mismatch`) ghi đè dòng đã `linked` trước đó và xoá `summary`/`metadata`. Hành vi này fail closed và đúng thiết kế upsert hiện tại.
+- **O-05 (Info):** Tiêu đề chứa HTML/script được lưu nguyên dạng text (đã redact PII). UI phải render như text (React mặc định escape). Đã grep `apps/web`: không có `dangerouslySetInnerHTML`; `external-evidence-section.tsx` hiển thị trường này bằng JSX text.
+
+### Owner cần kiểm tra (P10-01F)
+
+- Xem O-03: có cần bắt buộc `eventID` trong response trùng event ID đã yêu cầu không.

@@ -8,6 +8,7 @@ import {
   APPROVED_SENSITIVE_ROUTES,
   ArgumentError,
   SafetyError,
+  defaultLoadPlaywright,
   isRouteSensitive,
   loadDocCaptureContracts,
   parseArgs,
@@ -509,5 +510,110 @@ describe("doc-capture runner (P9-03B)", () => {
     const safeSubstituted = substituteRouteVars(templatePlan, { productSlug: "example-product" });
     const evaluated = validateAndEvaluatePlan(safeSubstituted, contracts);
     assert.equal(evaluated.plan.steps[0].route, "/support/example-product");
+  });
+
+  it("11. defaultLoadPlaywright falls back to NODE_PATH via createRequire when ESM import fails", async () => {
+    const scratch = makeScratchDir();
+    const emptyDir = path.join(scratch, "empty-modules");
+    const globalModulesDir = path.join(scratch, "global-modules");
+    const fakePkgDir = path.join(globalModulesDir, "playwright");
+    fs.mkdirSync(emptyDir, { recursive: true });
+    fs.mkdirSync(fakePkgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fakePkgDir, "package.json"),
+      JSON.stringify({ name: "playwright", version: "0.0.0-fake", main: "index.js" }),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(fakePkgDir, "index.js"),
+      [
+        'const fs = require("node:fs");',
+        "exports.chromium = {",
+        "  launch: async () => ({",
+        "    newContext: async () => ({",
+        "      addCookies: async () => {},",
+        "      newPage: async () => {",
+        '        let currentUrl = "about:blank";',
+        "        return {",
+        "          url: () => currentUrl,",
+        "          goto: async (u) => { currentUrl = u; return { status: () => 200 }; },",
+        "          waitForLoadState: async () => {},",
+        "          locator: () => ({ count: async () => 0 }),",
+        '          screenshot: async ({ path: outPath }) => { fs.writeFileSync(outPath, Buffer.from("fake-png")); },',
+        "        };",
+        "      },",
+        "    }),",
+        "    close: async () => {},",
+        "  }),",
+        "};",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // 1. Primary ESM import wins when available
+    const primaryMod = { chromium: { marker: "primary" } };
+    const loadedPrimary = await defaultLoadPlaywright({
+      env: { NODE_PATH: globalModulesDir },
+      importFn: async () => primaryMod,
+    });
+    assert.equal(loadedPrimary, primaryMod);
+
+    // 2. Fallback resolves via NODE_PATH (multiple paths separated by path.delimiter)
+    const failingImport = async () => {
+      throw new Error("ERR_MODULE_NOT_FOUND");
+    };
+    const loadedFallback = await defaultLoadPlaywright({
+      env: { NODE_PATH: `${emptyDir}${path.delimiter}${path.delimiter}${globalModulesDir}` },
+      importFn: failingImport,
+    });
+    assert.equal(typeof loadedFallback.chromium?.launch, "function");
+
+    // 3. Throws informative error when neither import nor NODE_PATH finds playwright
+    await assert.rejects(
+      () =>
+        defaultLoadPlaywright({
+          env: { NODE_PATH: emptyDir },
+          importFn: failingImport,
+        }),
+      /Playwright is not available in this environment: ERR_MODULE_NOT_FOUND \(NODE_PATH fallback failed:/,
+    );
+
+    await assert.rejects(
+      () =>
+        defaultLoadPlaywright({
+          env: {},
+          importFn: failingImport,
+        }),
+      /Playwright is not available in this environment: ERR_MODULE_NOT_FOUND$/,
+    );
+
+    // 4. runCapture resolves fake playwright through env.NODE_PATH without deps.loadPlaywright override
+    const planPath = path.join(scratch, "plan.json");
+    fs.writeFileSync(
+      planPath,
+      JSON.stringify({
+        plan_id: "node-path-plan",
+        release_version: "0.1.0",
+        dataset: "seed_demo_v1",
+        viewport: { width: 1280, height: 800 },
+        steps: [{ id: "dash", route: "/dashboard", action: "visit", capture: "screenshot", masks: [] }],
+      }),
+      "utf8",
+    );
+    const outDir = path.join(scratch, "out-node-path");
+    const stdout = makeBufferStream();
+    const stderr = makeBufferStream();
+    const code = await runCapture(
+      ["--plan", planPath, "--base-url", "http://127.0.0.1:3910", "--out", outDir],
+      {
+        repoRoot: ROOT,
+        env: { NODE_PATH: globalModulesDir },
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+      },
+    );
+    assert.equal(code, 0, stderr.read());
+    assert.equal(fs.existsSync(path.join(outDir, "dash.png")), true);
+    assert.equal(fs.existsSync(path.join(outDir, "manifest.json")), true);
   });
 });

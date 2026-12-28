@@ -1,0 +1,6 @@
+# Never commit generated doc-video binaries or temporary artifacts
+*.mp4
+*.srt
+*.png
+*.ffconcat
+out/

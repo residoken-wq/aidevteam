@@ -2,13 +2,14 @@ import type {
   Project,
   SupportEnvironment,
   SupportProduct,
+  SupportProductConnectorConfig,
   SupportProductEnvironmentListResponse,
   SupportProductRelease,
   SupportProductReleaseListResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { apiGet, can, type Me } from "../../../lib/server-api";
+import { apiGet, apiGetDetailed, can, type Me } from "../../../lib/server-api";
 import { SupportCreateView, SupportDetailView } from "../support-views";
 
 export const dynamic = "force-dynamic";
@@ -64,6 +65,26 @@ export default async function SupportProductDetailPage({
     Record<SupportEnvironment, readonly SupportProductRelease[]>
   >;
 
+  const connectorEntries = await Promise.all(
+    environments.map(async (env) => {
+      try {
+        const res = await apiGetDetailed<SupportProductConnectorConfig>(
+          `/support/products/${encodeURIComponent(product.id)}/environments/${encodeURIComponent(env.id)}/connectors/sentry`,
+        );
+        return [env.environment, res] as const;
+      } catch {
+        return [env.environment, { ok: false as const, status: 500 }] as const;
+      }
+    }),
+  );
+
+  const sentryConnectorsEnabled = connectorEntries.some(
+    ([, res]) => res.ok || (res.status === 404 && res.message === "connector_not_configured"),
+  );
+  const sentryConnectorByEnv = Object.fromEntries(
+    connectorEntries.map(([envName, res]) => [envName, res.ok ? res.data : null]),
+  ) as Partial<Record<SupportEnvironment, SupportProductConnectorConfig | null>>;
+
   const canViewTickets = can(me, "support_ticket:read");
 
   return (
@@ -74,6 +95,8 @@ export default async function SupportProductDetailPage({
       canWrite={canWrite}
       canViewTickets={canViewTickets}
       timezone={me?.activeOrg?.timezone}
+      sentryConnectorsEnabled={sentryConnectorsEnabled}
+      sentryConnectorByEnv={sentryConnectorByEnv}
     />
   );
 }

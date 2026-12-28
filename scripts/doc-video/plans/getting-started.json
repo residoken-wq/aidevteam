@@ -1,0 +1,40 @@
+{
+  "plan_id": "getting-started",
+  "scenes": [
+    {
+      "image": "home.png",
+      "duration_s": 3.0,
+      "caption": "Bước 1: Đăng nhập Control Center và kiểm tra tổ chức đang hoạt động."
+    },
+    {
+      "image": "dashboard.png",
+      "duration_s": 3.5,
+      "caption": "Bước 2: Xem Dashboard tổng quan dự án, task và chỉ số hoạt động."
+    },
+    {
+      "image": "projects-list.png",
+      "duration_s": 3.5,
+      "caption": "Bước 3: Mở trang Dự án để tạo mới hoặc chọn dự án làm việc."
+    },
+    {
+      "image": "project-tasks.png",
+      "duration_s": 4.0,
+      "caption": "Bước 4: Tạo task mới và theo dõi trạng thái trên bảng Kanban."
+    },
+    {
+      "image": "project-task-detail.png",
+      "duration_s": 3.5,
+      "caption": "Bước 5: Mở chi tiết task để kiểm tra thông tin và chuyển sang TODO."
+    },
+    {
+      "image": "workers-list.png",
+      "duration_s": 3.5,
+      "caption": "Bước 6: Kiểm tra worker mock sẵn sàng nhận dispatch lượt chạy."
+    },
+    {
+      "image": "run-detail.png",
+      "duration_s": 4.0,
+      "caption": "Bước 7: Theo dõi chi tiết lượt chạy, trạng thái và nhật ký thực thi."
+    }
+  ]
+}

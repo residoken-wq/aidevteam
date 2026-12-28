@@ -51,18 +51,20 @@ export ADMIN_TOKEN MAINT_TOKEN VIEWER_TOKEN PLATFORM_TOKEN PM_TOKEN
 
 export AIDEV_SECRET_SUPPORT_E2E="fake-support-e2e-hmac-secret-01"
 
-(cd "$ROOT/apps/api" && PORT=$API_PORT PUBLIC_BASE_URL="$BASE_URL" GITHUB_OAUTH_CLIENT_ID=Iv1.e2efakeclient GITHUB_OAUTH_CLIENT_SECRET=fake-secret-e2e-only-0000000 TRUSTED_PROXY_IPS=127.0.0.1 SUPPORT_GATEWAY_ENABLED=true SUPPORT_RETENTION_ENABLED=true node dist/main.js >/tmp/e2e-api.log 2>&1) & pids+=($!)
+# E2E only, fake data, no real tokens; tests must NOT click buttons that call Sentry externally.
+(cd "$ROOT/apps/api" && PORT=$API_PORT PUBLIC_BASE_URL="$BASE_URL" GITHUB_OAUTH_CLIENT_ID=Iv1.e2efakeclient GITHUB_OAUTH_CLIENT_SECRET=fake-secret-e2e-only-0000000 TRUSTED_PROXY_IPS=127.0.0.1 SUPPORT_GATEWAY_ENABLED=true SUPPORT_EVIDENCE_CONNECTORS_ENABLED=true SUPPORT_RETENTION_ENABLED=true WEBAUTHN_RP_ID=localhost WEBAUTHN_RP_NAME="AI Dev Team E2E" WEBAUTHN_ORIGIN="$BASE_URL" node dist/main.js >/tmp/e2e-api.log 2>&1) & pids+=($!)
 (cd "$ROOT/apps/web/.next/standalone" && PORT=$WEB_PORT HOSTNAME=127.0.0.1 API_INTERNAL_URL="http://127.0.0.1:$API_PORT" node apps/web/server.js >/tmp/e2e-web.log 2>&1) & pids+=($!)
 for _ in $(seq 1 30); do curl -fs "http://127.0.0.1:$API_PORT/health/ready" >/dev/null && curl -fs "http://127.0.0.1:$WEB_PORT/health" >/dev/null && break; sleep 1; done
 
 status=0
 if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
   echo "== doc-capture (${DOC_CAPTURE_PLAN:-docs/operations/capture-plans/seed_demo_v1.json})"
-  DOC_CAPTURE_VARS_JSON="$(node "$ROOT/scripts/doc-capture/seed-demo-vars.mjs" --base-url "$BASE_URL" --session-cookie-from-env ADMIN_TOKEN)"
+  # P9-03E: fake release manifest so /approvals renders masked digests (existing admin CLI, fake data only).
+  node "$ROOT/packages/db/dist/admin-cli.js" release manifest create org-test-a example-project "$ROOT/scripts/doc-capture/demo-release-manifest.json" 900000001 >/dev/null
+  DOC_CAPTURE_VARS_JSON="$(node "$ROOT/scripts/doc-capture/seed-demo-vars.mjs" --base-url "$BASE_URL" --session-cookie-from-env ADMIN_TOKEN --project-member-github-id 900000006)"
   read_var() { printf '%s' "$DOC_CAPTURE_VARS_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); process.stdout.write(String(d[process.argv[1]] || ''))" "$1"; }
   CAP_TASK_NUMBER="$(read_var taskNumber)"
   CAP_RUN_ID="$(read_var runId)"
-  CAP_PRODUCT_SLUG="$(read_var productSlug)"
   CAP_TICKET_ID="$(read_var ticketId)"
   node "$ROOT/scripts/doc-capture/run-capture.mjs" \
     --plan "${DOC_CAPTURE_PLAN:-$ROOT/docs/operations/capture-plans/seed_demo_v1.json}" \
@@ -71,7 +73,6 @@ if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
     --session-cookie-from-env ADMIN_TOKEN \
     --var "taskNumber=$CAP_TASK_NUMBER" \
     --var "runId=$CAP_RUN_ID" \
-    --var "productSlug=$CAP_PRODUCT_SLUG" \
     --var "ticketId=$CAP_TICKET_ID" || status=$?
   exit $status
 fi
