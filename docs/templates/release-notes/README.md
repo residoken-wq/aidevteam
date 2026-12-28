@@ -22,3 +22,9 @@ Tuỳ chọn bổ sung:
 1. Mọi bản nháp sinh ra có trạng thái `DRAFT — chưa được duyệt` và **không** phải approval. Bản nháp **bắt buộc phải được người duyệt (Owner / người phụ trách phát hành)** rà soát trước khi công bố.
 2. Script từ chối ghi đè file `--out` đã tồn tại (`exit 1`) và từ chối manifest sai schema / thiếu `target_sha` 40 hex / thiếu digest `@sha256:...` (`exit 2`).
 3. Mọi văn bản từ PR đều được coi là dữ liệu không tin cậy và đi qua bước escape Markdown trước khi ghi file.
+
+## Xem thêm (P9-02B)
+
+- [`../RELEASE_FAQ_TEMPLATE.md`](../RELEASE_FAQ_TEMPLATE.md): mẫu FAQ phát hành cho người dùng, điền từ bản nháp `--audience end-user`.
+- [`../USER_DOC_CHANGE_TEMPLATE.md`](../USER_DOC_CHANGE_TEMPLATE.md): mẫu đối chiếu thay đổi trong release với tài liệu người dùng.
+- [`../../guides/USER_GUIDE.md`](../../guides/USER_GUIDE.md): hướng dẫn sử dụng theo từng màn hình.
