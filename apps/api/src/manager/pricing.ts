@@ -19,6 +19,15 @@ export const DEFAULT_PRICING_TABLE: PricingTable = {
     cacheReadPer1M: 0.2,
     cacheWritePer1M: 5.0,
   },
+  // P9-01 (D-2026-12-29-09): giá Haiku 5.5 cho prompt ≤ 100.000 token, theo
+  // https://platform.claude.com/docs/en/about-claude/pricing (đọc 29/12/2026). Prompt > 100.000 token có
+  // giá cao hơn (input 0.50, output 2.50); adapter tài liệu cắt dữ liệu ở 80.000 ký tự nên luôn dưới ngưỡng.
+  "claude-haiku-5-5": {
+    inputPer1M: 0.1,
+    outputPer1M: 0.5,
+    cacheReadPer1M: 0.01,
+    cacheWritePer1M: 0.125,
+  },
 };
 
 export interface TokenUsage {

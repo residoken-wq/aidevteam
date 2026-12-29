@@ -102,6 +102,10 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     supportEvidenceConnectors: {
       enabled: false,
     },
+    docsDraft: {
+      enabled: false,
+      maxTokens: 4096,
+    },
     ...overrides,
   };
 }

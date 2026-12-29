@@ -1025,6 +1025,11 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  DOCS_DRAFT_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  DOCS_DRAFT_MAX_TOKENS: boundedIntEnvSchema("DOCS_DRAFT_MAX_TOKENS", 4096, 256, 8192),
   ...workerApiEnvShape,
   ...sdkAgentEnvShape,
   ...codingModelEnvShape,
@@ -1304,6 +1309,10 @@ export interface AppConfig {
   supportEvidenceConnectors?: {
     enabled: boolean;
   };
+  docsDraft?: {
+    enabled: boolean;
+    maxTokens: number;
+  };
   workerApi?: WorkerApiConfig;
   sdkAgent?: SdkAgentConfig;
   /** AGT-1: allowed coding/manager models; absent = built-in defaults (model-config.ts). */
@@ -1409,6 +1418,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     supportEvidenceConnectors: {
       enabled: e.SUPPORT_EVIDENCE_CONNECTORS_ENABLED ?? false,
+    },
+    docsDraft: {
+      enabled: e.DOCS_DRAFT_ENABLED ?? false,
+      maxTokens: e.DOCS_DRAFT_MAX_TOKENS,
     },
     workerApi: buildWorkerApiConfig(e),
     sdkAgent: buildSdkAgentConfig(e),

@@ -509,6 +509,25 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     body: () => ({ to: "ACTIVE" }),
   },
 
+  // Docs Drafts (P9-01B)
+  "POST /projects/{slug}/docs-drafts": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/docs-drafts`,
+    body: () => ({ releaseVersion: "1.0.0", targetSha: "a".repeat(40) }),
+  },
+  "GET /projects/{slug}/docs-drafts": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/docs-drafts`,
+  },
+  "GET /projects/{slug}/docs-drafts/{id}": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001`,
+  },
+
   // Provider Accounts
   "GET /provider-accounts": {
     mode: "list_no_leak",
@@ -1615,6 +1634,23 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
       target_sha: "b".repeat(40),
       deployed_at: "2026-12-07T09:00:00Z",
     }),
+  },
+  "POST /projects/{slug}/docs-drafts": {
+    expectedStatus: 403,
+    reason: "project_member lacks docs_draft:generate at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/docs-drafts`,
+    body: () => ({ releaseVersion: "1.0.0", targetSha: "a".repeat(40) }),
+  },
+  "GET /projects/{slug}/docs-drafts": {
+    expectedStatus: 403,
+    reason: "project_member lacks docs_draft:read at RBAC guard",
+    resolvePath: (x) => `/projects/${x.projectSlug}/docs-drafts`,
+  },
+  "GET /projects/{slug}/docs-drafts/{id}": {
+    expectedStatus: 403,
+    reason: "project_member lacks docs_draft:read at RBAC guard",
+    resolvePath: (x) =>
+      `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001`,
   },
 };
 

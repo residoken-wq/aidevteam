@@ -44,6 +44,10 @@
 | `support_kb_proposal:read` | ✅ | ✅ | ❌ | ❌ | Xem đề xuất sửa KB từ ticket (P9-06B). Owner D-2026-12-20-16; viewer không xem vì đề xuất kèm trích đoạn phản hồi chưa biên tập |
 | `support_kb_proposal:create` | ✅ | ✅ | ❌ | ❌ | Tạo đề xuất sửa KB từ ticket (P9-06B). Owner D-2026-12-20-16 |
 | `support_kb_proposal:review` | ✅ | ❌ | ❌ | ❌ | Duyệt/từ chối đề xuất sửa KB (P9-06B). Owner D-2026-12-20-16; chặn tự duyệt (four-eyes) ở API và DB |
+| `docs_draft:read` | ✅ | ✅ | ✅ | ❌ | Xem bản nháp tài liệu phát hành (P9-01B, REQUIRES_OWNER_APPROVAL). Chỉ đọc nội dung đã redact |
+| `docs_draft:generate` | ✅ | ✅ | ❌ | ❌ | Sinh bản nháp tài liệu phát hành `DRAFT` bằng Claude API (P9-01B, REQUIRES_OWNER_APPROVAL) |
+| `docs_draft:review` | ✅ | ✅ | ❌ | ❌ | Duyệt bản nháp `DRAFT` → `REVIEWED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026) |
+| `docs_draft:publish` | ✅ | ❌ | ❌ | ❌ | Xuất bản bản nháp `REVIEWED` → `PUBLISHED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026) |
 
 **P2-13 — `project_member` (REQUIRES_OWNER_APPROVAL; Owner chọn phương án A 28/11/2026):** quyền theo bảng trên chỉ có hiệu lực trên project được giao (`project_assignments`, `read`/`write`); project không được giao → 404. Người giữ **nhiều role**: quyền là hợp các role, nhưng phần ghi của `project_member` (`task:write`, `dispatch:execute`) **vẫn chỉ áp dụng cho project được giao `write`** — được ghi trên mọi project chỉ khi có `org_admin`/`maintainer`; `viewer` + `project_member` đọc toàn org, ghi theo assignment (403 khi không được giao). Chỉ `org_admin` giao/gỡ (`project:assign`), có audit.
 
