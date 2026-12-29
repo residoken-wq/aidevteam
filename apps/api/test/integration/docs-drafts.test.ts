@@ -685,6 +685,25 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .send({})
           .expect(404);
 
+        // Audit failure rolls the transition back: no REVIEWED state without its audit record
+        await pool.query(`CREATE FUNCTION fail_docs_audit() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE EXCEPTION 'forced audit failure'; END $$`);
+        await pool.query(`CREATE TRIGGER fail_docs_audit BEFORE INSERT ON audit_events
+          FOR EACH ROW WHEN (NEW.action = 'docs_draft.reviewed') EXECUTE FUNCTION fail_docs_audit()`);
+        try {
+          await request(srv)
+            .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+            .set("Origin", ORIGIN)
+            .set("Cookie", as("maintainer_a"))
+            .send({})
+            .expect(500);
+        } finally {
+          await pool.query("DROP TRIGGER fail_docs_audit ON audit_events");
+          await pool.query("DROP FUNCTION fail_docs_audit()");
+        }
+        const afterFailure = await pool.query<{ state: string }>("SELECT state FROM docs_drafts WHERE id = $1", [draftId]);
+        expect(afterFailure.rows[0]?.state).toBe("DRAFT");
+
         // Concurrent/double review: maintainer can review (200), second fails (409)
         const [r1, r2] = await Promise.all([
           request(srv)

@@ -545,22 +545,50 @@ export class DocsDraftService {
       throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
     }
 
-    const updateRes = await this.pool.query<DocsDraftRow>(
-      `UPDATE docs_drafts d
-          SET state = $4,
-              updated_at = now()
-         FROM projects p
-        WHERE p.id = d.project_id
-          AND p.org_id = d.org_id
-          AND d.org_id = $1
-          AND d.project_id = $2
-          AND d.id = $3
-          AND d.state = $5
-       RETURNING ${DRAFT_COLUMNS}`,
-      [orgId, projectId, draftId, opts.toState, opts.fromState],
-    );
+    // State change and audit commit together: a transition without its audit record must not exist.
+    const client = await this.pool.connect();
+    let updated: DocsDraftRow | undefined;
+    try {
+      await client.query("BEGIN");
+      const updateRes = await client.query<DocsDraftRow>(
+        `UPDATE docs_drafts d
+            SET state = $4,
+                updated_at = now()
+           FROM projects p
+          WHERE p.id = d.project_id
+            AND p.org_id = d.org_id
+            AND d.org_id = $1
+            AND d.project_id = $2
+            AND d.id = $3
+            AND d.state = $5
+         RETURNING ${DRAFT_COLUMNS}`,
+        [orgId, projectId, draftId, opts.toState, opts.fromState],
+      );
+      updated = updateRes.rows[0];
+      if (updated) {
+        await writeAudit(client, {
+          action: opts.auditAction,
+          orgId,
+          actorUserId: actor.userId,
+          actorGithubUserId: actor.githubUserId,
+          targetType: "docs_draft",
+          targetId: updated.id,
+          metadata: {
+            draftId: updated.id,
+            projectId,
+            fromState: opts.fromState,
+            toState: opts.toState,
+          },
+        });
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
 
-    const updated = updateRes.rows[0];
     if (!updated) {
       const existing = await this.pool.query<{ state: DocsDraftState }>(
         `SELECT state
@@ -587,21 +615,6 @@ export class DocsDraftService {
         currentState,
       });
     }
-
-    await writeAudit(this.pool, {
-      action: opts.auditAction,
-      orgId,
-      actorUserId: actor.userId,
-      actorGithubUserId: actor.githubUserId,
-      targetType: "docs_draft",
-      targetId: updated.id,
-      metadata: {
-        draftId: updated.id,
-        projectId,
-        fromState: opts.fromState,
-        toState: opts.toState,
-      },
-    });
 
     return this.toDto(updated);
   }
