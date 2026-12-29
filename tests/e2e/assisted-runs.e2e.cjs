@@ -131,7 +131,7 @@ function runPsql(sql) {
       assert.ok(runUrl, "runUrl should be set");
 
       await vpage.goto(taskUrl);
-      await vpage.getByRole("heading", { level: 1 }).waitFor();
+      await vpage.getByRole("heading", { name: /^Task #1/ }).waitFor();
       assert.equal(await vpage.getByRole("button", { name: "Giao chế độ assisted" }).count(), 0);
       assert.equal(await vpage.getByTestId("assisted-run-section").count(), 0);
 
