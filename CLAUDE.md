@@ -23,7 +23,7 @@ Ngôn ngữ: tài liệu và báo cáo viết **tiếng Việt**; code, tên bi�
 Khi các nguồn mâu thuẫn, nguồn đứng trước được ưu tiên:
 
 1. **`docs/governance/DECISION_LOG.md`**: quyết định của Owner (khởi tạo từ mục 4).
-2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.3**, có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-08-11). Bản 1.0.1, 1.0.2 lưu ở `docs/operations/archive/`, `policies/archive/`.
+2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.4**, chỉ có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-28-08, D-2026-12-29-11). Bản 1.0.1, 1.0.2, 1.0.3 lưu ở `docs/operations/archive/`, `policies/archive/`.
 3. **Mục 3 của file này**: các điều chỉnh bắt buộc so với Master Plan.
 4. **`docs/MASTER_IMPLEMENTATION_PLAN.md`** (v1.0.0): kế hoạch, task catalog, acceptance criteria.
 5. `docs/source/`: các proposal và source router v0.1.
@@ -87,7 +87,7 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Entra ID OIDC | **Bỏ khỏi project** | OWNER APPROVED |
 | Cơ chế đăng nhập | GitHub OAuth App (ADR-005) | OWNER APPROVED |
 | Code review | Người review mọi code trước khi merge vào `main` | OWNER APPROVED |
-| Release train | Hằng ngày, tối đa 2 lô/ngày/project, mỗi khung giờ 1 lô (D-2026-12-08-08, policy 1.0.3) | OWNER APPROVED |
+| Release train | Hằng ngày, mặc định tối đa 2 lô/ngày/project, mỗi khung giờ 1 lô; policy 1.0.4 thêm `project_overrides` mặc định `[]` khi Owner merge PR kích hoạt (D-2026-12-08-08, D-2026-12-28-08) | OWNER APPROVED (1.0.3) · 1.0.4 PENDING OWNER MERGE |
 | SEV1/SEV2 | Hotfix riêng, Owner duyệt riêng từng lần | OWNER APPROVED |
 | Giờ chạy release train | 2 khung `09:00` và `17:00` (D-2026-12-08-08; khung 2 đổi từ `14:00` sang `17:00` theo D-2026-12-22-01); deploy được sớm hơn mốc tối đa 15 phút (D-2026-12-08-09). Thay `14:00` của D-2026-12-05-05 | OWNER DECIDED 08/12/2026 |
 | `ttl_minutes` | `null` → chặn deploy | CHƯA CẤU HÌNH |
@@ -302,7 +302,7 @@ Không viết code ứng dụng trước khi Owner ký baseline.
 | Liệt kê/thu hồi passkey khi người dùng mất thiết bị (SEC-2; không có mã khôi phục, D-2026-12-25-04; ghi audit `auth.passkey_revoked`; thu hồi cũng xoá step-up đang gắn; runbook `docs/operations/PASSKEY_SETUP.md` §3) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin passkey list <github_user_id>` / `… passkey revoke <github_user_id> <credential_id\|all> <actor_github_user_id>` |
 | Tạo/xem/liệt kê release manifest bất biến (P6-02; ghi audit; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release manifest create <org_slug> <project_slug> <file.json> <github_user_id>` / `… show <org_slug> <project_slug> <digest>` / `… list <org_slug> <project_slug>` |
 | Kiểm tra hiệu lực approval (P6-09; chỉ đọc biên nhận, ghi audit; exit 0 eligible / 1 không / 2 tham số sai / 3 policy lỗi) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release eligibility <org_slug> <project_slug> <uat\|production> <manifest_digest> <target_sha> <pipeline_run_id>` |
-| Mở/gắn manifest/liệt kê release train (P6-03, P6-03B; ghi audit; policy 1.0.3: khung `09:00`/`17:00`, tối đa 1 train/khung, 2 train/ngày/project, `--window` bắt buộc khi policy có > 1 khung; từ chối khi policy chưa có giờ train; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release train open <org_slug> <project_slug> <github_user_id> [--window HH:MM]` / `… attach <org_slug> <project_slug> <YYYY-MM-DD> <manifest_digest> <github_user_id> [--window HH:MM]` / `… list <org_slug> <project_slug>` |
+| Mở/gắn manifest/liệt kê release train (P6-03, P6-03B, MO-14B; ghi audit; policy 1.0.4: khung toàn cục `09:00`/`17:00`, tối đa 1 train/khung, 2 train/ngày/project hoặc theo `project_overrides` của `(org_slug, project_slug)`, `--window` bắt buộc khi policy toàn cục có > 1 khung kể cả khi override thu về 1 khung; từ chối khi override hết hạn/tạm khoá/thiếu giờ train; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release train open <org_slug> <project_slug> <github_user_id> [--window HH:MM]` / `… attach <org_slug> <project_slug> <YYYY-MM-DD> <manifest_digest> <github_user_id> [--window HH:MM]` / `… list <org_slug> <project_slug>` |
 | Hotfix SEV1/SEV2 (P6-04; ghi audit + `hotfix_events` append-only; chỉ đi tiến theo policy §7; tới `PRODUCTION_DEPLOY` cần approval production riêng đúng digest manifest hotfix; user phải có trong allowlist) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release hotfix open <org_slug> <project_slug> <INC-YYYYMMDD-NNN> <SEV1\|SEV2> <justification_file> <github_user_id>` / `… attach-manifest <org> <project> <incident_id> <manifest_digest> <github_user_id>` / `… advance <org> <project> <incident_id> <to_state> <evidence.json> <github_user_id>` / `… show <org> <project> <incident_id>` / `… list <org> <project>` |
 | Gate lúc deploy (P6-08; chỉ đọc, ghi audit; so digest JSON + `target_sha` + image + run + train/hotfix + approval production; exit 0 pass / 1 từ chối / 2 tham số sai hoặc không thấy manifest / 3 policy lỗi) | `DATABASE_URL=… pnpm --filter @aidevteam/db admin release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>` |
 | Backup DB (operator; mật khẩu chỉ qua `.pgpass`) | `PGHOST=… PGUSER=… PGDATABASE=… BACKUP_DIR=… deploy/backup.sh` |

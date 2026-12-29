@@ -5,8 +5,8 @@ import {
   type EvaluateApprovalEligibilityInput,
 } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_3 } from "./release-policy";
-import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
+import type { ReleasePolicyV1_0_4 } from "./release-policy";
+import { RELEASE_POLICY_V1_0_4_FIXTURE } from "./release-policy.fixture";
 
 const APPROVER_ID = 900000001;
 const OTHER_APPROVER_ID = 900000002;
@@ -27,8 +27,8 @@ function makePolicy(overrides?: {
   reject_on_manifest_change?: boolean;
   reject_on_target_sha_change?: boolean;
   reject_on_expiry?: boolean;
-}): ReleasePolicyV1_0_3 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
+}): ReleasePolicyV1_0_4 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4;
   const mutable = cloned as unknown as {
     owner_decision: { github_owner_user_id: number; github_owner_username: string };
     approval_channel: { allowed_approver_user_ids: number[] };
@@ -75,7 +75,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [101],
     migrations: [],
     rollback_plan: "Roll back to previous digest.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
     ...overrides,
   };
 }
@@ -265,13 +265,15 @@ describe("evaluateApprovalEligibility (P6-09)", () => {
     expect(res).toEqual({ eligible: false, reasons: ["no_approval"] });
   });
 
-  it("11. fails closed with policy_version_mismatch when manifest policy_version is 1.0.1", () => {
-    const res = evaluateApprovalEligibility(
-      makeInput({
-        manifest: makeManifest({ policy_version: "1.0.1" }),
-      }),
-    );
-    expect(res).toEqual({ eligible: false, reasons: ["policy_version_mismatch"] });
+  it("11. fails closed with policy_version_mismatch when manifest policy_version is 1.0.1, 1.0.2, or 1.0.3", () => {
+    for (const oldVersion of ["1.0.1", "1.0.2", "1.0.3"] as const) {
+      const res = evaluateApprovalEligibility(
+        makeInput({
+          manifest: makeManifest({ policy_version: oldVersion }),
+        }),
+      );
+      expect(res).toEqual({ eligible: false, reasons: ["policy_version_mismatch"] });
+    }
   });
 
   it("12. fails closed with approver_not_in_policy when approver is not in allowed_approver_user_ids", () => {

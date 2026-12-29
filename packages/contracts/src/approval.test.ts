@@ -20,8 +20,8 @@ import {
 } from "./release-policy.fixture";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
 
-function makePolicy(ttlMinutes: number | null = 120): ReleasePolicyV1_0_3 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
+function makePolicy(ttlMinutes: number | null = 120): ReleasePolicyV1_0_4 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4;
   cloned.approval_record.ttl_minutes = ttlMinutes;
   return cloned;
 }
@@ -259,7 +259,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     pull_requests: [1],
     migrations: [],
     rollback_plan: "Roll back to previous image.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
   };
   const manifestDigest = computeReleaseManifestDigest(manifestObj);
   const canonicalJson = JSON.stringify(manifestObj);
@@ -357,7 +357,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     const policyWithNullTtl = makePolicy(null);
     const approverId = policyWithNullTtl.approval_channel.allowed_approver_user_ids[0]!;
     const result = evaluateApprovalWindow({
-      policyResult: { ok: true, policy: policyWithNullTtl, version: "1.0.3" },
+      policyResult: { ok: true, policy: policyWithNullTtl, version: "1.0.4" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
       projectId: "b0000000-0000-4000-8000-000000000001",
       projectSlug: "proj-a",
@@ -425,7 +425,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     };
 
     const validWin = evaluateApprovalWindow({
-      policyResult: { ok: true, policy, version: "1.0.3" },
+      policyResult: { ok: true, policy, version: "1.0.4" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
       projectId: "b0000000-0000-4000-8000-000000000001",
       projectSlug: "proj-a",
@@ -443,7 +443,7 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     expect(validWin.reasons).toEqual([]);
 
     const expiredWin = evaluateApprovalWindow({
-      policyResult: { ok: true, policy, version: "1.0.3" },
+      policyResult: { ok: true, policy, version: "1.0.4" },
       manifestId: "a0000000-0000-4000-8000-000000000001",
       projectId: "b0000000-0000-4000-8000-000000000001",
       projectSlug: "proj-a",
@@ -461,9 +461,9 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     expect(expiredWin.reasons).toContain("approval_expired");
   });
 
-  it("buildApprovalQueueTrainWindow uses planReleaseTrainWindows for 1.0.3 and fails closed when policy unavailable", () => {
+  it("buildApprovalQueueTrainWindow uses planReleaseTrainWindows for 1.0.4 and fails closed when policy unavailable", () => {
     const okWin = buildApprovalQueueTrainWindow(
-      { ok: true, policy: makePolicy(120), version: "1.0.3" },
+      { ok: true, policy: makePolicy(120), version: "1.0.4" },
       new Date("2026-12-06T06:00:00.000Z"),
     );
     expect(okWin).toEqual({
@@ -559,10 +559,21 @@ describe("ApprovalQueuesResponseSchema & evaluateApprovalWindow (P6-06b)", () =>
     });
   });
 
-  it("buildApprovalQueueProjectTrainOverrides scopes by org, derives states, omits reason/approved_by, and returns [] under 1.0.3", () => {
+  it("buildApprovalQueueProjectTrainOverrides scopes by org, derives states, omits reason/approved_by, and returns [] under legacy 1.0.3 and default 1.0.4", () => {
     expect(
       buildApprovalQueueProjectTrainOverrides({
-        policyResult: { ok: true, policy: makePolicy(120), version: "1.0.3" },
+        policyResult: {
+          ok: true,
+          policy: structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3,
+          version: "1.0.3",
+        },
+        orgSlug: "org-a",
+        now,
+      }),
+    ).toEqual([]);
+    expect(
+      buildApprovalQueueProjectTrainOverrides({
+        policyResult: { ok: true, policy: makePolicy(120), version: "1.0.4" },
         orgSlug: "org-a",
         now,
       }),

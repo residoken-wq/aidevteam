@@ -42,16 +42,18 @@ const tmpDirs: string[] = [];
 function writeTempPolicy(
   filename: string,
   mutator?: (draft: Record<string, unknown>) => void,
-  base: Record<string, unknown> = RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
+  base?: Record<string, unknown>,
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), "p6-08-"));
   tmpDirs.push(dir);
   const filePath = path.join(dir, filename);
-  const draft = structuredClone(base);
+  const draft = structuredClone(
+    base ?? (RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>),
+  );
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = APPROVER_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [APPROVER_ID];
-  if (draft.policy_version === "1.0.3") {
+  if (base === undefined) {
     // Use 00:00 so CLI wall-clock checks never fail regardless of local time of day.
     (draft.release_train as Record<string, unknown>).execution_windows_local = ["00:00", "14:00"];
   }
@@ -75,7 +77,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [601],
     migrations: [],
     rollback_plan: "Roll back image digests.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
     ...overrides,
   };
 }
@@ -490,25 +492,30 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
     expect(missing.status).toBe(3);
     expect(missing.stdout.trim()).toBe("gate=refused reasons=policy_missing");
 
-    const oldPolicy = writeTempPolicy(
-      "policy-1.0.2.yaml",
-      undefined,
-      RELEASE_POLICY_V1_0_2_FIXTURE as unknown as Record<string, unknown>,
-    );
-    const unsupported = runGateCli(
-      [
-        "org-gate-a",
-        "proj-gate",
-        manifestADigest,
-        TARGET_SHA,
-        PIPELINE_RUN_ID,
-        API_REF,
-        WEB_REF,
-      ],
-      { APPROVAL_POLICY_FILE: oldPolicy },
-    );
-    expect(unsupported.status).toBe(3);
-    expect(unsupported.stdout.trim()).toBe("gate=refused reasons=policy_version_unsupported");
+    for (const [filename, base] of [
+      ["policy-1.0.2.yaml", RELEASE_POLICY_V1_0_2_FIXTURE],
+      ["policy-1.0.3.yaml", RELEASE_POLICY_V1_0_3_FIXTURE],
+    ] as const) {
+      const oldPolicy = writeTempPolicy(
+        filename,
+        undefined,
+        base as unknown as Record<string, unknown>,
+      );
+      const unsupported = runGateCli(
+        [
+          "org-gate-a",
+          "proj-gate",
+          manifestADigest,
+          TARGET_SHA,
+          PIPELINE_RUN_ID,
+          API_REF,
+          WEB_REF,
+        ],
+        { APPROVAL_POLICY_FILE: oldPolicy },
+      );
+      expect(unsupported.status).toBe(3);
+      expect(unsupported.stdout.trim()).toBe("gate=refused reasons=policy_version_unsupported");
+    }
   });
 
   it("5. Invalid CLI arguments exit 2", () => {
@@ -558,14 +565,14 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
     });
   });
 
-  it("7. v1.0.3 gate blocks deploy earlier than window - 15 minutes and allows within tolerance", async () => {
-    const policy103Path = writeTempPolicy(
-      "policy-103-tol.yaml",
+  it("7. v1.0.4 gate blocks deploy earlier than window - 15 minutes and allows within tolerance", async () => {
+    const policy104Path = writeTempPolicy(
+      "policy-104-tol.yaml",
       (draft) => {
         (draft.release_train as Record<string, unknown>).execution_windows_local = ["09:00", "14:00"];
         (draft.release_train as Record<string, unknown>).early_deploy_tolerance_minutes = 15;
       },
-      RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
+      RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
     );
 
     await pool.query(
@@ -589,7 +596,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       projectSlug: "proj-gate-tol",
       githubUserId: APPROVER_ID,
       window: "14:00",
-      policyFilePath: policy103Path,
+      policyFilePath: policy104Path,
       now: fixedDateNow,
     });
     expect(train1400.status).toBe("opened");
@@ -599,7 +606,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       projectSlug: "proj-gate-tol",
       githubUserId: APPROVER_ID,
       window: "09:00",
-      policyFilePath: policy103Path,
+      policyFilePath: policy104Path,
       now: fixedDateNow,
     });
     expect(train0900.status).toBe("opened");
@@ -612,7 +619,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       trainWindow: "09:00",
       manifestDigest: tolDigest,
       githubUserId: APPROVER_ID,
-      policyFilePath: policy103Path,
+      policyFilePath: policy104Path,
     });
 
     await pool.query(
@@ -644,7 +651,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       pipelineRunId: PIPELINE_RUN_ID,
       apiImage: API_REF,
       webImage: WEB_REF,
-      policyFilePath: policy103Path,
+      policyFilePath: policy104Path,
       now: new Date("2026-12-09T01:44:59.999Z"), // 08:44:59.999 +07 (< 09:00 - 15m)
     });
     expect(tooEarly).toEqual({
@@ -663,7 +670,7 @@ describe("deploy gate CLI & DB integration (P6-08)", { timeout: 120_000 }, () =>
       pipelineRunId: PIPELINE_RUN_ID,
       apiImage: API_REF,
       webImage: WEB_REF,
-      policyFilePath: policy103Path,
+      policyFilePath: policy104Path,
       now: new Date("2026-12-09T01:45:00.000Z"), // 08:45:00 +07 (== 09:00 - 15m)
     });
     expect(withinTolerance.status).toBe("checked");

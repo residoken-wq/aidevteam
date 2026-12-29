@@ -19,5 +19,5 @@
   "pull_requests": [1],
   "migrations": ["0036_agent_runs_metrics_idx"],
   "rollback_plan": "Fake demo manifest for documentation capture; roll back to the previous approved digest.",
-  "policy_version": "1.0.3"
+  "policy_version": "1.0.4"
 }

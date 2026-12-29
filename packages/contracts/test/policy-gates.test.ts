@@ -4,8 +4,8 @@ import { planHotfixTransition } from "../src/hotfix";
 import { decideApprovalReceipt, type ApprovalCommentInput } from "../src/release-approval";
 import { evaluateApprovalEligibility, type ApprovalReceiptRow } from "../src/release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "../src/release-manifest";
-import type { ReleasePolicyV1_0_3 } from "../src/release-policy";
-import { RELEASE_POLICY_V1_0_3_FIXTURE } from "../src/release-policy.fixture";
+import type { ReleasePolicyV1_0_4 } from "../src/release-policy";
+import { RELEASE_POLICY_V1_0_4_FIXTURE } from "../src/release-policy.fixture";
 
 const OWNER_ID = 900000101;
 const OTHER_USER_ID = 900000102;
@@ -29,8 +29,8 @@ const DECIDED_AT = new Date("2026-12-06T06:00:00.000Z");
 const NOW = new Date("2026-12-06T06:30:00.000Z");
 const TRAIN_DATE = "2026-12-06";
 
-function makePolicy(allowedApproverIds: number[] = [OWNER_ID]): ReleasePolicyV1_0_3 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
+function makePolicy(allowedApproverIds: number[] = [OWNER_ID]): ReleasePolicyV1_0_4 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4;
   const mutable = cloned as unknown as {
     owner_decision: { github_owner_user_id: number; github_owner_username: string };
     approval_channel: { allowed_approver_user_ids: number[] };
@@ -56,7 +56,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [701],
     migrations: [],
     rollback_plan: "Roll back image digests.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
     ...overrides,
   };
 }
@@ -92,6 +92,7 @@ function makeGateInput(overrides: Partial<EvaluateDeployGateInput> = {}): Evalua
     manifest: TRAIN_MANIFEST,
     storedDigest: TRAIN_DIGEST,
     request: {
+      orgSlug: "org-policy-gates",
       projectId: PROJECT_ID,
       manifestDigest: TRAIN_DIGEST,
       targetSha: TARGET_SHA,
@@ -120,6 +121,7 @@ describe("Policy Gates Acceptance Tests — Contracts (P6-12)", () => {
     const res = evaluateDeployGate(
       makeGateInput({
         request: {
+          orgSlug: "org-policy-gates",
           projectId: PROJECT_ID,
           manifestDigest: TRAIN_DIGEST,
           targetSha: TARGET_SHA,
@@ -197,6 +199,7 @@ describe("Policy Gates Acceptance Tests — Contracts (P6-12)", () => {
     const shaMismatch = evaluateDeployGate(
       makeGateInput({
         request: {
+          orgSlug: "org-policy-gates",
           projectId: PROJECT_ID,
           manifestDigest: TRAIN_DIGEST,
           targetSha: OTHER_SHA,
@@ -217,6 +220,7 @@ describe("Policy Gates Acceptance Tests — Contracts (P6-12)", () => {
     const digestMismatch = evaluateDeployGate(
       makeGateInput({
         request: {
+          orgSlug: "org-policy-gates",
           projectId: PROJECT_ID,
           manifestDigest: `sha256:${"f".repeat(64)}`,
           targetSha: TARGET_SHA,
@@ -237,6 +241,7 @@ describe("Policy Gates Acceptance Tests — Contracts (P6-12)", () => {
     const runMismatch = evaluateDeployGate(
       makeGateInput({
         request: {
+          orgSlug: "org-policy-gates",
           projectId: PROJECT_ID,
           manifestDigest: TRAIN_DIGEST,
           targetSha: TARGET_SHA,
@@ -257,6 +262,7 @@ describe("Policy Gates Acceptance Tests — Contracts (P6-12)", () => {
     const imageMismatch = evaluateDeployGate(
       makeGateInput({
         request: {
+          orgSlug: "org-policy-gates",
           projectId: PROJECT_ID,
           manifestDigest: TRAIN_DIGEST,
           targetSha: TARGET_SHA,

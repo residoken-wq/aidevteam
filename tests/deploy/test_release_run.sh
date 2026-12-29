@@ -49,7 +49,7 @@ expect "bad approval link rejected" 2 "$rc" "$out" "--approval-ref must be a Git
 reset_vps
 out="$(FAKE_NOW=$((NB_EPOCH - 15 * 60)) run_release)"; rc=$?
 expect "happy path" 0 "$rc" "$out" "OK   D1 running: api notifier web worker" "OK   D1 images are $VERSION" \
-  "OK   D1 policy_loaded version=1.0.3" "OK   D1 worker started" "OK   D2 health 200" "OK   D3 support gateway off (404)" \
+  "OK   D1 policy_loaded version=1.0.4" "OK   D1 worker started" "OK   D2 health 200" "OK   D3 support gateway off (404)" \
   "OK   D3 worker-api 401" "OK   D5 0048|fake_table" "OK   D4 1 remote worker(s)" "result=OK" "STEP 3 DONE: $VERSION released"
 grep -qF -- "--release-env $ETC/release-$VERSION.env --approval-ref $APPROVAL --manual-approval --skip-public-smoke --manifest $SRC/docs/releases/9.9/manifest.json" "$CALLS" \
   && pass "release.sh called with manual approval + manifest" || fail "release.sh arguments wrong"
@@ -119,12 +119,12 @@ grep -q "^release.sh" "$CALLS" && fail "released without PG settings" || pass "r
 
 # 13. OPS-16 D1: > 200 lines of api logs with policy_loaded at the start -> D1 OK (reads from container start, no --tail=200)
 reset_vps
-long_api_log="2026-12-20T07:00:01Z [PolicyService] policy_loaded version=1.0.3"
+long_api_log="2026-12-20T07:00:01Z [PolicyService] policy_loaded version=1.0.4"
 for i in $(seq 1 250); do
   long_api_log+=$'\n'"2026-12-20T07:00:02Z [http] GET /health/ready 200 line=$i"
 done
 out="$(FAKE_API_LOG="$long_api_log" FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
-expect "D1 >200 lines api log with policy_loaded at top passes" 0 "$rc" "$out" "OK   D1 policy_loaded version=1.0.3" "STEP 3 DONE: $VERSION released"
+expect "D1 >200 lines api log with policy_loaded at top passes" 0 "$rc" "$out" "OK   D1 policy_loaded version=1.0.4" "STEP 3 DONE: $VERSION released"
 grep -qF -- "docker inspect -f {{.State.StartedAt}} fake-api-cid-123" "$CALLS" \
   && pass "D1 inspects only .State.StartedAt of current api container" || fail "D1 did not inspect .State.StartedAt"
 grep -qE -- "logs --since 2026-12-20T07:00:00\.123456789Z api$" "$CALLS" \

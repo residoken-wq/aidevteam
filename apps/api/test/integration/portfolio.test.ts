@@ -142,7 +142,7 @@ async function insertManifest(opts: {
     pull_requests: [10],
     migrations: [],
     rollback_plan: opts.withCanonicalMarker ? CANONICAL_MARKER : "Revert deployment.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
   };
   const digest = computeReleaseManifestDigest(payload);
   const canonicalJson = JSON.stringify(payload);

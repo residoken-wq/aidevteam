@@ -1,0 +1,144 @@
+# AI Dev Team: Chính sách Release & Human Approval (v1.0.3)
+
+> **ARCHIVED / SUPERSEDED:** Bản v1.0.3 này đã được lưu trữ khi soạn PR kích hoạt v1.0.4 (`POL-104-ACT`, D-2026-12-29-11); bị thay thế bởi `docs/operations/RELEASE_POLICY.md` (`1.0.4`) ngay khi Owner merge PR kích hoạt. Không chỉnh sửa bản lưu trữ này.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Policy ID | `ai-dev-team-release-governance` |
+| Phiên bản | `1.0.3` (thay `1.0.2`) |
+| Người soạn | Claude (AI), bản nháp 06/12/2026, bổ sung 08/12/2026 |
+| Múi giờ | `Asia/Ho_Chi_Minh` |
+| Trạng thái | **ĐÃ PHÊ DUYỆT — CÓ HIỆU LỰC khi Owner merge PR kích hoạt** (D-2026-12-08-11). Owner duyệt nội dung bản nháp ở PR #129, #179, #181. Enforcement: `IMPLEMENTATION_PENDING` cho tới khi test §10 pass. Bản 1.0.2 lưu ở `docs/operations/archive/RELEASE_POLICY_v1.0.2.md` |
+
+> Bản này = 1.0.2 + năm thay đổi có quyết định Owner (mục 9, phần "Thay đổi so với 1.0.2"). Điểm nào chưa có quyết định thì giữ như 1.0.2.
+
+File cấu hình đi kèm: `policies/approval-policy.yaml`.
+
+## 1. Quyết định chính thức của Owner
+
+1. **Release train mỗi ngày 2 khung giờ: 09:00 và 17:00** (`Asia/Ho_Chi_Minh`; khung 2 đổi từ 14:00 sang 17:00 theo D-2026-12-22-01). Mỗi project tối đa **2 lô/ngày**, mỗi khung tối đa **1 lô** (D-2026-12-08-08). Mỗi lô gom các thay đổi thông thường đã đạt điều kiện vào **một** release manifest, có approval riêng, trình Owner duyệt trước khi triển khai production.
+2. **SEV1/SEV2 làm hotfix riêng**, không chờ release train. **Bắt buộc Owner duyệt riêng trước production.** Không dùng lại approval của release train.
+3. AI được lập kế hoạch, code, review và chuẩn bị release. **AI không được tự duyệt, không tự deploy production.** Deploy production do người vận hành làm.
+
+Giờ train là **mốc gom lô và chuẩn bị hồ sơ**, không phải lệnh deploy tự động. Deploy được bắt đầu **sớm hơn mốc khung tối đa 15 phút** (`early_deploy_tolerance_minutes: 15`, D-2026-12-08-09); dung sai này không áp dụng cho approval (TTL giữ 120 phút).
+
+## 2. Môi trường: không dùng staging
+
+- Toàn dự án **không dùng staging**, vì chỉ có một người sử dụng (D-2026-12-02-03).
+- Gate `staging_verified` của 1.0.1 được thay bằng các biện pháp bù đã áp dụng cho Release 0.1 và 0.2 (phiếu `docs/releases/0.1/EXCEPTION_RELEASE_0.1.md`, E-1). Cả bốn bước đều bắt buộc:
+
+| Gate mới | Nội dung |
+|---|---|
+| `ci_passed_on_target_sha` | CI xanh trên **đúng** `target_sha`: unit, integration, E2E, SCA, quét secret |
+| `deploy_dry_run_passed` | Chạy deploy ở chế độ dry-run trên VPS trước lần deploy thật |
+| `pre_deploy_backup_taken` | Backup DB trước khi migrate/deploy, ghi tên file và checksum |
+| `production_healthcheck_passed` (sau deploy) | Health check; script deploy tự rollback container khi health lỗi |
+
+- **UAT làm trên production, ngay sau deploy** (E-2), bằng dữ liệu giả, trước khi dùng thật hay mời thêm người. UAT fail thì rollback theo manifest.
+
+Khi có thêm người dùng hoặc khách hàng thật, việc dùng staging phải được xem xét lại bằng một phiên bản policy mới.
+
+## 3. Ma trận release
+
+| Loại | Nhịp | Ai duyệt production | Bằng chứng cần có |
+|---|---|---|---|
+| SEV3/SEV4 | Tối đa 2 lô/ngày/project, mỗi khung 09:00 và 17:00 tối đa 1 lô | Owner, duyệt manifest của lô | CI trên target SHA, `claude-review`, dry-run, backup, rollback plan; sau deploy: health check, UAT |
+| SEV1/SEV2 | Hotfix ngay khi đủ điều kiện | Owner duyệt **riêng từng hotfix** | Incident ID, severity, targeted QA, backup, rollback, approval |
+| Thay đổi rủi ro cao | Theo phạm vi, approval riêng | Owner | Đánh giá ảnh hưởng, kiểm soát bổ sung |
+
+**Thay đổi rủi ro cao** gồm: auth/phân quyền, credential/secret, migration DB phá huỷ hoặc không tương thích, dữ liệu nhạy cảm hoặc production, hạ tầng quan trọng, ảnh hưởng bảo mật/riêng tư, và **mới**: thanh toán/tính phí (`payment_or_billing`), cách ly multi-tenant (`multi_tenant_isolation`) (O-11). Trigger không có trong danh sách thì xử lý như rủi ro cao (fail closed).
+
+SEV1/2 không được tự deploy chỉ vì được phân loại khẩn cấp. Owner chưa duyệt thì workflow dừng ở `AWAITING_OWNER_APPROVAL`.
+
+## 4. Kênh duyệt giai đoạn 1: comment trên PR
+
+Thay cho GitHub protected environment của 1.0.1. Gói GitHub hiện tại không có required reviewer cho environment trên repo private (O-01).
+
+- Owner duyệt bằng **comment trên PR chứa release manifest**, đúng một dòng:
+  - `/approve-production <release_manifest_digest>`: **trước** deploy production;
+  - `/approve-uat <release_manifest_digest>`: **sau** deploy, khi UAT trên production đạt.
+- Comment chỉ hợp lệ khi thoả **tất cả**:
+  - đúng cú pháp;
+  - tác giả là người (không phải bot hay App);
+  - **GitHub user ID số** nằm trong danh sách người duyệt (hiện chỉ `228839459` = `residoken-wq`);
+  - comment chưa bị sửa sau khi gửi;
+  - digest khớp manifest. **Digest là digest của manifest JSON chuẩn hoá** (`computeReleaseManifestDigest`, dạng `sha256:<64 hex>`), không phải SHA-256 file `RELEASE_MANIFEST.md` (D-2026-12-06-02). File `.md` chỉ là bản đọc và phải in digest JSON.
+- **Manifest JSON phải được đăng ký vào bảng `release_manifests`** (`admin release manifest create`) **trước** khi Owner comment (D-2026-12-06-02).
+- UAT và production **được cùng một người duyệt** ở giai đoạn 1 (D-OWN-17). Mỗi môi trường có approval record riêng (O-05).
+- **Chỉ comment đã được xác minh mới là quyết định.**
+  - Approval Center trên web chỉ hiển thị và dẫn link sang PR, không ghi quyết định (O-07).
+  - Chat, Teams, email hay thông báo không bao giờ là approval.
+- **Xác minh:**
+  - Khi backend xác minh tự động đang tắt: người vận hành đối chiếu SHA và digest, rồi ghi `APPROVAL_RECORD.md` (9 trường) **trước khi** deploy.
+  - Backend xác minh tự động (P6-05) **chỉ được bật khi đã có kênh thông báo thật** cho mọi lệnh `/approve-*` (O-08).
+- **Kênh thông báo là email** (D-2026-12-06-01). Server gửi email tới Owner mỗi khi xác minh một comment `/approve-*`, hợp lệ hay bị từ chối. Email **chỉ báo tin**, không bao giờ là kênh duyệt.
+  - `RELEASE_APPROVAL_VERIFY_ENABLED` **được phép bật** khi đủ cả ba: 1.0.3 có hiệu lực; gửi email đã chạy được trên production; Owner quyết định bật. Bật là quyết định riêng, không tự động theo policy.
+
+## 5. Hiệu lực của approval
+
+- Approval gắn với đúng bộ `target_sha` + `release_manifest_digest` + `pipeline_run_id`. **Đổi bất kỳ thành phần nào thì approval hết hiệu lực ngay.**
+- Approval production hết hạn sau **120 phút** tính từ thời điểm comment (`ttl_minutes: 120`, D-2026-12-02-07). Hết hạn thì phải duyệt lại. Owner nên comment trong vòng 120 phút trước lúc deploy (bài học Release 0.4).
+- Approval record là append-only, không sửa, không xoá. "Hết hiệu lực" là kết quả kiểm tra lúc deploy, không phải sửa bản ghi.
+
+## 6. Release train workflow
+
+`READY_FOR_RELEASE → MANIFEST_BUILT → QUALITY_GATES_PASSED → AWAITING_OWNER_APPROVAL → APPROVED → PRODUCTION_DEPLOY → HEALTH_VERIFIED → UAT_SIGNED_OFF → RELEASED`
+
+- Mỗi lô gắn với một bản ghi train theo **ngày + khung giờ** (`admin release train open … --window HH:MM`, P6-03B). Gate lúc deploy kiểm train đúng khung và giờ deploy không sớm hơn mốc khung − 15 phút.
+- Manifest liên kết:
+  - danh sách PR, `target_sha`, digest image, run CI;
+  - danh sách migration, rollback plan, bằng chứng gate.
+- Owner từ chối hoặc yêu cầu thay đổi → lô bị chặn; item chưa duyệt chuyển sang lô sau.
+- Health check lỗi → tự rollback container. UAT fail → rollback theo manifest. **Không** chạy `migrate down` trên production; lỗi dữ liệu thì khôi phục backup vào DB rỗng, rồi Owner quyết định.
+
+## 7. Hotfix SEV1/SEV2 workflow
+
+`INCIDENT_CONFIRMED → HOTFIX_BRANCH → TARGETED_TESTS → SECURITY/QA_REVIEW → AWAITING_SEPARATE_OWNER_APPROVAL → PRODUCTION_DEPLOY → HEALTHCHECK → INCIDENT_POSTMORTEM`
+
+- Branch `hotfix/<incident_id>-<slug>`. Có incident ID, mức ảnh hưởng đã xác nhận, kế hoạch khôi phục/rollback, backup trước deploy.
+- Owner duyệt riêng, bằng kênh ở mục 4, trên đúng artifact/commit triển khai.
+- Sau release: hồi quy bổ sung và incident report. Triển khai khẩn cấp không được miễn kiểm toán.
+
+## 8. Kiểm soát GitHub và hệ thống
+
+- Required checks `ci` và `claude-review`; review của bot hay Claude **không** phải approval của người.
+- `require_protected_production_environment: false` (không có trên gói hiện tại). Thay bằng kênh duyệt ở mục 4. P6-07 ghi `NOT AVAILABLE ON PLAN`.
+- Orchestrator/script chỉ cho deploy khi có approval record hợp lệ khớp SHA + digest + run **tại thời điểm deploy**. Mặc định fail closed.
+- Audit tối thiểu: `approval_id`, `approver_id`, `decision`, `timestamp`, `project_id`, `environment`, `release_manifest_digest`, `target_sha`, `pipeline_run_id`.
+- Không cấp production secret cho coding worker. AI không được sửa hay bypass branch/environment rules.
+- Tài khoản Owner đã bật 2FA (Owner xác nhận 05/12/2026, D-2026-12-05-06).
+
+## 9. Thay đổi so với 1.0.2 và nguồn quyết định
+
+| # | Thay đổi | YAML | Nguồn |
+|---|---|---|---|
+| 1 | Digest dùng để duyệt là digest manifest JSON chuẩn hoá | `approval_channel.release_manifest_digest: json_canonical_sha256` | D-2026-12-06-02 |
+| 2 | Manifest JSON đăng ký vào `release_manifests` trước khi Owner comment | `approval_channel.manifest_registered_before_approval: true` | D-2026-12-06-02 |
+| 3 | Kênh thông báo email (chỉ báo tin) | `audit.notification_channels: [email]` | D-2026-12-06-01, O-08 |
+| 4 | Train 2 khung 09:00 và 17:00, tối đa 2 lô/ngày, mỗi khung 1 lô | `release_train.execution_windows_local`, `max_batches_per_project_per_day: 2`, `batch_strategy: one_manifest_per_project_per_window` | D-2026-12-08-08, D-2026-12-22-01 |
+| 5 | Deploy sớm hơn mốc khung tối đa 15 phút | `release_train.early_deploy_tolerance_minutes: 15` | D-2026-12-08-09 |
+
+Các thay đổi của 1.0.2 so với 1.0.1: `docs/operations/archive/RELEASE_POLICY_v1.0.2.md` §9.
+
+**Giữ như 1.0.2 hoặc chưa cấu hình:**
+- người duyệt thay khi Owner vắng: `null`, nên fail closed và release dừng;
+- `verification.backend_automated: optional`;
+- ngưỡng test tối thiểu theo sản phẩm.
+
+## 10. Tiêu chí nghiệm thu triển khai policy
+
+- [ ] SEV3/4 gom thành tối đa 2 lô/ngày/project, mỗi khung 1 lô; deploy không sớm hơn mốc khung − 15 phút (P6-03, P6-03B).
+- [ ] Mọi lô production bị chặn nếu thiếu Owner approval hợp lệ.
+- [ ] SEV1/2 có approval **riêng**, không dùng lại approval của lô (P6-04).
+- [ ] Đổi SHA, manifest hoặc run sau khi duyệt → deploy bị chặn (P6-08, P6-09).
+- [ ] Approval quá 120 phút → deploy bị chặn (P6-09).
+- [ ] CI/QA thất bại hoặc approval bị từ chối → không deploy.
+- [ ] Comment bị sửa, comment của bot, hoặc ID ngoài danh sách → không được tính (P6-05).
+- [ ] Nhật ký approval và triển khai truy xuất được qua release ID.
+
+## 11. Phạm vi hiệu lực
+
+- Áp dụng cho AI Dev Team Control Center và các agent của nó.
+- **File YAML là cấu hình tham chiếu**, chưa phải bằng chứng hệ thống đang enforce.
+- Bản này nằm ở `docs/operations/RELEASE_POLICY.md` và `policies/approval-policy.yaml`; bản 1.0.1 và 1.0.2 ở `archive/`. Evaluator (P6-01) chỉ nạp phiên bản đang có hiệu lực (`1.0.3`) và fail closed với phiên bản khác.
+- Trạng thái chỉ được ghi `ENFORCEMENT_VERIFIED` khi các test ở mục 10 pass.

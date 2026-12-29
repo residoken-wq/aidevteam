@@ -522,7 +522,7 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
         pull_requests: [1],
         migrations: [],
         rollback_plan: "Roll back image.",
-        policy_version: "1.0.3",
+        policy_version: "1.0.4",
       };
       const created = await createReleaseManifest(
         pool,
@@ -588,7 +588,7 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
         pull_requests: [2],
         migrations: [],
         rollback_plan: "Roll back image.",
-        policy_version: "1.0.3",
+        policy_version: "1.0.4",
       };
       const created = await createReleaseManifest(
         pool,
@@ -714,7 +714,7 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
         pull_requests: [7],
         migrations: [],
         rollback_plan: "Roll back hotfix image.",
-        policy_version: "1.0.3",
+        policy_version: "1.0.4",
       };
       const createdHf = await createReleaseManifest(
         pool,
@@ -837,7 +837,7 @@ describe("AUDIT-CLOCK-1: DB vs Node clock skew reproductions", { timeout: 60_000
         pull_requests: [8],
         migrations: [],
         rollback_plan: "Roll back image.",
-        policy_version: "1.0.3",
+        policy_version: "1.0.4",
       };
       const created = await createReleaseManifest(
         pool,

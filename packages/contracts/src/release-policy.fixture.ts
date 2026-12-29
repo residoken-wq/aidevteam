@@ -159,8 +159,8 @@ export const RELEASE_POLICY_V1_0_2_FIXTURE = {
 } as const;
 
 /**
- * Exact object mirror of `policies/approval-policy.yaml` (v1.0.3).
- * Verified against the real YAML file by `apps/api/test/unit/policy.test.ts`.
+ * Exact object mirror of `policies/archive/approval-policy-v1.0.3.yaml` (archived v1.0.3).
+ * Used for legacy/rejection tests only.
  */
 export const RELEASE_POLICY_V1_0_3_FIXTURE = {
   policy_id: "ai-dev-team-release-governance",
@@ -323,26 +323,27 @@ export const RELEASE_POLICY_V1_0_3_FIXTURE = {
 } as const;
 
 /**
- * Exact object mirror of `policies/proposals/approval-policy-v1.0.4.yaml` (proposed v1.0.4).
+ * Exact object mirror of `policies/approval-policy.yaml` (v1.0.4).
+ * Verified against the real YAML file by `apps/api/test/unit/policy.test.ts`.
  */
 export const RELEASE_POLICY_V1_0_4_FIXTURE = {
   ...RELEASE_POLICY_V1_0_3_FIXTURE,
   policy_version: "1.0.4",
   supersedes: "1.0.3",
-  effective_date: null,
+  effective_date: "2026-12-30",
   owner_decision: {
     ...RELEASE_POLICY_V1_0_3_FIXTURE.owner_decision,
-    confirmed: false,
-    confirmed_on: null,
+    confirmed: true,
+    confirmed_on: "2026-12-30",
   },
   release_train: {
     ...RELEASE_POLICY_V1_0_3_FIXTURE.release_train,
     project_overrides: [],
   },
   implementation: {
-    policy_document_approved: false,
+    policy_document_approved: true,
     automation_enforced: false,
     notes:
-      "Proposal 1.0.4 (MO-14 / ADT-016) drafted from 1.0.3 to add optional per-project release_train.project_overrides (default []). Not effective until approved and activated; evaluator stays on 1.0.3 until a separate implementation + activation PR.",
+      "Policy 1.0.4 (MO-14 / ADT-016) composed from 1.0.3 and Owner decisions D-2026-12-28-08, D-2026-12-29-02, D-2026-12-29-11; adds release_train.project_overrides (default []). Effective only once the Owner merges the activation PR.",
   },
 } as const;

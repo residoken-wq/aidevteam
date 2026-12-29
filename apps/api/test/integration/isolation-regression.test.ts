@@ -512,7 +512,7 @@ async function seedFullProjectResources(params: {
           pull_requests: [params.prNumber],
           migrations: [],
           rollback_plan: `Rollback ${params.prefix}`,
-          policy_version: "1.0.3",
+          policy_version: "1.0.4",
         }),
         params.adminGithubUserId,
       ],
