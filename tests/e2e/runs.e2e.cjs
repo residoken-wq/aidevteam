@@ -103,9 +103,8 @@ async function contextFor(browser, token) {
 
       // P3-09: confirm dialog before dispatch
       const confirmDialog = mpage.locator("dialog[open]");
-      if ((await confirmDialog.count()) > 0) {
-        await confirmDialog.getByRole("button", { name: "Xác nhận" }).click();
-      }
+      // The dialog always opens, but only after the click is handled: click() waits for it, count() did not.
+      await confirmDialog.getByRole("button", { name: "Xác nhận" }).click();
 
       await mpage.waitForURL(/\/runs\/[0-9a-f-]{36}/);
       runUrl = mpage.url();
