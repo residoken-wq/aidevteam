@@ -4,6 +4,7 @@ import type { INestApplication, LoggerService } from "@nestjs/common";
 import { createPool } from "@aidevteam/db";
 import {
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
 } from "@aidevteam/contracts";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,10 @@ import { PolicyService } from "../../src/policy/policy.service";
 import { testConfig } from "../helpers";
 
 const REPO_POLICY_PATH = path.resolve(__dirname, "../../../../policies/approval-policy.yaml");
+const PROPOSAL_V1_0_4_POLICY_PATH = path.resolve(
+  __dirname,
+  "../../../../policies/proposals/approval-policy-v1.0.4.yaml",
+);
 const ARCHIVE_V1_0_2_POLICY_PATH = path.resolve(
   __dirname,
   "../../../../policies/archive/approval-policy-v1.0.2.yaml",
@@ -45,6 +50,19 @@ describe("loadReleasePolicy", () => {
     if (res.ok) {
       expect(res.version).toBe("1.0.3");
       expect(res.policy).toEqual(RELEASE_POLICY_V1_0_3_FIXTURE);
+    }
+  });
+
+  it("parses policies/proposals/approval-policy-v1.0.4.yaml with 1.0.4 schema if present on disk", (ctx) => {
+    if (!fs.existsSync(PROPOSAL_V1_0_4_POLICY_PATH)) {
+      ctx.skip("policies/proposals/approval-policy-v1.0.4.yaml is not present on this branch");
+      return;
+    }
+    const res = loadReleasePolicy({ filePath: PROPOSAL_V1_0_4_POLICY_PATH });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.version).toBe("1.0.4");
+      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_4_FIXTURE);
     }
   });
 
