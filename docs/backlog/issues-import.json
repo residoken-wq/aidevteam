@@ -1811,7 +1811,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P9-02A residoken-wq/aidevteam#170 MERGED: pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01 · P9-02B residoken-wq/aidevteam#432 MERGED (28/12/2026), chưa release: docs/guides/USER_GUIDE.md + mẫu RELEASE_FAQ/USER_DOC_CHANGE",
+      "notes": "P9-02A residoken-wq/aidevteam#170 MERGED: pnpm release:notes sinh bản nháp release notes/changelog từ manifest.json, gắn version + target_sha + digest, không gọi mạng, không ghi đè. Phần dùng Codex chờ P9-01 · P9-02B residoken-wq/aidevteam#432 MERGED (28/12/2026), chưa release: docs/guides/USER_GUIDE.md + mẫu RELEASE_FAQ/USER_DOC_CHANGE · P9-02C residoken-wq/aidevteam#485 MERGED (29/12/2026): hướng dẫn sử dụng cho 0.16.0",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P9-01,P6-02",
@@ -1930,7 +1930,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ · P10-02D residoken-wq/aidevteam#433 MERGED (28/12/2026): JSON-only regression trên 93 mutating operation, 185 request, không ghi DB/audit · P10-02E residoken-wq/aidevteam#438 MERGED (28/12/2026): 35 test lạm dụng /llm-proxy (token, giới hạn, upstream fail closed, header, redact); không phát hiện bug · P10-02F residoken-wq/aidevteam#448 MERGED (28/12/2026): test cách ly multi-org cho support evidence 0.15",
+      "notes": "P10-02A MERGED residoken-wq/aidevteam#167 (+ #174): meta-test bắt buộc mọi operation trong API_OPERATIONS có ca cách ly cross-org; 127 operation, 174 test, không phát hiện rò rỉ. Phần B sau P8-11/P9-07 · MO-02 residoken-wq/aidevteam#331 MERGED (21/12/2026), chưa release: script và báo cáo kiểm kê truy vấn theo org · P10-02B MERGED residoken-wq/aidevteam#357: multi-org-regression.test.ts 17 case cho MO-04..MO-08 (runner credential, budget, secret_ref, GitHub installation, composite FK); mutation đỏ đúng chỗ 5 nhóm · P10-02C residoken-wq/aidevteam#423 MERGED (27/12/2026): multi-org-regression-2.test.ts 9 ca cho endpoint 0.10–0.13, không lỗ hổng mới, mutation đỏ 5 chỗ · P10-02D residoken-wq/aidevteam#433 MERGED (28/12/2026): JSON-only regression trên 93 mutating operation, 185 request, không ghi DB/audit · P10-02E residoken-wq/aidevteam#438 MERGED (28/12/2026): 35 test lạm dụng /llm-proxy (token, giới hạn, upstream fail closed, header, redact); không phát hiện bug · P10-02F residoken-wq/aidevteam#448 MERGED (28/12/2026): test cách ly multi-org cho support evidence 0.15 · P10-02G residoken-wq/aidevteam#488 MERGED (29/12/2026): 13 ca lạm dụng/cách ly cho assisted run và docs drafts (RBAC, chéo org/project, đồng thời, URL PR giả dạng); không phát hiện bug",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P8-11,P9-07",
@@ -2247,7 +2247,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/ · Đề xuất policy 1.0.4 PR residoken-wq/aidevteam#424 (27/12/2026) chờ Owner review; chưa kích hoạt, Q1–Q7 chờ Owner · residoken-wq/aidevteam#424 MERGED (Q1–Q7 Owner trả lời 28/12, D-2026-12-28-08..11) · MO-14B residoken-wq/aidevteam#467 MERGED (29/12/2026): code hỗ trợ policy 1.0.4 (dưới 1.0.3 không đổi hành vi) · MO-14C residoken-wq/aidevteam#468 MERGED (29/12/2026): Approval Center hiển thị override theo project · Kích hoạt 1.0.4 là PR riêng do Owner merge",
+      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/ · Đề xuất policy 1.0.4 PR residoken-wq/aidevteam#424 (27/12/2026) chờ Owner review; chưa kích hoạt, Q1–Q7 chờ Owner · residoken-wq/aidevteam#424 MERGED (Q1–Q7 Owner trả lời 28/12, D-2026-12-28-08..11) · MO-14B residoken-wq/aidevteam#467 MERGED (29/12/2026): code hỗ trợ policy 1.0.4 (dưới 1.0.3 không đổi hành vi) · MO-14C residoken-wq/aidevteam#468 MERGED (29/12/2026): Approval Center hiển thị override theo project · Kích hoạt 1.0.4 là PR riêng do Owner merge · PR kích hoạt (MO-14D) residoken-wq/aidevteam#484 chờ Owner, chỉ merge sau khi deploy 0.16.0",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
@@ -2269,7 +2269,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0 · MO-16C residoken-wq/aidevteam#473 MERGED (29/12/2026, migration 0063), chưa release: luồng run assisted (claude_code/codex/agy), brief đã lọc, gắn PR đúng repo; E2E residoken-wq/aidevteam#474 MERGED",
+      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0 · MO-16C residoken-wq/aidevteam#473 MERGED (29/12/2026, migration 0063), chưa release: luồng run assisted (claude_code/codex/agy), brief đã lọc, gắn PR đúng repo; E2E residoken-wq/aidevteam#474 MERGED · Sửa lỗi assisted run bị ngắt khi API khởi động lại residoken-wq/aidevteam#482 MERGED (29/12/2026), nằm trong 0.16.0 · MO-16H residoken-wq/aidevteam#487 MERGED (29/12/2026), chưa release: thông báo lỗi tiếng Việt · QA-MIG-063 residoken-wq/aidevteam#490 MERGED (29/12/2026): test migration 0063 với dữ liệu cũ · MO-16G residoken-wq/aidevteam#486 chờ Owner: loại assisted run khỏi số liệu run kẹt và agent monitor",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
