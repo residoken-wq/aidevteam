@@ -253,6 +253,12 @@ import {
   SupportTicketEvidenceLinkListResponseSchema,
   SupportTicketEvidenceLinkSchema,
 } from "./support-evidence";
+import {
+  DocsDraftGenerateRequestSchema,
+  DocsDraftListQuerySchema,
+  DocsDraftListResponseSchema,
+  DocsDraftSchema,
+} from "./docs-draft";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -2817,6 +2823,50 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
       429: ErrorResponseSchema,
+    },
+  },
+
+  // DocsDraftController (/projects/:slug/docs-drafts)
+  {
+    method: "POST",
+    path: "/projects/{slug}/docs-drafts",
+    summary: "Generate a release documentation draft (DRAFT only) using Claude API",
+    permission: "docs_draft:generate",
+    request: DocsDraftGenerateRequestSchema,
+    responses: {
+      201: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/docs-drafts",
+    summary: "List release documentation drafts for a project",
+    permission: "docs_draft:read",
+    query: DocsDraftListQuerySchema,
+    responses: {
+      200: DocsDraftListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/docs-drafts/{id}",
+    summary: "Get a release documentation draft by ID",
+    permission: "docs_draft:read",
+    responses: {
+      200: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
 ];

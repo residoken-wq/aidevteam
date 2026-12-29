@@ -81,6 +81,8 @@ import { SupportTicketsController } from "./support/tickets/support-tickets.cont
 import { SupportTicketsService } from "./support/tickets/support-tickets.service";
 import { SupportEvidenceController } from "./support/evidence/support-evidence.controller";
 import { SupportEvidenceService } from "./support/evidence/support-evidence.service";
+import { DocsDraftController } from "./docs/docs-draft.controller";
+import { DocsDraftService, type DocsDraftServiceOptions } from "./docs/docs-draft.service";
 import { resolveSupportSecret, type SupportSecretResolverFn } from "./support/secret-resolver";
 import { RateLimitService } from "./rate-limit";
 import { PolicyModule } from "./policy/policy.module";
@@ -90,6 +92,7 @@ import { RbacService } from "./rbac/rbac.service";
 import {
   APP_CONFIG,
   DB_POOL,
+  DOCS_DRAFT_OPTIONS,
   GITHUB_CHECKS_FETCH,
   GITHUB_CHECKS_PRIVATE_KEY,
   GITHUB_CLIENT,
@@ -153,6 +156,7 @@ export const APP_CONTROLLERS: Type[] = [
   SupportTicketsController,
   SupportEvidenceController,
   SupportEmbedController,
+  DocsDraftController,
 ];
 
 export interface AppOptions {
@@ -191,6 +195,8 @@ export interface AppOptions {
   webauthnVerifier?: WebAuthnVerifier;
   /** SEC-3 test hook: override SMTP transport for provider secret change notifications. */
   providerSecretEmailTransport?: EmailTransport | null;
+  /** P9-01B test hook: mock Claude client / custom pricing table for DocsDraftService. */
+  docsDraftOptions?: DocsDraftServiceOptions;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -264,6 +270,10 @@ export class AppModule {
           provide: PROVIDER_SECRET_EMAIL_TRANSPORT,
           useValue: options.providerSecretEmailTransport ?? null,
         },
+        {
+          provide: DOCS_DRAFT_OPTIONS,
+          useValue: options.docsDraftOptions ?? {},
+        },
         AuthService,
         PasskeyService,
         ProviderSecretNotificationService,
@@ -294,6 +304,7 @@ export class AppModule {
         SupportKbProposalsService,
         SupportTicketsService,
         SupportEvidenceService,
+        DocsDraftService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
         { provide: APP_GUARD, useClass: RbacGuard },
         // Map pg-pool checkout timeout errors to HTTP 503 + Retry-After: 5; all other errors preserve BaseExceptionFilter behavior.

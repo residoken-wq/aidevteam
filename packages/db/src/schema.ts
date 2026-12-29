@@ -836,7 +836,8 @@ export const providerUsage = pgTable(
     }),
     // GEM-2 (migration 0061): Gemini usage is recorded and budgeted next to Anthropic.
     check("provider_usage_provider_check", sql`${t.provider} IN ('anthropic', 'google')`),
-    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent')`),
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft')`),
+    unique("provider_usage_id_org_unique").on(t.id, t.orgId),
     index("provider_usage_created_at_idx").on(t.createdAt),
     index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
     index("provider_usage_provider_account_created_at_idx")
@@ -2093,10 +2094,49 @@ export const providerSecrets = pgTable(
   ],
 );
 
+export const docsDrafts = pgTable(
+  "docs_drafts",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    releaseVersion: text("release_version").notNull(),
+    targetSha: text("target_sha").notNull(),
+    state: text("state", { enum: ["DRAFT", "REVIEWED", "PUBLISHED"] })
+      .notNull()
+      .default("DRAFT"),
+    content: jsonb("content").$type<Record<string, unknown>>().notNull(),
+    model: text("model").notNull(),
+    usageId: uuid("usage_id"),
+    contentTruncated: boolean("content_truncated").notNull().default(false),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "docs_drafts_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "docs_drafts_usage_same_org_fk",
+      columns: [t.usageId, t.orgId],
+      foreignColumns: [providerUsage.id, providerUsage.orgId],
+    }),
+    index("docs_drafts_org_project_created_idx").on(t.orgId, t.projectId, t.createdAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
+  docs_drafts: docsDrafts,
   epics,
   fix_loop_escalations: fixLoopEscalations,
   github_check_runs: githubCheckRuns,
