@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 export interface ProjectTabItem {
-  key: "overview" | "tasks" | "contracts" | "planning" | "workers" | "github" | "members";
+  key: "overview" | "tasks" | "contracts" | "planning" | "workers" | "github" | "docs-drafts" | "members";
   label: string;
   href: string;
   exact?: boolean;
@@ -20,11 +20,13 @@ export function ProjectTabs({
   canReadTasks,
   canReadWorkers,
   canAssign,
+  canReadDocsDrafts = false,
 }: {
   slug: string;
   canReadTasks: boolean;
   canReadWorkers: boolean;
   canAssign: boolean;
+  canReadDocsDrafts?: boolean;
 }) {
   const pathname = usePathname() ?? "";
   const base = `/projects/${encodeURIComponent(slug)}`;
@@ -36,6 +38,9 @@ export function ProjectTabs({
     { key: "planning", label: "Kế hoạch", href: `${base}/planning` },
     ...(canReadWorkers ? [{ key: "workers" as const, label: "Worker", href: `${base}/workers` }] : []),
     { key: "github", label: "GitHub", href: `${base}/github` },
+    ...(canReadDocsDrafts
+      ? [{ key: "docs-drafts" as const, label: "Tài liệu phát hành", href: `${base}/docs-drafts` }]
+      : []),
     ...(canAssign ? [{ key: "members" as const, label: "Thành viên", href: `${base}/members` }] : []),
   ];
 

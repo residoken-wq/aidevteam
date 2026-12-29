@@ -76,6 +76,12 @@ const CONFLICTS: Record<string, string> = {
   kb_document_already_reviewed: "Tài liệu KB này vừa được xử lý ở nơi khác, vui lòng tải lại trang.",
   passkey_already_registered: "Passkey này đã được đăng ký trước đó.",
   passkey_not_registered: "Bạn chưa đăng ký passkey nào. Vui lòng thêm passkey tại trang Hồ sơ trước khi xác thực lại.",
+  org_budget_exceeded: "Ngân sách AI hằng tháng của tổ chức đã vượt hạn mức, không thể sinh bản nháp tài liệu.",
+  account_budget_exceeded: "Ngân sách tài khoản provider Anthropic đã vượt hạn mức.",
+  instance_budget_exceeded: "Ngân sách hệ thống đã vượt hạn mức.",
+  docs_draft_already_reviewed: "Bản nháp này đã được đánh dấu đã rà soát trước đó.",
+  docs_draft_not_reviewed: "Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản.",
+  docs_draft_already_published: "Bản nháp này đã được xuất bản trước đó.",
 };
 
 const UPSTREAM_502: Record<string, string> = {
@@ -106,11 +112,18 @@ const SPECIFIC_422: Record<string, string> = {
   evidence_consent_required: "Ticket chưa có chấp thuận gửi bằng chứng (evidence_consent).",
   invalid_sentry_event_id: "Ticket không có mã sentry_event_id hợp lệ trong evidence.",
   provider_not_supported: "Nhà cung cấp bằng chứng này chưa được hỗ trợ.",
+  org_budget_not_configured: "Tổ chức chưa được cấu hình ngân sách AI (org_budgets), không thể sinh bản nháp tài liệu.",
+  provider_account_unavailable: "Tài khoản provider Anthropic không khả dụng hoặc chưa được duyệt.",
+  provider_key_unavailable: "Chưa cấu hình API key Anthropic hợp lệ cho tổ chức.",
+  model_refused: "Model AI đã từ chối sinh nội dung cho yêu cầu này.",
+  max_tokens_exceeded: "Đầu ra vượt quá giới hạn max_tokens khi sinh bản nháp.",
+  invalid_model_output: "Đầu ra từ model AI không đúng định dạng yêu cầu.",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
   const b = (typeof body === "object" && body !== null ? body : {}) as {
     message?: unknown;
+    reason?: unknown;
     missing?: unknown[];
     issues?: Array<{ path?: unknown; message?: unknown; problem?: unknown; missing?: unknown[] }>;
   };
@@ -138,6 +151,15 @@ export function apiErrorMessage(status: number, body: unknown): string {
   if (status === 403 && typeof b.message === "string" && b.message === "step_up_required") {
     return "Cần xác thực lại bằng passkey trước khi thực hiện thao tác này.";
   }
+  if (
+    status === 403 &&
+    (b.reason === "flag_disabled" || b.message === "docs_draft_disabled")
+  ) {
+    return "Tính năng sinh bản nháp tài liệu bằng AI đang tắt trên máy chủ (DOCS_DRAFT_ENABLED=false).";
+  }
+  if (status === 403 && b.message === "provider_usage_mode_assisted") {
+    return "Tài khoản Anthropic của tổ chức đang ở chế độ Hỗ trợ (assisted), không thể gọi API sinh bản nháp tự động.";
+  }
   if (status === 503 && typeof b.message === "string" && b.message === "passkey_unavailable") {
     return "Xác thực passkey chưa được cấu hình trên máy chủ.";
   }
@@ -146,6 +168,12 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 503 && typeof b.message === "string" && b.message === "connector_secret_unavailable") {
     return "Không đọc được secret của connector trên máy chủ (kiểm tra secret_ref).";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "model_pricing_missing") {
+    return "Chưa cấu hình đơn giá cho model sinh bản nháp trên máy chủ (model_pricing_missing).";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "docs_draft_client_error") {
+    return "Lỗi kết nối tới Claude API khi sinh bản nháp. Vui lòng thử lại sau.";
   }
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";
