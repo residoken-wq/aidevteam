@@ -1793,8 +1793,8 @@
         "post-0.1",
         "phase:9"
       ],
-      "status": "TODO",
-      "notes": " · D-2026-12-29-07: dùng Claude API thay Codex, chỉ sinh bản nháp, người duyệt",
+      "status": "IN_PROGRESS",
+      "notes": " · D-2026-12-29-07: dùng Claude API thay Codex, chỉ sinh bản nháp, người duyệt · P9-01A residoken-wq/aidevteam#470 MERGED (29/12/2026): thiết kế adapter bản nháp tài liệu bằng Claude API, ACCEPTED; D-2026-12-29-09: claude-haiku-5-5, review org_admin+maintainer, publish org_admin · P9-01B PR (chờ Owner, xếp chồng residoken-wq/aidevteam#473): backend + migration 0064 docs_drafts, cờ DOCS_DRAFT_ENABLED tắt mặc định",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P0-04",
@@ -1981,7 +1981,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472 · Release 0.9.1 (docs/releases/0.9.1, residoken-wq/aidevteam#311, #313) và 0.9.2 (docs/releases/0.9.2, residoken-wq/aidevteam#314, #315) theo quy trình 3 bước OPS-15; FIX-06 residoken-wq/aidevteam#312 · Release 0.14.0 (docs/releases/0.14.0, residoken-wq/aidevteam#421) deploy 27/12/2026 khung 17:00; 0.13.1 bị thay thế, không deploy · Release 0.15.0 dossier PR residoken-wq/aidevteam#458 (PR open, chờ Owner): target 9582215, khung 17:00 28/12/2026",
+      "notes": "P10-05A (IN_PROGRESS): evaluateGoNoGo thuần, ràng buộc digest + CI SHA/run + manifest đã đăng ký, ngoại lệ có văn bản không miễn được digest/CI · P10-05A MERGED residoken-wq/aidevteam#196. Hồ sơ Release 0.5 (docs/releases/0.5, #209) ràng buộc target_sha f51c5de + digest sha256:57d8bf49… + run 48751585472 · Release 0.9.1 (docs/releases/0.9.1, residoken-wq/aidevteam#311, #313) và 0.9.2 (docs/releases/0.9.2, residoken-wq/aidevteam#314, #315) theo quy trình 3 bước OPS-15; FIX-06 residoken-wq/aidevteam#312 · Release 0.14.0 (docs/releases/0.14.0, residoken-wq/aidevteam#421) deploy 27/12/2026 khung 17:00; 0.13.1 bị thay thế, không deploy · Release 0.15.0 dossier PR residoken-wq/aidevteam#458 (PR open, chờ Owner): target 9582215, khung 17:00 28/12/2026 · residoken-wq/aidevteam#458 MERGED; Release 0.15.0 deploy 28/12/2026 21:19 (giờ VN), báo cáo sau release residoken-wq/aidevteam#461 MERGED",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P10-04",
@@ -2246,8 +2246,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "PR_OPEN",
-      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/ · Đề xuất policy 1.0.4 PR residoken-wq/aidevteam#424 (27/12/2026) chờ Owner review; chưa kích hoạt, Q1–Q7 chờ Owner",
+      "status": "IN_PROGRESS",
+      "notes": "Giai đoạn MO-3 (P1); ADT-016; Owner quyết; soạn trong policies/proposals/ · Đề xuất policy 1.0.4 PR residoken-wq/aidevteam#424 (27/12/2026) chờ Owner review; chưa kích hoạt, Q1–Q7 chờ Owner · residoken-wq/aidevteam#424 MERGED (Q1–Q7 Owner trả lời 28/12, D-2026-12-28-08..11) · MO-14B residoken-wq/aidevteam#467 MERGED (29/12/2026): code hỗ trợ policy 1.0.4 (dưới 1.0.3 không đổi hành vi) · MO-14C residoken-wq/aidevteam#468 MERGED (29/12/2026): Approval Center hiển thị override theo project · Kích hoạt 1.0.4 là PR riêng do Owner merge",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
@@ -2268,8 +2268,8 @@
         "post-0.1",
         "phase:10"
       ],
-      "status": "TODO",
-      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0",
+      "status": "IN_PROGRESS",
+      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0 · MO-16C residoken-wq/aidevteam#473 (chờ Owner, migration 0063): luồng run assisted (claude_code/codex/agy), brief đã lọc, gắn PR đúng repo; E2E QA-E2E-019 residoken-wq/aidevteam#474 xếp chồng",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
