@@ -147,9 +147,8 @@ async function contextFor(browser, token) {
       await dispatchButton.click();
 
       const confirmDialog = page.locator("dialog[open]");
-      if ((await confirmDialog.count()) > 0) {
-        await confirmDialog.getByRole("button", { name: "Xác nhận" }).click();
-      }
+      // The dialog always opens, but only after the click is handled: click() waits for it, count() did not.
+      await confirmDialog.getByRole("button", { name: "Xác nhận" }).click();
 
       await page.waitForURL(/\/runs\/[0-9a-f-]{36}/);
       const runMatch = page.url().match(/\/runs\/([0-9a-f-]{36})/);
