@@ -7,12 +7,21 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from "@nestjs/common";
-import { redact, type Run, type RunStatus } from "@aidevteam/contracts";
+import {
+  GITHUB_PR_URL_RE,
+  redact,
+  type AssistedBriefResponse,
+  type AssistedTool,
+  type Run,
+  type RunExecutionMode,
+  type RunStatus,
+} from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import type { AppConfig } from "../config";
 import { verifyProjectScope } from "../rbac/project-scope";
 import { APP_CONFIG, DB_POOL } from "../tokens";
+import { buildAssistedBrief } from "./assisted-brief";
 import { parseApprovedContract } from "./coding-runner";
 import { isRemoteCodingDispatchEnabled } from "./remote-dispatch-gate";
 
@@ -20,7 +29,10 @@ export interface RunRow {
   id: string;
   project_slug: string;
   task_number: number;
-  worker_slug: string;
+  worker_slug: string | null;
+  execution_mode: RunExecutionMode;
+  assisted_tool: AssistedTool | null;
+  assisted_pr_url: string | null;
   status: RunStatus;
   attempt: number;
   queued_at: Date;
@@ -37,6 +49,7 @@ export interface RunRow {
 }
 
 export const SELECT_RUN = `SELECT r.id, p.slug AS project_slug, t.number AS task_number, w.slug AS worker_slug,
+                           r.execution_mode, r.assisted_tool, r.assisted_pr_url,
                            r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
                            r.output_summary, r.log, r.error_code,
                            r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason,
@@ -44,13 +57,16 @@ export const SELECT_RUN = `SELECT r.id, p.slug AS project_slug, t.number AS task
                       FROM agent_runs r
                       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
                       JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
-                      JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id`;
+                      LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id`;
 
 export const toRunDto = (r: RunRow): Run => ({
   id: r.id,
   projectSlug: r.project_slug,
   taskNumber: r.task_number,
-  workerSlug: r.worker_slug,
+  workerSlug: r.worker_slug ?? null,
+  executionMode: r.execution_mode ?? "worker",
+  assistedTool: r.assisted_tool ?? null,
+  assistedPrUrl: r.assisted_pr_url ?? null,
   status: r.status,
   attempt: r.attempt,
   queuedAt: r.queued_at.toISOString(),
@@ -318,5 +334,357 @@ export class RunDispatchService {
     });
 
     return { run: toRunDto(row), created: true };
+  }
+
+  /**
+   * MO-16C: Create an assisted run executed locally by a human (no worker, no LLM API call, no provider_usage).
+   */
+  async createAssistedRun(params: {
+    orgId: string;
+    userId: string;
+    githubUserId: number;
+    roles: readonly string[];
+    projectSlug: string;
+    taskNumber: number;
+    tool: AssistedTool;
+    requestId?: string | null;
+  }): Promise<Run> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('runs:' || $1::text))", [params.orgId]);
+
+      const projectScope = await verifyProjectScope({
+        pool: client,
+        orgId: params.orgId,
+        userId: params.userId,
+        roles: params.roles,
+        requiredAccess: "write",
+        projectSlug: params.projectSlug,
+      });
+
+      const projRes = await client.query<{ id: string }>(
+        "SELECT id FROM projects WHERE org_id = $1 AND id = $2 AND archived_at IS NULL",
+        [params.orgId, projectScope.id],
+      );
+      if (!projRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "project_not_found" });
+      const projectId = projRes.rows[0].id;
+
+      const taskRes = await client.query<{ id: string; status: string; number: number }>(
+        `SELECT id, status, number
+           FROM tasks
+          WHERE org_id = $1 AND project_id = $2 AND number = $3`,
+        [params.orgId, projectId, params.taskNumber],
+      );
+      if (!taskRes.rows[0]) throw new NotFoundException({ statusCode: 404, message: "task_not_found" });
+      const task = taskRes.rows[0];
+
+      if (task.status !== "TODO" && task.status !== "IN_PROGRESS") {
+        throw new ConflictException({ statusCode: 409, message: "task_not_dispatchable" });
+      }
+
+      const blockedRes = await client.query(
+        `SELECT 1
+           FROM task_dependencies td
+           JOIN tasks dt ON dt.id = td.depends_on_task_id
+          WHERE td.org_id = $1 AND td.project_id = $2 AND td.task_id = $3 AND dt.status <> 'DONE'
+          LIMIT 1`,
+        [params.orgId, projectId, task.id],
+      );
+      if ((blockedRes.rowCount ?? 0) > 0) {
+        throw new ConflictException({ statusCode: 409, message: "task_blocked" });
+      }
+
+      const activeTaskRunRes = await client.query<{ id: string }>(
+        "SELECT id FROM agent_runs WHERE org_id = $1 AND task_id = $2 AND status IN ('QUEUED', 'RUNNING') LIMIT 1",
+        [params.orgId, task.id],
+      );
+      if (activeTaskRunRes.rows.length > 0) {
+        throw new ConflictException({ statusCode: 409, message: "task_run_active" });
+      }
+
+      const attemptRes = await client.query<{ next_attempt: number }>(
+        "SELECT COALESCE(MAX(attempt), 0) + 1 AS next_attempt FROM agent_runs WHERE org_id = $1 AND task_id = $2",
+        [params.orgId, task.id],
+      );
+      const attempt = attemptRes.rows[0]?.next_attempt ?? 1;
+
+      const insertRes = await client.query<{ id: string }>(
+        `INSERT INTO agent_runs (
+           org_id, task_id, worker_id, execution_mode, assisted_tool, status, attempt, created_by_user_id
+         )
+         VALUES ($1, $2, NULL, 'assisted', $3, 'QUEUED', $4, $5)
+         RETURNING id`,
+        [params.orgId, task.id, params.tool, attempt, params.userId],
+      );
+      const runId = insertRes.rows[0]!.id;
+
+      await client.query(
+        `UPDATE agent_runs
+            SET status = 'RUNNING', started_at = now()
+          WHERE org_id = $1 AND id = $2 AND status = 'QUEUED'`,
+        [params.orgId, runId],
+      );
+
+      if (task.status === "TODO") {
+        await client.query(
+          `UPDATE tasks
+              SET status = 'IN_PROGRESS', updated_at = now()
+            WHERE org_id = $1 AND id = $2 AND status = 'TODO'`,
+          [params.orgId, task.id],
+        );
+      }
+
+      const fetchRes = await client.query<RunRow>(
+        `${SELECT_RUN} WHERE r.id = $1 AND r.org_id = $2`,
+        [runId, params.orgId],
+      );
+      const row = fetchRes.rows[0]!;
+
+      await writeAudit(client as unknown as Pool, {
+        orgId: params.orgId,
+        actorUserId: params.userId,
+        actorGithubUserId: params.githubUserId,
+        action: "run.assisted_created",
+        targetType: "agent_run",
+        targetId: row.id,
+        requestId: params.requestId ?? null,
+        metadata: {
+          runId: row.id,
+          taskNumber: row.task_number,
+          tool: params.tool,
+          executionMode: "assisted",
+        },
+      });
+
+      await client.query("COMMIT");
+      return toRunDto(row);
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * MO-16C: Build a safe, redacted task brief for an assisted run (no secrets, no provider keys).
+   */
+  async getAssistedBrief(params: {
+    orgId: string;
+    userId: string;
+    roles: readonly string[];
+    runId: string;
+  }): Promise<AssistedBriefResponse> {
+    const res = await this.pool.query<{
+      id: string;
+      execution_mode: RunExecutionMode;
+      assisted_tool: AssistedTool | null;
+      project_id: string;
+      project_slug: string;
+      task_number: number;
+      title: string;
+      description: string | null;
+      contract: unknown;
+    }>(
+      `SELECT r.id, r.execution_mode, r.assisted_tool,
+              p.id AS project_id, p.slug AS project_slug,
+              t.number AS task_number, t.title, t.description, t.contract
+         FROM agent_runs r
+         JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+         JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+        WHERE r.org_id = $1 AND r.id = $2`,
+      [params.orgId, params.runId],
+    );
+    const row = res.rows[0];
+    if (!row) throw new NotFoundException({ statusCode: 404, message: "run_not_found" });
+
+    await verifyProjectScope({
+      pool: this.pool,
+      orgId: params.orgId,
+      userId: params.userId,
+      roles: params.roles,
+      requiredAccess: "read",
+      projectId: row.project_id,
+    });
+
+    if (row.execution_mode !== "assisted" || !row.assisted_tool) {
+      throw new ConflictException({ statusCode: 409, message: "run_not_assisted" });
+    }
+
+    const repoRes = await this.pool.query<{ full_name: string }>(
+      `SELECT gr.full_name
+         FROM project_repositories pr
+         JOIN github_repositories gr ON gr.id = pr.repo_id
+        WHERE pr.org_id = $1 AND pr.project_id = $2
+        ORDER BY pr.created_at ASC
+        LIMIT 1`,
+      [params.orgId, row.project_id],
+    );
+
+    return buildAssistedBrief({
+      runId: row.id,
+      projectSlug: row.project_slug,
+      taskNumber: row.task_number,
+      tool: row.assisted_tool,
+      repoFullName: repoRes.rows[0]?.full_name ?? null,
+      title: row.title,
+      description: row.description,
+      contract: row.contract,
+    });
+  }
+
+  /**
+   * MO-16C: Link a GitHub PR URL to an assisted run, verify it belongs to the project's bound repo,
+   * move the run to SUCCEEDED, and move the task to IN_REVIEW if IN_PROGRESS.
+   */
+  async linkAssistedPr(params: {
+    orgId: string;
+    userId: string;
+    githubUserId: number;
+    roles: readonly string[];
+    runId: string;
+    prUrl: string;
+    requestId?: string | null;
+  }): Promise<Run> {
+    const runMetaRes = await this.pool.query<{
+      id: string;
+      status: RunStatus;
+      execution_mode: RunExecutionMode;
+      project_id: string;
+      task_id: string;
+      task_number: number;
+      task_status: string;
+    }>(
+      `SELECT r.id, r.status, r.execution_mode,
+              p.id AS project_id, t.id AS task_id, t.number AS task_number, t.status AS task_status
+         FROM agent_runs r
+         JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+         JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
+        WHERE r.org_id = $1 AND r.id = $2`,
+      [params.orgId, params.runId],
+    );
+    const runMeta = runMetaRes.rows[0];
+    if (!runMeta) throw new NotFoundException({ statusCode: 404, message: "run_not_found" });
+
+    await verifyProjectScope({
+      pool: this.pool,
+      orgId: params.orgId,
+      userId: params.userId,
+      roles: params.roles,
+      requiredAccess: "write",
+      projectId: runMeta.project_id,
+    });
+
+    if (runMeta.execution_mode !== "assisted") {
+      throw new ConflictException({ statusCode: 409, message: "run_not_assisted" });
+    }
+    if (runMeta.status !== "RUNNING") {
+      throw new ConflictException({ statusCode: 409, message: "run_not_linkable" });
+    }
+
+    const rejectWithAudit = async (reason: string, message: string): Promise<never> => {
+      await writeAudit(this.pool, {
+        orgId: params.orgId,
+        actorUserId: params.userId,
+        actorGithubUserId: params.githubUserId,
+        action: "run.assisted_pr_rejected",
+        targetType: "agent_run",
+        targetId: runMeta.id,
+        requestId: params.requestId ?? null,
+        metadata: {
+          runId: runMeta.id,
+          taskNumber: runMeta.task_number,
+          reason,
+        },
+      });
+      throw new UnprocessableEntityException({ statusCode: 422, message, reason });
+    };
+
+    const match = GITHUB_PR_URL_RE.exec(params.prUrl.trim());
+    if (!match) {
+      return rejectWithAudit("malformed_pr_url", "invalid_pr_url");
+    }
+
+    const [, owner, repo, prNumberStr] = match;
+    const submittedFullName = `${owner}/${repo}`;
+
+    const reposRes = await this.pool.query<{ full_name: string }>(
+      `SELECT gr.full_name
+         FROM project_repositories pr
+         JOIN github_repositories gr ON gr.id = pr.repo_id
+        WHERE pr.org_id = $1 AND pr.project_id = $2`,
+      [params.orgId, runMeta.project_id],
+    );
+    if (reposRes.rows.length === 0) {
+      return rejectWithAudit("project_repo_not_linked", "project_repo_not_linked");
+    }
+
+    const matchedRepo = reposRes.rows.find(
+      (r) => r.full_name.toLowerCase() === submittedFullName.toLowerCase(),
+    );
+    if (!matchedRepo) {
+      return rejectWithAudit("repo_mismatch", "pr_repo_mismatch");
+    }
+
+    const normalizedPrUrl = `https://github.com/${matchedRepo.full_name}/pull/${prNumberStr}`;
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const updRes = await client.query<{ id: string }>(
+        `UPDATE agent_runs
+            SET status = 'SUCCEEDED',
+                finished_at = now(),
+                assisted_pr_url = $3,
+                output_summary = $4
+          WHERE org_id = $1 AND id = $2 AND status = 'RUNNING' AND execution_mode = 'assisted'
+         RETURNING id`,
+        [params.orgId, runMeta.id, normalizedPrUrl, `PR linked: ${normalizedPrUrl}`],
+      );
+      if (updRes.rowCount === 0) {
+        throw new ConflictException({ statusCode: 409, message: "run_not_linkable" });
+      }
+
+      if (runMeta.task_status === "IN_PROGRESS") {
+        await client.query(
+          `UPDATE tasks
+              SET status = 'IN_REVIEW', updated_at = now()
+            WHERE org_id = $1 AND id = $2 AND status = 'IN_PROGRESS'`,
+          [params.orgId, runMeta.task_id],
+        );
+      }
+
+      const fetchRes = await client.query<RunRow>(
+        `${SELECT_RUN} WHERE r.id = $1 AND r.org_id = $2`,
+        [runMeta.id, params.orgId],
+      );
+      const row = fetchRes.rows[0]!;
+
+      await writeAudit(client as unknown as Pool, {
+        orgId: params.orgId,
+        actorUserId: params.userId,
+        actorGithubUserId: params.githubUserId,
+        action: "run.assisted_pr_linked",
+        targetType: "agent_run",
+        targetId: row.id,
+        requestId: params.requestId ?? null,
+        metadata: {
+          runId: row.id,
+          taskNumber: row.task_number,
+          prNumber: Number(prNumberStr),
+          repo: matchedRepo.full_name,
+        },
+      });
+
+      await client.query("COMMIT");
+      return toRunDto(row);
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }

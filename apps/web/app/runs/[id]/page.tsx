@@ -1,9 +1,10 @@
-import type { Run, RunEventsResponse, RunPatchProposalsResponse, RunToolApprovalsResponse } from "@aidevteam/contracts";
+import type { AssistedBriefResponse, Run, RunEventsResponse, RunPatchProposalsResponse, RunToolApprovalsResponse } from "@aidevteam/contracts";
 import { notFound } from "next/navigation";
 import { TOOL_APPROVAL_DECIDE_PERMISSION } from "../../../lib/run-agent";
 import { canCancelRun, isValidRunId } from "../../../lib/runs";
 import { apiGet, can, type Me } from "../../../lib/server-api";
 import { AgentPanel } from "./agent-panel";
+import { AssistedRunPanel } from "./assisted-panel";
 import { RunDetail } from "./run-detail";
 
 export const dynamic = "force-dynamic";
@@ -46,5 +47,25 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
     );
   }
 
-  return <RunDetail run={run} canCancel={canCancel} patchProposals={proposalsRes?.items ?? []} agent={agent} />;
+  let assistedPanel = null;
+  if (run.executionMode === "assisted") {
+    const brief = await apiGet<AssistedBriefResponse>(`/runs/${id}/assisted-brief`).catch(() => null);
+    assistedPanel = (
+      <AssistedRunPanel
+        run={run}
+        brief={brief}
+        canLinkPr={can(me, "dispatch:execute")}
+      />
+    );
+  }
+
+  return (
+    <RunDetail
+      run={run}
+      canCancel={canCancel}
+      patchProposals={proposalsRes?.items ?? []}
+      agent={agent}
+      assisted={assistedPanel}
+    />
+  );
 }

@@ -24,6 +24,7 @@ import { sendJson } from "../../../../../lib/api-errors";
 import { formatDateTime } from "../../../../../lib/datetime";
 import { getRunStatusMeta, runStatusBadgeClass } from "../../../../../lib/run-status";
 import { DispatchMockForm, type DispatchWorkerOption } from "../dispatch-form";
+import { AssistedRunForm } from "../assisted-run-form";
 
 const LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -347,16 +348,23 @@ export function TaskDetailView({
               </span>
             </div>
             {canDispatch ? (
-              <DispatchMockForm
-                projectSlug={projectSlug}
-                taskNumber={task.number}
-                workers={workers}
-                taskStatus={task.status}
-                contractState={resolvedContractState}
-                showRawErrorCode={true}
-                emptyWorkersHint={true}
-                submitLabel="Giao việc"
-              />
+              <>
+                <DispatchMockForm
+                  projectSlug={projectSlug}
+                  taskNumber={task.number}
+                  workers={workers}
+                  taskStatus={task.status}
+                  contractState={resolvedContractState}
+                  showRawErrorCode={true}
+                  emptyWorkersHint={true}
+                  submitLabel="Giao việc"
+                />
+                <AssistedRunForm
+                  projectSlug={projectSlug}
+                  taskNumber={task.number}
+                  taskStatus={task.status}
+                />
+              </>
             ) : (
               <p className="text-sm muted">Bạn chưa có quyền giao việc cho worker.</p>
             )}

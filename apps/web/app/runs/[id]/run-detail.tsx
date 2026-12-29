@@ -12,12 +12,15 @@ export function RunDetail({
   canCancel,
   patchProposals = [],
   agent = null,
+  assisted = null,
 }: {
   run: Run;
   canCancel: boolean;
   patchProposals?: RunPatchProposal[];
   /** SDK-2a: live agent panel (timeline + approval queue), only for sdk_agent runs. */
   agent?: ReactNode;
+  /** MO-16C: assisted run brief + PR link panel. */
+  assisted?: ReactNode;
 }) {
   const statusMeta = getRunStatusMeta(run.status);
   const errorMeta = run.errorCode ? getRunErrorMeta(run.errorCode) : null;
@@ -115,7 +118,9 @@ export function RunDetail({
             <code className="text-xs muted">{run.status}</code>
           </dd>
           <dt>Worker</dt>
-          <dd data-testid="run-worker">{run.workerSlug}</dd>
+          <dd data-testid="run-worker">
+            {run.workerSlug ?? (run.executionMode === "assisted" ? `assisted (${run.assistedTool ?? "—"})` : "—")}
+          </dd>
           <dt>Lần thử (attempt)</dt>
           <dd data-testid="run-attempt" className="tabular-nums">
             #{run.attempt}
@@ -161,6 +166,8 @@ export function RunDetail({
       </section>
 
       {canCancel ? <CancelRunButton runId={run.id} /> : null}
+
+      {assisted}
 
       {agent}
 
