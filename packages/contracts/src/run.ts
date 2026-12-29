@@ -30,6 +30,48 @@ export const MockOutputSchema = z
   .strict();
 export type MockOutput = z.infer<typeof MockOutputSchema>;
 
+export const RUN_EXECUTION_MODES = ["worker", "assisted"] as const;
+export type RunExecutionMode = (typeof RUN_EXECUTION_MODES)[number];
+
+export const ASSISTED_TOOLS = ["claude_code", "codex", "agy"] as const;
+export type AssistedTool = (typeof ASSISTED_TOOLS)[number];
+
+/**
+ * GitHub PR URL pattern for assisted runs: https://github.com/<owner>/<repo>/pull/<n>
+ */
+export const GITHUB_PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)$/;
+
+export const CreateAssistedRunSchema = z
+  .object({
+    tool: z.enum(ASSISTED_TOOLS),
+  })
+  .strict();
+export type CreateAssistedRunInput = z.infer<typeof CreateAssistedRunSchema>;
+
+export const LinkAssistedPrSchema = z
+  .object({
+    prUrl: rejectNullBytes(z.string().trim().min(1).max(500)),
+  })
+  .strict();
+export type LinkAssistedPrInput = z.infer<typeof LinkAssistedPrSchema>;
+
+export const AssistedBriefResponseSchema = z
+  .object({
+    runId: z.string().uuid(),
+    projectSlug: z.string(),
+    taskNumber: z.number().int().positive(),
+    tool: z.enum(ASSISTED_TOOLS),
+    repoFullName: z.string().nullable(),
+    branchHint: z.string(),
+    title: z.string(),
+    description: z.string().nullable(),
+    acceptanceCriteria: z.array(z.string()),
+    reminders: z.array(z.string()),
+    briefText: z.string(),
+  })
+  .strict();
+export type AssistedBriefResponse = z.infer<typeof AssistedBriefResponseSchema>;
+
 export const DispatchRunSchema = z
   .object({
     workerSlug: SlugSchema,
@@ -46,7 +88,10 @@ export const RunSchema = z
     id: z.string().uuid(),
     projectSlug: z.string(),
     taskNumber: z.number().int().positive(),
-    workerSlug: z.string(),
+    workerSlug: z.string().nullable(),
+    executionMode: z.enum(RUN_EXECUTION_MODES).optional(),
+    assistedTool: z.enum(ASSISTED_TOOLS).nullable().optional(),
+    assistedPrUrl: z.string().nullable().optional(),
     status: z.enum(RUN_STATUSES),
     attempt: z.number().int().positive(),
     queuedAt: z.string(),

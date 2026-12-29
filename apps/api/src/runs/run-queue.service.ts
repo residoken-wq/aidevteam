@@ -224,6 +224,7 @@ export class RunQueue {
            JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
            JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
           WHERE r.status = 'QUEUED'
+            AND r.execution_mode = 'worker'
             AND r.available_at <= now()
             AND w.type = $1
             AND ($2::uuid IS NULL OR r.org_id = $2)

@@ -298,6 +298,17 @@ hiển thị banner "chưa bật trên máy chủ" và không có form hay nút 
 
 ---
 
+### 4.x Chế độ chạy assisted (người dùng tự chạy trên máy cá nhân — MO-16C)
+
+Khi không dùng worker/API tự động trên server, thành viên có quyền `dispatch:execute` (`org_admin`, `maintainer`, hoặc `project_member` được gán quyền ghi) có thể giao task ở trạng thái `TODO` hoặc `IN_PROGRESS` theo chế độ **assisted**:
+
+1. Tại trang chi tiết task (`/projects/:slug/tasks/:number`), chọn công cụ local (`Claude Code CLI`, `Codex CLI`, hoặc `Antigravity (agy)`) và bấm **Giao chế độ assisted**. Server không gọi LLM API, không spawn tiến trình CLI và không ghi `provider_usage`.
+2. Trên trang lượt chạy (`/runs/:id`), sao chép **Task brief an toàn** (tiêu đề, mô tả, acceptance criteria đã lọc secret/PII bằng `redactDeep`, kèm nhắc nhở O-06/O-10: chỉ dùng mã nguồn repo được PACE duyệt, không đăng nhập subscription trên server, không đưa secret/dữ liệu khách hàng).
+3. Thực hiện thay đổi trên máy cá nhân, đẩy code lên nhánh `ai/*` và mở Pull Request trên GitHub repo gắn với dự án.
+4. Dán link PR (`https://github.com/<owner>/<repo>/pull/<n>`) vào ô **Gắn link PR** trên trang lượt chạy. Hệ thống kiểm tra đúng repo gắn với dự án (từ chối và ghi audit `run.assisted_pr_rejected` nếu sai repo hoặc sai định dạng), chuyển lượt chạy sang `SUCCEEDED` và chuyển task sang `IN_REVIEW` (nếu đang `IN_PROGRESS`).
+
+---
+
 ## 7. Quản trị nền tảng (`/platform/orgs`)
 
 - **Quyền:** platform admin (`platform:org:read`, `platform:org:write`).

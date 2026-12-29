@@ -106,6 +106,8 @@ describe("OpenAPI 3.1.0 generation", () => {
       "DELETE /projects/{projectSlug}/tasks/{number}/dependencies",
       "POST /projects/{projectSlug}/tasks/{number}/comments",
       "POST /projects/{projectSlug}/tasks/{number}/dispatch",
+      "POST /projects/{projectSlug}/tasks/{number}/assisted-runs",
+      "POST /runs/{id}/assisted-pr",
       "POST /projects/{projectSlug}/tasks/{number}/reviews/{reviewId}/fix",
       "PUT /projects/{projectSlug}/tasks/{number}/contract",
       "POST /projects/{projectSlug}/tasks/{number}/contract/approve",
@@ -140,6 +142,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /worker-api/v1/runs/{runId}/tool-approvals",
       "POST /worker-api/v1/runs/{runId}/events",
       "POST /runs/{id}/tool-approvals/{approvalId}/decision",
+      "POST /projects/{slug}/docs-drafts",
     ]);
 
     for (const [pathKey, pathItem] of Object.entries(doc.paths)) {

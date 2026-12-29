@@ -34,6 +34,10 @@ export const PERMISSIONS = [
   "support_kb_proposal:read",
   "support_kb_proposal:create",
   "support_kb_proposal:review",
+  "docs_draft:read",
+  "docs_draft:generate",
+  "docs_draft:review",
+  "docs_draft:publish",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -52,6 +56,7 @@ const READ_ONLY: Permission[] = [
   "run:read",
   "approval:read",
   "support_product:read",
+  "docs_draft:read",
 ];
 
 const MAINTAINER: Permission[] = [
@@ -70,6 +75,9 @@ const MAINTAINER: Permission[] = [
   // SDK-2a (ADR-013 §2.5): allow/deny a tool call of a running sdk_agent run. Maintainer (and org_admin via
   // inheritance) only; viewer and project_member may not.
   "run_tool_approval:decide",
+  // P9-01 (Owner D-2026-12-29 Q3): maintainer and org_admin may generate and review docs drafts.
+  "docs_draft:generate",
+  "docs_draft:review",
 ];
 
 const PROJECT_MEMBER: Permission[] = [
@@ -96,6 +104,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<RoleKey, ReadonlySet<Permission>>
     "support_product:write",
     // D-2026-12-20-16: only org_admin may approve/reject KB edit proposals.
     "support_kb_proposal:review",
+    // P9-01 (Owner D-2026-12-29 Q3): only org_admin may publish docs drafts.
+    "docs_draft:publish",
   ]),
   maintainer: new Set<Permission>(MAINTAINER),
   viewer: new Set<Permission>(READ_ONLY),

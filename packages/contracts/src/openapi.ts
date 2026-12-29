@@ -77,7 +77,10 @@ import {
 } from "./project-contracts";
 import { CreateGithubIssueRequestSchema } from "./github-issue";
 import {
+  AssistedBriefResponseSchema,
+  CreateAssistedRunSchema,
   DispatchRunSchema,
+  LinkAssistedPrSchema,
   RunListQuerySchema,
   RunPatchProposalsResponseSchema,
   RunSchema,
@@ -253,6 +256,12 @@ import {
   SupportTicketEvidenceLinkListResponseSchema,
   SupportTicketEvidenceLinkSchema,
 } from "./support-evidence";
+import {
+  DocsDraftGenerateRequestSchema,
+  DocsDraftListQuerySchema,
+  DocsDraftListResponseSchema,
+  DocsDraftSchema,
+} from "./docs-draft";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
@@ -1765,6 +1774,49 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   },
   {
     method: "POST",
+    path: "/projects/{projectSlug}/tasks/{number}/assisted-runs",
+    summary: "Create an assisted run for a task (human executes locally)",
+    permission: "dispatch:execute",
+    request: CreateAssistedRunSchema,
+    responses: {
+      201: RunSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/runs/{id}/assisted-brief",
+    summary: "Get redacted task brief and safety reminders for an assisted run",
+    permission: "run:read",
+    responses: {
+      200: AssistedBriefResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/runs/{id}/assisted-pr",
+    summary: "Link a GitHub PR URL to complete an assisted run",
+    permission: "dispatch:execute",
+    request: LinkAssistedPrSchema,
+    responses: {
+      200: RunSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
     path: "/runs/{id}/cancel",
     summary: "Cancel an active or queued run",
     permission: "dispatch:execute",
@@ -2817,6 +2869,50 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
       429: ErrorResponseSchema,
+    },
+  },
+
+  // DocsDraftController (/projects/:slug/docs-drafts)
+  {
+    method: "POST",
+    path: "/projects/{slug}/docs-drafts",
+    summary: "Generate a release documentation draft (DRAFT only) using Claude API",
+    permission: "docs_draft:generate",
+    request: DocsDraftGenerateRequestSchema,
+    responses: {
+      201: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/docs-drafts",
+    summary: "List release documentation drafts for a project",
+    permission: "docs_draft:read",
+    query: DocsDraftListQuerySchema,
+    responses: {
+      200: DocsDraftListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/projects/{slug}/docs-drafts/{id}",
+    summary: "Get a release documentation draft by ID",
+    permission: "docs_draft:read",
+    responses: {
+      200: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
     },
   },
 ];
