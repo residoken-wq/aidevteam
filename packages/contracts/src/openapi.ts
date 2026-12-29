@@ -2915,6 +2915,32 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       404: ErrorResponseSchema,
     },
   },
+  {
+    method: "POST",
+    path: "/projects/{slug}/docs-drafts/{id}/review",
+    summary: "Transition a release documentation draft from DRAFT to REVIEWED",
+    permission: "docs_draft:review",
+    responses: {
+      200: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/projects/{slug}/docs-drafts/{id}/publish",
+    summary: "Transition a release documentation draft from REVIEWED to PUBLISHED",
+    permission: "docs_draft:publish",
+    responses: {
+      200: DocsDraftSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
+  },
 ];
 
 /** Strip top-level $schema for subschema inlining in OpenAPI 3.1. */

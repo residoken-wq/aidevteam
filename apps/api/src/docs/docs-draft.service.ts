@@ -17,6 +17,7 @@ import {
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
 import {
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -500,6 +501,109 @@ export class DocsDraftService {
       throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
     }
     return this.toDto(res.rows[0]);
+  }
+
+  async reviewDraft(
+    orgId: string,
+    projectId: string,
+    draftId: string,
+    actor: DocsDraftActor,
+  ): Promise<DocsDraft> {
+    return this.transitionDraftState(orgId, projectId, draftId, actor, {
+      fromState: "DRAFT",
+      toState: "REVIEWED",
+      auditAction: "docs_draft.reviewed",
+    });
+  }
+
+  async publishDraft(
+    orgId: string,
+    projectId: string,
+    draftId: string,
+    actor: DocsDraftActor,
+  ): Promise<DocsDraft> {
+    // PUBLISHED only marks the record in DB; never writes files or calls external services.
+    return this.transitionDraftState(orgId, projectId, draftId, actor, {
+      fromState: "REVIEWED",
+      toState: "PUBLISHED",
+      auditAction: "docs_draft.published",
+    });
+  }
+
+  private async transitionDraftState(
+    orgId: string,
+    projectId: string,
+    draftId: string,
+    actor: DocsDraftActor,
+    opts: {
+      fromState: DocsDraftState;
+      toState: DocsDraftState;
+      auditAction: "docs_draft.reviewed" | "docs_draft.published";
+    },
+  ): Promise<DocsDraft> {
+    if (!UuidSchema.safeParse(draftId).success) {
+      throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
+    }
+
+    const updateRes = await this.pool.query<DocsDraftRow>(
+      `UPDATE docs_drafts d
+          SET state = $4,
+              updated_at = now()
+         FROM projects p
+        WHERE p.id = d.project_id
+          AND p.org_id = d.org_id
+          AND d.org_id = $1
+          AND d.project_id = $2
+          AND d.id = $3
+          AND d.state = $5
+       RETURNING ${DRAFT_COLUMNS}`,
+      [orgId, projectId, draftId, opts.toState, opts.fromState],
+    );
+
+    const updated = updateRes.rows[0];
+    if (!updated) {
+      const existing = await this.pool.query<{ state: DocsDraftState }>(
+        `SELECT state
+           FROM docs_drafts
+          WHERE org_id = $1 AND project_id = $2 AND id = $3
+          LIMIT 1`,
+        [orgId, projectId, draftId],
+      );
+      const currentState = existing.rows[0]?.state;
+      if (!currentState) {
+        throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
+      }
+      const message =
+        opts.toState === "REVIEWED"
+          ? "docs_draft_already_reviewed"
+          : currentState === "DRAFT"
+            ? "docs_draft_not_reviewed"
+            : "docs_draft_already_published";
+      throw new ConflictException({
+        statusCode: 409,
+        message,
+        reason: message,
+        fromState: opts.fromState,
+        currentState,
+      });
+    }
+
+    await writeAudit(this.pool, {
+      action: opts.auditAction,
+      orgId,
+      actorUserId: actor.userId,
+      actorGithubUserId: actor.githubUserId,
+      targetType: "docs_draft",
+      targetId: updated.id,
+      metadata: {
+        draftId: updated.id,
+        projectId,
+        fromState: opts.fromState,
+        toState: opts.toState,
+      },
+    });
+
+    return this.toDto(updated);
   }
 
   private async resolveProviderKey(
