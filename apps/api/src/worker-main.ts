@@ -1,6 +1,11 @@
 import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
-import { createPool, purgeExpiredSupportData, type Pool } from "@aidevteam/db";
+import {
+  createPool,
+  purgeExpiredSupportData,
+  purgeExpiredWorkerInstances,
+  type Pool,
+} from "@aidevteam/db";
 import { GithubAppJwtSigner } from "./github/client/app-jwt";
 import { GithubHttpClient } from "./github/client/github-http";
 import { InstallationTokenProvider } from "./github/client/installation-token";
@@ -32,6 +37,7 @@ import { GithubRepoSyncer, GithubRunPublisher } from "./github/repo-sync";
 import { CodingRunner } from "./runs/coding-runner";
 import type { MockRunner } from "./runs/mock-runner";
 import { WorkerProcess } from "./runs/worker-process";
+import { WorkerInstanceRetentionLoop } from "./runs/worker-instance-retention-loop";
 import { SupportRetentionLoop } from "./support/retention/support-retention-loop";
 import { loadWorkerConfig, readGithubAppPrivateKey, type WorkerConfig } from "./worker-config";
 
@@ -56,6 +62,7 @@ let prReviewLoop: PrReviewLoop | null = null;
 let approvalVerifyLoop: ApprovalVerifyLoop | null = null;
 let notificationOutboxLoop: NotificationOutboxLoop | null = null;
 let supportRetentionLoop: SupportRetentionLoop | null = null;
+let workerInstanceRetentionLoop: WorkerInstanceRetentionLoop | null = null;
 let emailTransport: EmailTransport | null = null;
 let pool: Pool | null = null;
 
@@ -70,6 +77,7 @@ async function shutdown(signal: string): Promise<void> {
       approvalVerifyLoop ? approvalVerifyLoop.stop() : Promise.resolve(),
       notificationOutboxLoop ? notificationOutboxLoop.stop() : Promise.resolve(),
       supportRetentionLoop ? supportRetentionLoop.stop() : Promise.resolve(),
+      workerInstanceRetentionLoop ? workerInstanceRetentionLoop.stop() : Promise.resolve(),
     ]);
   } finally {
     emailTransport?.close?.();
@@ -257,6 +265,16 @@ async function main(): Promise<void> {
     );
     supportRetentionLoop.start();
     logger.log(`support retention loop started (days=${retentionDays}, interval=${intervalSeconds}s)`);
+  }
+  if (config.workerInstanceRetention?.enabled) {
+    const retentionPool = pool;
+    const { retentionDays, intervalSeconds } = config.workerInstanceRetention;
+    workerInstanceRetentionLoop = new WorkerInstanceRetentionLoop(
+      () => purgeExpiredWorkerInstances(retentionPool, { retentionDays, source: "worker" }),
+      { intervalMs: intervalSeconds * 1000 },
+    );
+    workerInstanceRetentionLoop.start();
+    logger.log(`worker instance retention loop started (days=${retentionDays}, interval=${intervalSeconds}s)`);
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }

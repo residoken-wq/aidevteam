@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import {
   DEFAULT_SUPPORT_RETENTION_DAYS,
+  DEFAULT_WORKER_INSTANCE_RETENTION_DAYS,
   MAX_SUPPORT_RETENTION_DAYS,
   MIN_SUPPORT_RETENTION_DAYS,
 } from "@aidevteam/db";
@@ -47,6 +48,8 @@ import {
 const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
 /** D-3: how often the worker runs the support retention purge (default hourly). */
 export const DEFAULT_SUPPORT_RETENTION_INTERVAL_SECONDS = 3600;
+/** OPS-21 (D-2026-12-29-04): how often the worker runs the stale worker_instances retention purge (hourly). */
+export const DEFAULT_WORKER_INSTANCE_RETENTION_INTERVAL_SECONDS = 3600;
 const MIN_RECONCILE_INTERVAL_SECONDS = 60;
 const MAX_RECONCILE_INTERVAL_SECONDS = 86_400;
 
@@ -107,6 +110,11 @@ const WorkerEnvSchema = z
       300,
       86_400,
     ),
+    // D-2026-12-29-04 (OPS-21, KI-031): stale worker_instances retention purge, off unless explicitly "true".
+    WORKER_INSTANCE_RETENTION_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
     GITHUB_SYNC_ENABLED: z
       .string()
       .optional()
@@ -339,6 +347,7 @@ export interface WorkerConfig {
   runnerTimeoutMs: number;
   githubSyncEnabled?: boolean;
   supportRetention?: { enabled: boolean; retentionDays: number; intervalSeconds: number };
+  workerInstanceRetention?: { enabled: boolean; retentionDays: number; intervalSeconds: number };
   githubReconcile?: GithubReconcileConfig;
   claudeManager?: {
     enabled: boolean;
@@ -461,6 +470,11 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       enabled: e.SUPPORT_RETENTION_ENABLED,
       retentionDays: e.SUPPORT_RETENTION_DAYS,
       intervalSeconds: e.SUPPORT_RETENTION_INTERVAL_SECONDS,
+    },
+    workerInstanceRetention: {
+      enabled: e.WORKER_INSTANCE_RETENTION_ENABLED,
+      retentionDays: DEFAULT_WORKER_INSTANCE_RETENTION_DAYS,
+      intervalSeconds: DEFAULT_WORKER_INSTANCE_RETENTION_INTERVAL_SECONDS,
     },
     githubReconcile: {
       enabled: e.GITHUB_RECONCILE_ENABLED,
