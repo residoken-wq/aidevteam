@@ -442,10 +442,12 @@ export class RunQueue {
    * Bootstrap recovery of unleased RUNNING runs (legacy/in-process path).
    * Runs each candidate in its own transaction, writing run.finished and scheduling
    * retry or dead-lettering if applicable.
+   * Assisted runs (MO-16C) never hold a lease: a human works on them, so an API restart must not touch them.
    */
   async recoverUnleasedRuns(): Promise<void> {
     const candidates = await this.pool.query<{ id: string }>(
-      `SELECT id FROM agent_runs WHERE status = 'RUNNING' AND lease_expires_at IS NULL`,
+      `SELECT id FROM agent_runs
+        WHERE status = 'RUNNING' AND lease_expires_at IS NULL AND execution_mode = 'worker'`,
     );
 
     for (const { id } of candidates.rows) {
@@ -469,6 +471,7 @@ export class RunQueue {
               AND r.org_id = t.org_id
               AND r.status = 'RUNNING'
               AND r.lease_expires_at IS NULL
+              AND r.execution_mode = 'worker'
            RETURNING r.id, r.org_id, r.task_id, r.worker_id, t.number AS task_number,
                      r.retry_count, r.created_by_user_id`,
           [id],
