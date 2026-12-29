@@ -60,7 +60,7 @@ export default async function TaskRunsPage({
               {data.items.map((r) => (
                 <tr key={r.id} data-testid={`run-row-${r.id}`}>
                   <td>#{r.attempt}</td>
-                  <td>{r.workerSlug}</td>
+                  <td>{r.workerSlug ?? (r.executionMode === "assisted" ? `assisted (${r.assistedTool ?? "—"})` : "—")}</td>
                   <td>{r.status}</td>
                   <td>{r.queuedAt}</td>
                   <td>{r.startedAt ?? "—"}</td>

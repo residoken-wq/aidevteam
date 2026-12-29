@@ -15,9 +15,12 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import {
+  CreateAssistedRunSchema,
   DispatchRunSchema,
+  LinkAssistedPrSchema,
   RunListQuerySchema,
   RunsQuerySchema,
+  type AssistedBriefResponse,
   type Run,
   type RunPatchProposal,
   type RunPatchProposalsResponse,
@@ -83,6 +86,33 @@ export class RunsController {
 
     res.status(result.created ? HttpStatus.CREATED : HttpStatus.OK);
     return result.run;
+  }
+
+  @RequirePermission("dispatch:execute")
+  @Post("projects/:projectSlug/tasks/:number/assisted-runs")
+  @HttpCode(201)
+  async createAssistedRun(
+    @Req() req: Request,
+    @Param("projectSlug") projectSlug: string,
+    @Param("number") numberStr: string,
+    @Body() body: unknown,
+  ): Promise<Run> {
+    if (!NUMBER_RE.test(numberStr)) throw new NotFoundException({ statusCode: 404, message: "task_not_found" });
+    const number = Number(numberStr);
+    const input = parseOr422(CreateAssistedRunSchema, body);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+
+    return this.runDispatchService.createAssistedRun({
+      orgId: org.orgId,
+      userId: auth.userId,
+      githubUserId: auth.githubUserId,
+      roles: org.roles,
+      projectSlug,
+      taskNumber: number,
+      tool: input.tool,
+      requestId: (req.headers["x-request-id"] as string) ?? null,
+    });
   }
 
   @RequirePermission("run:read")
@@ -173,7 +203,7 @@ export class RunsController {
       FROM agent_runs r
       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
       JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
-      JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+      LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
      WHERE ${whereSql}`;
 
     const limitParamIndex = params.length + 1;
@@ -248,6 +278,7 @@ export class RunsController {
 
     const r = await this.pool.query<RunRow & { project_id: string }>(
       `SELECT r.id, p.id AS project_id, p.slug AS project_slug, t.number AS task_number, w.slug AS worker_slug,
+              r.execution_mode, r.assisted_tool, r.assisted_pr_url,
               r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
               r.output_summary, r.log, r.error_code,
               r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason,
@@ -255,7 +286,7 @@ export class RunsController {
          FROM agent_runs r
          JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
          JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
-         JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+         LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
         WHERE r.org_id = $1 AND r.id = $2`,
       [org.orgId, id],
     );
@@ -339,5 +370,42 @@ export class RunsController {
     });
 
     return toRunDto(row);
+  }
+
+  @RequirePermission("run:read")
+  @Get("runs/:id/assisted-brief")
+  async getAssistedBrief(@Req() req: Request, @Param("id") id: string): Promise<AssistedBriefResponse> {
+    if (!UUID_RE.test(id)) throw new NotFoundException({ statusCode: 404, message: "run_not_found" });
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    return this.runDispatchService.getAssistedBrief({
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      runId: id,
+    });
+  }
+
+  @RequirePermission("dispatch:execute")
+  @HttpCode(200)
+  @Post("runs/:id/assisted-pr")
+  async linkAssistedPr(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ): Promise<Run> {
+    if (!UUID_RE.test(id)) throw new NotFoundException({ statusCode: 404, message: "run_not_found" });
+    const input = parseOr422(LinkAssistedPrSchema, body);
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    return this.runDispatchService.linkAssistedPr({
+      orgId: org.orgId,
+      userId: auth.userId,
+      githubUserId: auth.githubUserId,
+      roles: org.roles,
+      runId: id,
+      prUrl: input.prUrl,
+      requestId: (req.headers["x-request-id"] as string) ?? null,
+    });
   }
 }

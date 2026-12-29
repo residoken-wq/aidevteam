@@ -532,7 +532,12 @@ export const agentRuns = pgTable(
       .notNull()
       .references(() => orgs.id),
     taskId: uuid("task_id").notNull(),
-    workerId: uuid("worker_id").notNull(),
+    workerId: uuid("worker_id"),
+    executionMode: text("execution_mode", { enum: ["worker", "assisted"] })
+      .notNull()
+      .default("worker"),
+    assistedTool: text("assisted_tool", { enum: ["claude_code", "codex", "agy"] }),
+    assistedPrUrl: text("assisted_pr_url"),
     status: text("status", { enum: ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"] })
       .notNull()
       .default("QUEUED"),
@@ -586,6 +591,16 @@ export const agentRuns = pgTable(
     check("agent_runs_retry_count_range", sql`${t.retryCount} BETWEEN 0 AND 3`),
     check("agent_runs_dead_letter_reason_check", sql`${t.deadLetterReason} IN ('max_retries', 'circuit_open')`),
     check("agent_runs_dead_letter_pair_check", sql`(${t.deadLetteredAt} IS NULL) = (${t.deadLetterReason} IS NULL)`),
+    check("agent_runs_execution_mode_values_check", sql`${t.executionMode} IN ('worker', 'assisted')`),
+    check("agent_runs_assisted_tool_check", sql`${t.assistedTool} IN ('claude_code', 'codex', 'agy')`),
+    check(
+      "agent_runs_assisted_pr_url_check",
+      sql`${t.assistedPrUrl} IS NULL OR ${t.assistedPrUrl} ~ '^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*$'`,
+    ),
+    check(
+      "agent_runs_execution_mode_check",
+      sql`(${t.executionMode} = 'worker' AND ${t.workerId} IS NOT NULL AND ${t.assistedTool} IS NULL AND ${t.assistedPrUrl} IS NULL) OR (${t.executionMode} = 'assisted' AND ${t.workerId} IS NULL AND ${t.assistedTool} IS NOT NULL)`,
+    ),
   ],
 );
 

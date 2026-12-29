@@ -2,8 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  AssistedBriefResponseSchema,
+  CreateAssistedRunSchema,
   DispatchRunSchema,
+  GITHUB_PR_URL_RE,
   isAllowedRunTransition,
+  LinkAssistedPrSchema,
   MockOutputSchema,
   RUN_STATUSES,
   RUN_TRANSITIONS,
@@ -179,5 +183,60 @@ describe("run contracts", () => {
       status: "SUCCESS",
       summary: "Hoàn tất chạy kiểm thử tiếng Việt ✅",
     });
+  });
+
+  it("MO-16C: validates assisted run schemas and GitHub PR URL pattern", () => {
+    expect(CreateAssistedRunSchema.parse({ tool: "claude_code" })).toEqual({ tool: "claude_code" });
+    expect(CreateAssistedRunSchema.parse({ tool: "codex" })).toEqual({ tool: "codex" });
+    expect(CreateAssistedRunSchema.parse({ tool: "agy" })).toEqual({ tool: "agy" });
+    expect(CreateAssistedRunSchema.safeParse({ tool: "other" }).success).toBe(false);
+
+    expect(LinkAssistedPrSchema.parse({ prUrl: " https://github.com/org/repo/pull/12 " })).toEqual({
+      prUrl: "https://github.com/org/repo/pull/12",
+    });
+    expect(LinkAssistedPrSchema.safeParse({ prUrl: "" }).success).toBe(false);
+
+    expect(GITHUB_PR_URL_RE.test("https://github.com/example-org/example-repo/pull/123")).toBe(true);
+    expect(GITHUB_PR_URL_RE.test("http://github.com/example-org/example-repo/pull/123")).toBe(false);
+    expect(GITHUB_PR_URL_RE.test("https://evil.com/example-org/example-repo/pull/123")).toBe(false);
+    expect(GITHUB_PR_URL_RE.test("https://github.com/example-org/example-repo/issues/123")).toBe(false);
+
+    const assistedRun = {
+      id: "a0000000-0000-4000-a000-000000000002",
+      projectSlug: "proj-1",
+      taskNumber: 7,
+      workerSlug: null,
+      executionMode: "assisted" as const,
+      assistedTool: "agy" as const,
+      assistedPrUrl: null,
+      status: "RUNNING" as const,
+      attempt: 1,
+      queuedAt: "2026-12-29T00:00:00.000Z",
+      startedAt: "2026-12-29T00:00:00.000Z",
+      finishedAt: null,
+      outputSummary: null,
+      log: null,
+      errorCode: null,
+      retryOf: null,
+      retryCount: 0,
+      deadLetteredAt: null,
+      deadLetterReason: null,
+    };
+    expect(RunSchema.parse(assistedRun)).toEqual(assistedRun);
+
+    const brief = {
+      runId: assistedRun.id,
+      projectSlug: "proj-1",
+      taskNumber: 7,
+      tool: "agy" as const,
+      repoFullName: "example-org/example-repo",
+      branchHint: "ai/proj-1-task-7",
+      title: "Fix bug",
+      description: null,
+      acceptanceCriteria: ["Tests pass"],
+      reminders: ["O-06"],
+      briefText: "brief",
+    };
+    expect(AssistedBriefResponseSchema.parse(brief)).toEqual(brief);
   });
 });
