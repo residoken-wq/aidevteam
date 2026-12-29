@@ -1,9 +1,9 @@
--- 0063_docs_drafts (down) — P9-01B
+-- 0064_docs_drafts (down) — P9-01B
 
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM provider_usage WHERE purpose = 'docs_draft') THEN
-    RAISE EXCEPTION 'cannot revert 0063_docs_drafts: provider_usage contains docs_draft records';
+    RAISE EXCEPTION 'cannot revert 0064_docs_drafts: provider_usage contains docs_draft records';
   END IF;
 END;
 $$;

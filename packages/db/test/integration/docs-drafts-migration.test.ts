@@ -3,8 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, testPool } from "./helpers";
 
-/** P9-01B: migration 0063 (docs_drafts table + provider_usage purpose 'docs_draft'). Fake data only. */
-describe("Migration 0063_docs_drafts (P9-01B)", { timeout: 120_000 }, () => {
+/** P9-01B: migration 0064 (docs_drafts table + provider_usage purpose 'docs_draft'). Fake data only. */
+describe("Migration 0064_docs_drafts (P9-01B)", { timeout: 120_000 }, () => {
   const pool: Pool = testPool();
   const target = loadMigrations().find((m) => m.name === "docs_drafts");
   if (!target) throw new Error("docs_drafts migration not found");

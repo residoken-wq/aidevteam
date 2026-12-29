@@ -1,4 +1,4 @@
--- 0063_docs_drafts (up) — P9-01B: Release docs drafts table and provider_usage purpose 'docs_draft'
+-- 0064_docs_drafts (up) — P9-01B: Release docs drafts table and provider_usage purpose 'docs_draft'
 
 ALTER TABLE provider_usage DROP CONSTRAINT IF EXISTS provider_usage_purpose_check;
 ALTER TABLE provider_usage ADD CONSTRAINT provider_usage_purpose_check
