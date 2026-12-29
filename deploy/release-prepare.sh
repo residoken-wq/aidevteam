@@ -53,6 +53,7 @@ readonly -a KNOWN_FLAGS=(
   GEMINI_CODING_ENABLED
   SUPPORT_EVIDENCE_CONNECTORS_ENABLED
   WORKER_INSTANCE_RETENTION_ENABLED
+  DOCS_DRAFT_ENABLED
 )
 # Deploy scripts compared between the VPS and the cloned repo (release.sh is always installed).
 readonly -a OTHER_SCRIPTS=(deploy.sh compose.yaml smoke.sh backup.sh restore.sh collect-evidence.sh)
