@@ -28,6 +28,7 @@
 | `new-screens.e2e.cjs` | QA-E2E-014: GEM-5 `usageMode` (chặn ở passkey step-up khi chưa đăng ký passkey, ẩn nút với maintainer/viewer), SEC-3 form đặt key chỉ ghi không lộ plaintext, GEM-6 lọc model theo provider khi `GEMINI_CODING_ENABLED=false`, MO-15 `/budgets` đổi org không rò dữ liệu, 415 F-05 form urlencoded đổi org và đăng xuất |
 | `org-timezone.e2e.cjs` | MO-09B / QA-E2E-016: Đổi timezone của org qua `admin-cli`, kiểm tra timestamp trên chi tiết task, `/budgets`, `/metrics` cập nhật theo timezone mới, rồi khôi phục timezone cũ |
 | `passkeys.e2e.cjs` | QA-E2E-017 / SEC-2: đăng ký passkey trên `/profile` qua CDP virtual authenticator → step-up `Đổi chế độ` trên `/provider-accounts` thành công → xoá passkey và vô hiệu hoá step-up phiên |
+| `assisted-runs.e2e.cjs` | QA-E2E-019 / MO-16C: Giao chế độ assisted (`claude_code`) → brief có nhắc O-06/O-10 và ẩn email `test@example.com` → từ chối PR sai repo / URL lỗi → gắn PR hợp lệ (`rel="noopener noreferrer"`) cập nhật trạng thái; viewer không thấy nút giao việc và form gắn PR |
 
 ## Chạy cục bộ
 
