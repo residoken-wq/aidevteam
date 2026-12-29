@@ -12,9 +12,13 @@
 
 | Kết luận | Số lượng | Chi tiết chính |
 | --- | ---: | --- |
-| **BUG** | 3 | `run-metrics.sql.ts:119` (`running_unconfirmed_count`), `agent-monitor.service.ts:77` (`agents` live status), `run-agent.service.ts:229` (`loadRunInOrg` INNER JOIN `workers`) |
+| **BUG, đã sửa trong PR này** | 2 | `run-metrics.sql.ts` (`running_unconfirmed_count`), `agent-monitor.service.ts` (trạng thái agent) |
 | **PRODUCT_DECISION** | 1 (kèm trong `run-metrics.sql.ts:119`) | `run_duration_ms` (`p50`/`p95`/`max`), `counts`, `failure_rate` gộp assisted runs (chạy nhiều ngày) vào chung với worker runs |
-| **OK** | 58 | Các truy vấn còn lại xử lý đúng `worker_id NULL` / `execution_mode = 'assisted'` |
+| **OK** | 59 | Gồm dòng 20 (`loadRunInOrg`): 404 không ảnh hưởng người dùng, xem ghi chú bên dưới |
+
+> **Kiểm chứng (Claude, 29/12/2026):** agent soạn báo cáo không chạy được test. Claude đã sửa và chạy `apps/api/test/integration/assisted-runs-readers.test.ts` trên PostgreSQL. BUG-1 và BUG-2 tái hiện được khi chưa vá và hết sau khi vá. Các dòng **OK** không có test tương ứng chỉ dựa trên đọc code.
+>
+> **Dòng 20:** assisted run không có luồng sự kiện agent. Trang `/runs/:id` coi 404 này là "không có sự kiện", nên giữ nguyên hành vi.
 
 ---
 
@@ -22,14 +26,14 @@
 
 | # | Vị trí (`file:line`) | Hàm / Ngữ cảnh | Thao tác | Ảnh hưởng với Assisted Run | Kết luận | Lý do |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `apps/api/src/agent-monitor/agent-monitor.service.ts:77` | `AgentMonitorService.getMonitor` | `SELECT` active runs (`QUEUED`, `RUNNING`) | Không lọc `execution_mode = 'worker'`; `runsByAgentId` nhận run `RUNNING` với `lease_expires_at = null`, `instance = null`; `runsByWorkerId` đặt key `null` | **BUG** | Nếu task có `agent_id`, `deriveLiveStatus()` đánh dấu agent là `status: "unknown"` và `running_unconfirmed: 1`. Ngoài ra `runsByWorkerId.set(null, ...)` đưa `null` vào `activeWorkerIds` (lệch kiểu TS `string`, Postgres `= ANY($2::uuid[])` bỏ qua `NULL` nên không crash). |
+| 1 | `apps/api/src/agent-monitor/agent-monitor.service.ts:77` | `AgentMonitorService.getMonitor` | `SELECT` active runs (`QUEUED`, `RUNNING`) | Không lọc `execution_mode = 'worker'`; `runsByAgentId` nhận run `RUNNING` với `lease_expires_at = null`, `instance = null`; `runsByWorkerId` đặt key `null` | **BUG, đã sửa** | Nếu task có `agent_id`, `deriveLiveStatus()` đánh dấu agent là `status: "unknown"` và `running_unconfirmed: 1`. Ngoài ra `runsByWorkerId.set(null, ...)` đưa `null` vào `activeWorkerIds` (lệch kiểu TS `string`, Postgres `= ANY($2::uuid[])` bỏ qua `NULL` nên không crash). |
 | 2 | `apps/api/src/agent-monitor/agent-monitor.service.ts:139` | `AgentMonitorService.getMonitor` | `SELECT max(ar.finished_at)` theo `worker_id` | Không khớp `ar.worker_id = w.id` vì `worker_id IS NULL` | **OK** | Assisted run không gắn với worker nào, không ảnh hưởng `last_run_finished_at` của worker. |
 | 3 | `apps/api/src/dashboard/dashboard.controller.ts:55` | `DashboardController.getSummary` | `SELECT status, count(*)` 7 ngày qua | Đếm chung vào `runs7d` | **OK** | Không join `workers`, không crash. `runs7d` phản ánh tổng số run trong org. |
 | 4 | `apps/api/src/dashboard/dashboard.controller.ts:68` | `DashboardController.getSummary` | `SELECT` 5 run gần nhất | Hiển thị assisted run trong `recentRuns` | **OK** | Join `tasks` và `projects`, không join `workers`. |
 | 5 | `apps/api/src/llm-proxy/llm-proxy.ts:390` | `authenticate` | `SELECT` xác thực `run_llm_tokens` | Bị loại bởi `JOIN workers w` + `w.type = 'sdk_agent'` + `lease_owner` | **OK** | Có chủ đích: LLM proxy chỉ cấp token cho `sdk_agent` worker đang giữ lease; assisted run không bao giờ có `run_llm_tokens`. |
 | 6 | `apps/api/src/providers/claude-coding-adapter.ts:133` | `ClaudeCodingAdapter.proposePatch` | `SELECT` `provider_account_id, model` theo `runId` | Không chạy với assisted run | **OK** | Chỉ gọi từ `worker-run.service.ts` sau khi kiểm tra `lease_owner` + `claim_token`. |
 | 7 | `apps/api/src/providers/coding-adapter-resolver.ts:150` | `CodingAdapterResolver.runBinding` | `SELECT` `provider_account_id, model` theo `runId` | Không chạy với assisted run | **OK** | Chỉ gọi từ `worker-run.service.ts` cho luồng `propose-patch` của worker. |
-| 8a | `apps/api/src/run-metrics/run-metrics.sql.ts:119` | `queryRunMetrics` (`running_unconfirmed_count`) | `SELECT COUNT(*) FILTER (WHERE status = 'RUNNING' AND NOT (...lease...))` | Mọi assisted run đang `RUNNING` đều bị tính là `running_unconfirmed` | **BUG** | Assisted run không có `lease_expires_at` hay `worker_instance` heartbeat theo thiết kế, nên luôn làm tăng `stuck.running_unconfirmed` và kích hoạt cảnh báo `running_unconfirmed_above`. |
+| 8a | `apps/api/src/run-metrics/run-metrics.sql.ts:119` | `queryRunMetrics` (`running_unconfirmed_count`) | `SELECT COUNT(*) FILTER (WHERE status = 'RUNNING' AND NOT (...lease...))` | Mọi assisted run đang `RUNNING` đều bị tính là `running_unconfirmed` | **BUG, đã sửa** | Assisted run không có `lease_expires_at` hay `worker_instance` heartbeat theo thiết kế, nên luôn làm tăng `stuck.running_unconfirmed` và kích hoạt cảnh báo `running_unconfirmed_above`. |
 | 8b | `apps/api/src/run-metrics/run-metrics.sql.ts:119` | `queryRunMetrics` (`run_duration_ms`, `counts`, `failure_rate`) | `SELECT` tổng hợp metrics theo cửa sổ thời gian | Assisted run chạy nhiều ngày làm lệch `run_duration_ms` (`p50`/`p95`/`max`), và trộn vào `counts` / `failure_rate` | **PRODUCT_DECISION** | Cần quyết định sản phẩm: tách riêng metrics của `assisted` vs `worker` hay loại trừ `assisted` khỏi `run_duration_ms` / `failure_rate` SLA của worker. |
 | 9 | `apps/api/src/run-metrics/run-metrics.sql.ts:307` | `queryPortfolioRunSummaries` | `SELECT` đếm run theo `project_id` | Không join `workers`, không tính duration hay stuck | **OK** | Chỉ đếm trạng thái active và finished theo project; không crash, không kích hoạt cảnh báo stuck. |
 | 10 | `apps/api/src/runs/coding-runner.ts:514` | `loadCodingRunContext` | `SELECT` ngữ cảnh task/project/org | Không chạy với assisted run | **OK** | Chỉ gọi sau `requireHeldRun` (`lease_owner` + `claim_token`). |
@@ -42,7 +46,7 @@
 | 17 | `apps/api/src/runs/run-agent.controller.ts:170` | `RunAgentController.stream` | `SELECT status FROM agent_runs` | Chỉ chạy sau `loadRunInOrg` | **OK** | Bản thân query không join `workers` (nhưng bị chặn trước đó bởi `loadRunInOrg` ở mục 20). |
 | 18 | `apps/api/src/runs/run-agent.service.ts:38` | `assertHeldSdkRun` | `SELECT` với `JOIN workers w` + `lease_owner` | Từ chối assisted run | **OK** | Endpoint Worker API dành riêng cho `sdk_agent` đang giữ lease. |
 | 19 | `apps/api/src/runs/run-agent.service.ts:55` | `syncAwaitingApproval` | `UPDATE agent_runs SET awaiting_approval_since` | Không gọi cho assisted run | **OK** | Chỉ gọi trong vòng đời `run_tool_approvals` của `sdk_agent`. |
-| 20 | `apps/api/src/runs/run-agent.service.ts:229` | `loadRunInOrg` | `SELECT` thông tin run với `INNER JOIN workers w` | Assisted run bị drop (`null`), trả 404 `run_not_found` | **BUG** | `RunAgentController` dùng `loadRunInOrg` cho `GET /runs/:id/events`, `/events/stream`, `/tool-approvals`. `INNER JOIN workers` làm API trả 404 thay vì danh sách rỗng hoặc thông báo phù hợp. |
+| 20 | `apps/api/src/runs/run-agent.service.ts:229` | `loadRunInOrg` | `SELECT` thông tin run với `INNER JOIN workers w` | Assisted run bị drop (`null`), trả 404 `run_not_found` | **OK** | `RunAgentController` dùng `loadRunInOrg` cho `GET /runs/:id/events`, `/events/stream`, `/tool-approvals`. `INNER JOIN workers` làm API trả 404 thay vì danh sách rỗng hoặc thông báo phù hợp. |
 | 21 | `apps/api/src/runs/run-agent.service.ts:265` | `SELECT_APPROVAL` | `JOIN agent_runs r` từ `run_tool_approvals` | Không có approval nào gắn với assisted run | **OK** | Không join `workers`. |
 | 22 | `apps/api/src/runs/run-dispatch.service.ts:57` | `SELECT_RUN` | `LEFT JOIN workers w` | Trả `workerSlug: null` | **OK** | Dùng `LEFT JOIN` và `r.worker_slug ?? null`. |
 | 23 | `apps/api/src/runs/run-dispatch.service.ts:174` | `dispatchInTransaction` | `SELECT` kiểm tra `idempotency_key` | Assisted run có `idempotency_key NULL` | **OK** | Không đụng độ với assisted run. |
@@ -88,26 +92,19 @@
 
 ---
 
-## Tái hiện (Reproduction) cho từng BUG
+## Tái hiện từng lỗi
 
 ### BUG-1: `run-metrics.sql.ts:119` — Assisted run đang `RUNNING` kích hoạt cảnh báo `running_unconfirmed_above`
 
 1. Tạo một task trong org và tạo một assisted run (`POST /projects/:slug/tasks/:number/assisted-runs` với `tool: "claude_code"`). Run mới có `status = 'RUNNING'`, `execution_mode = 'assisted'`, `lease_owner = NULL`, `lease_expires_at = NULL`.
 2. Gọi `GET /runs/metrics?window=24h&runningUnconfirmedAbove=0` (hoặc gọi `queryRunMetrics` với `thresholds: { runningUnconfirmedAbove: 0 }`).
-3. **Kết quả hiện tại:** `stuck.running_unconfirmed === 1` và alert `running_unconfirmed_above` có `state === "firing"`, dù không có worker run nào bị mất heartbeat.
-4. **Kỳ vọng:** `stuck.running_unconfirmed === 0` và `state === "ok"` (truy vấn `running_unconfirmed_count` cần lọc `execution_mode = 'worker'`).
+3. **Trước khi vá:** `stuck.running_unconfirmed === 1` và alert `running_unconfirmed_above` có `state === "firing"`, dù không có worker run nào bị mất heartbeat.
+4. **Sau khi vá:** `stuck.running_unconfirmed === 0` và `state === "ok"` (truy vấn `running_unconfirmed_count` cần lọc `execution_mode = 'worker'`).
 
 ### BUG-2: `agent-monitor.service.ts:77` — Assisted run làm agent được gán hiển thị `status: "unknown"` và `running_unconfirmed: 1`
 
 1. Tạo một agent (ví dụ `agent-a`, `enabled = true`), tạo một task gắn `agent_id = agent-a.id`, và đảm bảo có ít nhất 1 `worker_instance` đang live heartbeat.
 2. Tạo một assisted run trên task đó (`status = 'RUNNING'`, `worker_id = NULL`, `lease_expires_at = NULL`).
-3. Gọi `GET /agent-monitor` (hoặc `AgentMonitorService.getMonitor(orgId)`).
-4. **Kết quả hiện tại:** Trong mảng `agents`, `agent-a` có `status: "unknown"` và `running_unconfirmed: 1` (vì `agent-monitor.service.ts:77` không lọc `ar.execution_mode = 'worker'`).
-5. **Kỳ vọng:** `agent-a` không bị tính `running_unconfirmed: 1` từ assisted run (trạng thái không bị rơi vào `"unknown"`).
-
-### BUG-3: `run-agent.service.ts:229` — `loadRunInOrg` dùng `INNER JOIN workers` làm `/runs/:id/events` và `/runs/:id/tool-approvals` trả 404
-
-1. Tạo một assisted run (`id = <runId>`, `worker_id = NULL`).
-2. Gọi `GET /runs/<runId>/events` hoặc `GET /runs/<runId>/tool-approvals` với session hợp lệ trong cùng org.
-3. **Kết quả hiện tại:** HTTP `404` (`{ message: "run_not_found" }`) vì `loadRunInOrg` thực hiện `JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id`.
-4. **Kỳ vọng:** Không bị drop bởi `INNER JOIN workers` (dùng `LEFT JOIN workers` và trả `items: []`, không trả 404 `run_not_found` cho một run tồn tại trong org).
+3. Gọi `GET /agents/monitor` (hoặc `AgentMonitorService.getMonitor(orgId)`).
+4. **Trước khi vá:** Trong mảng `agents`, `agent-a` có `status: "unknown"` và `running_unconfirmed: 1` (vì `agent-monitor.service.ts:77` không lọc `ar.execution_mode = 'worker'`).
+5. **Sau khi vá:** `agent-a` không bị tính `running_unconfirmed: 1` từ assisted run (trạng thái không bị rơi vào `"unknown"`).

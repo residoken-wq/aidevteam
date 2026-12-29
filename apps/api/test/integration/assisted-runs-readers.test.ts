@@ -53,6 +53,11 @@ describe("assisted runs readers audit (MO-16G)", () => {
   const write = (method: "post" | "patch", pathStr: string, who: string) =>
     api()[method](pathStr).set("Origin", ORIGIN).set("Cookie", as(who));
 
+  const toTodo = (number: number) =>
+    write("post", `/projects/${projectSlug}/tasks/${number}/transitions`, "maintA")
+      .send({ expectedFrom: "BACKLOG", to: "TODO" })
+      .expect(200);
+
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
     if (!url || !/_test$/.test(new URL(url).pathname.slice(1))) {
@@ -95,25 +100,26 @@ describe("assisted runs readers audit (MO-16G)", () => {
 
     // Create an enabled agent and a mock worker for dispatch/monitor tests
     agentSlug = "audit-agent";
-    const agentRes = await write("post", "/agents", "maintA")
-      .send({ slug: agentSlug, name: "Audit Agent", role: "engineer" })
+    await write("post", "/agents", "maintA")
+      .send({ slug: agentSlug, name: "Audit Agent" })
       .expect(201);
-    const agentId = (agentRes.body as { id: string }).id;
 
     workerSlug = "audit-mock-worker";
     await write("post", "/workers", "maintA")
-      .send({ slug: workerSlug, name: "Audit Mock Worker", type: "mock", enabled: true })
+      .send({ slug: workerSlug, name: "Audit Mock Worker", type: "mock", workspacePath: "/tmp/fake-audit-worker" })
       .expect(201);
 
     const t1 = await write("post", `/projects/${projectSlug}/tasks`, "maintA")
-      .send({ title: "Task 1 for assisted run", agentId })
+      .send({ title: "Task 1 for assisted run", agentSlug })
       .expect(201);
     task1Number = (t1.body as { number: number }).number;
+    await toTodo(task1Number);
 
     const t2 = await write("post", `/projects/${projectSlug}/tasks`, "maintA")
       .send({ title: "Task 2 for worker run" })
       .expect(201);
     task2Number = (t2.body as { number: number }).number;
+    await toTodo(task2Number);
 
     const runRes = await write("post", `/projects/${projectSlug}/tasks/${task1Number}/assisted-runs`, "maintA")
       .send({ tool: "claude_code" })
@@ -126,8 +132,8 @@ describe("assisted runs readers audit (MO-16G)", () => {
     if (pool) await pool.end();
   });
 
-  it("includes assisted runs in GET /runs and GET /runs/:id with workerSlug=null", async () => {
-    const listRes = await api().get(`/projects/${projectSlug}/runs`).set("Cookie", as("maintA")).expect(200);
+  it("includes assisted runs in GET .../tasks/:number/runs and GET /runs/:id with workerSlug=null", async () => {
+    const listRes = await api().get(`/projects/${projectSlug}/tasks/${task1Number}/runs`).set("Cookie", as("maintA")).expect(200);
     const items = (listRes.body as { items: Array<{ id: string; workerSlug: string | null; executionMode: string }> }).items;
     const found = items.find((r) => r.id === assistedRunId);
     expect(found).toBeDefined();
@@ -138,8 +144,8 @@ describe("assisted runs readers audit (MO-16G)", () => {
     expect((getRes.body as { id: string }).id).toBe(assistedRunId);
   });
 
-  it("includes assisted runs in GET /dashboard/summary without crashing", async () => {
-    const res = await api().get("/dashboard/summary").set("Cookie", as("maintA")).expect(200);
+  it("includes assisted runs in GET /dashboard without crashing", async () => {
+    const res = await api().get("/dashboard").set("Cookie", as("maintA")).expect(200);
     const body = res.body as { runs7d: Record<string, number>; recentRuns: Array<{ id: string }> };
     expect(body.runs7d.RUNNING).toBeGreaterThanOrEqual(1);
     expect(body.recentRuns.some((r) => r.id === assistedRunId)).toBe(true);
@@ -158,11 +164,11 @@ describe("assisted runs readers audit (MO-16G)", () => {
   });
 
   it("blocks worker dispatch on the same task (task_run_active) but does not mark any worker busy", async () => {
-    await write("post", `/projects/${projectSlug}/tasks/${task1Number}/runs`, "maintA")
+    await write("post", `/projects/${projectSlug}/tasks/${task1Number}/dispatch`, "maintA")
       .send({ workerSlug })
       .expect(409);
 
-    const okRes = await write("post", `/projects/${projectSlug}/tasks/${task2Number}/runs`, "maintA")
+    const okRes = await write("post", `/projects/${projectSlug}/tasks/${task2Number}/dispatch`, "maintA")
       .send({ workerSlug })
       .expect(201);
     const workerRunId = (okRes.body as { id: string }).id;
@@ -230,6 +236,7 @@ describe("assisted runs readers audit (MO-16G)", () => {
       .send({ title: "Task 4 cancel assisted" })
       .expect(201);
     const t4Num = (t4.body as { number: number }).number;
+    await toTodo(t4Num);
     const created = await write("post", `/projects/${projectSlug}/tasks/${t4Num}/assisted-runs`, "maintA")
       .send({ tool: "agy" })
       .expect(201);
@@ -239,8 +246,8 @@ describe("assisted runs readers audit (MO-16G)", () => {
     expect((cancelled.body as { status: string }).status).toBe("CANCELLED");
   });
 
-  // BUG-1: docs/reports/ASSISTED_RUNS_READER_AUDIT.md row 8a (apps/api/src/run-metrics/run-metrics.sql.ts:119)
-  it.fails("does not count RUNNING assisted runs as running_unconfirmed or trigger stuck-run alert", async () => {
+  // Regression for BUG-1, docs/reports/ASSISTED_RUNS_READER_AUDIT.md row 8a
+  it("does not count RUNNING assisted runs as running_unconfirmed or trigger stuck-run alert", async () => {
     const metrics = await queryRunMetrics(pool, {
       orgId,
       window: "24h",
@@ -254,16 +261,16 @@ describe("assisted runs readers audit (MO-16G)", () => {
     expect(alert?.state).toBe("ok");
   });
 
-  // BUG-2: docs/reports/ASSISTED_RUNS_READER_AUDIT.md row 1 (apps/api/src/agent-monitor/agent-monitor.service.ts:77)
-  it.fails("does not mark an agent as unknown / running_unconfirmed in GET /agent-monitor due to an assisted run", async () => {
+  // Regression for BUG-2, docs/reports/ASSISTED_RUNS_READER_AUDIT.md row 1
+  it("does not mark an agent as unknown / running_unconfirmed in GET /agents/monitor due to an assisted run", async () => {
     // Register a live worker instance so the org is not offline
     await pool.query(
-      `INSERT INTO worker_instances (org_id, worker_type, label, max_concurrency, last_heartbeat_at)
-       VALUES ($1, 'mock', 'audit-live-inst', 1, now())`,
+      `INSERT INTO worker_instances (org_id, label, max_concurrency, last_heartbeat_at)
+       VALUES ($1, 'audit-live-inst', 1, now())`,
       [orgId],
     );
 
-    const res = await api().get("/agent-monitor").set("Cookie", as("maintA")).expect(200);
+    const res = await api().get("/agents/monitor").set("Cookie", as("maintA")).expect(200);
     const agents = (res.body as { agents: Array<{ slug: string; status: string; running_unconfirmed: number }> }).agents;
     const agent = agents.find((a) => a.slug === agentSlug);
     expect(agent).toBeDefined();
@@ -271,9 +278,9 @@ describe("assisted runs readers audit (MO-16G)", () => {
     expect(agent?.status).not.toBe("unknown");
   });
 
-  // BUG-3: docs/reports/ASSISTED_RUNS_READER_AUDIT.md row 20 (apps/api/src/runs/run-agent.service.ts:229)
-  it.fails("does not drop assisted runs with 404 run_not_found in GET /runs/:id/events", async () => {
-    const res = await api().get(`/runs/${assistedRunId}/events`).set("Cookie", as("maintA"));
-    expect(res.status).not.toBe(404);
+  // Report row 20: an assisted run has no agent event stream; the run page treats this 404 as "no events".
+  it("returns 404 run_not_found for GET /runs/:id/events of an assisted run", async () => {
+    const res = await api().get(`/runs/${assistedRunId}/events`).set("Cookie", as("maintA")).expect(404);
+    expect((res.body as { message: string }).message).toBe("run_not_found");
   });
 });

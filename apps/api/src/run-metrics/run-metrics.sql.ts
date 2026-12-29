@@ -98,6 +98,7 @@ export async function queryRunMetrics(
     `WITH classified AS (
        SELECT
          ar.status,
+         ar.execution_mode,
          ar.error_code,
          date_trunc('milliseconds', ar.queued_at) AS queued_at_ms,
          date_trunc('milliseconds', ar.started_at) AS started_at_ms,
@@ -162,6 +163,7 @@ export async function queryRunMetrics(
 
          COUNT(*) FILTER (
            WHERE status = 'RUNNING'
+             AND execution_mode = 'worker' -- assisted runs (MO-16C) never hold a lease
              AND NOT (
                lease_expires_at_ms IS NOT NULL
                AND lease_expires_at_ms > $2::timestamptz
