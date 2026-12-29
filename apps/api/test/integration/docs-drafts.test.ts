@@ -12,7 +12,7 @@ import type {
   ClaudeClientInterface,
   ClaudeMessageCreateParams,
 } from "../../src/manager/claude-client";
-import type { PricingTable } from "../../src/manager/pricing";
+import { DEFAULT_PRICING_TABLE, type PricingTable } from "../../src/manager/pricing";
 import { testConfig } from "../helpers";
 
 const ORIGIN = "https://cc.example.com";
@@ -273,7 +273,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
     });
   });
 
-  it("refuses with model_pricing_missing when claude-haiku-5-5 is absent from DEFAULT_PRICING_TABLE", async () => {
+  it("refuses with model_pricing_missing when claude-haiku-5-5 is absent from the pricing table", async () => {
     let called = 0;
     const client: ClaudeClientInterface = {
       async createMessage() {
@@ -282,7 +282,8 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
       },
     };
 
-    await withApp({ enabled: true, client }, async (app) => {
+    const noHaikuTable: PricingTable = { "claude-opus-5-5": DEFAULT_PRICING_TABLE["claude-opus-5-5"]! };
+    await withApp({ enabled: true, client, pricingTable: noHaikuTable }, async (app) => {
       const res = await request(app.getHttpServer())
         .post("/projects/docs-proj-a/docs-drafts")
         .set("Origin", ORIGIN)

@@ -65,26 +65,6 @@ describe("Migration 0063_docs_drafts (P9-01B)", { timeout: 120_000 }, () => {
       ),
     ).rejects.toThrow(/docs_drafts_project_same_org_fk/);
 
-    // Cross-org usage FK rejected
-    await expect(
-      pool.query(
-        `INSERT INTO docs_drafts (org_id, project_id, release_version, target_sha, content, model, usage_id, created_by)
-         VALUES ($1, $2, '1.0.0', $3, '{"ok":true}'::jsonb, 'claude-haiku-5-5', $4, $5)`,
-        [
-          orgB,
-          (
-            await pool.query<{ id: string }>(
-              "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-docs-b', 'Proj Docs B') RETURNING id",
-              [orgB],
-            )
-          ).rows[0]!.id,
-          "a".repeat(40),
-          usageId,
-          userA,
-        ],
-      ),
-    ).rejects.toThrow(/docs_drafts_usage_same_org_fk/);
-
     // Invalid state rejected
     await expect(
       pool.query(

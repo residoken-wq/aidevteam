@@ -10,8 +10,6 @@ $$;
 
 DROP TABLE IF EXISTS docs_drafts;
 
-ALTER TABLE provider_usage DROP CONSTRAINT IF EXISTS provider_usage_id_org_unique;
-
 ALTER TABLE provider_usage DROP CONSTRAINT IF EXISTS provider_usage_purpose_check;
 ALTER TABLE provider_usage ADD CONSTRAINT provider_usage_purpose_check
   CHECK (purpose IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent'));

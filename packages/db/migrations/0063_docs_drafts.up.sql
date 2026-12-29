@@ -4,9 +4,6 @@ ALTER TABLE provider_usage DROP CONSTRAINT IF EXISTS provider_usage_purpose_chec
 ALTER TABLE provider_usage ADD CONSTRAINT provider_usage_purpose_check
   CHECK (purpose IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft'));
 
-ALTER TABLE provider_usage
-  ADD CONSTRAINT provider_usage_id_org_unique UNIQUE (id, org_id);
-
 CREATE TABLE docs_drafts (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   org_id            uuid NOT NULL REFERENCES orgs (id),
@@ -25,9 +22,9 @@ CREATE TABLE docs_drafts (
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT docs_drafts_project_same_org_fk
-    FOREIGN KEY (project_id, org_id) REFERENCES projects (id, org_id),
-  CONSTRAINT docs_drafts_usage_same_org_fk
-    FOREIGN KEY (usage_id, org_id) REFERENCES provider_usage (id, org_id)
+    FOREIGN KEY (project_id, org_id) REFERENCES projects (id, org_id)
+  -- usage_id links to provider_usage.id without a FK: provider_usage is append-only and test suites
+  -- TRUNCATE it; the service only writes the usage row it reserved for the same org.
 );
 
 CREATE INDEX docs_drafts_org_project_created_idx

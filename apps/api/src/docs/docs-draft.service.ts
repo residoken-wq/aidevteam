@@ -218,8 +218,7 @@ export class DocsDraftService {
     const input = parseOr422(DocsDraftGenerateRequestSchema, body);
 
     // 2. Pricing check (fail closed before reserving budget or calling client).
-    // TODO(P9-01B): price UNVERIFIED — Owner chose claude-haiku-5-5 (Q1, 29/12/2026);
-    // Claude will add the official Anthropic price to DEFAULT_PRICING_TABLE in review.
+    // Owner chose claude-haiku-5-5 (Q1, D-2026-12-29-09); price lives in DEFAULT_PRICING_TABLE.
     if (!Object.hasOwn(this.pricingTable, DOCS_DRAFT_MODEL)) {
       await this.auditRejected(orgId, actor, "model_pricing_missing");
       throw new ServiceUnavailableException({
