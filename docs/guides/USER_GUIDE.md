@@ -277,9 +277,12 @@ chạy tiến trình CLI và không tính chi phí ngân sách server.
 | *"Task đang có một lượt chạy chờ hoặc đang chạy. Chờ lượt đó kết thúc hoặc hủy nó trước khi chạy lại."* (`task_run_active`) | Đã có một lượt chạy đang `QUEUED` hoặc `RUNNING` cho task này | Chờ lượt chạy hiện tại kết thúc, gắn PR (nếu đang assisted), hoặc bấm **Hủy** trước |
 | *"Chỉ có thể hủy lượt chạy đang ở hàng đợi hoặc đang chạy."* (`run_not_cancellable`) | Lượt chạy đã kết thúc (`SUCCEEDED`, `FAILED`, `CANCELLED`, `INTERRUPTED`) trước lúc xác nhận | Tải lại trang để xem trạng thái mới nhất |
 | *"Bạn không có quyền thực hiện thao tác này."* (HTTP 403) | Tài khoản thiếu quyền `dispatch:execute` hoặc không có quyền ghi trên dự án | Liên hệ `org_admin` kiểm tra vai trò hoặc quyền dự án |
-| *"Không tìm thấy."* (HTTP 404) | Dự án đã lưu trữ/không tồn tại, hoặc số task / mã lượt chạy không tồn tại trong org | Kiểm tra lại org đang chọn và đường dẫn |
+| *"Không tìm thấy dự án…"*, *"Không tìm thấy task…"*, *"Không tìm thấy lượt chạy…"* (HTTP 404) | Dự án đã lưu trữ/không tồn tại, hoặc số task / mã lượt chạy không tồn tại trong org | Kiểm tra lại org đang chọn và đường dẫn |
 | *"Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."* (HTTP 401) | Phiên làm việc đã hết hạn | Đăng nhập lại bằng GitHub |
-| *"Có lỗi xảy ra. Vui lòng thử lại."* — khi gắn link PR (`invalid_pr_url`, `project_repo_not_linked`, `pr_repo_mismatch`, `run_not_assisted`, `run_not_linkable`) | URL PR không đúng mẫu `https://github.com/<owner>/<repo>/pull/<số>`, dự án chưa gắn repo, PR thuộc repo khác, hoặc lượt chạy không còn ở `RUNNING` *(mã lỗi chi tiết chưa có câu tiếng Việt riêng trong `api-errors.ts`)* | Kiểm tra lại URL PR trên GitHub, kiểm tra tab **GitHub** của dự án đã gắn đúng repo chưa, và tải lại trang lượt chạy để xem trạng thái |
+| *"URL Pull Request không hợp lệ…"* (`invalid_pr_url`) | URL không đúng mẫu `https://github.com/<owner>/<repo>/pull/<số>` | Chép lại URL từ trang Pull Request trên GitHub |
+| *"Dự án chưa liên kết repository GitHub nào…"* (`project_repo_not_linked`) | Dự án chưa gắn repo | Gắn repo ở tab **GitHub** của dự án rồi thử lại |
+| *"Pull Request không thuộc repository đã liên kết…"* (`pr_repo_mismatch`) | PR thuộc repo khác | Kiểm tra lại URL hoặc repo đã gắn với dự án |
+| *"Lượt chạy không còn ở trạng thái đang chạy (RUNNING)…"* (`run_not_linkable`) | Lượt chạy đã kết thúc hoặc đã huỷ | Tải lại trang, tạo lượt assisted mới nếu cần |
 
 ### 4.13 Tài liệu phát hành — bản nháp AI (`/projects/:slug/docs-drafts`)
 
