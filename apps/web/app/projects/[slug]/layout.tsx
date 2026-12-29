@@ -51,6 +51,7 @@ export default async function ProjectLayout({
         canReadTasks={can(me, "task:read")}
         canReadWorkers={can(me, "worker:read")}
         canAssign={can(me, "project:assign")}
+        canReadDocsDrafts={can(me, "docs_draft:read")}
       />
       {children}
     </div>

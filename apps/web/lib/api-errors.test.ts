@@ -37,6 +37,19 @@ describe("apiErrorMessage", () => {
     );
   });
 
+  it("maps docs-draft errors (flag_disabled, model_pricing_missing, budget, transitions)", () => {
+    expect(apiErrorMessage(403, { message: "docs_draft_disabled", reason: "flag_disabled" })).toMatch(
+      /DOCS_DRAFT_ENABLED=false/,
+    );
+    expect(apiErrorMessage(503, { message: "model_pricing_missing", reason: "model_pricing_missing" })).toMatch(
+      /đơn giá/,
+    );
+    expect(apiErrorMessage(422, { message: "org_budget_not_configured" })).toMatch(/chưa được cấu hình ngân sách/);
+    expect(apiErrorMessage(429, { message: "org_budget_exceeded" })).toMatch(/vượt hạn mức/);
+    expect(apiErrorMessage(409, { message: "docs_draft_not_reviewed" })).toMatch(/REVIEWED/);
+    expect(apiErrorMessage(409, { message: "docs_draft_already_reviewed" })).toMatch(/đã rà soát/);
+  });
+
   it("has fixed messages for auth errors and garbage bodies", () => {
     expect(apiErrorMessage(403, null)).toMatch(/không có quyền/);
     expect(apiErrorMessage(500, "<script>")).toBe("Có lỗi xảy ra. Vui lòng thử lại.");

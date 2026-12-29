@@ -309,6 +309,19 @@ Khi không dùng worker/API tự động trên server, thành viên có quyền 
 
 ---
 
+### 4.y Bản nháp tài liệu phát hành bằng AI (P9-01)
+
+Tại mỗi dự án, tab **Tài liệu phát hành** (`/projects/:slug/docs-drafts`) hỗ trợ soạn bản nháp release notes, FAQ và bảng đối chiếu tài liệu người dùng theo quy trình 3 bước `DRAFT` → `REVIEWED` → `PUBLISHED`:
+
+- **Tắt mặc định (`DOCS_DRAFT_ENABLED=false`):** Khi cờ trên máy chủ đang tắt, thao tác sinh bản nháp bị từ chối (fail closed) và không tiêu tốn ngân sách API của tổ chức.
+- **Chỉ sinh `DRAFT`:** Khi cờ được bật, `org_admin` và `maintainer` (`docs_draft:generate`) nhập `releaseVersion` và `targetSha` rồi bấm **Sinh bản nháp**. Hệ thống chỉ dùng dữ liệu PR đã đồng bộ trong org/project, kiểm tra ngân sách 3 tầng và tạo bản ghi ở trạng thái `DRAFT` kèm banner **DRAFT — chưa được duyệt** (không có tool use, không tự rà soát hay xuất bản).
+- **Con người rà soát và xuất bản:**
+  - `org_admin` và `maintainer` (`docs_draft:review`) kiểm tra nội dung rồi bấm **Đánh dấu đã rà soát** (`DRAFT` → `REVIEWED`).
+  - Chỉ `org_admin` (`docs_draft:publish`) mới có quyền bấm **Xuất bản** (`REVIEWED` → `PUBLISHED`). Trạng thái `PUBLISHED` chỉ đánh dấu bản ghi trong Control Center, không tự ghi file lên repo hay gọi GitHub.
+  - `viewer` (`docs_draft:read`) chỉ xem danh sách và chi tiết bản nháp.
+
+---
+
 ## 7. Quản trị nền tảng (`/platform/orgs`)
 
 - **Quyền:** platform admin (`platform:org:read`, `platform:org:write`).

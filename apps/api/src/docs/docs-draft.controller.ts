@@ -9,10 +9,10 @@ import { DB_POOL } from "../tokens";
 import { DocsDraftService } from "./docs-draft.service";
 
 /**
- * Release documentation draft endpoints (P9-01B).
+ * Release documentation draft endpoints (P9-01B / P9-01C).
  * - org_id comes strictly from session (`getOrg(req)`), never from request body.
  * - project scope is verified via `verifyProjectScope` (cross-org / unknown project returns 404).
- * - Only DRAFT generation + listing/reading are exposed here; review/publish transitions are P9-01C.
+ * - review/publish use conditional state transitions; PUBLISHED marks DB only.
  */
 @Controller("projects/:slug/docs-drafts")
 export class DocsDraftController {
@@ -89,5 +89,55 @@ export class DocsDraftController {
     });
 
     return this.docsDraftService.getDraft(org.orgId, project.id, id);
+  }
+
+  @RequirePermission("docs_draft:review")
+  @Post(":id/review")
+  @HttpCode(200)
+  async review(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+    @Param("id") id: string,
+  ): Promise<DocsDraft> {
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    return this.docsDraftService.reviewDraft(org.orgId, project.id, id, {
+      userId: auth.userId,
+      githubUserId: auth.githubUserId,
+    });
+  }
+
+  @RequirePermission("docs_draft:publish")
+  @Post(":id/publish")
+  @HttpCode(200)
+  async publish(
+    @Req() req: Request,
+    @Param("slug") slug: string,
+    @Param("id") id: string,
+  ): Promise<DocsDraft> {
+    const org = getOrg(req);
+    const auth = getAuth(req);
+    const project = await verifyProjectScope({
+      pool: this.pool,
+      orgId: org.orgId,
+      userId: auth.userId,
+      roles: org.roles,
+      requiredAccess: "write",
+      projectSlug: slug,
+    });
+
+    return this.docsDraftService.publishDraft(org.orgId, project.id, id, {
+      userId: auth.userId,
+      githubUserId: auth.githubUserId,
+    });
   }
 }
