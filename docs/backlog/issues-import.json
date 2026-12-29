@@ -1794,7 +1794,7 @@
         "phase:9"
       ],
       "status": "IN_PROGRESS",
-      "notes": " · D-2026-12-29-07: dùng Claude API thay Codex, chỉ sinh bản nháp, người duyệt · P9-01A residoken-wq/aidevteam#470 MERGED (29/12/2026): thiết kế adapter bản nháp tài liệu bằng Claude API, ACCEPTED; D-2026-12-29-09: claude-haiku-5-5, review org_admin+maintainer, publish org_admin · P9-01B PR (chờ Owner, xếp chồng residoken-wq/aidevteam#473): backend + migration 0064 docs_drafts, cờ DOCS_DRAFT_ENABLED tắt mặc định",
+      "notes": " · D-2026-12-29-07: dùng Claude API thay Codex, chỉ sinh bản nháp, người duyệt · P9-01A residoken-wq/aidevteam#470 MERGED (29/12/2026): thiết kế adapter bản nháp tài liệu bằng Claude API, ACCEPTED; D-2026-12-29-09: claude-haiku-5-5, review org_admin+maintainer, publish org_admin · P9-01B residoken-wq/aidevteam#476 MERGED (29/12/2026), chưa release: backend + migration 0064 docs_drafts, cờ DOCS_DRAFT_ENABLED tắt mặc định · P9-01C residoken-wq/aidevteam#477 MERGED: duyệt/xuất bản bản nháp + UI; E2E residoken-wq/aidevteam#478 MERGED · Chưa sinh bản nháp bằng Claude API thật",
       "source": "Master Plan v1.0.0",
       "master_plan": {
         "depends_on": "P4-01,P0-04",
@@ -2269,7 +2269,7 @@
         "phase:10"
       ],
       "status": "IN_PROGRESS",
-      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0 · MO-16C residoken-wq/aidevteam#473 (chờ Owner, migration 0063): luồng run assisted (claude_code/codex/agy), brief đã lọc, gắn PR đúng repo; E2E QA-E2E-019 residoken-wq/aidevteam#474 xếp chồng",
+      "notes": "Giai đoạn MO-3 (P1); ADT-017; không tự động hoá subscription (O-06, O-10) · MO-16A residoken-wq/aidevteam#446 MERGED (28/12/2026): ADR-017 runtime Gemini/Codex/Claude Code (PROPOSED) · ADR-017 ACCEPTED (D-2026-12-29-06): làm chế độ assisted trước; api chờ GEM-0 · MO-16C residoken-wq/aidevteam#473 MERGED (29/12/2026, migration 0063), chưa release: luồng run assisted (claude_code/codex/agy), brief đã lọc, gắn PR đúng repo; E2E residoken-wq/aidevteam#474 MERGED",
       "source": "docs/architecture/proposals/MULTI_ORG_UPGRADE_PLAN_v1.1.md"
     },
     {
