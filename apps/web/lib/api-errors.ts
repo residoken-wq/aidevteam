@@ -46,6 +46,8 @@ const CONFLICTS: Record<string, string> = {
   agent_at_capacity: "Agent đã đủ số việc tối đa đang làm, không thể nhận thêm task.",
   task_not_dispatchable: "Chỉ có thể chạy task ở trạng thái Cần làm hoặc Đang làm.",
   run_not_cancellable: "Chỉ có thể hủy lượt chạy đang ở hàng đợi hoặc đang chạy.",
+  run_not_assisted: "Lượt chạy này không ở chế độ assisted nên không thể xem brief hoặc gắn PR. Hãy tạo lượt chạy mới ở chế độ assisted từ trang task.",
+  run_not_linkable: "Lượt chạy không còn ở trạng thái đang chạy (RUNNING) nên không thể gắn PR. Hãy tải lại trang để kiểm tra hoặc tạo lượt chạy assisted mới.",
   cannot_change_own_roles: "Không thể tự thay đổi vai trò của chính mình.",
   last_org_admin: "Không thể gỡ vai trò quản trị viên (org_admin) cuối cùng của tổ chức.",
   rate_limit_exceeded: "Quá nhiều bình luận trong thời gian ngắn (tối đa 30 bình luận/phút). Vui lòng thử lại sau.",
@@ -118,6 +120,15 @@ const SPECIFIC_422: Record<string, string> = {
   model_refused: "Model AI đã từ chối sinh nội dung cho yêu cầu này.",
   max_tokens_exceeded: "Đầu ra vượt quá giới hạn max_tokens khi sinh bản nháp.",
   invalid_model_output: "Đầu ra từ model AI không đúng định dạng yêu cầu.",
+  invalid_pr_url: "URL Pull Request không hợp lệ. Vui lòng nhập đúng định dạng https://github.com/<owner>/<repo>/pull/<số>.",
+  project_repo_not_linked: "Dự án chưa liên kết repository GitHub nào nên không thể xác minh PR. Hãy liên kết repository trong mục GitHub của dự án rồi thử lại.",
+  pr_repo_mismatch: "Pull Request không thuộc repository đã liên kết với dự án này. Hãy kiểm tra lại URL PR hoặc liên kết đúng repository trong mục GitHub của dự án.",
+};
+
+const NOT_FOUND: Record<string, string> = {
+  project_not_found: "Không tìm thấy dự án hoặc dự án đã bị lưu trữ. Hãy kiểm tra lại đường dẫn hoặc quay lại danh sách dự án.",
+  task_not_found: "Không tìm thấy task trong dự án này. Hãy quay lại danh sách task của dự án để kiểm tra.",
+  run_not_found: "Không tìm thấy lượt chạy. Hãy quay lại danh sách lượt chạy của task để kiểm tra.",
 };
 
 export function apiErrorMessage(status: number, body: unknown): string {
@@ -181,6 +192,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
   if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  if (status === 404 && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(NOT_FOUND, b.message)) {
+    return NOT_FOUND[b.message]!;
+  }
   if (status === 404) return "Không tìm thấy.";
   return "Có lỗi xảy ra. Vui lòng thử lại.";
 }
