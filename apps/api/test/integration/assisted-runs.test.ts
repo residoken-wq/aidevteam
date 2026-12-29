@@ -7,6 +7,7 @@ import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import type { MockRunner } from "../../src/runs/mock-runner";
+import { RunQueue } from "../../src/runs/run-queue.service";
 import { testConfig } from "../helpers";
 
 const ORIGIN = "https://cc.example.com";
@@ -188,5 +189,58 @@ describe("assisted runs (MO-16C)", () => {
     // No provider_usage rows for assisted run
     const usageRes = await pool.query("SELECT 1 FROM provider_usage WHERE run_id = $1", [runId]);
     expect(usageRes.rowCount).toBe(0);
+  });
+
+  it("keeps an open assisted run RUNNING across an API restart, while unleased worker runs are still recovered", async () => {
+    const createTodoTask = async (title: string): Promise<number> => {
+      const res = await write("post", `/projects/${projectSlug}/tasks`, "maintA").send({ title }).expect(201);
+      const number = (res.body as { number: number }).number;
+      await write("post", `/projects/${projectSlug}/tasks/${number}/transitions`, "maintA")
+        .send({ expectedFrom: "BACKLOG", to: "TODO" })
+        .expect(200);
+      return number;
+    };
+
+    const assistedTask = await createTodoTask("Assisted restart task");
+    const createRes = await write("post", `/projects/${projectSlug}/tasks/${assistedTask}/assisted-runs`, "maintA")
+      .send({ tool: "codex" })
+      .expect(201);
+    const assistedRunId = (createRes.body as { id: string }).id;
+
+    // Control: an unleased worker run must still be recovered to INTERRUPTED.
+    // The worker is disabled so that the recovery does not schedule a retry.
+    const workerTask = await createTodoTask("Worker restart task");
+    const workerRes = await pool.query<{ id: string }>(
+      `INSERT INTO workers (org_id, slug, name, type, workspace_path, enabled)
+       SELECT id, 'restart-worker', 'Restart Worker', 'mock', '/tmp/fake-restart-worker', false FROM orgs WHERE slug = 'org-test-a'
+       RETURNING id`,
+    );
+    const workerRunRes = await pool.query<{ id: string }>(
+      `INSERT INTO agent_runs (org_id, task_id, worker_id, status, attempt)
+       SELECT t.org_id, t.id, $1, 'QUEUED', 1
+         FROM tasks t JOIN projects p ON p.id = t.project_id
+        WHERE p.slug = $2 AND t.number = $3
+       RETURNING id`,
+      [workerRes.rows[0]!.id, projectSlug, workerTask],
+    );
+    const workerRunId = workerRunRes.rows[0]!.id;
+    await pool.query("UPDATE agent_runs SET status = 'RUNNING', started_at = now() WHERE id = $1", [workerRunId]);
+
+    // Same call as RunWorker.onApplicationBootstrap.
+    await app.get(RunQueue).recoverUnleasedRuns();
+
+    const rows = await pool.query<{ id: string; status: string }>(
+      "SELECT id, status FROM agent_runs WHERE id = ANY($1::uuid[])",
+      [[assistedRunId, workerRunId]],
+    );
+    const statusOf = (id: string) => rows.rows.find((r) => r.id === id)?.status;
+    expect(statusOf(assistedRunId)).toBe("RUNNING");
+    expect(statusOf(workerRunId)).toBe("INTERRUPTED");
+
+    // The human can still link the PR after the restart.
+    const linkRes = await write("post", `/runs/${assistedRunId}/assisted-pr`, "maintA")
+      .send({ prUrl: "https://github.com/example-org/assisted-repo/pull/43" })
+      .expect(200);
+    expect((linkRes.body as { status: string }).status).toBe("SUCCEEDED");
   });
 });
