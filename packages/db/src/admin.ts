@@ -28,6 +28,7 @@ import {
   type ReleasePolicyFailureReason,
   type ReleaseTrainPlanFailureReason,
   type ReleaseTrainState,
+  resolveProjectTrainConfig,
   resolveTaskRefFromPullRequest,
   ROLE_KEYS,
   sanitizeHotfixEvidence,
@@ -315,22 +316,25 @@ async function resolveOrgAndProject(
   c: PoolClient | Pool,
   orgSlug: string,
   projectSlug: string,
-): Promise<{ orgId: string; projectId: string }> {
+): Promise<{ orgId: string; projectId: string; orgSlug: string; projectSlug: string }> {
   if (!SLUG_RE.test(orgSlug)) throw new Error("org slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
   if (!SLUG_RE.test(projectSlug)) throw new Error("project slug must match ^[a-z0-9][a-z0-9-]{1,62}$");
 
-  const org = await c.query<{ id: string }>("SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL", [orgSlug]);
+  const org = await c.query<{ id: string; slug: string }>(
+    "SELECT id, slug FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+    [orgSlug],
+  );
   if (!org.rows[0]) throw new Error("org not found");
   const orgId = org.rows[0].id;
 
-  const proj = await c.query<{ id: string }>(
-    "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+  const proj = await c.query<{ id: string; slug: string }>(
+    "SELECT id, slug FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
     [orgId, projectSlug],
   );
   if (!proj.rows[0]) throw new Error("project not found in org");
   const projectId = proj.rows[0].id;
 
-  return { orgId, projectId };
+  return { orgId, projectId, orgSlug: org.rows[0].slug, projectSlug: proj.rows[0].slug };
 }
 
 async function resolveRepoInfo(
@@ -1131,19 +1135,21 @@ export async function checkReleaseGate(
   }
 
   return tx(pool, async (c) => {
-    const org = await c.query<{ id: string }>(
-      "SELECT id FROM orgs WHERE slug = $1 AND archived_at IS NULL",
+    const org = await c.query<{ id: string; slug: string }>(
+      "SELECT id, slug FROM orgs WHERE slug = $1 AND archived_at IS NULL",
       [args.orgSlug],
     );
     if (!org.rows[0]) throw new CliUsageError("org not found");
     const orgId = org.rows[0].id;
+    const dbOrgSlug = org.rows[0].slug;
 
-    const proj = await c.query<{ id: string }>(
-      "SELECT id FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
+    const proj = await c.query<{ id: string; slug: string }>(
+      "SELECT id, slug FROM projects WHERE org_id = $1 AND slug = $2 AND archived_at IS NULL",
       [orgId, args.projectSlug],
     );
     if (!proj.rows[0]) throw new CliUsageError("project not found in org");
     const projectId = proj.rows[0].id;
+    const dbProjectSlug = proj.rows[0].slug;
 
     const manifestRes = await c.query<{ id: string; digest: string; canonical_json: string }>(
       `SELECT id, digest, canonical_json
@@ -1205,7 +1211,12 @@ export async function checkReleaseGate(
     let hotfix: DeployGateHotfixState | null = null;
 
     if (parsedManifest.manifest.kind === "release_train") {
-      const trainPlan = planReleaseTrain({ policy: policyRes.policy, now });
+      const trainPlan = planReleaseTrain({
+        policy: policyRes.policy,
+        orgSlug: dbOrgSlug,
+        projectSlug: dbProjectSlug,
+        now,
+      });
       if (trainPlan.ok) {
         const trainRes = await c.query<{
           train_date: string;
@@ -1256,7 +1267,9 @@ export async function checkReleaseGate(
       manifest: parsedManifest.manifest,
       storedDigest: manifestRow.digest,
       request: {
+        orgSlug: dbOrgSlug,
         projectId,
+        projectSlug: dbProjectSlug,
         manifestDigest: args.manifestDigest,
         targetSha: args.targetSha,
         pipelineRunId: args.pipelineRunId,
@@ -1324,6 +1337,7 @@ export type ReleaseTrainOpenFailureReason =
   | ReleaseTrainPlanFailureReason
   | "train_window_required"
   | "train_window_not_in_policy"
+  | "train_window_excluded_by_project_override"
   | "train_window_already_exists"
   | "train_daily_limit_exceeded";
 
@@ -1366,6 +1380,8 @@ export interface AttachReleaseTrainManifestInput {
   trainWindow?: string;
   manifestDigest: string;
   githubUserId: number;
+  policyFilePath?: string | null;
+  now?: Date;
 }
 
 export interface AttachReleaseTrainManifestResult {
@@ -1474,7 +1490,12 @@ export async function openReleaseTrain(
   }
 
   return tx(pool, async (c) => {
-    const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
+    const {
+      orgId,
+      projectId,
+      orgSlug: dbOrgSlug,
+      projectSlug: dbProjectSlug,
+    } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
 
     const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
       args.githubUserId,
@@ -1492,6 +1513,8 @@ export async function openReleaseTrain(
     const now = await resolveDbNow(c, input.now);
     const plan = planReleaseTrainWindows({
       policy: policyRes.policy,
+      orgSlug: dbOrgSlug,
+      projectSlug: dbProjectSlug,
       now,
     });
 
@@ -1503,7 +1526,7 @@ export async function openReleaseTrain(
         "project",
         projectId,
         {
-          project_slug: args.projectSlug,
+          project_slug: dbProjectSlug,
           reason: plan.reason,
         },
         args.githubUserId,
@@ -1513,7 +1536,7 @@ export async function openReleaseTrain(
 
     let targetWindow = plan.windows[0]!;
     if (args.window === undefined) {
-      if (plan.windows.length > 1) {
+      if (plan.globalWindows.length > 1) {
         await audit(
           c,
           "release.train_open_refused",
@@ -1521,7 +1544,7 @@ export async function openReleaseTrain(
           "project",
           projectId,
           {
-            project_slug: args.projectSlug,
+            project_slug: dbProjectSlug,
             train_date: plan.trainDate,
             reason: "train_window_required",
           },
@@ -1533,6 +1556,10 @@ export async function openReleaseTrain(
     } else {
       const matched = plan.windows.find((w) => w.window === args.window);
       if (!matched) {
+        const reason =
+          plan.override !== null && plan.globalWindows.includes(args.window)
+            ? "train_window_excluded_by_project_override"
+            : "train_window_not_in_policy";
         await audit(
           c,
           "release.train_open_refused",
@@ -1540,14 +1567,14 @@ export async function openReleaseTrain(
           "project",
           projectId,
           {
-            project_slug: args.projectSlug,
+            project_slug: dbProjectSlug,
             train_date: plan.trainDate,
             train_window: args.window,
-            reason: "train_window_not_in_policy",
+            reason,
           },
           args.githubUserId,
         );
-        return { status: "refused", reason: "train_window_not_in_policy" };
+        return { status: "refused", reason };
       }
       targetWindow = matched;
     }
@@ -1575,7 +1602,7 @@ export async function openReleaseTrain(
         "project",
         projectId,
         {
-          project_slug: args.projectSlug,
+          project_slug: dbProjectSlug,
           train_date: plan.trainDate,
           train_window: targetWindow.window,
           reason: "train_window_already_exists",
@@ -1585,7 +1612,7 @@ export async function openReleaseTrain(
       return { status: "refused", reason: "train_window_already_exists" };
     }
 
-    const maxBatchesPerDay = policyRes.policy.release_train.max_batches_per_project_per_day;
+    const maxBatchesPerDay = plan.maxBatchesPerProjectPerDay;
     if (existingRes.rows.length >= maxBatchesPerDay) {
       await audit(
         c,
@@ -1594,7 +1621,7 @@ export async function openReleaseTrain(
         "project",
         projectId,
         {
-          project_slug: args.projectSlug,
+          project_slug: dbProjectSlug,
           train_date: plan.trainDate,
           train_window: targetWindow.window,
           max_batches_per_day: maxBatchesPerDay,
@@ -1653,16 +1680,31 @@ export async function openReleaseTrain(
 }
 
 /**
- * Attach an immutable `release_train` manifest to an `open` release train (P6-03 / P6-03B).
+ * Attach an immutable `release_train` manifest to an `open` release train (P6-03 / P6-03B / MO-14B).
+ * Validates active policy & per-project train overrides at DB `now()` and audits policy refusals.
  */
 export async function attachReleaseTrainManifest(
   pool: Pool,
   input: AttachReleaseTrainManifestInput,
 ): Promise<AttachReleaseTrainManifestResult> {
   const args = validateAttachReleaseTrainArgs(input);
+  const policyFilePath =
+    input.policyFilePath !== undefined
+      ? input.policyFilePath
+      : (process.env.APPROVAL_POLICY_FILE ?? null);
 
-  return tx(pool, async (c) => {
-    const { orgId, projectId } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
+  const policyRes = loadReleasePolicy({ filePath: policyFilePath });
+  if (!policyRes.ok) {
+    throw new Error(`release train attach refused: ${policyRes.reason}`);
+  }
+
+  const outcome = await tx(pool, async (c) => {
+    const {
+      orgId,
+      projectId,
+      orgSlug: dbOrgSlug,
+      projectSlug: dbProjectSlug,
+    } = await resolveOrgAndProject(c, args.orgSlug, args.projectSlug);
 
     const allowed = await c.query("SELECT 1 FROM user_allowlist WHERE github_user_id = $1", [
       args.githubUserId,
@@ -1705,8 +1747,9 @@ export async function attachReleaseTrainManifest(
       kind: "release_train" | "emergency_hotfix";
       release_version: string;
       target_sha: string;
+      canonical_json: string;
     }>(
-      `SELECT id, kind, release_version, target_sha
+      `SELECT id, kind, release_version, target_sha, canonical_json
          FROM release_manifests
         WHERE org_id = $1 AND project_id = $2 AND digest = $3`,
       [orgId, projectId, args.manifestDigest],
@@ -1717,6 +1760,64 @@ export async function attachReleaseTrainManifest(
     }
     if (manifest.kind !== "release_train") {
       throw new Error("only release_train manifests can be attached to a release train");
+    }
+    if (!verifyCanonicalManifest(manifest.canonical_json, args.manifestDigest)) {
+      throw new Error("stored release manifest failed canonical digest verification");
+    }
+    const parsedManifest = parseReleaseManifest(JSON.parse(manifest.canonical_json));
+    if (!parsedManifest.ok) {
+      throw new Error("stored release manifest failed schema validation");
+    }
+
+    const refuseAttach = async (reason: string) => {
+      await audit(
+        c,
+        "release.train_manifest_attach_refused",
+        orgId,
+        "release_train",
+        train.id,
+        {
+          project_slug: dbProjectSlug,
+          train_date: args.trainDate,
+          train_window: train.train_window,
+          manifest_id: manifest.id,
+          manifest_digest: args.manifestDigest,
+          reason,
+        },
+        args.githubUserId,
+      );
+      return { ok: false as const, reason };
+    };
+
+    if (!manifestMatchesEffectivePolicy(parsedManifest.manifest, policyRes.policy)) {
+      return refuseAttach("policy_version_mismatch");
+    }
+
+    if (parsedManifest.manifest.project_slug !== dbProjectSlug) {
+      return refuseAttach("project_mismatch");
+    }
+
+    if (policyRes.policy.release_train.enabled !== true) {
+      return refuseAttach("train_disabled");
+    }
+
+    const now = await resolveDbNow(c, input.now);
+    const resolved = resolveProjectTrainConfig({
+      policy: policyRes.policy,
+      orgSlug: dbOrgSlug,
+      projectSlug: dbProjectSlug,
+      now,
+    });
+    if (!resolved.ok) {
+      return refuseAttach(resolved.reason);
+    }
+
+    if (!resolved.windows.includes(train.train_window)) {
+      const reason =
+        resolved.override !== null && resolved.globalWindows.includes(train.train_window)
+          ? "train_window_excluded_by_project_override"
+          : "train_window_not_in_policy";
+      return refuseAttach(reason);
     }
 
     const upd = await c.query<{
@@ -1749,7 +1850,7 @@ export async function attachReleaseTrainManifest(
       "release_train",
       updated.id,
       {
-        project_slug: args.projectSlug,
+        project_slug: dbProjectSlug,
         train_date: updated.train_date,
         train_window: updated.train_window,
         manifest_id: manifest.id,
@@ -1761,14 +1862,22 @@ export async function attachReleaseTrainManifest(
     );
 
     return {
-      id: updated.id,
-      trainDate: updated.train_date,
-      trainWindow: updated.train_window,
-      state: updated.state,
-      manifestId: updated.manifest_id,
-      manifestDigest: args.manifestDigest,
+      ok: true as const,
+      result: {
+        id: updated.id,
+        trainDate: updated.train_date,
+        trainWindow: updated.train_window,
+        state: updated.state,
+        manifestId: updated.manifest_id,
+        manifestDigest: args.manifestDigest,
+      },
     };
   });
+
+  if (!outcome.ok) {
+    throw new Error(`release train attach refused: ${outcome.reason}`);
+  }
+  return outcome.result;
 }
 
 /**

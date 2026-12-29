@@ -4,14 +4,18 @@ import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import {
   ApprovalQueuesResponseSchema,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
   computeReleaseManifestDigest,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { stringify as stringifyYaml } from "yaml";
 import { ApprovalsController } from "../../src/approvals/approvals.controller";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
@@ -774,11 +778,135 @@ describe("P6-06b GET /approvals/queues", () => {
       .expect(200);
 
     expect(resA.body.train_window.available).toBe(false);
+    expect(resA.body.project_train_overrides).toEqual([]);
     expect(resA.body.approval_windows.length).toBeGreaterThan(0);
     for (const w of resA.body.approval_windows) {
       expect(w.eligible).toBe(false);
       expect(w.expires_at).toBeNull();
       expect(w.reasons).toEqual(["policy_invalid"]);
     }
+  });
+
+  it("returns empty project_train_overrides under 1.0.3", async () => {
+    const resA = await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
+    expect(resA.body.project_train_overrides).toEqual([]);
+  });
+});
+
+describe("MO-14C GET /approvals/queues with policy 1.0.4 project_overrides", () => {
+  let tmpDir: string;
+  let policy104App: INestApplication;
+
+  beforeAll(async () => {
+    const datesRes = await pool.query<{ yesterday: string; future: string }>(
+      `SELECT ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 1)::text AS yesterday,
+              ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + 10)::text AS future`,
+    );
+    const { yesterday, future } = datesRes.rows[0]!;
+
+    const policy104 = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as Record<string, unknown>;
+    const releaseTrain = policy104.release_train as Record<string, unknown>;
+    releaseTrain.project_overrides = [
+      {
+        org_slug: "org-test-a",
+        project_slug: "proj-a-pilot",
+        max_batches_per_project_per_day: 1,
+        windows: ["09:00"],
+        reason: "CONFIDENTIAL_ORG_A_REASON",
+        approved_by: 228839459,
+        expires_on: future,
+      },
+      {
+        org_slug: "org-test-a",
+        project_slug: "proj-a-expired",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        reason: "CONFIDENTIAL_EXPIRED_REASON",
+        approved_by: 228839459,
+        expires_on: yesterday,
+      },
+      {
+        org_slug: "org-test-a",
+        project_slug: "proj-a-frozen",
+        max_batches_per_project_per_day: 0,
+        windows: [],
+        reason: "CONFIDENTIAL_FROZEN_REASON",
+        approved_by: 228839459,
+        expires_on: future,
+      },
+      {
+        org_slug: "org-test-b",
+        project_slug: "proj-approvals-b",
+        max_batches_per_project_per_day: 1,
+        windows: ["17:00"],
+        reason: "CONFIDENTIAL_ORG_B_REASON",
+        approved_by: 228839459,
+        expires_on: future,
+      },
+    ];
+
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mo14c-policy-"));
+    const policyFile = path.join(tmpDir, "policy-1.0.4.yaml");
+    fs.writeFileSync(policyFile, stringifyYaml(policy104), "utf8");
+
+    policy104App = await createApp({
+      config: testConfig({
+        approvalRepo: CONFIGURED_REPO,
+        approvalPolicyFile: policyFile,
+      }),
+      pool,
+      githubClient: noGithub,
+    });
+    await policy104App.init();
+  });
+
+  afterAll(async () => {
+    await policy104App?.close();
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns global train_window and strictly isolates project_train_overrides per caller session org", async () => {
+    const resA = await request(policy104App.getHttpServer())
+      .get("/approvals/queues")
+      .set("Cookie", as("viewerA"))
+      .expect(200);
+
+    expect(ApprovalQueuesResponseSchema.safeParse(resA.body).success).toBe(true);
+    expect(resA.body.train_window.available).toBe(true);
+    expect(resA.body.train_window.windows.map((w: { execution_time_local: string }) => w.execution_time_local)).toEqual([
+      "09:00",
+      "17:00",
+    ]);
+    expect(resA.body.project_train_overrides).toHaveLength(3);
+    expect(resA.body.project_train_overrides.map((o: { project_slug: string; state: string }) => [o.project_slug, o.state])).toEqual([
+      ["proj-a-pilot", "active"],
+      ["proj-a-expired", "expired"],
+      ["proj-a-frozen", "frozen"],
+    ]);
+    const rawA = JSON.stringify(resA.body.project_train_overrides);
+    expect(rawA).not.toContain("proj-approvals-b");
+    expect(rawA).not.toContain("CONFIDENTIAL_");
+    expect(rawA).not.toContain("approved_by");
+
+    const resB = await request(policy104App.getHttpServer())
+      .get("/approvals/queues")
+      .set("Cookie", as("userBOnly"))
+      .expect(200);
+
+    expect(ApprovalQueuesResponseSchema.safeParse(resB.body).success).toBe(true);
+    expect(resB.body.project_train_overrides).toHaveLength(1);
+    expect(resB.body.project_train_overrides[0]).toMatchObject({
+      project_slug: "proj-approvals-b",
+      max_batches_per_project_per_day: 1,
+      windows: ["17:00"],
+      state: "active",
+    });
+    const rawB = JSON.stringify(resB.body.project_train_overrides);
+    expect(rawB).not.toContain("proj-a-pilot");
+    expect(rawB).not.toContain("proj-a-expired");
+    expect(rawB).not.toContain("proj-a-frozen");
+    expect(rawB).not.toContain("CONFIDENTIAL_");
   });
 });

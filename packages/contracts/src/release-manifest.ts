@@ -5,6 +5,7 @@ import { ProjectSlugSchema } from "./project";
 import {
   EFFECTIVE_POLICY_VERSION,
   KNOWN_POLICY_VERSIONS,
+  POLICY_VERSION_1_0_4,
   type ReleasePolicy,
 } from "./release-policy";
 
@@ -205,14 +206,16 @@ export function computeReleaseManifestDigest(manifest: ReleaseManifestV1): strin
 }
 
 /**
- * Returns true iff the manifest targets the same policy version as the active effective policy.
+ * Returns true iff the manifest targets the same policy version as the active policy (1.0.3 or 1.0.4).
+ * Enforces Q6 (no grace period between 1.0.3 and 1.0.4).
  */
 export function manifestMatchesEffectivePolicy(
   manifest: Pick<ReleaseManifestV1, "policy_version">,
   policy: Pick<ReleasePolicy, "policy_version">,
 ): boolean {
   return (
-    policy.policy_version === EFFECTIVE_POLICY_VERSION &&
+    (policy.policy_version === EFFECTIVE_POLICY_VERSION ||
+      policy.policy_version === POLICY_VERSION_1_0_4) &&
     manifest.policy_version === policy.policy_version
   );
 }

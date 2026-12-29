@@ -1,6 +1,6 @@
 # ADR-017: Chuẩn hoá runtime agent (Claude Agent SDK, Gemini, Codex, Claude Code CLI)
 
-- **Trạng thái:** `PROPOSED`. Owner duyệt bằng việc chốt các quyết định ở §7 và merge PR của ADR này.
+- **Trạng thái:** `ACCEPTED` (29/12/2026, D-2026-12-29-06). Làm trước chế độ `assisted` (không gọi API provider ngoài); chế độ `api` của Gemini/Codex chờ GEM-0 (điều khoản, chính sách dữ liệu).
 - **Ngày:** 28/12/2026
 - **Người soạn:** Antigravity (`agy`)
 - **Liên quan:**

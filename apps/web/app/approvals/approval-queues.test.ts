@@ -18,6 +18,7 @@ const emptyQueues: ApprovalQueuesResponse = {
     is_before_cutoff: false,
     reason: null,
   },
+  project_train_overrides: [],
   trains: [],
   hotfixes: [],
   approval_windows: [],
@@ -34,6 +35,53 @@ describe("ApprovalQueuesSections (P6-06b)", () => {
     expect(html).toContain("Không có hotfix nào đang mở");
     expect(html).toContain("Hạn hiệu lực approval");
     expect(html).toContain("Chỉ để xem. Deploy vẫn phải qua gate lúc deploy.");
+    expect(html).not.toContain("Giới hạn release train theo project");
+    expect(html).not.toContain('data-testid="project-train-overrides-section"');
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<form");
+  });
+
+  it("renders project_train_overrides block with Vietnamese state labels and zero buttons", () => {
+    const queues: ApprovalQueuesResponse = {
+      ...emptyQueues,
+      project_train_overrides: [
+        {
+          project_slug: "proj-active",
+          max_batches_per_project_per_day: 1,
+          windows: ["09:00"],
+          expires_on: "2027-01-15",
+          state: "active",
+        },
+        {
+          project_slug: "proj-expired",
+          max_batches_per_project_per_day: 1,
+          windows: ["17:00"],
+          expires_on: "2026-12-20",
+          state: "expired",
+        },
+        {
+          project_slug: "proj-frozen",
+          max_batches_per_project_per_day: 0,
+          windows: [],
+          expires_on: "2027-01-20",
+          state: "frozen",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(ApprovalQueuesSections, { queues, nowMs }),
+    );
+    expect(html).toContain("Giới hạn release train theo project");
+    expect(html).toContain('data-testid="project-train-overrides-section"');
+    expect(html).toContain("proj-active");
+    expect(html).toContain("đang áp dụng");
+    expect(html).toContain("proj-expired");
+    expect(html).toContain("hết hạn – đang chặn");
+    expect(html).toContain("proj-frozen");
+    expect(html).toContain("tạm khoá");
+    expect(html).toContain("09:00");
+    expect(html).toContain("2027-01-15");
     expect(html).not.toContain("<button");
     expect(html).not.toContain("<form");
   });

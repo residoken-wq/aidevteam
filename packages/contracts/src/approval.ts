@@ -6,10 +6,14 @@ import {
   type ApprovalReceiptRow,
 } from "./release-eligibility";
 import { parseReleaseManifest } from "./release-manifest";
-import type { ParseReleasePolicyAnyResult, ParseReleasePolicyResult } from "./release-policy";
 import {
+  validatePolicy104OverridesAtNow,
+  type ParseReleasePolicyAnyResult,
+  type ParseReleasePolicyResult,
+} from "./release-policy";
+import {
+  planGlobalReleaseTrainWindows,
   planReleaseTrain,
-  planReleaseTrainWindows,
   RELEASE_TRAIN_STATES,
 } from "./release-train";
 
@@ -357,11 +361,28 @@ export const ApprovalQueueWindowSchema = z
   .strict();
 export type ApprovalQueueWindow = z.infer<typeof ApprovalQueueWindowSchema>;
 
+export const PROJECT_TRAIN_OVERRIDE_STATES = ["active", "expired", "frozen"] as const;
+export type ProjectTrainOverrideState = (typeof PROJECT_TRAIN_OVERRIDE_STATES)[number];
+
+export const ApprovalQueueProjectTrainOverrideSchema = z
+  .object({
+    project_slug: z.string(),
+    max_batches_per_project_per_day: z.number().int().min(0).max(2),
+    windows: z.array(z.string()),
+    expires_on: z.string(),
+    state: z.enum(PROJECT_TRAIN_OVERRIDE_STATES),
+  })
+  .strict();
+export type ApprovalQueueProjectTrainOverride = z.infer<
+  typeof ApprovalQueueProjectTrainOverrideSchema
+>;
+
 export const ApprovalQueuesResponseSchema = z
   .object({
     display_only: z.literal(true),
     note: z.string(),
     train_window: ApprovalQueueTrainWindowSchema,
+    project_train_overrides: z.array(ApprovalQueueProjectTrainOverrideSchema),
     trains: z.array(ApprovalQueueTrainSchema),
     hotfixes: z.array(ApprovalQueueHotfixSchema),
     approval_windows: z.array(ApprovalQueueWindowSchema),
@@ -509,7 +530,7 @@ export function buildApprovalQueueTrainWindow(
     };
   }
 
-  const planned = planReleaseTrainWindows({ policy: policyResult.policy, now });
+  const planned = planGlobalReleaseTrainWindows({ policy: policyResult.policy, now });
   if (!planned.ok) {
     return {
       available: false,
@@ -537,4 +558,54 @@ export function buildApprovalQueueTrainWindow(
       is_before_cutoff: w.isBeforeCutoff,
     })),
   };
+}
+
+/**
+ * Pure read-only mapper for per-project release train overrides scoped to a single org (MO-14C).
+ * Returns [] under v1.0.3/v1.0.2, when policy is unavailable/invalid, or when orgSlug is missing.
+ * Never exposes other orgs' overrides or free-text `reason` / `approved_by` fields.
+ */
+export function buildApprovalQueueProjectTrainOverrides(params: {
+  policyResult: ParseReleasePolicyResult | ParseReleasePolicyAnyResult;
+  orgSlug: string | null | undefined;
+  now: Date;
+}): ApprovalQueueProjectTrainOverride[] {
+  if (!params.policyResult.ok) {
+    return [];
+  }
+  const { policy } = params.policyResult;
+  if (policy.policy_version !== "1.0.4") {
+    return [];
+  }
+  if (typeof params.orgSlug !== "string" || params.orgSlug.length === 0) {
+    return [];
+  }
+
+  const validated = validatePolicy104OverridesAtNow(policy, params.now);
+  if (!validated.ok) {
+    return [];
+  }
+
+  const result: ApprovalQueueProjectTrainOverride[] = [];
+  for (const entry of validated.policy.release_train.project_overrides) {
+    if (entry.org_slug !== params.orgSlug) {
+      continue;
+    }
+    let state: ProjectTrainOverrideState;
+    if (validated.todayLocal > entry.expires_on) {
+      state = "expired";
+    } else if (entry.max_batches_per_project_per_day === 0) {
+      state = "frozen";
+    } else {
+      state = "active";
+    }
+    result.push({
+      project_slug: entry.project_slug,
+      max_batches_per_project_per_day: entry.max_batches_per_project_per_day,
+      windows: [...entry.windows],
+      expires_on: entry.expires_on,
+      state,
+    });
+  }
+  return result;
 }
