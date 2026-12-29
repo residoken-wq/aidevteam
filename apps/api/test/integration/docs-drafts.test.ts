@@ -585,4 +585,194 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
     expect(capturedMsg).toContain('<untrusted_task_data truncated="true">');
     expect(projBId).toBeTruthy();
   });
+
+  it("enforces RBAC, conditional transitions (409), audit metadata, and cross-org 404 for review/publish (P9-01C)", async () => {
+    const fakeClient: ClaudeClientInterface = {
+      async createMessage() {
+        return {
+          id: "msg_trans_01",
+          model: DOCS_DRAFT_MODEL,
+          content: [{ type: "text", text: validModelOutputJson() }],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 100, output_tokens: 80 },
+        };
+      },
+    };
+
+    await pool.query(
+      `INSERT INTO org_budgets (org_id, provider, monthly_budget_usd_micros, timezone)
+       VALUES ($1, 'anthropic', 50000000, 'Asia/Ho_Chi_Minh')`,
+      [orgAId],
+    );
+    await pool.query(
+      `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status, usage_mode)
+       VALUES ($1, 'pa-api-trans', 'PA API Trans', 'anthropic', 'env:AIDEV_SECRET_ANTHROPIC_DOCS_A', 'approved', 'api')`,
+      [orgAId],
+    );
+
+    await withApp(
+      { enabled: true, maxTokens: 2048, client: fakeClient, pricingTable: TEST_PRICING_TABLE },
+      async (app) => {
+        const srv = app.getHttpServer();
+
+        const created = await request(srv)
+          .post("/projects/docs-proj-a/docs-drafts")
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({ releaseVersion: "1.2.0", targetSha: "d".repeat(40) })
+          .expect(201);
+        const draftId = created.body.id as string;
+        expect(created.body.state).toBe("DRAFT");
+
+        // Publish from DRAFT -> 409 (even for org_admin)
+        const earlyPublish = await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_a"))
+          .send({})
+          .expect(409);
+        expect(earlyPublish.body.message).toBe("docs_draft_not_reviewed");
+
+        // Viewer & project_member cannot review or publish (403)
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("viewer_a"))
+          .send({})
+          .expect(403);
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("viewer_a"))
+          .send({})
+          .expect(403);
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("pm_a"))
+          .send({})
+          .expect(403);
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("pm_a"))
+          .send({})
+          .expect(403);
+
+        // Cross-org access denied (404)
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_b"))
+          .send({})
+          .expect(404);
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_b"))
+          .send({})
+          .expect(404);
+        await request(srv)
+          .post(`/projects/docs-proj-b/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_b"))
+          .send({})
+          .expect(404);
+        await request(srv)
+          .post(`/projects/docs-proj-b/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_b"))
+          .send({})
+          .expect(404);
+
+        // Concurrent/double review: maintainer can review (200), second fails (409)
+        const [r1, r2] = await Promise.all([
+          request(srv)
+            .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+            .set("Origin", ORIGIN)
+            .set("Cookie", as("maintainer_a"))
+            .send({}),
+          request(srv)
+            .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+            .set("Origin", ORIGIN)
+            .set("Cookie", as("admin_a"))
+            .send({}),
+        ]);
+        const reviewStatuses = [r1.status, r2.status].sort((a, b) => a - b);
+        expect(reviewStatuses).toEqual([200, 409]);
+
+        // Double review after REVIEWED -> 409
+        const doubleReview = await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({})
+          .expect(409);
+        expect(doubleReview.body.message).toBe("docs_draft_already_reviewed");
+
+        // Maintainer cannot publish (403)
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({})
+          .expect(403);
+
+        // Concurrent/double publish: org_admin can publish (200), second fails (409)
+        const [p1, p2] = await Promise.all([
+          request(srv)
+            .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+            .set("Origin", ORIGIN)
+            .set("Cookie", as("admin_a"))
+            .send({}),
+          request(srv)
+            .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+            .set("Origin", ORIGIN)
+            .set("Cookie", as("admin_a"))
+            .send({}),
+        ]);
+        const publishStatuses = [p1.status, p2.status].sort((a, b) => a - b);
+        expect(publishStatuses).toEqual([200, 409]);
+        const publishedBody = p1.status === 200 ? p1.body : p2.body;
+        expect(publishedBody.state).toBe("PUBLISHED");
+
+        // Cannot re-review or re-publish once PUBLISHED (409)
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_a"))
+          .send({})
+          .expect(409);
+        await request(srv)
+          .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_a"))
+          .send({})
+          .expect(409);
+
+        // Audit metadata has IDs + from/to states only (no draft content or secrets)
+        const reviewedAudit = await pool.query<{ metadata: Record<string, unknown> }>(
+          "SELECT metadata FROM audit_events WHERE action = 'docs_draft.reviewed'",
+        );
+        expect(reviewedAudit.rows).toHaveLength(1);
+        expect(reviewedAudit.rows[0]!.metadata).toEqual({
+          draftId,
+          projectId: projAId,
+          fromState: "DRAFT",
+          toState: "REVIEWED",
+        });
+
+        const publishedAudit = await pool.query<{ metadata: Record<string, unknown> }>(
+          "SELECT metadata FROM audit_events WHERE action = 'docs_draft.published'",
+        );
+        expect(publishedAudit.rows).toHaveLength(1);
+        expect(publishedAudit.rows[0]!.metadata).toEqual({
+          draftId,
+          projectId: projAId,
+          fromState: "REVIEWED",
+          toState: "PUBLISHED",
+        });
+      },
+    );
+  });
 });

@@ -527,6 +527,18 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) =>
       `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001`,
   },
+  "POST /projects/{slug}/docs-drafts/{id}/review": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+  },
+  "POST /projects/{slug}/docs-drafts/{id}/publish": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/publish`,
+  },
 
   // Provider Accounts
   "GET /provider-accounts": {
@@ -1651,6 +1663,18 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "project_member lacks docs_draft:read at RBAC guard",
     resolvePath: (x) =>
       `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001`,
+  },
+  "POST /projects/{slug}/docs-drafts/{id}/review": {
+    expectedStatus: 403,
+    reason: "project_member lacks docs_draft:review at RBAC guard",
+    resolvePath: (x) =>
+      `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+  },
+  "POST /projects/{slug}/docs-drafts/{id}/publish": {
+    expectedStatus: 403,
+    reason: "project_member lacks docs_draft:publish at RBAC guard",
+    resolvePath: (x) =>
+      `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/publish`,
   },
 };
 

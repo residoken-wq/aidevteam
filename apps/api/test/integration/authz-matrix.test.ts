@@ -469,6 +469,16 @@ describe("AC-2 Cross-tenant isolation (Org A vs Org B)", () => {
       releaseVersion: "1.0.0",
       targetSha: "a".repeat(40),
     });
+    await check404(
+      "post",
+      "/projects/proj-b-tenant/docs-drafts/00000000-0000-0000-0000-000000000000/review",
+      {},
+    );
+    await check404(
+      "post",
+      "/projects/proj-b-tenant/docs-drafts/00000000-0000-0000-0000-000000000000/publish",
+      {},
+    );
 
     // Provider Account routes
     await check404("get", "/provider-accounts/pa-b-tenant");
