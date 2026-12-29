@@ -220,4 +220,17 @@ expect "A5 accepts WORKER_INSTANCE_RETENTION_ENABLED when listed in --expected-f
   "OK   A5 CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED,WORKER_INSTANCE_RETENTION_ENABLED"
 printf '%s\n' "$orig_app_env" > "$ETC/app.env"
 
+# 20. REL-0160: DOCS_DRAFT_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m20_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+printf '%s\nDOCS_DRAFT_ENABLED=true\n' "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m20_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected DOCS_DRAFT_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,DOCS_DRAFT_ENABLED,WORKER_API_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m20_sha" FLAGS=DOCS_DRAFT_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts DOCS_DRAFT_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,DOCS_DRAFT_ENABLED,WORKER_API_ENABLED"
+printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
 finish
