@@ -2,7 +2,7 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Trạng thái | `PROPOSED` |
+| Trạng thái | `ACCEPTED` (Owner trả lời Q1–Q5 qua form trong phiên 29/12/2026; xem §8) |
 | Task liên quan | `P9-01A` (đề xuất thiết kế, **chưa có code hay migration**) |
 | Quyết định liên quan | `D-2026-12-29-07` (dùng Claude API thay cho Codex; đầu ra chỉ là `DRAFT`, người duyệt và xuất bản), `D-2026-12-21-09` (`claude-haiku-5-5` cho CSKH) |
 | Tham chiếu | `docs/MASTER_IMPLEMENTATION_PLAN.md` (`P9-01`, `P9-02`, `P9-05`), `docs/architecture/ADR-017-agent-runtimes.md`, `docs/templates/RELEASE_FAQ_TEMPLATE.md`, `docs/templates/USER_DOC_CHANGE_TEMPLATE.md`, `docs/guides/USER_GUIDE.md` |
@@ -65,7 +65,7 @@ Nội dung PR (tiêu đề, mô tả) được coi là **dữ liệu không tin 
 - Các ứng viên đã xuất hiện trong repo:
   - `claude-opus-5-5`: đã có sẵn trong `DEFAULT_PRICING_TABLE` và `DEFAULT_CODING_MODEL`.
   - `claude-haiku-5-5`: đã được Owner chọn cho tác vụ CSKH ở `DECISION_LOG.md` `D-2026-12-21-09` (chi phí thấp hơn cho tác vụ tóm tắt/soạn thảo; hiện **chưa có** trong `DEFAULT_PRICING_TABLE`, nếu chọn cần bổ sung đơn giá và allowlist).
-- **Model chính thức cho `P9-01`:** **`CHƯA CẤU HÌNH`** (chờ Owner quyết định ở §7).
+- **Model chính thức cho `P9-01`:** `claude-haiku-5-5` (Owner chọn Q1 ngày 29/12/2026). Khi triển khai `P9-01B` cần bổ sung đơn giá vào `DEFAULT_PRICING_TABLE` và allowlist.
 
 ---
 
@@ -125,3 +125,19 @@ Mọi kiểm tra quyền lấy `org_id` từ session, mặc định từ chối.
 | **Q3** | Ai được quyền chuyển trạng thái `DRAFT` → `REVIEWED` (`docs_draft:review`)? | A. Cả `org_admin` và `maintainer` (nhưng `PUBLISHED` chỉ `org_admin`)<br>B. Chỉ `org_admin` cho cả `REVIEWED` và `PUBLISHED` | **A** — `maintainer` nắm rõ thay đổi kỹ thuật của release để rà soát trước khi `org_admin` xuất bản |
 | **Q4** | Có bắt buộc quy tắc bốn mắt (người kích hoạt sinh `DRAFT` không được tự chuyển `REVIEWED`) không? | A. Không bắt buộc ở bước `REVIEWED`, chỉ cần con người rà soát vì `DRAFT` do AI sinh<br>B. Bắt buộc người review khác với người bấm sinh `DRAFT` | **A** — người tạo `DRAFT` chỉ bấm nút sinh từ AI, không phải tự viết nội dung; vẫn có bước người rà soát trước khi `PUBLISHED` |
 | **Q5** | Cho phép triển khai code `P9-01B` sau khi chốt Q1–Q4 (vẫn giữ `DOCS_DRAFT_ENABLED=false` mặc định)? | A. Đồng ý triển khai sau khi chốt Q1–Q4<br>B. Hoãn, chỉ giữ bản thiết kế này | **A** — mở đường cho `P9-02` và `P9-05` mà không bật trên production |
+
+---
+
+## 8. Quyết định của Owner (29/12/2026)
+
+Owner (`residoken-wq`) trả lời form quyết định trực tiếp trong phiên Claude Code ngày 29/12/2026:
+
+| # | Quyết định |
+|---|---|
+| Q1 | **A** — `claude-haiku-5-5` |
+| Q2 | **A** — `max_tokens` cấu hình qua env (ví dụ `DOCS_DRAFT_MAX_TOKENS`), dùng chung ngân sách 3 tầng của org |
+| Q3 | **A** — `org_admin` và `maintainer` được chuyển `DRAFT` → `REVIEWED`; chỉ `org_admin` được `PUBLISHED` |
+| Q4 | **A** — không bắt buộc quy tắc bốn mắt ở bước `REVIEWED` |
+| Q5 | **A** — cho phép triển khai `P9-01B`; `DOCS_DRAFT_ENABLED=false` mặc định |
+
+Các mục RBAC ở §4.2 vẫn phải cập nhật `packages/contracts/src/rbac.ts` và `docs/governance/RBAC_MATRIX.md` trong PR triển khai; PR đó chờ Owner merge.
