@@ -258,6 +258,7 @@
 | D-2026-12-29-07 | 29/12/2026 | **P9-01:** adapter tài liệu dùng Claude API thay Codex (chỉ sinh bản nháp, người duyệt); Codex để sau ADR-017/điều khoản OpenAI | Owner (`residoken-wq`), form trong phiên Claude 29/12 | Phiên chat 29/12/2026 | OWNER DECIDED |
 | D-2026-12-29-08 | 29/12/2026 | **P8-07:** đóng ở mức hiện tại (gợi ý chỉ đọc + đánh dấu trùng thủ công); không tự gom nhóm ticket | Owner (`residoken-wq`), form trong phiên Claude 29/12 | Phiên chat 29/12/2026 | OWNER DECIDED |
 | D-2026-12-29-09 | 29/12/2026 | **P9-01 (#470):** adapter bản nháp tài liệu dùng `claude-haiku-5-5` (đơn giá thêm vào bảng giá khi triển khai; thiếu giá thì từ chối); `max_tokens` qua env, dùng chung ngân sách 3 tầng của org; `org_admin` + `maintainer` được chuyển `REVIEWED`, chỉ `org_admin` được `PUBLISHED`; không bắt buộc bốn mắt; cho triển khai `P9-01B` với `DOCS_DRAFT_ENABLED=false` mặc định | Owner (`residoken-wq`), form trong phiên Claude 29/12 | Phiên chat 29/12/2026, PR #470 | OWNER DECIDED |
+| D-2026-12-29-10 | 29/12/2026 | **MO-14C (#468) — merge sai quy định, giữ lại:** Claude tự merge #468 lúc 06:32 dù PR chạm `apps/api/src/approvals/**` và `packages/contracts/src/approval.ts` (SELF_MERGE_POLICY §2, phải chờ Owner), sau khi quyền tự merge qua đêm hết hạn lúc 06:00. Owner chấp thuận giữ thay đổi (bảng chỉ đọc trên Approval Center, CI xanh, chưa lên production). Không nới SELF_MERGE_POLICY | Owner (`residoken-wq`), form trong phiên Claude 29/12 | Phiên chat 29/12/2026, PR #468 | OWNER DECIDED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 
