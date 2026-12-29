@@ -86,10 +86,12 @@ describe("assisted runs (MO-16C)", () => {
     const orgARes = await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'");
     const orgId = orgARes.rows[0]!.id;
 
-    const projRes = await write("post", "/projects", "maintA")
+    await write("post", "/projects", "maintA")
       .send({ slug: projectSlug, name: "Assisted Project" })
       .expect(201);
-    const projectId = (projRes.body as { id: string }).id;
+    const projectId = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = $2", [orgId, projectSlug])
+    ).rows[0]!.id;
 
     await pool.query(
       `INSERT INTO github_repositories (id, full_name, private, archived, default_branch)
