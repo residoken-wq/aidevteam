@@ -805,6 +805,12 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) => `/projects/${b.projectSlug}/tasks/${b.taskNumber}/dispatch`,
     body: (b) => ({ workerSlug: b.workerSlug }),
   },
+  "POST /projects/{projectSlug}/tasks/{number}/assisted-runs": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/projects/${b.projectSlug}/tasks/${b.taskNumber}/assisted-runs`,
+    body: () => ({ tool: "claude_code" }),
+  },
   "GET /projects/{projectSlug}/tasks/{number}/runs": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -814,6 +820,17 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     mode: "direct_param",
     expectedStatus: 404,
     resolvePath: (b) => `/runs/${b.runId}`,
+  },
+  "GET /runs/{id}/assisted-brief": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/assisted-brief`,
+  },
+  "POST /runs/{id}/assisted-pr": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/runs/${b.runId}/assisted-pr`,
+    body: (b) => ({ prUrl: `https://github.com/${b.repoFullName}/pull/1` }),
   },
   "GET /runs/{id}/patch-proposals": {
     mode: "direct_param",
@@ -1471,6 +1488,12 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     resolvePath: (x) => `/projects/${x.projectSlug}/tasks/${x.taskNumber}/dispatch`,
     body: (x) => ({ workerSlug: x.workerSlug }),
   },
+  "POST /projects/{projectSlug}/tasks/{number}/assisted-runs": {
+    expectedStatus: 404,
+    reason: "verifyProjectScope returns 404 for unassigned project",
+    resolvePath: (x) => `/projects/${x.projectSlug}/tasks/${x.taskNumber}/assisted-runs`,
+    body: () => ({ tool: "claude_code" }),
+  },
   "GET /projects/{projectSlug}/tasks/{number}/runs": {
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for unassigned project",
@@ -1480,6 +1503,17 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     expectedStatus: 404,
     reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
     resolvePath: (x) => `/runs/${x.runId}`,
+  },
+  "GET /runs/{id}/assisted-brief": {
+    expectedStatus: 404,
+    reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
+    resolvePath: (x) => `/runs/${x.runId}/assisted-brief`,
+  },
+  "POST /runs/{id}/assisted-pr": {
+    expectedStatus: 404,
+    reason: "verifyProjectScope returns 404 for run belonging to unassigned project",
+    resolvePath: (x) => `/runs/${x.runId}/assisted-pr`,
+    body: (x) => ({ prUrl: `https://github.com/${x.repoFullName}/pull/1` }),
   },
   "GET /runs/{id}/patch-proposals": {
     expectedStatus: 404,
@@ -1589,6 +1623,8 @@ export function isProjectScopedPath(path: string): boolean {
     path.startsWith("/projects/{slug}") ||
     path.startsWith("/projects/{projectSlug}") ||
     path === "/runs/{id}" ||
+    path === "/runs/{id}/assisted-brief" ||
+    path === "/runs/{id}/assisted-pr" ||
     path === "/runs/{id}/patch-proposals" ||
     path === "/runs/{id}/cancel" ||
     path.startsWith("/runs/{id}/tool-approvals") ||

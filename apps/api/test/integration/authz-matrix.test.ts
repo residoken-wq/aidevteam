@@ -824,6 +824,20 @@ describe("AC-3 Request body strictness (orgId / orgSlug rejected)", () => {
       validBody: { workerSlug: "mock-worker" },
     },
     {
+      name: "POST /projects/{projectSlug}/tasks/{number}/assisted-runs",
+      method: "post",
+      path: "/projects/does-not-exist/tasks/999999/assisted-runs",
+      actor: "admin_a",
+      validBody: { tool: "claude_code" },
+    },
+    {
+      name: "POST /runs/{id}/assisted-pr",
+      method: "post",
+      path: "/runs/00000000-0000-0000-0000-000000000000/assisted-pr",
+      actor: "admin_a",
+      validBody: { prUrl: "https://github.com/example-org/example-repo/pull/1" },
+    },
+    {
       name: "POST /platform/orgs",
       method: "post",
       path: "/platform/orgs",
