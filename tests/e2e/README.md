@@ -29,6 +29,7 @@
 | `org-timezone.e2e.cjs` | MO-09B / QA-E2E-016: Đổi timezone của org qua `admin-cli`, kiểm tra timestamp trên chi tiết task, `/budgets`, `/metrics` cập nhật theo timezone mới, rồi khôi phục timezone cũ |
 | `passkeys.e2e.cjs` | QA-E2E-017 / SEC-2: đăng ký passkey trên `/profile` qua CDP virtual authenticator → step-up `Đổi chế độ` trên `/provider-accounts` thành công → xoá passkey và vô hiệu hoá step-up phiên |
 | `assisted-runs.e2e.cjs` | QA-E2E-019 / MO-16C: Giao chế độ assisted (`claude_code`) → brief có nhắc O-06/O-10 và ẩn email `test@example.com` → từ chối PR sai repo / URL lỗi → gắn PR hợp lệ (`rel="noopener noreferrer"`) cập nhật trạng thái; viewer không thấy nút giao việc và form gắn PR |
+| `docs-drafts.e2e.cjs` | QA-E2E-020 / P9-01C: Bản nháp tài liệu phát hành — lỗi tiếng Việt khi `DOCS_DRAFT_ENABLED` tắt, XSS `<img ...>` hiển thị dạng chữ thuần, phân quyền `viewer` chỉ đọc, `maintainer` đánh dấu `REVIEWED`, `org_admin` xuất bản `PUBLISHED` kèm thông báo không ghi file / không gọi GitHub |
 
 ## Chạy cục bộ
 
