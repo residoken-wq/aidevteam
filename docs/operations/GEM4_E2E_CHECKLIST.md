@@ -25,11 +25,11 @@ Thiếu bất kỳ mục nào ở trên thì **không** chạy.
    - `GEMINI_CODING_ENABLED=true` — **chỉ sau G4-5**.
 2. Tạo lại container để nạp `app.env` (`restart` không nạp lại env):
    ```bash
-   docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
+   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --no-deps --force-recreate api worker
    ```
 3. Ngân sách `google` cho org thử (thiếu thì run bị từ chối):
    ```bash
-   docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> google <usd> <github_user_id>
+   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> google <usd> <github_user_id>
    ```
 
 ## 3. Thao tác trên UI (org_admin của org thử)
