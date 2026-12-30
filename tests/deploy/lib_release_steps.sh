@@ -9,7 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 REAL_DATE="$(command -v date)"
 
 BIN="$TMP/bin"; OPT="$TMP/opt"; ETC="$TMP/etc"; STATE="$TMP/state"; REPO="$TMP/repo"; SRC="$TMP/src"
-mkdir -p "$BIN" "$OPT" "$ETC" "$STATE" "$REPO/deploy" "$REPO/docs/releases/9.9"
+mkdir -p "$BIN" "$OPT" "$ETC" "$STATE" "$REPO/deploy" "$REPO/docs/releases/9.9" "$REPO/policies"
 
 VERSION=9.9.0
 TARGET_SHA="$(printf 'c%.0s' {1..40})"
@@ -55,6 +55,7 @@ for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh; do
 done
 echo "services: {}" > "$REPO/deploy/compose.yaml"
 cp "$ROOT/deploy/release-prepare.sh" "$ROOT/deploy/release-run.sh" "$REPO/deploy/"
+cp "$ROOT/policies/approval-policy.yaml" "$REPO/policies/approval-policy.yaml"
 chmod +x "$REPO/deploy/"*.sh
 
 # The VPS already runs the previous release: same deploy scripts, older release.sh.
