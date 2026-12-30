@@ -185,7 +185,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 6. **Deploy**: gọi `deploy.sh` với từng `--health-url`. Nếu `deploy.sh` fail, `deploy.sh` tự rollback container; `release.sh` dừng và in hướng dẫn khôi phục dữ liệu bằng `restore.sh` (**không** chạy `migrate down`).
    - Lưu ý service `notifier` (OPS-06): `notifier` dùng chung `IMAGE_API`, không mở port và không nằm trong `HEALTH_URLS`. Khi rollback về một image API cũ chưa có `dist/notifier-main.js`, container `notifier` sẽ lỗi khởi động nhưng **không** làm health check của `api`/`web` fail; nếu cần dừng vòng restart của `notifier`, operator chạy:
      ```bash
-     docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
+     sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
      ```
 7. **Smoke**: gọi `smoke.sh` (`--public-url` mặc định được truyền nếu có `PUBLIC_URL` và không bật `--skip-public-smoke`). Nếu smoke fail, script thoát khác 0, không tự rollback và in lệnh rollback cho operator quyết định.
 8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).

@@ -127,8 +127,8 @@ Mỗi lần chạy (sau khi `worker` khởi động 60 giây, rồi theo chu k�
 **Chạy tay trên VPS** (operator; nên chạy `--dry-run` trước khi bật lần đầu):
 
 ```bash
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --dry-run
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --yes-delete-data
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --dry-run
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js support retention run --yes-delete-data
 ```
 
 Phải có đúng một trong `--dry-run` hoặc `--yes-delete-data`; `--days N` (30..3650) tuỳ chọn. Exit `0` thành công, `2` tham số sai, `1` lỗi khác.

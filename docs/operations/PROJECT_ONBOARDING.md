@@ -50,7 +50,7 @@
 - Người chạy lệnh trên VPS: Owner hoặc người vận hành. Trong tài liệu này, viết tắt:
 
 ```bash
-DC="docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml"
+DC="sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml"
 ```
 
   Admin CLI trong image api: `node node_modules/@aidevteam/db/dist/admin-cli.js` và `node node_modules/@aidevteam/db/dist/allowlist-cli.js`. Đường dẫn này lấy theo `AUTH_SETUP.md` §3. Theo ghi chú ở đó, đường dẫn mới kiểm chứng trên bundle dựng cục bộ, **chưa chạy trên image thật** (`UNVERIFIED`).

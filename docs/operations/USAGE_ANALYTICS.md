@@ -53,8 +53,8 @@
   - Nguồn (dev): `DATABASE_URL=… pnpm --filter @aidevteam/db admin budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
   - Nguồn (dev): `DATABASE_URL=… pnpm --filter @aidevteam/db admin budget org list [org_slug]`
   - Trên VPS (qua container `api`):
-    - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
-    - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org list [org_slug]`
+    - `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>]`
+    - `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js budget org list [org_slug]`
 
 ## 5. Resolver `secret_ref` theo tài khoản provider và hành vi fallback (MO-06, ADR-007, ADR-010 §2.2)
 
@@ -81,8 +81,8 @@
       - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
       - `DATABASE_URL=… pnpm --filter @aidevteam/db admin provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
     - Trên VPS (qua container `api`):
-      - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
-      - `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
+      - `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref set <org_slug> <account_slug> <ref> <github_user_id>`
+      - `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js provider secret-ref clear <org_slug> <account_slug> <github_user_id>`
   - Khi `provider = 'anthropic'`, CLI bắt buộc `<ref>` thuộc allowlist ADR-007/010 (`env:AIDEV_SECRET_ANTHROPIC_<TÊN>` hoặc `file:/run/secrets/anthropic-<tên>`); CLI từ chối `db:<uuid>`. `<ref>` đã gắn cho account khác bị từ chối (unique index).
   - Nếu `secret_ref IS NULL`, resolver trả `secret_missing` và fail closed (ngoại trừ fallback có kiểm soát của `DEFAULT_BUDGET_ORG`).
 - **Tạo file KEK trên VPS cho mã hoá envelope `db:` (SEC-1, ADR-015 — hành vi trên VPS `UNVERIFIED`):**
