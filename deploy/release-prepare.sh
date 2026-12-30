@@ -210,6 +210,238 @@ ok "A1b manifest release_version=$VERSION target_sha=$TARGET_SHA migrations=${MI
 RELEASE_ENV="$ETC_DIR/release-$VERSION.env"
 [ "$PREV_ENV" != "$RELEASE_ENV" ] || stop "--prev-env must be the previous release's env, not $RELEASE_ENV"
 
+# ---------- A1c: release window + tolerance policy check (before any host change) ----------
+POLICY_FILE="$SRC/policies/approval-policy.yaml"
+[ -f "$POLICY_FILE" ] || stop "A1c missing $POLICY_FILE"
+POLICY_PARSED="$(awk '
+  function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
+  function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
+  function trim(s)  { return rtrim(ltrim(s)) }
+  function parse_scalar(raw,    q, rest, i, c, val) {
+    raw = trim(raw)
+    if (raw == "") return ""
+    q = substr(raw, 1, 1)
+    if (q == "\047") {
+      val = ""
+      i = 2
+      while (i <= length(raw)) {
+        c = substr(raw, i, 1)
+        if (c == "\047") {
+          if (i < length(raw) && substr(raw, i + 1, 1) == "\047") {
+            val = val "\047"
+            i += 2
+            continue
+          }
+          rest = trim(substr(raw, i + 1))
+          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
+          return val
+        }
+        val = val c
+        i++
+      }
+      parse_err = 1
+      return ""
+    } else if (q == "\"") {
+      val = ""
+      i = 2
+      while (i <= length(raw)) {
+        c = substr(raw, i, 1)
+        if (c == "\\") {
+          if (i >= length(raw)) { parse_err = 1; return "" }
+          val = val substr(raw, i + 1, 1)
+          i += 2
+          continue
+        }
+        if (c == "\"") {
+          rest = trim(substr(raw, i + 1))
+          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
+          return val
+        }
+        val = val c
+        i++
+      }
+      parse_err = 1
+      return ""
+    } else {
+      if (substr(raw, 1, 1) == "#") return ""
+      sub(/[ \t]+#.*$/, "", raw)
+      return trim(raw)
+    }
+  }
+  BEGIN {
+    in_rt = 0; seen_rt = 0; rt_indent = -1
+    in_win = 0; win_indent = -1
+    seen_win = 0; seen_tol = 0
+    win_count = 0; tol_val = ""
+    parse_err = 0
+  }
+  {
+    gsub(/\r$/, "")
+    if ($0 ~ /^ *\t/) { parse_err = 1; exit 1 }
+    if ($0 ~ /^[ ]*(#.*)?$/) next
+    match($0, /^ */)
+    indent = RLENGTH
+    content = substr($0, indent + 1)
+
+    if (indent == 0) {
+      in_win = 0
+      if (content ~ /^release_train:[ \t]*(#.*)?$/) {
+        seen_rt++
+        if (seen_rt > 1) { parse_err = 1; exit 1 }
+        in_rt = 1
+        rt_indent = -1
+        next
+      }
+      in_rt = 0
+      next
+    }
+
+    if (!in_rt) next
+    if (rt_indent < 0) rt_indent = indent
+
+    if (in_win) {
+      if (indent >= win_indent && content ~ /^-[ \t]*(#.*)?$/) { parse_err = 1; exit 1 }
+      if (indent >= win_indent && content ~ /^-[ \t]+/) {
+        item_raw = content
+        sub(/^-[ \t]+/, "", item_raw)
+        item = parse_scalar(item_raw)
+        if (parse_err || item !~ /^([01][0-9]|2[0-3]):[0-5][0-9]$/) { parse_err = 1; exit 1 }
+        if (!(item in win_seen)) {
+          win_seen[item] = 1
+          win_list[++win_count] = item
+        }
+        next
+      }
+      in_win = 0
+    }
+
+    if (indent < rt_indent) { parse_err = 1; exit 1 }
+    if (indent > rt_indent) next
+
+    if (content ~ /^execution_windows_local:[ \t]*(#.*)?$/) {
+      seen_win++
+      if (seen_win > 1) { parse_err = 1; exit 1 }
+      in_win = 1
+      win_indent = indent
+      next
+    }
+    if (content ~ /^execution_windows_local:/) {
+      seen_win++
+      if (seen_win > 1) { parse_err = 1; exit 1 }
+      v = content
+      sub(/^execution_windows_local:[ \t]*/, "", v)
+      if (v ~ /^\[/) {
+        close_b = index(v, "]")
+        if (close_b == 0) { parse_err = 1; exit 1 }
+        rest = trim(substr(v, close_b + 1))
+        if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; exit 1 }
+        inner = trim(substr(v, 2, close_b - 2))
+        if (inner == "") { parse_err = 1; exit 1 }
+        n = split(inner, parts, ",")
+        for (k = 1; k <= n; k++) {
+          item = parse_scalar(parts[k])
+          if (parse_err || item !~ /^([01][0-9]|2[0-3]):[0-5][0-9]$/) { parse_err = 1; exit 1 }
+          if (!(item in win_seen)) {
+            win_seen[item] = 1
+            win_list[++win_count] = item
+          }
+        }
+        next
+      }
+      parse_err = 1; exit 1
+    }
+    if (content ~ /^early_deploy_tolerance_minutes:[ \t]*(#.*)?$/) { parse_err = 1; exit 1 }
+    if (content ~ /^early_deploy_tolerance_minutes:/) {
+      seen_tol++
+      if (seen_tol > 1) { parse_err = 1; exit 1 }
+      v = content
+      sub(/^early_deploy_tolerance_minutes:[ \t]*/, "", v)
+      tol_val = parse_scalar(v)
+      if (parse_err || tol_val !~ /^[0-9]+$/) { parse_err = 1; exit 1 }
+      next
+    }
+  }
+  END {
+    if (parse_err || seen_rt != 1 || seen_win != 1 || seen_tol != 1 || win_count < 1) exit 1
+    wins = win_list[1]
+    for (k = 2; k <= win_count; k++) wins = wins ", " win_list[k]
+    print "WINDOWS=" wins
+    print "TOLERANCE=" tol_val
+  }
+' "$POLICY_FILE")" || stop "A1c missing or malformed release_train.execution_windows_local / early_deploy_tolerance_minutes in policies/approval-policy.yaml"
+ALLOWED_WINDOWS="$(printf '%s\n' "$POLICY_PARSED" | sed -n 's/^WINDOWS=//p' | head -n 1)"
+TOLERANCE_MIN="$(printf '%s\n' "$POLICY_PARSED" | sed -n 's/^TOLERANCE=//p' | head -n 1)"
+[ -n "$ALLOWED_WINDOWS" ] && [[ "$TOLERANCE_MIN" =~ ^[0-9]+$ ]] \
+  || stop "A1c missing or malformed release_train policy values in policies/approval-policy.yaml"
+
+RUN_SCRIPT="$SRC/deploy/release-run.sh"
+[ -f "$RUN_SCRIPT" ] || stop "A1c missing $RUN_SCRIPT"
+RUN_EARLY_SECONDS="$(awk '
+  function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
+  function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
+  function trim(s)  { return rtrim(ltrim(s)) }
+  function parse_scalar(raw,    q, rest, i, c, val) {
+    raw = trim(raw)
+    if (raw == "") return ""
+    q = substr(raw, 1, 1)
+    if (q == "\047") {
+      val = ""
+      for (i = 2; i <= length(raw); i++) {
+        c = substr(raw, i, 1)
+        if (c == "\047") {
+          rest = trim(substr(raw, i + 1))
+          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
+          return val
+        }
+        val = val c
+      }
+      parse_err = 1; return ""
+    } else if (q == "\"") {
+      val = ""
+      for (i = 2; i <= length(raw); i++) {
+        c = substr(raw, i, 1)
+        if (c == "\"") {
+          rest = trim(substr(raw, i + 1))
+          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
+          return val
+        }
+        val = val c
+      }
+      parse_err = 1; return ""
+    } else {
+      if (substr(raw, 1, 1) == "#") return ""
+      sub(/[ \t]+#.*$/, "", raw)
+      return trim(raw)
+    }
+  }
+  BEGIN { count = 0; parse_err = 0; val = "" }
+  { gsub(/\r$/, "") }
+  /^[ \t]*EARLY_SECONDS=/ {
+    count++
+    raw = $0
+    sub(/^[ \t]*EARLY_SECONDS=/, "", raw)
+    val = parse_scalar(raw)
+    if (parse_err || val !~ /^[0-9]+$/) { parse_err = 1; exit 1 }
+  }
+  END {
+    if (parse_err || count != 1) exit 1
+    print val
+  }
+' "$RUN_SCRIPT")" || stop "A1c missing or malformed EARLY_SECONDS in deploy/release-run.sh"
+EXPECTED_EARLY_SECONDS=$(( 10#$TOLERANCE_MIN * 60 ))
+[ "$EXPECTED_EARLY_SECONDS" -eq "$((10#$RUN_EARLY_SECONDS))" ] \
+  || stop "A1c early_deploy_tolerance_minutes (${TOLERANCE_MIN}m = ${EXPECTED_EARLY_SECONDS}s) differs from EARLY_SECONDS ($RUN_EARLY_SECONDS) in deploy/release-run.sh"
+
+NB_HHMM="${NOT_BEFORE##* }"
+win_matched=0
+IFS=',' read -r -a _allowed_wins <<< "${ALLOWED_WINDOWS// /}"
+for w in "${_allowed_wins[@]}"; do
+  if [ "$NB_HHMM" = "$w" ]; then win_matched=1; break; fi
+done
+[ "$win_matched" -eq 1 ] \
+  || stop "A1c --not-before time '$NB_HHMM' is not an allowed release window (${ALLOWED_WINDOWS}); pass the window itself (release-run.sh already allows ${TOLERANCE_MIN} minutes early tolerance)"
+ok "A1c --not-before window $NB_HHMM (allowed: ${ALLOWED_WINDOWS}, early tolerance: ${TOLERANCE_MIN}m)"
+
 # ---------- A2: install release.sh, compare other deploy scripts ----------
 echo "== A2 deploy scripts"
 if ! sudo test -e "$DEPLOY_DIR/release.sh.before-$VERSION" && sudo test -e "$DEPLOY_DIR/release.sh"; then
@@ -354,5 +586,5 @@ echo "STEP 1 DONE for $VERSION. Step 2: the Owner comments exactly one line on t
 echo
 echo "/approve-production $MANIFEST_DIGEST"
 echo
-echo "Step 3 (not earlier than 15 minutes before $NOT_BEFORE Asia/Ho_Chi_Minh):"
+echo "Step 3 (not earlier than ${TOLERANCE_MIN} minutes before $NOT_BEFORE Asia/Ho_Chi_Minh):"
 echo "  $DEPLOY_DIR/release-run.sh --version $VERSION --approval-ref \"<link to that comment>\""
