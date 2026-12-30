@@ -37,6 +37,7 @@ pnpm release:dossier \
   --sha <40hex> \
   --prev-sha <40hex> \
   --out docs/releases/0.3 \
+  [--window "YYYY-MM-DD HH:MM" --expected-flags <A,B|none> --prev-version X.Y.Z --github-user-id <digits>] \
   [--json]
 
 # Tạo bản nháp approval record + post-release report
@@ -54,6 +55,8 @@ pnpm release:report \
 pnpm migration:compat --from 0047 [--to 0049] [--json]
 pnpm migration:compat --migrations 0048,0049 [--json]
 ```
+
+Khi truyền đủ 4 tham số tuỳ chọn cho `pnpm release:dossier` (`--window`, `--expected-flags`, `--prev-version`, `--github-user-id`; thiếu một phần sẽ báo lỗi exit `2`), §6 của `RELEASE_MANIFEST.md` được sinh sẵn lệnh 3 bước cho operator (`--not-before` giữ đúng `--window`, bước 3 ghi giờ sớm nhất trừ `early_deploy_tolerance_minutes`, `--release-sh-sha256` lấy từ git blob `origin/main:deploy/release.sh`, `--install-changed-scripts` chỉ thêm khi có script trong danh sách so sánh của `release-prepare.sh` đổi giữa `--prev-sha` và `origin/main`, vì bước 1 cài script từ `main`); giờ `--window` phải thuộc `release_train.execution_windows_local` trong `policies/approval-policy.yaml`, ngày phải hợp lệ theo lịch, và cờ `--expected-flags` phải khớp allowlist trong `deploy/release.sh`. Bỏ cả 4 tham số thì output giữ nguyên như cũ.
 
 Ý nghĩa exit code của `pnpm migration:compat`:
 - `0`: mọi migration trong phạm vi là `additive`.
