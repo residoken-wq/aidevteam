@@ -2,15 +2,18 @@
 /**
  * Generate a draft release dossier (`manifest.json` + `RELEASE_MANIFEST.md`) from read-only GitHub API data.
  * Usage:
- *   pnpm release:dossier --repo <owner/repo> --version X.Y.Z --sha <40hex> --prev-sha <40hex> --out <dir> [--json]
+ *   pnpm release:dossier --repo <owner/repo> --version X.Y.Z --sha <40hex> --prev-sha <40hex> --out <dir> \
+ *     [--window "YYYY-MM-DD HH:MM" --expected-flags <A,B|none> --prev-version X.Y.Z --github-user-id <digits>] [--json]
  *
  * Security invariants:
  * - Read-only GitHub API via `gh api --method GET` using execFileSync with argv array (no shell).
- * - Git inspection via `git ls-tree` using execFileSync with argv array (no shell).
+ * - Git inspection via `git ls-tree` / `git show` / `git diff` using execFileSync with argv array (no shell).
+ * - Validates `--window` against `policies/approval-policy.yaml` via `@aidevteam/db` policy loader and `--expected-flags` against `deploy/release.sh`.
  * - Never reads `.env` or secrets, never prints Authorization headers, never writes outside `--out` inside repo.
  * - Fails closed (`BLOCKED: ...`, exit 1, no files written) if `ci` or `build-image` is missing/unsuccessful or digests are missing/invalid.
  */
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,18 +36,33 @@ const MERGE_PR_RE = /^Merge pull request #(\d+)\b/m;
 const DETAILS_RUN_JOB_RE = /\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/;
 const MIGRATION_NAME_RE = /^\d{4}_[a-z0-9_]+$/;
 const ANSI_ESCAPE_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+const WINDOW_RE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
+const FLAG_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
+const GITHUB_USER_ID_RE = /^[1-9]\d{0,19}$/;
+const SAFE_DEPLOY_SCRIPT_NAME_RE = /^[A-Za-z0-9._-]+$/;
+
+async function importWorkspaceDist(pkgName, relDistPath, repoRoot) {
+  try {
+    return await import(pkgName);
+  } catch {
+    const primary = path.resolve(repoRoot, relDistPath);
+    if (fs.existsSync(primary)) {
+      return await import(`file://${primary.replace(/\\/g, "/")}`);
+    }
+    const fallback = path.resolve(DEFAULT_REPO_ROOT, relDistPath);
+    if (repoRoot !== DEFAULT_REPO_ROOT && fs.existsSync(fallback)) {
+      return await import(`file://${fallback.replace(/\\/g, "/")}`);
+    }
+    throw new Error(`${pkgName} is not built; run 'pnpm build:packages' first`);
+  }
+}
 
 export async function loadReleaseManifestContracts(repoRoot = DEFAULT_REPO_ROOT) {
-  let contracts;
-  try {
-    contracts = await import("@aidevteam/contracts");
-  } catch {
-    const distPath = path.resolve(repoRoot, "packages/contracts/dist/index.js");
-    if (!fs.existsSync(distPath)) {
-      throw new Error("@aidevteam/contracts is not built; run 'pnpm build:packages' first");
-    }
-    contracts = await import(`file://${distPath.replace(/\\/g, "/")}`);
-  }
+  const contracts = await importWorkspaceDist(
+    "@aidevteam/contracts",
+    "packages/contracts/dist/index.js",
+    repoRoot,
+  );
   const { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION } = contracts;
   if (
     typeof parseReleaseManifest !== "function" ||
@@ -56,6 +74,128 @@ export async function loadReleaseManifestContracts(repoRoot = DEFAULT_REPO_ROOT)
   return { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION };
 }
 
+export async function loadReleasePolicyLoader(repoRoot = DEFAULT_REPO_ROOT) {
+  const mod = await importWorkspaceDist(
+    "@aidevteam/db",
+    "packages/db/dist/policy-loader.js",
+    repoRoot,
+  );
+  const { loadReleasePolicy, DEFAULT_APPROVAL_POLICY_RELATIVE_PATH } = mod;
+  if (typeof loadReleasePolicy !== "function" || typeof DEFAULT_APPROVAL_POLICY_RELATIVE_PATH !== "string") {
+    throw new Error("Missing policy loader exports from @aidevteam/db");
+  }
+  return { loadReleasePolicy, DEFAULT_APPROVAL_POLICY_RELATIVE_PATH };
+}
+
+function parseBashReadonlyArray(scriptText, arrayName, sourceLabel) {
+  const re = new RegExp(`readonly\\s+-a\\s+${arrayName}=\\(([^)]*)\\)`, "m");
+  const match = scriptText.match(re);
+  if (!match) {
+    throw new Error(`Could not find bash array ${arrayName} in ${sourceLabel}`);
+  }
+  const items = match[1]
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, ""))
+    .join(" ")
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (items.length === 0) {
+    throw new Error(`Empty bash array ${arrayName} in ${sourceLabel}`);
+  }
+  return items;
+}
+
+export function loadAllowedFeatureFlags(repoRoot = DEFAULT_REPO_ROOT) {
+  const releaseShPath = path.resolve(repoRoot, "deploy/release.sh");
+  if (!fs.existsSync(releaseShPath)) {
+    throw new Error(`Missing deploy/release.sh at ${releaseShPath}`);
+  }
+  const text = fs.readFileSync(releaseShPath, "utf8");
+  const flags = parseBashReadonlyArray(text, "FEATURE_FLAGS", "deploy/release.sh");
+  for (const flag of flags) {
+    if (!FLAG_NAME_RE.test(flag)) {
+      throw new Error(`Invalid flag name in deploy/release.sh: ${flag}`);
+    }
+  }
+  return flags;
+}
+
+export function loadComparableDeployScripts(repoRoot = DEFAULT_REPO_ROOT) {
+  const prepareShPath = path.resolve(repoRoot, "deploy/release-prepare.sh");
+  if (!fs.existsSync(prepareShPath)) {
+    throw new Error(`Missing deploy/release-prepare.sh at ${prepareShPath}`);
+  }
+  const text = fs.readFileSync(prepareShPath, "utf8");
+  const scripts = parseBashReadonlyArray(text, "OTHER_SCRIPTS", "deploy/release-prepare.sh");
+  for (const name of scripts) {
+    if (!SAFE_DEPLOY_SCRIPT_NAME_RE.test(name) || name === "." || name === "..") {
+      throw new Error(`Invalid script name in deploy/release-prepare.sh: ${name}`);
+    }
+  }
+  return scripts;
+}
+
+export function validateWindowArg(raw) {
+  if (typeof raw !== "string") {
+    throw new Error('Invalid --window value (expected "YYYY-MM-DD HH:MM")');
+  }
+  const match = WINDOW_RE.exec(raw);
+  if (!match) {
+    throw new Error(`Invalid --window format (expected "YYYY-MM-DD HH:MM"): ${raw}`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new Error(`Invalid --window calendar date: ${raw}`);
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() + 1 !== month || dt.getUTCDate() !== day) {
+    throw new Error(`Invalid --window calendar date: ${raw}`);
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    throw new Error(`Invalid --window time: ${raw}`);
+  }
+
+  return {
+    raw,
+    yearStr: match[1],
+    monthStr: match[2],
+    dayStr: match[3],
+    hhmm: `${match[4]}:${match[5]}`,
+    hour,
+    minute,
+  };
+}
+
+export function parseExpectedFlagsSyntax(raw) {
+  if (typeof raw !== "string" || raw.length === 0) {
+    throw new Error("Invalid --expected-flags value (expected FLAG1,FLAG2 or none)");
+  }
+  if (raw === "none") {
+    return { canonical: "none", flags: [] };
+  }
+  const parts = raw.split(",");
+  for (const part of parts) {
+    if (!FLAG_NAME_RE.test(part)) {
+      throw new Error(`Invalid flag name in --expected-flags: ${String(part)}`);
+    }
+  }
+  const uniqueSorted = [...new Set(parts)].sort();
+  return { canonical: uniqueSorted.join(","), flags: uniqueSorted };
+}
+
+function subtractMinutesFromHhmm(hour, minute, deltaMinutes) {
+  const total = (((hour * 60 + minute - deltaMinutes) % 1440) + 1440) % 1440;
+  const h = String(Math.floor(total / 60)).padStart(2, "0");
+  const m = String(total % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
 export function parseDossierCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = process.cwd() } = {}) {
   let repo = null;
   let version = null;
@@ -63,6 +203,10 @@ export function parseDossierCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = 
   let prevSha = null;
   let outArg = null;
   let json = false;
+  let windowRaw = null;
+  let expectedFlagsRaw = null;
+  let prevVersion = null;
+  let githubUserId = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -83,6 +227,24 @@ export function parseDossierCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = 
     } else if (arg === "--out") {
       if (i + 1 >= argv.length || outArg !== null) throw new Error("Missing or duplicate --out argument");
       outArg = argv[++i];
+    } else if (arg === "--window") {
+      if (i + 1 >= argv.length || windowRaw !== null) throw new Error("Missing or duplicate --window argument");
+      windowRaw = argv[++i];
+    } else if (arg === "--expected-flags") {
+      if (i + 1 >= argv.length || expectedFlagsRaw !== null) {
+        throw new Error("Missing or duplicate --expected-flags argument");
+      }
+      expectedFlagsRaw = argv[++i];
+    } else if (arg === "--prev-version") {
+      if (i + 1 >= argv.length || prevVersion !== null) {
+        throw new Error("Missing or duplicate --prev-version argument");
+      }
+      prevVersion = argv[++i];
+    } else if (arg === "--github-user-id") {
+      if (i + 1 >= argv.length || githubUserId !== null) {
+        throw new Error("Missing or duplicate --github-user-id argument");
+      }
+      githubUserId = argv[++i];
     } else {
       throw new Error(`Unknown or unexpected argument: ${arg}`);
     }
@@ -94,7 +256,39 @@ export function parseDossierCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = 
   if (!prevSha) throw new Error("--prev-sha <40hex> is required");
   const outDir = validateOutDir(outArg, repoRoot, cwd);
 
-  return { repo, version, sha, prevSha, outDir, json };
+  const providedOperatorArgs = [windowRaw, expectedFlagsRaw, prevVersion, githubUserId].filter(
+    (v) => v !== null,
+  ).length;
+  if (providedOperatorArgs > 0 && providedOperatorArgs < 4) {
+    throw new Error(
+      "--window, --expected-flags, --prev-version, and --github-user-id must all be provided together or omitted together",
+    );
+  }
+
+  let operatorOptions = null;
+  if (providedOperatorArgs === 4) {
+    const windowInfo = validateWindowArg(windowRaw);
+    const expectedFlags = parseExpectedFlagsSyntax(expectedFlagsRaw);
+    try {
+      validateSemver(prevVersion);
+    } catch {
+      throw new Error(`Invalid --prev-version value (expected X.Y.Z): ${String(prevVersion)}`);
+    }
+    if (prevVersion === version) {
+      throw new Error(`Invalid --prev-version: must differ from --version (${version})`);
+    }
+    if (!GITHUB_USER_ID_RE.test(githubUserId)) {
+      throw new Error(`Invalid --github-user-id value (expected positive integer digits): ${String(githubUserId)}`);
+    }
+    operatorOptions = {
+      window: windowInfo,
+      expectedFlags,
+      prevVersion,
+      githubUserId,
+    };
+  }
+
+  return { repo, version, sha, prevSha, outDir, json, operatorOptions };
 }
 
 function selectLatestCheckRunsByName(checkRuns) {
@@ -197,6 +391,36 @@ export function defaultListMigrationsAtSha(sha, repoRoot = DEFAULT_REPO_ROOT) {
   return names;
 }
 
+export function defaultGetReleaseShSha256(repoRoot = DEFAULT_REPO_ROOT) {
+  const blob = execFileSync("git", ["show", "origin/main:deploy/release.sh"], {
+    shell: false,
+    encoding: null,
+    cwd: repoRoot,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  return crypto.createHash("sha256").update(blob).digest("hex");
+}
+
+/** release-prepare.sh installs scripts from `main`, not from the release target, so compare with origin/main. */
+export function defaultListChangedDeployScripts(prevSha, repoRoot = DEFAULT_REPO_ROOT, currentRef = "origin/main") {
+  validateSha40(prevSha, "--prev-sha");
+  const comparableScripts = loadComparableDeployScripts(repoRoot);
+  const paths = comparableScripts.map((name) => `deploy/${name}`);
+  const out = execFileSync(
+    "git",
+    ["diff", "--name-only", prevSha, currentRef, "--", ...paths],
+    { shell: false, encoding: "utf8", cwd: repoRoot },
+  );
+  const changedSet = new Set(
+    out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((relPath) => path.posix.basename(relPath)),
+  );
+  return comparableScripts.filter((name) => changedSet.has(name));
+}
+
 export function computeNewMigrations(prevList, currList) {
   const prevSet = new Set(prevList);
   return [...new Set(currList.filter((m) => !prevSet.has(m)))].sort();
@@ -270,6 +494,85 @@ function buildRollbackPlan(prevSha, prevImages) {
   ].join("\n");
 }
 
+function renderSection6({ prevShort, version, policyVersion, jsonDigest, operatorCommands }) {
+  if (!operatorCommands) {
+    return `## 6. Biện pháp bù / ghi chú policy
+
+- Policy đang hiệu lực: \`${policyVersion}\`. Nếu có ngoại lệ hoặc biện pháp bù (như D-2026-12-02-03), ghi rõ trước khi trình Owner duyệt.
+- Mục approval: *(để trống — chỉ Owner duyệt qua comment \`/approve-*\` trên PR)*.`;
+  }
+
+  const {
+    window,
+    earliestHhmm,
+    ttlMinutes,
+    expectedFlagsArg,
+    prevVersion,
+    githubUserId,
+    manifestRelPath,
+    manifestSha256,
+    releaseShSha256,
+    changedDeployScripts,
+  } = operatorCommands;
+
+  const changedScriptsNote =
+    changedDeployScripts.length > 0
+      ? `Script trên \`main\` đổi từ \`${prevShort}\` (trong danh sách so sánh của \`release-prepare.sh\`): ${changedDeployScripts.map((f) => `\`${f}\``).join(", ")}. \`--install-changed-scripts\` là bắt buộc.`
+      : `Các script deploy trong danh sách so sánh của \`release-prepare.sh\` trên \`main\` không đổi từ \`${prevShort}\`.`;
+  const installChangedFlag = changedDeployScripts.length > 0 ? " --install-changed-scripts" : "";
+  const step1Cmd = [
+    "/opt/aidevteam/release-prepare.sh",
+    `--manifest-path ${manifestRelPath}`,
+    `--manifest-sha256 ${manifestSha256}`,
+    `--release-sh-sha256 ${releaseShSha256}`,
+    `--manifest-digest ${jsonDigest}`,
+    `--expected-flags ${expectedFlagsArg}`,
+    `--prev-env /etc/aidevteam/release-${prevVersion}.env`,
+    `--not-before "${window.raw}"`,
+    `--github-user-id ${githubUserId}${installChangedFlag}`,
+  ].join(" ");
+
+  return `## 6. Biện pháp bù / ghi chú policy
+
+- Policy đang hiệu lực: \`${policyVersion}\`. Lô này dùng khung \`${window.hhmm}\` ngày ${window.dayStr}/${window.monthStr}/${window.yearStr}. Nếu có ngoại lệ hoặc biện pháp bù (như D-2026-12-02-03), ghi rõ trước khi trình Owner duyệt.
+
+### 6.1 Trước bước 1
+
+- Merge PR hồ sơ này vào \`main\` trước. A1 dừng nếu \`main\` chưa có \`${manifestRelPath}\`.
+- Không merge PR nào đổi \`deploy/**\` vào \`main\` cho tới khi deploy xong; nếu \`deploy/**\` thay đổi trên \`main\` trước bước 1, phải kiểm tra và cập nhật lại \`--release-sh-sha256\` của \`deploy/release.sh\` tại \`origin/main\`.
+- Đảm bảo cờ đang bật trong app.env khớp \`--expected-flags ${expectedFlagsArg}\` (A5 dừng nếu khác).
+
+### 6.2 Bước 1: chuẩn bị
+
+${changedScriptsNote} Chạy bằng user thường, không \`sudo\`:
+
+\`\`\`bash
+${step1Cmd}
+\`\`\`
+
+### 6.3 Bước 2: Owner duyệt
+
+Sau khi bước 1 xong, Owner comment đúng một dòng trên **PR của hồ sơ này**, không sửa sau khi gửi. Approval có hiệu lực ${ttlMinutes} phút:
+
+\`\`\`text
+/approve-production ${jsonDigest}
+\`\`\`
+
+### 6.4 Bước 3: deploy (từ ${earliestHhmm})
+
+\`\`\`bash
+/opt/aidevteam/release-run.sh --version ${version} --approval-ref <URL comment ở bước 2>
+\`\`\`
+
+### 6.5 UAT sau deploy (dữ liệu giả)
+
+1. *(Claude/Owner điền các ca UAT cụ thể trước khi trình duyệt)*
+
+Chỉ comment \`/approve-uat ${jsonDigest}\` **sau khi** làm xong các ca trên.
+
+- Mục approval: *(để trống — chỉ Owner duyệt qua comment \`/approve-*\` trên PR)*.`;
+}
+
 function renderReleaseManifestMarkdown({
   repo,
   version,
@@ -286,6 +589,7 @@ function renderReleaseManifestMarkdown({
   rollbackPlan,
   jsonDigest,
   policyVersion,
+  operatorCommands = null,
 }) {
   const prevShort = prevSha.slice(0, 7);
   const prevApiText = prevImages?.api ? `\`${prevImages.api}\`` : "`CHƯA CẤU HÌNH`";
@@ -362,10 +666,7 @@ ${ciRows.join("\n")}
 |---|---|---|
 ${migrationRows}
 
-## 6. Biện pháp bù / ghi chú policy
-
-- Policy đang hiệu lực: \`${policyVersion}\`. Nếu có ngoại lệ hoặc biện pháp bù (như D-2026-12-02-03), ghi rõ trước khi trình Owner duyệt.
-- Mục approval: *(để trống — chỉ Owner duyệt qua comment \`/approve-*\` trên PR)*.
+${renderSection6({ prevShort, version, policyVersion, jsonDigest, operatorCommands })}
 
 ## 7. Kế hoạch rollback
 
@@ -387,6 +688,8 @@ export async function runReleaseDossier({
   cwd = process.cwd(),
   ghApiGet = defaultGhApiGet,
   listMigrationsAtSha = defaultListMigrationsAtSha,
+  getReleaseShSha256 = defaultGetReleaseShSha256,
+  listChangedDeployScripts = defaultListChangedDeployScripts,
   stdout = process.stdout,
   stderr = process.stderr,
 } = {}) {
@@ -397,6 +700,50 @@ export async function runReleaseDossier({
     const msg = err instanceof Error ? err.message : "Invalid arguments";
     stderr.write(`Argument error: ${msg}\n`);
     return 2;
+  }
+
+  let loadedPolicy = null;
+  if (args.operatorOptions) {
+    let policyLoader;
+    try {
+      policyLoader = await loadReleasePolicyLoader(repoRoot);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load policy loader";
+      stderr.write(`Policy error: ${msg}\n`);
+      return 1;
+    }
+
+    const policyPath = path.resolve(repoRoot, policyLoader.DEFAULT_APPROVAL_POLICY_RELATIVE_PATH);
+    const policyRes = policyLoader.loadReleasePolicy({ filePath: policyPath });
+    if (!policyRes.ok) {
+      stderr.write(`Policy error: ${policyRes.message}\n`);
+      return 1;
+    }
+    loadedPolicy = policyRes.policy;
+
+    const allowedWindows = loadedPolicy.release_train?.execution_windows_local ?? [];
+    if (!allowedWindows.includes(args.operatorOptions.window.hhmm)) {
+      stderr.write(
+        `Argument error: Invalid --window time "${args.operatorOptions.window.hhmm}": must be one of policy release_train.execution_windows_local (${allowedWindows.join(", ")})\n`,
+      );
+      return 2;
+    }
+
+    let allowedFlags;
+    try {
+      allowedFlags = loadAllowedFeatureFlags(repoRoot);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load feature flag allowlist";
+      stderr.write(`Config error: ${msg}\n`);
+      return 1;
+    }
+    const allowedFlagSet = new Set(allowedFlags);
+    for (const flag of args.operatorOptions.expectedFlags.flags) {
+      if (!allowedFlagSet.has(flag)) {
+        stderr.write(`Argument error: Unknown flag in --expected-flags (not in deploy/release.sh allowlist): ${flag}\n`);
+        return 2;
+      }
+    }
   }
 
   const block = (workflow, reason) => {
@@ -549,6 +896,58 @@ export async function runReleaseDossier({
   }
 
   const jsonDigest = contracts.computeReleaseManifestDigest(parsed.manifest);
+  const manifestJsonText = `${JSON.stringify(parsed.manifest, null, 2)}\n`;
+  const manifestJsonBytes = Buffer.from(manifestJsonText, "utf8");
+
+  let operatorCommands = null;
+  if (args.operatorOptions && loadedPolicy) {
+    const manifestSha256 = crypto.createHash("sha256").update(manifestJsonBytes).digest("hex");
+    let releaseShSha256;
+    let changedDeployScripts;
+    try {
+      releaseShSha256 = getReleaseShSha256(repoRoot);
+      if (typeof releaseShSha256 !== "string" || !/^[0-9a-f]{64}$/.test(releaseShSha256)) {
+        throw new Error(`Invalid deploy/release.sh sha256: ${String(releaseShSha256)}`);
+      }
+      changedDeployScripts = listChangedDeployScripts(args.prevSha, repoRoot);
+      if (!Array.isArray(changedDeployScripts)) {
+        throw new Error("listChangedDeployScripts must return an array of filenames");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "git inspection error";
+      stderr.write(`Git error: ${msg}\n`);
+      return 1;
+    }
+
+    const toleranceMinutes = loadedPolicy.release_train?.early_deploy_tolerance_minutes;
+    const ttlMinutes = loadedPolicy.approval_record?.ttl_minutes;
+    if (!Number.isInteger(toleranceMinutes) || !Number.isInteger(ttlMinutes)) {
+      stderr.write("Policy error: early_deploy_tolerance_minutes and ttl_minutes must be configured\n");
+      return 1;
+    }
+    const earliestHhmm = subtractMinutesFromHhmm(
+      args.operatorOptions.window.hour,
+      args.operatorOptions.window.minute,
+      toleranceMinutes,
+    );
+    const manifestRelPath = path
+      .relative(path.resolve(repoRoot), path.join(args.outDir, "manifest.json"))
+      .replace(/\\/g, "/");
+
+    operatorCommands = {
+      window: args.operatorOptions.window,
+      earliestHhmm,
+      ttlMinutes,
+      expectedFlagsArg: args.operatorOptions.expectedFlags.canonical,
+      prevVersion: args.operatorOptions.prevVersion,
+      githubUserId: args.operatorOptions.githubUserId,
+      manifestRelPath,
+      manifestSha256,
+      releaseShSha256,
+      changedDeployScripts,
+    };
+  }
+
   const mdContent = renderReleaseManifestMarkdown({
     repo: args.repo,
     version: args.version,
@@ -565,13 +964,14 @@ export async function runReleaseDossier({
     rollbackPlan,
     jsonDigest,
     policyVersion: contracts.EFFECTIVE_POLICY_VERSION,
+    operatorCommands,
   });
   const manifestDigest = jsonDigest;
 
   fs.mkdirSync(args.outDir, { recursive: true });
   const manifestJsonPath = path.join(args.outDir, "manifest.json");
   const manifestMdPath = path.join(args.outDir, "RELEASE_MANIFEST.md");
-  fs.writeFileSync(manifestJsonPath, `${JSON.stringify(parsed.manifest, null, 2)}\n`, "utf8");
+  fs.writeFileSync(manifestJsonPath, manifestJsonBytes);
   fs.writeFileSync(manifestMdPath, mdContent, "utf8");
 
   if (args.json) {

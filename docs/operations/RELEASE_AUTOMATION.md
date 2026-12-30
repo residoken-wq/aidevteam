@@ -37,6 +37,7 @@ pnpm release:dossier \
   --sha <40hex> \
   --prev-sha <40hex> \
   --out docs/releases/0.3 \
+  [--window "YYYY-MM-DD HH:MM" --expected-flags <A,B|none> --prev-version X.Y.Z --github-user-id <digits>] \
   [--json]
 
 # Tạo bản nháp approval record + post-release report
@@ -54,6 +55,8 @@ pnpm release:report \
 pnpm migration:compat --from 0047 [--to 0049] [--json]
 pnpm migration:compat --migrations 0048,0049 [--json]
 ```
+
+Khi truyền đủ 4 tham số tuỳ chọn cho `pnpm release:dossier` (`--window`, `--expected-flags`, `--prev-version`, `--github-user-id`; thiếu một phần sẽ báo lỗi exit `2`), §6 của `RELEASE_MANIFEST.md` được sinh sẵn lệnh 3 bước cho operator (`--not-before` giữ đúng `--window`, bước 3 ghi giờ sớm nhất trừ `early_deploy_tolerance_minutes`, `--release-sh-sha256` lấy từ git blob `origin/main:deploy/release.sh`, `--install-changed-scripts` chỉ thêm khi có script trong danh sách so sánh của `release-prepare.sh` đổi giữa `--prev-sha` và `origin/main`, vì bước 1 cài script từ `main`); giờ `--window` phải thuộc `release_train.execution_windows_local` trong `policies/approval-policy.yaml`, ngày phải hợp lệ theo lịch, và cờ `--expected-flags` phải khớp allowlist trong `deploy/release.sh`. Bỏ cả 4 tham số thì output giữ nguyên như cũ.
 
 Ý nghĩa exit code của `pnpm migration:compat`:
 - `0`: mọi migration trong phạm vi là `additive`.
@@ -91,11 +94,13 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/residoken-wq/aidevteam.
 /opt/aidevteam/release-prepare.sh --manifest-path docs/releases/<X.Y hoặc X.Y.Z>/manifest.json --manifest-sha256 <hex> --release-sh-sha256 <hex> --manifest-digest sha256:<hex> --expected-flags <FLAG1,FLAG2|none> --prev-env /etc/aidevteam/release-<bản trước>.env --not-before "<YYYY-MM-DD HH:MM>" --github-user-id <id Owner>
 ```
 
+> **Lưu ý `--not-before`:** truyền **đúng mốc giờ khung** trong `release_train.execution_windows_local` của `policies/approval-policy.yaml` (ví dụ `--not-before "2026-12-30 09:00"`, **không** trừ sẵn 15 phút thành `08:45`). `release-run.sh` đã tự cho phép chạy sớm hơn `--not-before` tối đa `early_deploy_tolerance_minutes` (15 phút, tức từ `08:45`); truyền giờ ngoài khung sẽ bị `release-prepare.sh` dừng ngay trước bước A2. Manifest `kind: "emergency_hotfix"` có `incident_id` không bị giới hạn khung (policy `emergency_hotfix.release_train_exempt`): truyền giờ hiện tại.
+
 Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục kiểm tra:
 
 | Mục | Nội dung |
 |---|---|
-| A1 | Clone `main`, so SHA-256 `manifest.json` và `release.sh`; đọc version, `target_sha`, image, migrations từ `manifest.json` (cần `python3` hoặc `node`) |
+| A1 | Clone `main`, so SHA-256 `manifest.json` và `release.sh`; đọc version, `target_sha`, image, migrations từ `manifest.json` (cần `python3` hoặc `node`); kiểm tra `--not-before` khớp một khung trong `release_train.execution_windows_local` và `early_deploy_tolerance_minutes * 60` khớp `EARLY_SECONDS` trong `deploy/release-run.sh` trước mọi thay đổi trên VPS |
 | A2 | Cài `release.sh` (giữ bản cũ `release.sh.before-<version>`), cài `release-prepare.sh`/`release-run.sh`; script deploy khác (`deploy.sh`, `compose.yaml`, `smoke.sh`, `backup.sh`, `restore.sh`, `collect-evidence.sh`) khác repo thì dừng, trừ khi truyền `--install-changed-scripts` (giữ bản cũ `<file>.before-<version>`) |
 | A3 | Tạo `/etc/aidevteam/release-<version>.env` từ file bản trước, thay `API_IMAGE`/`WEB_IMAGE`; quyền `root:root 600` |
 | A4 | `docker pull` 2 image |
