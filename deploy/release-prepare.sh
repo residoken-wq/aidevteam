@@ -178,6 +178,8 @@ print("TARGET_SHA=" + m["target_sha"])
 print("API=" + imgs.get("api", ""))
 print("WEB=" + imgs.get("web", ""))
 print("MIGRATIONS=" + ",".join(m.get("migrations") or []))
+print("KIND=" + str(m.get("kind") or ""))
+print("INCIDENT_ID=" + str(m.get("incident_id") or "").strip())
 PY
 )" || stop "A1b cannot parse manifest.json"
 elif node -e "" >/dev/null 2>&1; then
@@ -189,6 +191,8 @@ console.log("TARGET_SHA=" + m.target_sha);
 console.log("API=" + (imgs.api || ""));
 console.log("WEB=" + (imgs.web || ""));
 console.log("MIGRATIONS=" + (m.migrations || []).join(","));
+console.log("KIND=" + (m.kind || ""));
+console.log("INCIDENT_ID=" + String(m.incident_id || "").trim());
 ' "$MANIFEST_FILE")" || stop "A1b cannot parse manifest.json"
 else
   stop "A1b neither python3 nor node found (release.sh --manifest needs one)"
@@ -196,6 +200,7 @@ fi
 field() { printf '%s\n' "$PARSED" | sed -n "s/^$1=//p" | head -n 1; }
 VERSION="$(field VERSION)"; TARGET_SHA="$(field TARGET_SHA)"
 API_IMAGE="$(field API)"; WEB_IMAGE="$(field WEB)"; MIGRATIONS="$(field MIGRATIONS)"
+KIND="$(field KIND)"; INCIDENT_ID="$(field INCIDENT_ID)"
 [[ "$VERSION" =~ $VERSION_RE ]] || stop "A1b invalid release_version in manifest: $VERSION"
 [[ "$TARGET_SHA" =~ $SHA40_RE ]] || stop "A1b invalid target_sha in manifest"
 [[ "$API_IMAGE" =~ $API_IMAGE_RE ]] || stop "A1b invalid api image in manifest"
@@ -210,237 +215,45 @@ ok "A1b manifest release_version=$VERSION target_sha=$TARGET_SHA migrations=${MI
 RELEASE_ENV="$ETC_DIR/release-$VERSION.env"
 [ "$PREV_ENV" != "$RELEASE_ENV" ] || stop "--prev-env must be the previous release's env, not $RELEASE_ENV"
 
-# ---------- A1c: release window + tolerance policy check (before any host change) ----------
+# ---------- A1c: --not-before is a release window (before any host change) ----------
+# The policy file is strict YAML kept in the repo: 2-space keys and one window per line. Anything else yields no value -> stop.
 POLICY_FILE="$SRC/policies/approval-policy.yaml"
 [ -f "$POLICY_FILE" ] || stop "A1c missing $POLICY_FILE"
-POLICY_PARSED="$(awk '
-  function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
-  function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
-  function trim(s)  { return rtrim(ltrim(s)) }
-  function parse_scalar(raw,    q, rest, i, c, val) {
-    raw = trim(raw)
-    if (raw == "") return ""
-    q = substr(raw, 1, 1)
-    if (q == "\047") {
-      val = ""
-      i = 2
-      while (i <= length(raw)) {
-        c = substr(raw, i, 1)
-        if (c == "\047") {
-          if (i < length(raw) && substr(raw, i + 1, 1) == "\047") {
-            val = val "\047"
-            i += 2
-            continue
-          }
-          rest = trim(substr(raw, i + 1))
-          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
-          return val
-        }
-        val = val c
-        i++
-      }
-      parse_err = 1
-      return ""
-    } else if (q == "\"") {
-      val = ""
-      i = 2
-      while (i <= length(raw)) {
-        c = substr(raw, i, 1)
-        if (c == "\\") {
-          if (i >= length(raw)) { parse_err = 1; return "" }
-          val = val substr(raw, i + 1, 1)
-          i += 2
-          continue
-        }
-        if (c == "\"") {
-          rest = trim(substr(raw, i + 1))
-          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
-          return val
-        }
-        val = val c
-        i++
-      }
-      parse_err = 1
-      return ""
-    } else {
-      if (substr(raw, 1, 1) == "#") return ""
-      sub(/[ \t]+#.*$/, "", raw)
-      return trim(raw)
-    }
-  }
-  BEGIN {
-    in_rt = 0; seen_rt = 0; rt_indent = -1
-    in_win = 0; win_indent = -1
-    seen_win = 0; seen_tol = 0
-    win_count = 0; tol_val = ""
-    parse_err = 0
-  }
-  {
-    gsub(/\r$/, "")
-    if ($0 ~ /^ *\t/) { parse_err = 1; exit 1 }
-    if ($0 ~ /^[ ]*(#.*)?$/) next
-    match($0, /^ */)
-    indent = RLENGTH
-    content = substr($0, indent + 1)
-
-    if (indent == 0) {
-      in_win = 0
-      if (content ~ /^release_train:[ \t]*(#.*)?$/) {
-        seen_rt++
-        if (seen_rt > 1) { parse_err = 1; exit 1 }
-        in_rt = 1
-        rt_indent = -1
-        next
-      }
-      in_rt = 0
-      next
-    }
-
-    if (!in_rt) next
-    if (rt_indent < 0) rt_indent = indent
-
-    if (in_win) {
-      if (indent >= win_indent && content ~ /^-[ \t]*(#.*)?$/) { parse_err = 1; exit 1 }
-      if (indent >= win_indent && content ~ /^-[ \t]+/) {
-        item_raw = content
-        sub(/^-[ \t]+/, "", item_raw)
-        item = parse_scalar(item_raw)
-        if (parse_err || item !~ /^([01][0-9]|2[0-3]):[0-5][0-9]$/) { parse_err = 1; exit 1 }
-        if (!(item in win_seen)) {
-          win_seen[item] = 1
-          win_list[++win_count] = item
-        }
-        next
-      }
-      in_win = 0
-    }
-
-    if (indent < rt_indent) { parse_err = 1; exit 1 }
-    if (indent > rt_indent) next
-
-    if (content ~ /^execution_windows_local:[ \t]*(#.*)?$/) {
-      seen_win++
-      if (seen_win > 1) { parse_err = 1; exit 1 }
-      in_win = 1
-      win_indent = indent
-      next
-    }
-    if (content ~ /^execution_windows_local:/) {
-      seen_win++
-      if (seen_win > 1) { parse_err = 1; exit 1 }
-      v = content
-      sub(/^execution_windows_local:[ \t]*/, "", v)
-      if (v ~ /^\[/) {
-        close_b = index(v, "]")
-        if (close_b == 0) { parse_err = 1; exit 1 }
-        rest = trim(substr(v, close_b + 1))
-        if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; exit 1 }
-        inner = trim(substr(v, 2, close_b - 2))
-        if (inner == "") { parse_err = 1; exit 1 }
-        n = split(inner, parts, ",")
-        for (k = 1; k <= n; k++) {
-          item = parse_scalar(parts[k])
-          if (parse_err || item !~ /^([01][0-9]|2[0-3]):[0-5][0-9]$/) { parse_err = 1; exit 1 }
-          if (!(item in win_seen)) {
-            win_seen[item] = 1
-            win_list[++win_count] = item
-          }
-        }
-        next
-      }
-      parse_err = 1; exit 1
-    }
-    if (content ~ /^early_deploy_tolerance_minutes:[ \t]*(#.*)?$/) { parse_err = 1; exit 1 }
-    if (content ~ /^early_deploy_tolerance_minutes:/) {
-      seen_tol++
-      if (seen_tol > 1) { parse_err = 1; exit 1 }
-      v = content
-      sub(/^early_deploy_tolerance_minutes:[ \t]*/, "", v)
-      tol_val = parse_scalar(v)
-      if (parse_err || tol_val !~ /^[0-9]+$/) { parse_err = 1; exit 1 }
-      next
-    }
-  }
-  END {
-    if (parse_err || seen_rt != 1 || seen_win != 1 || seen_tol != 1 || win_count < 1) exit 1
-    wins = win_list[1]
-    for (k = 2; k <= win_count; k++) wins = wins ", " win_list[k]
-    print "WINDOWS=" wins
-    print "TOLERANCE=" tol_val
-  }
-' "$POLICY_FILE")" || stop "A1c missing or malformed release_train.execution_windows_local / early_deploy_tolerance_minutes in policies/approval-policy.yaml"
-ALLOWED_WINDOWS="$(printf '%s\n' "$POLICY_PARSED" | sed -n 's/^WINDOWS=//p' | head -n 1)"
-TOLERANCE_MIN="$(printf '%s\n' "$POLICY_PARSED" | sed -n 's/^TOLERANCE=//p' | head -n 1)"
-[ -n "$ALLOWED_WINDOWS" ] && [[ "$TOLERANCE_MIN" =~ ^[0-9]+$ ]] \
-  || stop "A1c missing or malformed release_train policy values in policies/approval-policy.yaml"
-
-RUN_SCRIPT="$SRC/deploy/release-run.sh"
-[ -f "$RUN_SCRIPT" ] || stop "A1c missing $RUN_SCRIPT"
-RUN_EARLY_SECONDS="$(awk '
-  function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
-  function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
-  function trim(s)  { return rtrim(ltrim(s)) }
-  function parse_scalar(raw,    q, rest, i, c, val) {
-    raw = trim(raw)
-    if (raw == "") return ""
-    q = substr(raw, 1, 1)
-    if (q == "\047") {
-      val = ""
-      for (i = 2; i <= length(raw); i++) {
-        c = substr(raw, i, 1)
-        if (c == "\047") {
-          rest = trim(substr(raw, i + 1))
-          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
-          return val
-        }
-        val = val c
-      }
-      parse_err = 1; return ""
-    } else if (q == "\"") {
-      val = ""
-      for (i = 2; i <= length(raw); i++) {
-        c = substr(raw, i, 1)
-        if (c == "\"") {
-          rest = trim(substr(raw, i + 1))
-          if (rest != "" && substr(rest, 1, 1) != "#") { parse_err = 1; return "" }
-          return val
-        }
-        val = val c
-      }
-      parse_err = 1; return ""
-    } else {
-      if (substr(raw, 1, 1) == "#") return ""
-      sub(/[ \t]+#.*$/, "", raw)
-      return trim(raw)
-    }
-  }
-  BEGIN { count = 0; parse_err = 0; val = "" }
-  { gsub(/\r$/, "") }
-  /^[ \t]*EARLY_SECONDS=/ {
-    count++
-    raw = $0
-    sub(/^[ \t]*EARLY_SECONDS=/, "", raw)
-    val = parse_scalar(raw)
-    if (parse_err || val !~ /^[0-9]+$/) { parse_err = 1; exit 1 }
-  }
-  END {
-    if (parse_err || count != 1) exit 1
-    print val
-  }
-' "$RUN_SCRIPT")" || stop "A1c missing or malformed EARLY_SECONDS in deploy/release-run.sh"
-EXPECTED_EARLY_SECONDS=$(( 10#$TOLERANCE_MIN * 60 ))
-[ "$EXPECTED_EARLY_SECONDS" -eq "$((10#$RUN_EARLY_SECONDS))" ] \
-  || stop "A1c early_deploy_tolerance_minutes (${TOLERANCE_MIN}m = ${EXPECTED_EARLY_SECONDS}s) differs from EARLY_SECONDS ($RUN_EARLY_SECONDS) in deploy/release-run.sh"
-
-NB_HHMM="${NOT_BEFORE##* }"
-win_matched=0
-IFS=',' read -r -a _allowed_wins <<< "${ALLOWED_WINDOWS// /}"
-for w in "${_allowed_wins[@]}"; do
-  if [ "$NB_HHMM" = "$w" ]; then win_matched=1; break; fi
-done
-[ "$win_matched" -eq 1 ] \
-  || stop "A1c --not-before time '$NB_HHMM' is not an allowed release window (${ALLOWED_WINDOWS}); pass the window itself (release-run.sh already allows ${TOLERANCE_MIN} minutes early tolerance)"
-ok "A1c --not-before window $NB_HHMM (allowed: ${ALLOWED_WINDOWS}, early tolerance: ${TOLERANCE_MIN}m)"
+POLICY_VALUES="$(awk '
+  function value(s) { sub(/[ \t]+#.*$/, "", s); gsub(/["\047 \t]/, "", s); return s }
+  { sub(/\r$/, "") }
+  /^[ \t]*(#|$)/ { next }
+  /^[^ ]/ { section = $0; sub(/:.*/, "", section); in_windows = 0; next }
+  section == "release_train" && /^  execution_windows_local:/ { in_windows = 1; next }
+  in_windows && /^ +- / { sub(/^ +- /, ""); print "WINDOW=" value($0); next }
+  { in_windows = 0 }
+  section == "release_train" && /^  early_deploy_tolerance_minutes:/ { sub(/^[^:]*:/, ""); print "TOLERANCE=" value($0) }
+  section == "emergency_hotfix" && /^  release_train_exempt:/ { sub(/^[^:]*:/, ""); print "HOTFIX_EXEMPT=" value($0) }
+' "$POLICY_FILE")"
+WINDOWS="$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^WINDOW=//p')"
+TOLERANCE_MIN="$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^TOLERANCE=//p')"
+[ -n "$WINDOWS" ] && ! printf '%s\n' "$WINDOWS" | grep -qvE '^([01][0-9]|2[0-3]):[0-5][0-9]$' \
+  || stop "A1c missing or malformed release_train.execution_windows_local in policies/approval-policy.yaml"
+[[ "$TOLERANCE_MIN" =~ ^[1-9]?[0-9]$ ]] \
+  || stop "A1c missing or malformed release_train.early_deploy_tolerance_minutes in policies/approval-policy.yaml"
+RUN_EARLY_SECONDS="$(sed -n 's/^EARLY_SECONDS=//p' "$SRC/deploy/release-run.sh" 2>/dev/null | tr -d '\r')"
+[ "$RUN_EARLY_SECONDS" = "$((TOLERANCE_MIN * 60))" ] \
+  || stop "A1c early_deploy_tolerance_minutes ($TOLERANCE_MIN) does not match EARLY_SECONDS ($RUN_EARLY_SECONDS) in deploy/release-run.sh"
+NB_TIME="${NOT_BEFORE##* }"
+WINDOWS_TEXT="$(printf '%s\n' "$WINDOWS" | paste -sd, - | sed 's/,/, /g')"
+case "$KIND" in
+  release_train)
+    printf '%s\n' "$WINDOWS" | grep -qxF "$NB_TIME" \
+      || stop "A1c --not-before $NB_TIME is not a release window ($WINDOWS_TEXT); pass the window itself, release-run.sh already allows $TOLERANCE_MIN minutes early"
+    ok "A1c --not-before $NB_TIME is a release window ($WINDOWS_TEXT)" ;;
+  emergency_hotfix)
+    # Policy: SEV1/SEV2 hotfixes do not wait for the train. The kind comes from the checksum-verified manifest.
+    [ -n "$INCIDENT_ID" ] || stop "A1c emergency_hotfix manifest without incident_id"
+    [ "$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^HOTFIX_EXEMPT=//p')" = true ] \
+      || stop "A1c policy does not exempt emergency_hotfix from the release windows"
+    ok "A1c emergency_hotfix $INCIDENT_ID: release windows do not apply" ;;
+  *) stop "A1c unknown manifest kind: ${KIND:-missing}" ;;
+esac
 
 # ---------- A2: install release.sh, compare other deploy scripts ----------
 echo "== A2 deploy scripts"

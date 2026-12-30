@@ -91,7 +91,7 @@ d=$(mktemp -d) && git clone --depth 1 https://github.com/residoken-wq/aidevteam.
 /opt/aidevteam/release-prepare.sh --manifest-path docs/releases/<X.Y hoặc X.Y.Z>/manifest.json --manifest-sha256 <hex> --release-sh-sha256 <hex> --manifest-digest sha256:<hex> --expected-flags <FLAG1,FLAG2|none> --prev-env /etc/aidevteam/release-<bản trước>.env --not-before "<YYYY-MM-DD HH:MM>" --github-user-id <id Owner>
 ```
 
-> **Lưu ý `--not-before`:** truyền **đúng mốc giờ khung** trong `release_train.execution_windows_local` của `policies/approval-policy.yaml` (ví dụ `--not-before "2026-12-30 09:00"`, **không** trừ sẵn 15 phút thành `08:45`). `release-run.sh` đã tự cho phép chạy sớm hơn `--not-before` tối đa `early_deploy_tolerance_minutes` (15 phút, tức từ `08:45`); truyền giờ ngoài khung sẽ bị `release-prepare.sh` dừng ngay trước bước A2.
+> **Lưu ý `--not-before`:** truyền **đúng mốc giờ khung** trong `release_train.execution_windows_local` của `policies/approval-policy.yaml` (ví dụ `--not-before "2026-12-30 09:00"`, **không** trừ sẵn 15 phút thành `08:45`). `release-run.sh` đã tự cho phép chạy sớm hơn `--not-before` tối đa `early_deploy_tolerance_minutes` (15 phút, tức từ `08:45`); truyền giờ ngoài khung sẽ bị `release-prepare.sh` dừng ngay trước bước A2. Manifest `kind: "emergency_hotfix"` có `incident_id` không bị giới hạn khung (policy `emergency_hotfix.release_train_exempt`): truyền giờ hiện tại.
 
 Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục kiểm tra:
 

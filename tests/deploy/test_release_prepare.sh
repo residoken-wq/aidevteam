@@ -241,17 +241,17 @@ m21_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
 cmp -s "$REPO/policies/approval-policy.yaml" "$ROOT/policies/approval-policy.yaml" \
   && pass "real policies/approval-policy.yaml used" || fail "real policies/approval-policy.yaml mismatch"
 out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
-expect "real policy accepts 09:00 window" 0 "$rc" "$out" "OK   A1c --not-before window 09:00"
+expect "real policy accepts 09:00 window" 0 "$rc" "$out" "OK   A1c --not-before 09:00 is a release window"
 reset_vps
 out="$(M_SHA="$m21_sha" NB="2026-12-20 17:00" run_prepare)"; rc=$?
-expect "real policy accepts 17:00 window" 0 "$rc" "$out" "OK   A1c --not-before window 17:00"
+expect "real policy accepts 17:00 window" 0 "$rc" "$out" "OK   A1c --not-before 17:00 is a release window"
 grep -qxF "NOT_BEFORE=2026-12-20 17:00" "$STATE/$VERSION.state" \
   && pass "state has NOT_BEFORE=2026-12-20 17:00" || fail "state lacks NOT_BEFORE=2026-12-20 17:00"
 
 # 22. OPS-22: 08:45 and 14:00 rejected with windows + early tolerance message, and nothing changed on host
 reset_vps
 out="$(M_SHA="$m21_sha" NB="2026-12-20 08:45" run_prepare)"; rc=$?
-expect "08:45 rejected before host change" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "early tolerance"
+expect "08:45 rejected before host change" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "15 minutes early"
 grep -qxF "echo old release.sh" "$OPT/release.sh" && pass "rejected 08:45 kept old release.sh" || fail "rejected 08:45 modified release.sh"
 [ ! -e "$OPT/release.sh.before-$VERSION" ] && [ ! -e "$OPT/release-run.sh" ] && [ ! -e "$ETC/release-$VERSION.env" ] && [ ! -e "$STATE/$VERSION.state" ] \
   && pass "rejected 08:45 changed nothing on host" || fail "rejected 08:45 left host artifacts"
@@ -259,7 +259,7 @@ grep -qxF "echo old release.sh" "$OPT/release.sh" && pass "rejected 08:45 kept o
 
 reset_vps
 out="$(M_SHA="$m21_sha" NB="2026-12-20 14:00" run_prepare)"; rc=$?
-expect "14:00 rejected with windows and tolerance message" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "early tolerance"
+expect "14:00 rejected with windows and tolerance message" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "15 minutes early"
 [ ! -e "$STATE/$VERSION.state" ] && [ ! -e "$ETC/release-$VERSION.env" ] \
   && pass "rejected 14:00 changed nothing on host" || fail "rejected 14:00 left host artifacts"
 
@@ -298,7 +298,7 @@ reset_vps
 sed -e 's/- '\''09:00'\''/- "09:00"  # morning/' -e 's/early_deploy_tolerance_minutes: 15/early_deploy_tolerance_minutes: "15"  # quoted/' \
   "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
 out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
-expect "double-quoted values and comments tolerated" 0 "$rc" "$out" "OK   A1c --not-before window 09:00"
+expect "double-quoted values and comments tolerated" 0 "$rc" "$out" "OK   A1c --not-before 09:00 is a release window"
 
 # 25. OPS-22: tolerance mismatch between policy and release-run.sh stops before host changes
 reset_vps
@@ -308,5 +308,24 @@ out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
 expect "tolerance mismatch stops" 1 "$rc" "$out" "STOP A1c early_deploy_tolerance_minutes" "EARLY_SECONDS"
 [ ! -e "$STATE/$VERSION.state" ] && [ ! -e "$ETC/release-$VERSION.env" ] && [ ! -s "$CALLS" ] \
   && pass "tolerance mismatch changed nothing on host" || fail "tolerance mismatch modified host"
+
+# 26. OPS-22: policy exempts emergency_hotfix from the windows; kind comes from the checksum-verified manifest
+m26="$REPO/docs/releases/9.9/manifest.json"; cp "$m26" "$TMP/manifest.orig"
+hotfix_run() { # <sed expression applied to the manifest> <not-before>
+  sed "$1" "$TMP/manifest.orig" > "$m26"
+  out="$(M_SHA="$(sha256sum "$m26" | cut -d' ' -f1)" NB="$2" run_prepare)"; rc=$?
+}
+HF='s/"kind": "release_train"/"kind": "emergency_hotfix", "incident_id": "INC-20261220-001"/'
+reset_vps; hotfix_run "$HF" "2026-12-20 03:20"
+expect "hotfix outside the windows accepted" 0 "$rc" "$out" "OK   A1c emergency_hotfix INC-20261220-001" "/approve-production $DIGEST"
+reset_vps; hotfix_run 's/"kind": "release_train"/"kind": "emergency_hotfix"/' "2026-12-20 03:20"
+expect "hotfix without incident_id rejected" 1 "$rc" "$out" "STOP A1c emergency_hotfix manifest without incident_id"
+reset_vps; hotfix_run 's/"kind": "release_train"/"kind": "other"/' "2026-12-20 09:00"
+expect "unknown kind rejected" 1 "$rc" "$out" "STOP A1c unknown manifest kind"
+reset_vps
+sed 's/release_train_exempt: true/release_train_exempt: false/' "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+hotfix_run "$HF" "2026-12-20 03:20"
+expect "hotfix rejected when the policy does not exempt it" 1 "$rc" "$out" "STOP A1c policy does not exempt"
+cp "$TMP/manifest.orig" "$m26"
 
 finish
