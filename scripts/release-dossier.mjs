@@ -401,14 +401,14 @@ export function defaultGetReleaseShSha256(repoRoot = DEFAULT_REPO_ROOT) {
   return crypto.createHash("sha256").update(blob).digest("hex");
 }
 
-export function defaultListChangedDeployScripts(prevSha, sha, repoRoot = DEFAULT_REPO_ROOT) {
+/** release-prepare.sh installs scripts from `main`, not from the release target, so compare with origin/main. */
+export function defaultListChangedDeployScripts(prevSha, repoRoot = DEFAULT_REPO_ROOT, currentRef = "origin/main") {
   validateSha40(prevSha, "--prev-sha");
-  validateSha40(sha, "--sha");
   const comparableScripts = loadComparableDeployScripts(repoRoot);
   const paths = comparableScripts.map((name) => `deploy/${name}`);
   const out = execFileSync(
     "git",
-    ["diff", "--name-only", prevSha, sha, "--", ...paths],
+    ["diff", "--name-only", prevSha, currentRef, "--", ...paths],
     { shell: false, encoding: "utf8", cwd: repoRoot },
   );
   const changedSet = new Set(
@@ -517,8 +517,8 @@ function renderSection6({ prevShort, version, policyVersion, jsonDigest, operato
 
   const changedScriptsNote =
     changedDeployScripts.length > 0
-      ? `Script đổi từ \`${prevShort}\` (trong danh sách so sánh của \`release-prepare.sh\`): ${changedDeployScripts.map((f) => `\`${f}\``).join(", ")}. \`--install-changed-scripts\` là bắt buộc.`
-      : `Các script deploy trong danh sách so sánh của \`release-prepare.sh\` không đổi từ \`${prevShort}\`.`;
+      ? `Script trên \`main\` đổi từ \`${prevShort}\` (trong danh sách so sánh của \`release-prepare.sh\`): ${changedDeployScripts.map((f) => `\`${f}\``).join(", ")}. \`--install-changed-scripts\` là bắt buộc.`
+      : `Các script deploy trong danh sách so sánh của \`release-prepare.sh\` trên \`main\` không đổi từ \`${prevShort}\`.`;
   const installChangedFlag = changedDeployScripts.length > 0 ? " --install-changed-scripts" : "";
   const step1Cmd = [
     "/opt/aidevteam/release-prepare.sh",
@@ -909,7 +909,7 @@ export async function runReleaseDossier({
       if (typeof releaseShSha256 !== "string" || !/^[0-9a-f]{64}$/.test(releaseShSha256)) {
         throw new Error(`Invalid deploy/release.sh sha256: ${String(releaseShSha256)}`);
       }
-      changedDeployScripts = listChangedDeployScripts(args.prevSha, args.sha, repoRoot);
+      changedDeployScripts = listChangedDeployScripts(args.prevSha, repoRoot);
       if (!Array.isArray(changedDeployScripts)) {
         throw new Error("listChangedDeployScripts must return an array of filenames");
       }
@@ -919,13 +919,17 @@ export async function runReleaseDossier({
       return 1;
     }
 
-    const toleranceMinutes = loadedPolicy.release_train?.early_deploy_tolerance_minutes ?? 0;
+    const toleranceMinutes = loadedPolicy.release_train?.early_deploy_tolerance_minutes;
+    const ttlMinutes = loadedPolicy.approval_record?.ttl_minutes;
+    if (!Number.isInteger(toleranceMinutes) || !Number.isInteger(ttlMinutes)) {
+      stderr.write("Policy error: early_deploy_tolerance_minutes and ttl_minutes must be configured\n");
+      return 1;
+    }
     const earliestHhmm = subtractMinutesFromHhmm(
       args.operatorOptions.window.hour,
       args.operatorOptions.window.minute,
       toleranceMinutes,
     );
-    const ttlMinutes = loadedPolicy.approval_record?.ttl_minutes ?? 120;
     const manifestRelPath = path
       .relative(path.resolve(repoRoot), path.join(args.outDir, "manifest.json"))
       .replace(/\\/g, "/");

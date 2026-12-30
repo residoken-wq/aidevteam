@@ -648,7 +648,7 @@ describe("release-dossier 3-step operator commands (OPS-23)", () => {
     const workingCopyCrlfSha = crypto.createHash("sha256").update(crlfBytes).digest("hex");
     assert.notEqual(expectedLfSha, workingCopyCrlfSha);
     assert.equal(defaultGetReleaseShSha256(tempRepo), expectedLfSha);
-    assert.deepEqual(defaultListChangedDeployScripts(prevCommit, headCommit, tempRepo), []);
+    assert.deepEqual(defaultListChangedDeployScripts(prevCommit, tempRepo), []);
 
     const stdout = makeBufferStream();
     const stderr = makeBufferStream();
@@ -701,6 +701,13 @@ describe("release-dossier 3-step operator commands (OPS-23)", () => {
     assert.ok(mdText.includes(`--release-sh-sha256 ${expectedLfSha}`));
     assert.equal(mdText.includes(workingCopyCrlfSha), false);
     assert.equal(mdText.includes("--install-changed-scripts"), false);
+
+    // A deploy script merged to main after the release target is still reported: step 1 installs scripts from main.
+    fs.writeFileSync(path.join(deployDir, "deploy.sh"), Buffer.from("#!/usr/bin/env bash\necho v2\n", "utf8"));
+    git(["add", "deploy/deploy.sh"]);
+    git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "change deploy.sh after the target"]);
+    git(["update-ref", "refs/remotes/origin/main", git(["rev-parse", "HEAD"]).trim()]);
+    assert.deepEqual(defaultListChangedDeployScripts(prevCommit, tempRepo), ["deploy.sh"]);
   });
 
   it("7. legacy output without the 4 new arguments remains byte-for-byte unchanged", async () => {
