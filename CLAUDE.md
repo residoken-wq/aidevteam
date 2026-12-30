@@ -23,7 +23,7 @@ Ngôn ngữ: tài liệu và báo cáo viết **tiếng Việt**; code, tên bi�
 Khi các nguồn mâu thuẫn, nguồn đứng trước được ưu tiên:
 
 1. **`docs/governance/DECISION_LOG.md`**: quyết định của Owner (khởi tạo từ mục 4).
-2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.4**, chỉ có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-28-08, D-2026-12-29-11). Bản 1.0.1, 1.0.2, 1.0.3 lưu ở `docs/operations/archive/`, `policies/archive/`.
+2. **`docs/operations/RELEASE_POLICY.md` + `policies/approval-policy.yaml`**: bản **v1.0.4**, có hiệu lực từ 30/12/2026 (Owner merge PR #484, D-2026-12-30-02). Bản 1.0.1, 1.0.2, 1.0.3 lưu ở `docs/operations/archive/`, `policies/archive/`.
 3. **Mục 3 của file này**: các điều chỉnh bắt buộc so với Master Plan.
 4. **`docs/MASTER_IMPLEMENTATION_PLAN.md`** (v1.0.0): kế hoạch, task catalog, acceptance criteria.
 5. `docs/source/`: các proposal và source router v0.1.
@@ -87,7 +87,7 @@ Các mục dưới đây **ghi đè** Master Plan.
 | Entra ID OIDC | **Bỏ khỏi project** | OWNER APPROVED |
 | Cơ chế đăng nhập | GitHub OAuth App (ADR-005) | OWNER APPROVED |
 | Code review | Người review mọi code trước khi merge vào `main` | OWNER APPROVED |
-| Release train | Hằng ngày, mặc định tối đa 2 lô/ngày/project, mỗi khung giờ 1 lô; policy 1.0.4 thêm `project_overrides` mặc định `[]` khi Owner merge PR kích hoạt (D-2026-12-08-08, D-2026-12-28-08) | OWNER APPROVED (1.0.3) · 1.0.4 PENDING OWNER MERGE |
+| Release train | Hằng ngày, mặc định tối đa 2 lô/ngày/project, mỗi khung giờ 1 lô; policy 1.0.4 thêm `project_overrides`, mặc định `[]` (D-2026-12-08-08, D-2026-12-28-08, D-2026-12-30-02) | OWNER APPROVED (1.0.4) |
 | SEV1/SEV2 | Hotfix riêng, Owner duyệt riêng từng lần | OWNER APPROVED |
 | Giờ chạy release train | 2 khung `09:00` và `17:00` (D-2026-12-08-08; khung 2 đổi từ `14:00` sang `17:00` theo D-2026-12-22-01); deploy được sớm hơn mốc tối đa 15 phút (D-2026-12-08-09). Thay `14:00` của D-2026-12-05-05 | OWNER DECIDED 08/12/2026 |
 | `ttl_minutes` | `null` → chặn deploy | CHƯA CẤU HÌNH |

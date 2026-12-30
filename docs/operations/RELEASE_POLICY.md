@@ -6,7 +6,7 @@
 | Phiên bản | `1.0.4` (thay `1.0.3`) |
 | Người soạn | Claude (AI), đề xuất 27/12/2026 (`MO-14`), bổ sung theo quyết định Owner 28–29/12/2026 |
 | Múi giờ | `Asia/Ho_Chi_Minh` |
-| Trạng thái | **CHỜ OWNER MERGE PR KÍCH HOẠT** — chỉ có hiệu lực khi Owner merge PR kích hoạt (`D-2026-12-28-08`, `D-2026-12-29-11`, sau release 0.16.0). Code hỗ trợ 1.0.4 đã merge (`#467`, `#468`). Bản 1.0.3 lưu ở `docs/operations/archive/RELEASE_POLICY_v1.0.3.md` |
+| Trạng thái | **CÓ HIỆU LỰC từ 30/12/2026** — Owner merge PR kích hoạt #484 sau release 0.16.0 (`D-2026-12-28-08`, `D-2026-12-29-11`, `D-2026-12-30-02`). Production nạp 1.0.4 từ bản release kế tiếp; 0.16.0 vẫn chạy 1.0.3. Code hỗ trợ 1.0.4 đã merge (`#467`, `#468`). Bản 1.0.3 lưu ở `docs/operations/archive/RELEASE_POLICY_v1.0.3.md` |
 
 > Bản này = 1.0.3 + cơ chế `release_train.project_overrides` theo quyết định Owner `D-2026-12-28-08` và `D-2026-12-29-02` (mục 9). Mọi quy tắc khác giữ nguyên như 1.0.3.
 
@@ -153,4 +153,4 @@ Các thay đổi của 1.0.3 so với 1.0.2: `docs/operations/archive/RELEASE_PO
 - Áp dụng cho AI Dev Team Control Center và các agent của nó.
 - **File YAML là cấu hình tham chiếu**, chưa phải bằng chứng hệ thống đang enforce.
 - Bản này nằm ở `docs/operations/RELEASE_POLICY.md` và `policies/approval-policy.yaml`; bản 1.0.1, 1.0.2 và 1.0.3 lưu ở `archive/`. Evaluator (P6-01 / MO-14B) chỉ nạp phiên bản đang có hiệu lực (`1.0.4`) và fail closed với phiên bản khác.
-- Chỉ có hiệu lực thực tế khi Owner merge PR kích hoạt; trạng thái chỉ được ghi `ENFORCEMENT_VERIFIED` khi các test ở mục 10 pass.
+- Có hiệu lực từ khi Owner merge PR kích hoạt #484 (30/12/2026); trạng thái chỉ được ghi `ENFORCEMENT_VERIFIED` khi các test ở mục 10 pass.

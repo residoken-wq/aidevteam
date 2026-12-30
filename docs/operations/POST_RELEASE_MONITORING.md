@@ -59,9 +59,9 @@
   ```
 - [ ] **Kiểm tra trạng thái container và 50 dòng log gần nhất** (không có restart loop hay lỗi kết nối DB/5xx liên tiếp, `docs/operations/OPS_RUNBOOK.md` §2.1, §2.5):
   ```bash
-  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
-  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 api web
-  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 notifier
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 api web
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=50 notifier
   ```
 - [ ] **Kiểm tra schema migration (chỉ đọc)** (khớp tổng số migration dự kiến của release, `docs/operations/OPS_RUNBOOK.md` §2.2):
   ```bash
@@ -90,7 +90,7 @@
   ```
 - [ ] **Kiểm tra uptime / trạng thái container sau 24h** (`docs/operations/OPS_RUNBOOK.md` §2.1):
   ```bash
-  docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+  sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
   ```
 - [ ] **Kiểm tra cron backup DB hằng ngày trên VPS (RPO 24 giờ, `D-2026-12-21-07`)** (kỳ vọng có file `.dump` + `.sha256` mới nhất trong 24h và dòng `backup ok`, `docs/operations/BACKUP_RESTORE.md` §3, `docs/operations/OPS_RUNBOOK.md` §2.2, `docs/operations/BACKUP_OFFSITE.md` §3):
   ```bash

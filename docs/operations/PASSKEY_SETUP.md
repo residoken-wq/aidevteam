@@ -28,13 +28,13 @@
 1. Liệt kê passkey hiện có của người dùng theo `github_user_id` số (không trả public key):
 
 ```bash
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js passkey list <github_user_id>
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js passkey list <github_user_id>
 ```
 
 2. Thu hồi một passkey cụ thể (theo `id` UUID hoặc `credential_id` base64url) hoặc toàn bộ (`all`):
 
 ```bash
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js passkey revoke <github_user_id> <credential_id|all> <actor_github_user_id>
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js passkey revoke <github_user_id> <credential_id|all> <actor_github_user_id>
 ```
 
 3. Thu hồi passkey đồng thời xoá trạng thái step-up đang gắn với passkey đó trên mọi session. Người dùng đăng nhập lại bằng GitHub OAuth và đăng ký passkey mới tại `/profile`.

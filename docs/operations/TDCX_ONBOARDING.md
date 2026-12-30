@@ -79,9 +79,9 @@ Nếu một cờ bật mà thiếu biến bắt buộc, `api` hoặc `worker` d�
 
 ```bash
 cd /opt/aidevteam
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d api worker
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail 50 worker
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d api worker
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail 50 worker
 ```
 
 Kỳ vọng:
@@ -104,8 +104,8 @@ Gửi Claude phần `ps` và các dòng log lỗi nếu có. Log không chứa s
 Repo xuất hiện trong bảng `github_repositories` sau khi webhook `installation_repositories` tới, hoặc sau khi bấm nút **Đồng bộ từ GitHub** trên tab GitHub của project. Sau đó gắn repo vào project (trên tab GitHub của project hoặc bằng CLI):
 
 ```bash
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo list <org_slug>
-docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo link <org_slug> <project_slug_tdcx> <owner>/<repo-tdcx>
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo list <org_slug>
+sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml run --rm api node node_modules/@aidevteam/db/dist/admin-cli.js repo link <org_slug> <project_slug_tdcx> <owner>/<repo-tdcx>
 ```
 
 Nếu lệnh báo `repository not found in github_repositories`, vào tab GitHub của project và bấm nút **Đồng bộ từ GitHub**, sau đó chạy lại.
