@@ -74,11 +74,11 @@ Tất cả biến đều tắt mặc định (`NOTIFICATION_EMAIL_ENABLED=false`
    NOTIFICATION_EMAIL_TO=owner@example.com
    ```
    - Dùng `SMTP_PORT=465` + `SMTP_SECURE=true` (implicit TLS) hoặc `SMTP_PORT=587` + `SMTP_SECURE=false` (bắt buộc STARTTLS). `SMTP_PASSWORD_FILE` giữ cố định `/run/secrets/smtp_password` khớp điểm mount trong `deploy/compose.yaml`.
-4. **Áp dụng cấu hình:** chạy lại `deploy.sh` / `release.sh` (hoặc `docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --remove-orphans`).
+4. **Áp dụng cấu hình:** chạy lại `deploy.sh` / `release.sh` (hoặc `sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml up -d --remove-orphans`).
 5. **Kiểm tra và gửi thử:**
    - Kiểm tra log khởi động:
      ```bash
-     docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=30 notifier
+     sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=30 notifier
      ```
      Kỳ vọng thấy `notifier started: notification outbox loop active`. Nếu thiếu biến hoặc `/etc/aidevteam/smtp-password` rỗng/không đọc được, `notifier` fail closed và chỉ in tên biến lỗi.
    - Kiểm tra kết nối & xác thực SMTP (hoặc gửi một email kiểm thử không ghi dữ liệu vào bảng nghiệp vụ) từ trong container `notifier` bằng `nodemailer` với các biến đã nạp sẵn trong container và `/run/secrets/smtp_password` (không truyền mật khẩu trên dòng lệnh).
