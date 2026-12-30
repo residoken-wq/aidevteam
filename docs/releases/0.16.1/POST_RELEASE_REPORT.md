@@ -22,7 +22,7 @@
 | Loại | Comment | Người (GitHub ID số) | Thời điểm | Đối chiếu |
 |---|---|---|---|---|
 | `production` | https://github.com/residoken-wq/aidevteam/pull/500#issuecomment-8216280627 | `228839459` | `2026-12-30T09:21:30Z` | `RECORDED` (đúng cú pháp, digest khớp, chưa sửa, deploy sau khoảng 83 phút, trong TTL 120 phút) |
-| `uat` | — | — | — | **`PENDING`**: comment ngày 30/12 không đúng cú pháp, xem `APPROVAL_RECORD.md` §3 |
+| `uat` | https://github.com/residoken-wq/aidevteam/pull/500#issuecomment-8223107264 | `228839459` | `2026-12-30T13:55:03Z` | `RECORDED` (đúng cú pháp, digest khớp, chưa sửa). Comment trước đó sai cú pháp, xem `APPROVAL_RECORD.md` §3 |
 
 ## 3. Diễn biến
 
@@ -34,6 +34,7 @@
 | 2026-12-30T10:44:25Z | Backup trước deploy (thời điểm theo tên file) | Output bước 3 |
 | 2026-12-30T10:44:55Z | `operator=amin action=deploy result=OK`, không có migration | Output bước 3 |
 | sau 10:44Z | D1–D5 OK: api/notifier/web/worker chạy, image 0.16.1, `policy_loaded version=1.0.4`, worker khởi động; health 200; gateway CSKH 404, worker-api 401; D5 `0064\|docs_drafts`; D4 3 worker từ xa heartbeat lại | Output bước 3 |
+| 2026-12-30T13:55:03Z | Owner comment `/approve-uat` hợp lệ trên #500 | GitHub API |
 
 Output bước 3 Owner dán bắt đầu từ phần cuối của release summary; các dòng trước đó Claude chưa thấy.
 
@@ -43,7 +44,7 @@ Output bước 3 Owner dán bắt đầu từ phần cuối của release summar
 |---|---|---|
 | Smoke `smoke_result` | PASS | Public smoke bị bỏ qua (KI-009) |
 | Kiểm tra sau deploy D1–D5 | OK | Output bước 3 |
-| UAT (5 ca, `RELEASE_MANIFEST.md` §6.5) | `UNVERIFIED` | Chưa có kết quả từng ca, chưa có `/approve-uat` hợp lệ |
+| UAT (5 ca, `RELEASE_MANIFEST.md` §6.5) | Owner comment `/approve-uat` (cùng digest) | Kết quả từng ca: `UNVERIFIED`, Owner chưa gửi |
 | Gate lúc deploy (P6-08) | `manual` | Như các bản trước (giai đoạn 1) |
 
 ## 5. Migration và backup
@@ -61,6 +62,6 @@ Output bước 3 Owner dán bắt đầu từ phần cuối của release summar
 
 ## 7. Owner cần kiểm tra
 
-- [ ] Làm 5 ca UAT, rồi gửi `/approve-uat` đúng cú pháp trên PR #500.
+- [ ] Kết quả từng ca trong 5 ca UAT.
 - [ ] Xác nhận `APPROVAL_RECORD.md` và các giá trị `UNVERIFIED`.
 - [ ] File backup trên VPS và bản sao ngoài VPS (KI-010).
