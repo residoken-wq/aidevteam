@@ -5,7 +5,8 @@
  *     tải lại: thấy thẻ release có digest, SHA 7 ký tự, lệnh `/approve-production sha256:…`, nút "Sao chép lệnh",
  *     thấy 3 phần hàng đợi (train, hotfix không lộ justification marker, hạn hiệu lực approval chỉ xem),
  *     không có <form>, không có button nào khác ngoài "Sao chép lệnh", và không có link github.com khi APPROVAL_REPO chưa cấu hình;
- * (c) viewer xem được.
+ * (c) viewer xem được;
+ * (d) E2E-022: maintainer và viewer thấy đủ hai khung policy 09:00, 17:00 (Asia/Ho_Chi_Minh), không có bảng giới hạn theo project.
  * Fake data only. See tests/e2e/README.md.
  */
 const { chromium } = require("playwright");
@@ -28,6 +29,13 @@ async function contextFor(browser, token) {
     },
   ]);
   return ctx;
+}
+
+// Windows come from policies/approval-policy.yaml. The cutoff label depends on the clock, so it is not asserted.
+async function assertPolicyWindows(page) {
+  const section = page.getByTestId("release-trains-section");
+  await section.getByText(/^Cửa sổ hôm nay \(.*09:00.*17:00.*Asia\/Ho_Chi_Minh/).waitFor();
+  assert.equal(await page.getByTestId("project-train-overrides-section").count(), 0, "no project override is configured");
 }
 
 (async () => {
@@ -63,6 +71,10 @@ async function contextFor(browser, token) {
       assert.equal(buttonCount, 0, "empty approvals page must not contain any button elements");
       const formCount = await page.locator("main form").count();
       assert.equal(formCount, 0, "approvals page must not contain any form elements");
+    });
+
+    await step("maintainer sees both policy windows and no project override", async () => {
+      await assertPolicyWindows(page);
     });
 
     await step("insert fake valid manifest + UAT approval record via psql and reload", async () => {
@@ -218,6 +230,7 @@ async function contextFor(browser, token) {
       await vpage.getByText("Chỉ hiển thị. Quyết định được thực hiện bằng comment /approve-* trên PR.").waitFor();
 
       await vpage.getByTestId("release-card-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").waitFor();
+      await assertPolicyWindows(vpage);
       const vreceipts = vpage.getByTestId("approval-receipts-section");
       await vreceipts.getByRole("cell", { name: "uat" }).waitFor();
       await vreceipts.getByRole("cell", { name: "approved" }).waitFor();
