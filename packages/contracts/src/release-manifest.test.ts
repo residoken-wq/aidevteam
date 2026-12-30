@@ -9,7 +9,7 @@ import {
   type ReleaseManifestV1,
 } from "./release-manifest";
 import { parseReleasePolicy } from "./release-policy";
-import { RELEASE_POLICY_V1_0_3_FIXTURE } from "./release-policy.fixture";
+import { RELEASE_POLICY_V1_0_4_FIXTURE } from "./release-policy.fixture";
 
 const VALID_SHA = "0123456789abcdef0123456789abcdef01234567";
 const DIGEST_A = `sha256:${"a".repeat(64)}`;
@@ -200,10 +200,10 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     expect(v104Policy.ok).toBe(true);
   });
 
-  it("matches effective policy 1.0.3 only when manifest policy_version is 1.0.3, while keeping 1.0.1 and 1.0.2 digests intact", () => {
-    const parsedPolicy = parseReleasePolicy(RELEASE_POLICY_V1_0_3_FIXTURE);
+  it("matches effective policy 1.0.4 only when manifest policy_version is 1.0.4, while keeping 1.0.1, 1.0.2, and 1.0.3 digests intact", () => {
+    const parsedPolicy = parseReleasePolicy(RELEASE_POLICY_V1_0_4_FIXTURE);
     expect(parsedPolicy.ok).toBe(true);
-    if (!parsedPolicy.ok) throw new Error("expected valid v1.0.3 policy");
+    if (!parsedPolicy.ok) throw new Error("expected valid v1.0.4 policy");
 
     const m101 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.1" }));
     expect(m101.ok).toBe(true);
@@ -221,14 +221,16 @@ describe("ReleaseManifestV1Schema & parseReleaseManifest (P6-02)", () => {
     const m103 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.3" }));
     expect(m103.ok).toBe(true);
     if (!m103.ok) throw new Error("expected valid 1.0.3 manifest");
-    expect(manifestMatchesEffectivePolicy(m103.manifest, parsedPolicy.policy)).toBe(true);
+    expect(computeReleaseManifestDigest(m103.manifest)).toBe(
+      `sha256:${createHash("sha256").update(canonicalizeReleaseManifest(m103.manifest)).digest("hex")}`,
+    );
+    expect(manifestMatchesEffectivePolicy(m103.manifest, parsedPolicy.policy)).toBe(false);
+    expect(manifestMatchesEffectivePolicy(m103.manifest, { policy_version: "1.0.3" })).toBe(false);
 
     const m104 = parseReleaseManifest(makeValidManifest({ policy_version: "1.0.4" }));
     expect(m104.ok).toBe(true);
     if (!m104.ok) throw new Error("expected valid 1.0.4 manifest");
-    expect(manifestMatchesEffectivePolicy(m104.manifest, parsedPolicy.policy)).toBe(false);
-    expect(manifestMatchesEffectivePolicy(m104.manifest, { policy_version: "1.0.4" })).toBe(true);
-    expect(manifestMatchesEffectivePolicy(m103.manifest, { policy_version: "1.0.4" })).toBe(false);
+    expect(manifestMatchesEffectivePolicy(m104.manifest, parsedPolicy.policy)).toBe(true);
   });
 
   it("5. enforces incident_id presence for emergency_hotfix and absence for release_train", () => {

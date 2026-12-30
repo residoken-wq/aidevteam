@@ -1,7 +1,7 @@
 # Runbook sau deploy: health check, rollback, giữ bằng chứng và postmortem (P6-11)
 
 > **Trạng thái:** `Đang áp dụng` · Tài liệu vận hành cho Owner và người vận hành trên VPS.
-> Liên quan: `docs/operations/RELEASE_POLICY.md` (§6–§7, `v1.0.2`), `docs/operations/RELEASE_AUTOMATION.md` (§5–§6), `docs/operations/BACKUP_RESTORE.md`, `docs/operations/NOTIFICATIONS.md`.
+> Liên quan: `docs/operations/RELEASE_POLICY.md` (§6–§7, `v1.0.4`), `docs/operations/RELEASE_AUTOMATION.md` (§5–§6), `docs/operations/BACKUP_RESTORE.md`, `docs/operations/NOTIFICATIONS.md`.
 > Quy tắc cứng (`CLAUDE.md` §2): agent không tự deploy production, không tự duyệt UAT/production, và **không bao giờ chạy `migrate down` trên production**.
 
 ---

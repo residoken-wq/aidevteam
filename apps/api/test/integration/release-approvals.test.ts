@@ -73,7 +73,7 @@ function buildManifestObject(projectSlug: string): ReleaseManifestV1 {
     pull_requests: [105],
     migrations: ["0032_release_approval_receipts"],
     rollback_plan: "Roll back to previous image digest.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
   };
 }
 

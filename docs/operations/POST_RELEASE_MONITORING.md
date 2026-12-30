@@ -32,7 +32,7 @@
   ```bash
   curl -sSI https://aicenter.conix.cloud/ | grep -iE '^(HTTP/|strict-transport-security|x-content-type-options|content-security-policy)'
   ```
-- [ ] **Kiểm tra trạng thái container `api`, `web`, `notifier` và log policy / notifier** (kỳ vọng các service `running`/`Up`, `policy_loaded version=1.0.2`, `notifier` nghỉ hoặc active đúng cấu hình, `release-run.sh` mục D1):
+- [ ] **Kiểm tra trạng thái container `api`, `web`, `notifier` và log policy / notifier** (kỳ vọng các service `running`/`Up`, `policy_loaded version=1.0.4`, `notifier` nghỉ hoặc active đúng cấu hình, `release-run.sh` mục D1):
   ```bash
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml ps
   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=200 api 2>&1 | grep -E 'policy_' | tail -3

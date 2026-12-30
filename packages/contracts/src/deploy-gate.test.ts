@@ -7,9 +7,8 @@ import {
 } from "./deploy-gate";
 import type { ApprovalReceiptRow } from "./release-eligibility";
 import { computeReleaseManifestDigest, type ReleaseManifestV1 } from "./release-manifest";
-import type { ReleasePolicyV1_0_3, ReleasePolicyV1_0_4 } from "./release-policy";
+import type { ReleasePolicyV1_0_4 } from "./release-policy";
 import {
-  RELEASE_POLICY_V1_0_3_FIXTURE,
   RELEASE_POLICY_V1_0_4_FIXTURE,
 } from "./release-policy.fixture";
 
@@ -36,8 +35,8 @@ function makePolicy(overrides?: {
   train_enabled?: boolean;
   execution_windows_local?: string[];
   early_deploy_tolerance_minutes?: number;
-}): ReleasePolicyV1_0_3 {
-  const cloned = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as ReleasePolicyV1_0_3;
+}): ReleasePolicyV1_0_4 {
+  const cloned = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as ReleasePolicyV1_0_4;
   const mutable = cloned as unknown as {
     owner_decision: { github_owner_user_id: number; github_owner_username: string };
     approval_channel: { allowed_approver_user_ids: number[] };
@@ -86,7 +85,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [120],
     migrations: [],
     rollback_plan: "Rollback to previous digest.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
     ...overrides,
   };
 }
@@ -134,6 +133,7 @@ function makeInput(overrides: Partial<EvaluateDeployGateInput> = {}): EvaluateDe
     manifest: BASE_MANIFEST,
     storedDigest: BASE_DIGEST,
     request: {
+      orgSlug: "org-test",
       projectId: PROJECT_ID,
       manifestDigest: BASE_DIGEST,
       targetSha: TARGET_SHA,
@@ -201,6 +201,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const res = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: OTHER_SHA,
@@ -223,6 +224,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const res = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: TARGET_SHA,
@@ -242,6 +244,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const res = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: TARGET_SHA,
@@ -258,6 +261,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const extraRes = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: TARGET_SHA,
@@ -275,6 +279,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const dupRes = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: TARGET_SHA,
@@ -293,6 +298,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     const res = evaluateDeployGate(
       makeInput({
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: TARGET_SHA,
@@ -411,6 +417,7 @@ describe("evaluateDeployGate (P6-08)", () => {
         manifest: makeManifest({ policy_version: "1.0.1" }),
         storedDigest: `sha256:${"e".repeat(64)}`,
         request: {
+          orgSlug: "org-test",
           projectId: PROJECT_ID,
           manifestDigest: BASE_DIGEST,
           targetSha: OTHER_SHA,
@@ -436,13 +443,13 @@ describe("evaluateDeployGate (P6-08)", () => {
     });
   });
 
-  it("10. enforces [window - early_deploy_tolerance_minutes, ...) for 1.0.3 train windows", () => {
-    const policy103 = makePolicy({ early_deploy_tolerance_minutes: 15 });
+  it("10. enforces [window - early_deploy_tolerance_minutes, ...) for 1.0.4 train windows", () => {
+    const policy104 = makePolicy({ early_deploy_tolerance_minutes: 15 });
 
     // At 08:44 +07 (01:44Z) for 09:00 window (tolerance 15m -> 08:45): too early
     const tooEarly = evaluateDeployGate(
       makeInput({
-        policy: policy103,
+        policy: policy104,
         train: makeTrain({ trainWindow: "09:00" }),
         receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
         now: new Date("2026-12-06T01:44:59.999Z"),
@@ -456,7 +463,7 @@ describe("evaluateDeployGate (P6-08)", () => {
     // At 08:45 +07 (01:45Z) for 09:00 window: inside tolerance window -> passes
     const atBoundary = evaluateDeployGate(
       makeInput({
-        policy: policy103,
+        policy: policy104,
         train: makeTrain({ trainWindow: "09:00" }),
         receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
         now: new Date("2026-12-06T01:45:00.000Z"),
@@ -464,46 +471,49 @@ describe("evaluateDeployGate (P6-08)", () => {
     );
     expect(atBoundary.ok).toBe(true);
 
-    // Legacy 1.0.2 manifest is rejected with policy_version_mismatch under effective 1.0.3 policy
-    const legacy102Manifest = makeManifest({ policy_version: "1.0.2" });
-    const legacy102Digest = computeReleaseManifestDigest(legacy102Manifest);
-    const rejected102 = evaluateDeployGate(
-      makeInput({
-        policy: policy103,
-        manifest: legacy102Manifest,
-        storedDigest: legacy102Digest,
-        request: {
-          projectId: PROJECT_ID,
-          manifestDigest: legacy102Digest,
-          targetSha: TARGET_SHA,
-          pipelineRunId: PIPELINE_RUN_ID,
-          images: [
-            { name: "api", ref: API_REF },
-            { name: "web", ref: WEB_REF },
+    // Legacy 1.0.2 and 1.0.3 manifests are rejected with policy_version_mismatch under effective 1.0.4 policy
+    for (const legacyVer of ["1.0.2", "1.0.3"] as const) {
+      const legacyManifest = makeManifest({ policy_version: legacyVer });
+      const legacyDigest = computeReleaseManifestDigest(legacyManifest);
+      const rejectedLegacy = evaluateDeployGate(
+        makeInput({
+          policy: policy104,
+          manifest: legacyManifest,
+          storedDigest: legacyDigest,
+          request: {
+            orgSlug: "org-test",
+            projectId: PROJECT_ID,
+            manifestDigest: legacyDigest,
+            targetSha: TARGET_SHA,
+            pipelineRunId: PIPELINE_RUN_ID,
+            images: [
+              { name: "api", ref: API_REF },
+              { name: "web", ref: WEB_REF },
+            ],
+          },
+          train: makeTrain({ trainWindow: "09:00" }),
+          receipts: [
+            makeReceipt({
+              release_manifest_digest: legacyDigest,
+              decided_at: new Date("2026-12-06T01:00:00.000Z"),
+            }),
           ],
-        },
-        train: makeTrain({ trainWindow: "09:00" }),
-        receipts: [
-          makeReceipt({
-            release_manifest_digest: legacy102Digest,
-            decided_at: new Date("2026-12-06T01:00:00.000Z"),
-          }),
-        ],
-        now: new Date("2026-12-06T01:45:00.000Z"),
-      }),
-    );
-    expect(rejected102.ok).toBe(false);
-    if (!rejected102.ok) {
-      expect(rejected102.reasons).toEqual([
-        "approval:policy_version_mismatch",
-        "policy_version_mismatch",
-      ]);
+          now: new Date("2026-12-06T01:45:00.000Z"),
+        }),
+      );
+      expect(rejectedLegacy.ok).toBe(false);
+      if (!rejectedLegacy.ok) {
+        expect(rejectedLegacy.reasons).toEqual([
+          "approval:policy_version_mismatch",
+          "policy_version_mismatch",
+        ]);
+      }
     }
 
-    // Missing/unknown trainWindow on 1.0.3 train is rejected fail-closed
+    // Missing/unknown trainWindow on 1.0.4 train is rejected fail-closed
     const badWin = evaluateDeployGate(
       makeInput({
-        policy: policy103,
+        policy: policy104,
         train: makeTrain({ trainWindow: "10:00" }),
         receipts: [makeReceipt({ decided_at: new Date("2026-12-06T01:00:00.000Z") })],
         now: new Date("2026-12-06T02:00:00.000Z"),
@@ -683,16 +693,18 @@ describe("evaluateDeployGate (P6-08)", () => {
     ).toBe(true);
 
     // No grace period (Q6): 1.0.3 manifest rejected under 1.0.4 policy
+    const legacy103 = makeManifest({ policy_version: "1.0.3" });
+    const legacy103Digest = computeReleaseManifestDigest(legacy103);
     expect(
       evaluateDeployGate(
         base104Input(policyWithOverride, {
-          manifest: BASE_MANIFEST,
-          storedDigest: BASE_DIGEST,
+          manifest: legacy103,
+          storedDigest: legacy103Digest,
           request: {
             orgSlug: "org-alpha",
             projectId: PROJECT_ID,
             projectSlug: "aidevteam",
-            manifestDigest: BASE_DIGEST,
+            manifestDigest: legacy103Digest,
             targetSha: TARGET_SHA,
             pipelineRunId: PIPELINE_RUN_ID,
             images: [
@@ -700,7 +712,7 @@ describe("evaluateDeployGate (P6-08)", () => {
               { name: "web", ref: WEB_REF },
             ],
           },
-          receipts: [makeReceipt({ release_manifest_digest: BASE_DIGEST, decided_at: decidedAt })],
+          receipts: [makeReceipt({ release_manifest_digest: legacy103Digest, decided_at: decidedAt })],
         }),
       ),
     ).toEqual({

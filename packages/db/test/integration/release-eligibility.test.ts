@@ -6,6 +6,7 @@ import {
   computeReleaseManifestDigest,
   RELEASE_POLICY_V1_0_2_FIXTURE,
   RELEASE_POLICY_V1_0_3_FIXTURE,
+  RELEASE_POLICY_V1_0_4_FIXTURE,
   type ReleaseManifestV1,
 } from "@aidevteam/contracts";
 import type { Pool } from "pg";
@@ -30,7 +31,7 @@ function writeTempPolicy(filename: string, mutator?: (draft: Record<string, unkn
   const dir = mkdtempSync(path.join(tmpdir(), "p6-09-"));
   tmpDirs.push(dir);
   const filePath = path.join(dir, filename);
-  const draft = structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
+  const draft = structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as Record<string, unknown>;
   (draft.owner_decision as Record<string, unknown>).github_owner_user_id = APPROVER_ID;
   (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
   (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [APPROVER_ID];
@@ -51,7 +52,7 @@ function makeManifest(projectSlug = "proj-elig"): ReleaseManifestV1 {
     pull_requests: [201],
     migrations: [],
     rollback_plan: "Roll back image digest.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
   };
 }
 
@@ -303,11 +304,18 @@ describe("release approval eligibility CLI & DB integration (P6-09)", { timeout:
     expect(res.stdout.trim()).toBe("eligible=false reasons=policy_missing");
   });
 
-  it("5. Unsupported policy version (1.0.1 and archived 1.0.2) returns exit 3 with policy_version_unsupported", () => {
-    for (const ver of ["1.0.1", "1.0.2"] as const) {
+  it("5. Unsupported policy version (1.0.1, archived 1.0.2, archived 1.0.3) returns exit 3 with policy_version_unsupported", () => {
+    for (const ver of ["1.0.1", "1.0.2", "1.0.3"] as const) {
       const oldPolicyPath = writeTempPolicy(`policy-${ver}.yaml`, (draft) => {
         if (ver === "1.0.2") {
           Object.assign(draft, structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE));
+          (draft.owner_decision as Record<string, unknown>).github_owner_user_id = APPROVER_ID;
+          (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
+          (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
+            APPROVER_ID,
+          ];
+        } else if (ver === "1.0.3") {
+          Object.assign(draft, structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE));
           (draft.owner_decision as Record<string, unknown>).github_owner_user_id = APPROVER_ID;
           (draft.owner_decision as Record<string, unknown>).github_owner_username = "test-user-01";
           (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [

@@ -137,7 +137,7 @@ case "$1" in
       if [ "$has_since" -eq 0 ] && [ -n "${FAKE_API_OLD_LOG:-}" ]; then
         out_log="${FAKE_API_OLD_LOG}"$'\n'
       fi
-      out_log+="${FAKE_API_LOG-policy_loaded version=1.0.3}"
+      out_log+="${FAKE_API_LOG-policy_loaded version=1.0.4}"
       if [ -n "$tail_n" ] && [ "$tail_n" != "all" ]; then
         printf '%s\n' "$out_log" | tail -n "$tail_n"
       else

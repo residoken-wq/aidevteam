@@ -1,15 +1,17 @@
-# ĐỀ XUẤT (PROPOSAL) — CHƯA CÓ HIỆU LỰC: Release governance policy 1.0.4 (MO-14 / ADT-016).
-# Chép từ 1.0.3 (policies/approval-policy.yaml), giữ nguyên toàn bộ kiểm soát và mặc định của 1.0.3.
-# Bổ sung khối `release_train.project_overrides` (mặc định danh sách rỗng `[]`, tức hành vi giống hệt 1.0.3).
-# Không thay thế `policies/approval-policy.yaml` và không sửa evaluator cho tới khi Owner chốt câu hỏi và merge PR kích hoạt riêng.
+# Release governance policy 1.0.3 — có hiệu lực khi Owner merge PR kích hoạt (D-2026-12-08-11).
+# Claude soạn từ 1.0.2 + quyết định D-2026-12-06-01 (thông báo email), D-2026-12-06-02 (digest manifest JSON),
+# D-2026-12-08-08 (train 2 khung giờ 09:00 và 14:00, tối đa 2 lô/ngày/project), D-2026-12-08-09 (deploy sớm tối đa 15 phút).
+# D-2026-12-22-01: khung thứ 2 đổi từ 14:00 sang 17:00 (giữ policy_version 1.0.3, giờ khung không bị ghim trong parser).
+# Owner duyệt nội dung bản nháp ở PR #129, #179, #181 và duyệt bản có hiệu lực ở PR kích hoạt. Bản 1.0.2 lưu ở policies/archive/approval-policy-v1.0.2.yaml.
+# Đây là cấu hình tham chiếu; không phải bằng chứng GitHub/CI đang enforce.
 policy_id: ai-dev-team-release-governance
-policy_version: 1.0.4
-supersedes: 1.0.3
-effective_date: null  # CHƯA CẤU HÌNH — điền 'YYYY-MM-DD' khi Owner merge PR kích hoạt
+policy_version: 1.0.3
+supersedes: 1.0.2
+effective_date: '2026-12-09'  # ngày Owner merge PR kích hoạt (#187, 09/12/2026)
 timezone: Asia/Ho_Chi_Minh
 owner_decision:
-  confirmed: false
-  confirmed_on: null  # CHƯA CẤU HÌNH — Owner xác nhận khi duyệt kích hoạt
+  confirmed: true
+  confirmed_on: '2026-12-09'
   release_train_frequency: daily
   sev1_sev2_requires_separate_owner_approval: true
   github_owner_username: residoken-wq
@@ -29,23 +31,11 @@ environments:
 release_train:
   enabled: true
   frequency: daily
-  execution_windows_local:  # D-2026-12-08-08, D-2026-12-22-01
+  execution_windows_local:  # D-2026-12-08-08, thay execution_time_local '14:00' (D-2026-12-05-05); D-2026-12-22-01: khung 2 từ '14:00' sang '17:00'
   - '09:00'
   - '17:00'
-  max_batches_per_project_per_day: 2  # D-2026-12-08-08 (mặc định toàn cục cho mọi project)
+  max_batches_per_project_per_day: 2  # D-2026-12-08-08
   early_deploy_tolerance_minutes: 15  # D-2026-12-08-09: deploy được sớm hơn mốc khung tối đa 15 phút
-  # Override số lô/ngày và tập khung giờ theo project (MO-14, đề xuất 1.0.4).
-  # Mặc định danh sách rỗng `[]` -> mọi project dùng cấu hình toàn cục giống hệt 1.0.3.
-  # Cấu trúc mỗi entry khi Owner cấp override (tất cả trường đều bắt buộc; không trùng cặp org_slug + project_slug):
-  # - org_slug: <org-slug>                # slug của org (^[a-z0-9][a-z0-9-]{1,62}$)
-  #   project_slug: <project-slug>        # slug của project thuộc org đó (^[a-z0-9][a-z0-9-]{1,62}$)
-  #   max_batches_per_project_per_day: 1  # số nguyên: 0 <= giá trị <= release_train.max_batches_per_project_per_day, bằng windows.length; 0 = tạm khoá train (Q4)
-  #   windows:                          # tập con của execution_windows_local, tăng dần, không thêm giờ mới; [] chỉ khi giá trị trên là 0
-  #   - '09:00'
-  #   reason: '<lý do nghiệp vụ>'        # chuỗi không rỗng
-  #   approved_by: 228839459            # GitHub numeric user ID của Owner (thuộc allowed_approver_user_ids)
-  #   expires_on: 'YYYY-MM-DD'          # bắt buộc; tối đa 90 ngày kể từ hôm nay (Q7); quá hạn -> fail closed (Q3)
-  project_overrides: []  # CHƯA CẤU HÌNH — mặc định rỗng
   applicable_severities:
   - SEV3
   - SEV4
@@ -164,4 +154,4 @@ owner_absence:
 implementation:
   policy_document_approved: false
   automation_enforced: false
-  notes: 'Proposal 1.0.4 (MO-14 / ADT-016) drafted from 1.0.3 to add optional per-project release_train.project_overrides (default []). Not effective until approved and activated; evaluator stays on 1.0.3 until a separate implementation + activation PR.'
+  notes: 'Draft 1.0.3 composed by Claude from 1.0.2 and Owner decisions D-2026-12-06-01, D-2026-12-06-02. Not effective until approved and activated; not enforced until policy acceptance tests (P6-12) pass.'

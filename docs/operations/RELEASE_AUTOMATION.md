@@ -6,7 +6,7 @@
 
 Hai script hỗ trợ giảm thao tác thủ công khi lập hồ sơ release (mẫu `docs/releases/0.2/*.md`):
 
-1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.2"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§8, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`), in digest JSON chuẩn hoá (`computeReleaseManifestDigest`) làm `release_manifest_digest` (D-2026-12-06-02).
+1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.4"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§8, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`), in digest JSON chuẩn hoá (`computeReleaseManifestDigest`) làm `release_manifest_digest` (D-2026-12-06-02).
 2. `scripts/post-release-report.mjs` (`pnpm release:report`): đối chiếu comment `/approve-(uat|production)` trên PR manifest bằng GitHub API, tính lại SHA-256 của manifest tại `head.sha` của PR bằng `git show`, lọc/escape log triển khai và smoke, rồi xuất bản nháp `APPROVAL_RECORD.md` và `POST_RELEASE_REPORT.md` (trạng thái `DRAFT — CHỜ OWNER XÁC NHẬN`).
 
 Cả hai script đều **chỉ đọc** GitHub qua `execFileSync('gh', ['api', '--method', 'GET', ...])` (`shell: false`), không tạo PR, không comment, không push, không đọc `.env` hay biến môi trường chứa secret.

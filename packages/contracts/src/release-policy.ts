@@ -1,21 +1,20 @@
 import { z } from "zod";
 import { SlugSchema } from "./common";
 
-export const EFFECTIVE_POLICY_VERSION = "1.0.3" as const;
+export const EFFECTIVE_POLICY_VERSION = "1.0.4" as const;
 export type EffectivePolicyVersion = typeof EFFECTIVE_POLICY_VERSION;
 
-export const POLICY_VERSION_1_0_4 = "1.0.4" as const;
+export const POLICY_VERSION_1_0_4 = EFFECTIVE_POLICY_VERSION;
 export type PolicyVersion1_0_4 = typeof POLICY_VERSION_1_0_4;
 
-export const SUPPORTED_EFFECTIVE_POLICY_VERSIONS = [
-  EFFECTIVE_POLICY_VERSION,
-  POLICY_VERSION_1_0_4,
-] as const;
+export const SUPPORTED_EFFECTIVE_POLICY_VERSIONS = [EFFECTIVE_POLICY_VERSION] as const;
 export type SupportedEffectivePolicyVersion = (typeof SUPPORTED_EFFECTIVE_POLICY_VERSIONS)[number];
 
+export const LEGACY_POLICY_VERSION_1_0_3 = "1.0.3" as const;
 export const LEGACY_POLICY_VERSION_1_0_2 = "1.0.2" as const;
 export type SupportedPolicyVersion =
-  | SupportedEffectivePolicyVersion
+  | EffectivePolicyVersion
+  | typeof LEGACY_POLICY_VERSION_1_0_3
   | typeof LEGACY_POLICY_VERSION_1_0_2;
 
 export const KNOWN_POLICY_VERSIONS = ["1.0.1", "1.0.2", "1.0.3", "1.0.4"] as const;
@@ -365,7 +364,7 @@ const AuditV1_0_3Schema = AuditSchema.extend({
 export const ReleasePolicyV1_0_3Schema = z
   .object({
     policy_id: z.literal("ai-dev-team-release-governance"),
-    policy_version: z.literal(EFFECTIVE_POLICY_VERSION),
+    policy_version: z.literal(LEGACY_POLICY_VERSION_1_0_3),
     supersedes: NonEmptyStringSchema,
     effective_date: IsoDateSchema.nullable(),
     timezone: NonEmptyStringSchema,
@@ -500,7 +499,7 @@ const ReleaseTrainV1_0_4Schema = z
 export const ReleasePolicyV1_0_4Schema = z
   .object({
     policy_id: z.literal("ai-dev-team-release-governance"),
-    policy_version: z.literal(POLICY_VERSION_1_0_4),
+    policy_version: z.literal(EFFECTIVE_POLICY_VERSION),
     supersedes: NonEmptyStringSchema,
     effective_date: IsoDateSchema.nullable(),
     timezone: NonEmptyStringSchema.refine(isValidIanaTimezone, {
@@ -540,8 +539,8 @@ export type ReleasePolicy = ReleasePolicyV1_0_2 | ReleasePolicyV1_0_3 | ReleaseP
 export type ParseReleasePolicyResult =
   | {
       readonly ok: true;
-      readonly policy: ReleasePolicyV1_0_3 | ReleasePolicyV1_0_4;
-      readonly version: SupportedEffectivePolicyVersion;
+      readonly policy: ReleasePolicyV1_0_4;
+      readonly version: EffectivePolicyVersion;
     }
   | {
       readonly ok: false;
@@ -553,7 +552,7 @@ export type ParseReleasePolicyV1_0_3Result =
   | {
       readonly ok: true;
       readonly policy: ReleasePolicyV1_0_3;
-      readonly version: EffectivePolicyVersion;
+      readonly version: typeof LEGACY_POLICY_VERSION_1_0_3;
     }
   | {
       readonly ok: false;
@@ -565,7 +564,7 @@ export type ParseReleasePolicyV1_0_4Result =
   | {
       readonly ok: true;
       readonly policy: ReleasePolicyV1_0_4;
-      readonly version: PolicyVersion1_0_4;
+      readonly version: EffectivePolicyVersion;
     }
   | {
       readonly ok: false;
@@ -657,7 +656,7 @@ export function validatePolicy104OverridesAtNow(
 
 /**
  * Pure versioned release policy parser (fail-closed).
- * By default accepts `SUPPORTED_EFFECTIVE_POLICY_VERSIONS` ("1.0.3", "1.0.4") unless `allowedVersions` is supplied.
+ * By default only accepts `EFFECTIVE_POLICY_VERSION` ("1.0.4") unless `allowedVersions` is supplied.
  */
 export function parseReleasePolicy(raw: unknown): ParseReleasePolicyResult;
 export function parseReleasePolicy(
@@ -698,7 +697,7 @@ export function parseReleasePolicy(
     };
   }
 
-  if (rawVersion === POLICY_VERSION_1_0_4) {
+  if (rawVersion === EFFECTIVE_POLICY_VERSION) {
     const parsed104 = ReleasePolicyV1_0_4Schema.safeParse(raw);
     if (!parsed104.success) {
       return formatSchemaFailure(parsed104.error);
@@ -716,7 +715,7 @@ export function parseReleasePolicy(
     };
   }
 
-  if (rawVersion === EFFECTIVE_POLICY_VERSION) {
+  if (rawVersion === LEGACY_POLICY_VERSION_1_0_3) {
     const parsed103 = ReleasePolicyV1_0_3Schema.safeParse(raw);
     if (!parsed103.success) {
       return formatSchemaFailure(parsed103.error);
@@ -741,12 +740,12 @@ export function parseReleasePolicy(
 }
 
 /**
- * Pure strict parser for v1.0.3 release policy (fail-closed).
+ * Pure strict parser for archived v1.0.3 release policy (fail-closed).
  */
 export function parseReleasePolicyV1_0_3(raw: unknown): ParseReleasePolicyV1_0_3Result {
-  const res = parseReleasePolicy(raw, { allowedVersions: [EFFECTIVE_POLICY_VERSION] });
+  const res = parseReleasePolicy(raw, { allowedVersions: [LEGACY_POLICY_VERSION_1_0_3] });
   if (!res.ok) return res;
-  if (res.policy.policy_version !== EFFECTIVE_POLICY_VERSION) {
+  if (res.policy.policy_version !== LEGACY_POLICY_VERSION_1_0_3) {
     return {
       ok: false,
       reason: "policy_version_unsupported",
@@ -768,11 +767,11 @@ export function parseReleasePolicyV1_0_4(
   options?: { now?: Date },
 ): ParseReleasePolicyV1_0_4Result {
   const res = parseReleasePolicy(raw, {
-    allowedVersions: [POLICY_VERSION_1_0_4],
+    allowedVersions: [EFFECTIVE_POLICY_VERSION],
     ...(options?.now !== undefined ? { now: options.now } : {}),
   });
   if (!res.ok) return res;
-  if (res.policy.policy_version !== POLICY_VERSION_1_0_4) {
+  if (res.policy.policy_version !== EFFECTIVE_POLICY_VERSION) {
     return {
       ok: false,
       reason: "policy_version_unsupported",
@@ -848,7 +847,7 @@ export function resolveProjectTrainConfig(
     };
   }
 
-  if (policy.policy_version === EFFECTIVE_POLICY_VERSION) {
+  if (policy.policy_version === LEGACY_POLICY_VERSION_1_0_3) {
     const globalWindows = [...policy.release_train.execution_windows_local];
     return {
       ok: true,
@@ -861,7 +860,7 @@ export function resolveProjectTrainConfig(
     };
   }
 
-  if (policy.policy_version === POLICY_VERSION_1_0_4) {
+  if (policy.policy_version === EFFECTIVE_POLICY_VERSION) {
     const validated = validatePolicy104OverridesAtNow(policy, now);
     if (!validated.ok) {
       return { ok: false, reason: "policy_invalid" };
@@ -917,7 +916,7 @@ export function resolveProjectTrainConfig(
 export function getTrainWindows(policy: ReleasePolicy): string[] | null {
   if (
     policy.policy_version === EFFECTIVE_POLICY_VERSION ||
-    policy.policy_version === POLICY_VERSION_1_0_4
+    policy.policy_version === LEGACY_POLICY_VERSION_1_0_3
   ) {
     const windows = policy.release_train.execution_windows_local;
     if (!Array.isArray(windows) || windows.length === 0) {

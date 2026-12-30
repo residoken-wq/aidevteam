@@ -33,7 +33,7 @@ const tmpDirs: string[] = [];
 function writeTempPolicy(
   filename: string,
   mutator?: (draft: Record<string, unknown>) => void,
-  base: Record<string, unknown> = RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
+  base: Record<string, unknown> = RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
 ): string {
   const dir = mkdtempSync(path.join(tmpdir(), "p6-03-"));
   tmpDirs.push(dir);
@@ -61,7 +61,7 @@ function makeManifest(overrides: Partial<ReleaseManifestV1> = {}): ReleaseManife
     pull_requests: [301],
     migrations: [],
     rollback_plan: "Roll back image digest.",
-    policy_version: "1.0.3",
+    policy_version: "1.0.4",
     ...overrides,
   };
 }
@@ -297,7 +297,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(rows.rowCount).toBe(0);
   });
 
-  it("3. requires --window on 1.0.3, opens once with --window, audits, and refuses duplicate same window without inserting a second row", async () => {
+  it("3. requires --window on 1.0.4, opens once with --window, audits, and refuses duplicate same window without inserting a second row", async () => {
     const validPolicyPath = writeTempPolicy("policy-valid.yaml");
 
     const missingWindow = runTrainCli(
@@ -565,19 +565,24 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(lines[1]).toContain("date=2026-12-04 state=open manifest=none window=17:00");
   });
 
-  it("8. enforces 1.0.3 multi-window rules (09:00 & 17:00) via CLI, rejects missing/unknown/duplicate/3rd window, and rejects archived 1.0.2", async () => {
+  it("8. enforces 1.0.4 multi-window rules (09:00 & 17:00) via CLI, rejects missing/unknown/duplicate/3rd window, and rejects archived 1.0.2 and 1.0.3", async () => {
     const policy102Path = writeTempPolicy(
       "policy-102-archived.yaml",
       undefined,
       RELEASE_POLICY_V1_0_2_FIXTURE as unknown as Record<string, unknown>,
     );
     const policy103Path = writeTempPolicy(
-      "policy-103-win.yaml",
+      "policy-103-archived.yaml",
       undefined,
       RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
     );
+    const policy104Path = writeTempPolicy(
+      "policy-104-win.yaml",
+      undefined,
+      RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
+    );
 
-    // 1.0.2 is archived (not effective): the CLI must refuse it, fail closed (CLAUDE.md §1).
+    // 1.0.2 and 1.0.3 are archived (not effective): the CLI must refuse both, fail closed (CLAUDE.md §1).
     const cli102 = runTrainCli(
       ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "14:00"],
       { APPROVAL_POLICY_FILE: policy102Path },
@@ -585,7 +590,14 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(cli102.status).toBe(1);
     expect(cli102.stdout.trim()).toBe("refused reason=policy_version_unsupported");
 
-    const open103 = (
+    const cli103 = runTrainCli(
+      ["open", "org-train-b", "proj-train-b", String(ALLOWLISTED_USER_ID), "--window", "09:00"],
+      { APPROVAL_POLICY_FILE: policy103Path },
+    );
+    expect(cli103.status).toBe(1);
+    expect(cli103.stdout.trim()).toBe("refused reason=policy_version_unsupported");
+
+    const open104 = (
       policyFilePath: string,
       window?: string,
     ): { status: number | null; stdout: string } => {
@@ -596,24 +608,24 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       return runTrainCli(args, { APPROVAL_POLICY_FILE: policyFilePath });
     };
 
-    // 1.0.3 requires --window when > 1 window configured
-    const missingWin103 = open103(policy103Path);
-    expect(missingWin103.status).toBe(1);
-    expect(missingWin103.stdout.trim()).toBe("refused reason=train_window_required");
+    // 1.0.4 requires --window when > 1 global window configured
+    const missingWin104 = open104(policy104Path);
+    expect(missingWin104.status).toBe(1);
+    expect(missingWin104.stdout.trim()).toBe("refused reason=train_window_required");
 
-    // 1.0.3 rejects window not in policy
-    const unknownWin103 = open103(policy103Path, "11:00");
-    expect(unknownWin103.status).toBe(1);
-    expect(unknownWin103.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
+    // 1.0.4 rejects window not in policy
+    const unknownWin104 = open104(policy104Path, "11:00");
+    expect(unknownWin104.status).toBe(1);
+    expect(unknownWin104.stdout.trim()).toBe("refused reason=train_window_not_in_policy");
 
-    // 1.0.3 opens two trains on the same date with different windows (09:00 and 17:00)
-    const open0900 = open103(policy103Path, "09:00");
+    // 1.0.4 opens two trains on the same date with different windows (09:00 and 17:00)
+    const open0900 = open104(policy104Path, "09:00");
     expect(open0900.status).toBe(0);
     expect(open0900.stdout.trim()).toMatch(
       /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=09:00 state=open$/,
     );
 
-    const open1400 = open103(policy103Path, "17:00");
+    const open1400 = open104(policy104Path, "17:00");
     expect(open1400.status).toBe(0);
     expect(open1400.stdout.trim()).toMatch(
       /^opened train=[0-9a-f-]+ date=\d{4}-\d{2}-\d{2} window=17:00 state=open$/,
@@ -632,8 +644,8 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
       train_window: "09:00",
     });
 
-    // 1.0.3 refuses opening the same window again
-    const dup0900 = open103(policy103Path, "09:00");
+    // 1.0.4 refuses opening the same window again
+    const dup0900 = open104(policy104Path, "09:00");
     expect(dup0900.status).toBe(1);
     expect(dup0900.stdout.trim()).toBe("refused reason=train_window_already_exists");
 
@@ -651,15 +663,15 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
     expect(pgCode(dbDupErr)).toBe("23505");
     expect(String(dbDupErr)).toMatch(/release_trains_project_date_window_unique/);
 
-    // 1.0.3 refuses a 3rd batch on the same day even if policy window list is changed to another time
+    // 1.0.4 refuses a 3rd batch on the same day even if policy window list is changed to another time
     const thirdWindowPolicy = writeTempPolicy(
-      "policy-103-third.yaml",
+      "policy-104-third.yaml",
       (draft) => {
         (draft.release_train as Record<string, unknown>).execution_windows_local = ["09:00", "18:00"];
       },
-      RELEASE_POLICY_V1_0_3_FIXTURE as unknown as Record<string, unknown>,
+      RELEASE_POLICY_V1_0_4_FIXTURE as unknown as Record<string, unknown>,
     );
-    const thirdBatch = open103(thirdWindowPolicy, "18:00");
+    const thirdBatch = open104(thirdWindowPolicy, "18:00");
     expect(thirdBatch.status).toBe(1);
     expect(thirdBatch.stdout.trim()).toBe("refused reason=train_daily_limit_exceeded");
 
@@ -673,7 +685,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         trainManifestB.digest,
         String(ALLOWLISTED_USER_ID),
       ],
-      { APPROVAL_POLICY_FILE: policy103Path },
+      { APPROVAL_POLICY_FILE: policy104Path },
     );
     expect(ambigAttach.status).toBe(1);
 
@@ -688,7 +700,7 @@ describe("release trains CLI & DB constraints (P6-03)", { timeout: 120_000 }, ()
         "--window",
         "17:00",
       ],
-      { APPROVAL_POLICY_FILE: policy103Path },
+      { APPROVAL_POLICY_FILE: policy104Path },
     );
     expect(attach1400.status).toBe(0);
     expect(attach1400.stdout.trim()).toContain("window=17:00 state=manifest_attached");

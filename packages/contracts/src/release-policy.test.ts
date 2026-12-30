@@ -37,28 +37,28 @@ type PolicyDraft = Record<
 >;
 
 function cloneFixture(): Record<string, unknown> {
-  return structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>;
+  return structuredClone(RELEASE_POLICY_V1_0_4_FIXTURE) as unknown as Record<string, unknown>;
 }
 
-function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_3 {
+function parseValidPolicy(mutator?: (draft: Record<string, unknown>) => void): ReleasePolicyV1_0_4 {
   const draft = cloneFixture();
   mutator?.(draft);
-  const res = parseReleasePolicyV1_0_3(draft);
+  const res = parseReleasePolicyV1_0_4(draft);
   expect(res.ok).toBe(true);
   if (!res.ok) throw new Error(`Expected valid policy, got ${res.reason}`);
   return res.policy;
 }
 
-describe("parseReleasePolicy (v1.0.3)", () => {
-  it("1. accepts the v1.0.3 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
-    expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.3");
+describe("parseReleasePolicy (v1.0.4)", () => {
+  it("1. accepts the v1.0.4 fixture and exports EFFECTIVE_POLICY_VERSION and KNOWN_POLICY_VERSIONS", () => {
+    expect(EFFECTIVE_POLICY_VERSION).toBe("1.0.4");
     expect(POLICY_VERSION_1_0_4).toBe("1.0.4");
     expect(KNOWN_POLICY_VERSIONS).toEqual(["1.0.1", "1.0.2", "1.0.3", "1.0.4"]);
     const res = parseReleasePolicy(cloneFixture());
     expect(res.ok).toBe(true);
     if (res.ok) {
-      expect(res.version).toBe("1.0.3");
-      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_3_FIXTURE);
+      expect(res.version).toBe("1.0.4");
+      expect(res.policy).toEqual(RELEASE_POLICY_V1_0_4_FIXTURE);
     }
   });
 
@@ -87,13 +87,15 @@ describe("parseReleasePolicy (v1.0.3)", () => {
     if (!r2.ok) expect(r2.reason).toBe("policy_version_missing");
   });
 
-  it.each(["1.0.1", "1.0.2", "2.0.0", "1.0.3 "])(
+  it.each(["1.0.1", "1.0.2", "1.0.3", "2.0.0", "1.0.4 "])(
     "4. returns policy_version_unsupported for version %j (fail closed for non-effective versions)",
     (version) => {
       const draft =
         version === "1.0.2"
           ? (structuredClone(RELEASE_POLICY_V1_0_2_FIXTURE) as unknown as Record<string, unknown>)
-          : cloneFixture();
+          : version === "1.0.3"
+            ? (structuredClone(RELEASE_POLICY_V1_0_3_FIXTURE) as unknown as Record<string, unknown>)
+            : cloneFixture();
       draft.policy_version = version;
       const res = parseReleasePolicy(draft);
       expect(res.ok).toBe(false);
@@ -213,7 +215,7 @@ describe("parseReleasePolicy (v1.0.3)", () => {
   });
 });
 
-describe("parseReleasePolicy: pinned safety literals (v1.0.3)", () => {
+describe("parseReleasePolicy: pinned safety literals (v1.0.4)", () => {
   const weakenings: Array<[string, (d: Record<string, unknown>) => void]> = [
     ["policy_id='other-policy'", (d) => { d.policy_id = "other-policy"; }],
     ["owner_decision.sev1_sev2_requires_separate_owner_approval=false", (d) => { (d as PolicyDraft).owner_decision.sev1_sev2_requires_separate_owner_approval = false; }],
@@ -258,7 +260,7 @@ describe("parseReleasePolicy: pinned safety literals (v1.0.3)", () => {
   );
 });
 
-describe("evaluateReleaseGates (v1.0.3)", () => {
+describe("evaluateReleaseGates (v1.0.4)", () => {
   const allTrainGatesTrue = {
     pull_request_checks_passed: true,
     claude_review_status_passed: true,
@@ -270,11 +272,11 @@ describe("evaluateReleaseGates (v1.0.3)", () => {
     owner_approval_valid: true,
   };
 
-  it("evaluates all 8 v1.0.3 release_train gates without staging_verified and with no execution time blocker", () => {
+  it("evaluates all 8 v1.0.4 release_train gates without staging_verified and with no execution time blocker", () => {
     const policy = parseValidPolicy();
     const eligible = evaluateReleaseGates(policy, "release_train", allTrainGatesTrue);
     expect(eligible.eligible).toBe(true);
-    expect(eligible.policyVersion).toBe("1.0.3");
+    expect(eligible.policyVersion).toBe("1.0.4");
     expect(eligible.blockers).toEqual([]);
     expect(eligible.gates).toHaveLength(8);
     expect(eligible.gates.some((g) => g.gate === "staging_verified")).toBe(false);
@@ -371,7 +373,7 @@ describe("evaluateReleaseGates (v1.0.3)", () => {
   });
 });
 
-describe("evaluatePostDeployGates (v1.0.3)", () => {
+describe("evaluatePostDeployGates (v1.0.4)", () => {
   it("evaluates release_train.post_deploy_gates and fails when uat_signed_off is missing or false", () => {
     const policy = parseValidPolicy();
 
@@ -380,7 +382,7 @@ describe("evaluatePostDeployGates (v1.0.3)", () => {
       uat_signed_off: true,
     });
     expect(ok.passed).toBe(true);
-    expect(ok.policyVersion).toBe("1.0.3");
+    expect(ok.policyVersion).toBe("1.0.4");
     expect(ok.blockers).toEqual([]);
     expect(ok.gates).toHaveLength(2);
 
@@ -409,7 +411,7 @@ describe("evaluatePostDeployGates (v1.0.3)", () => {
   });
 });
 
-describe("classifyHighRiskTriggers (v1.0.3)", () => {
+describe("classifyHighRiskTriggers (v1.0.4)", () => {
   it("classifies the 8 known triggers including payment_or_billing and multi_tenant_isolation, and fails closed on unknown triggers", () => {
     const policy = parseValidPolicy();
 
@@ -436,7 +438,7 @@ describe("classifyHighRiskTriggers (v1.0.3)", () => {
     const relaxedFlagPolicy = {
       ...policy,
       high_risk_changes: { ...policy.high_risk_changes, require_separate_owner_approval: false },
-    } as unknown as ReleasePolicyV1_0_3;
+    } as unknown as ReleasePolicyV1_0_4;
     expect(classifyHighRiskTriggers(relaxedFlagPolicy, ["unknown_new_trigger"])).toEqual({
       known: [],
       unknown: ["unknown_new_trigger"],
@@ -469,7 +471,7 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
 
     const withoutTol = clonePolicy103();
     delete (withoutTol.release_train as Record<string, unknown>).early_deploy_tolerance_minutes;
-    const resTol = parseReleasePolicy(withoutTol);
+    const resTol = parseReleasePolicyV1_0_3(withoutTol);
     expect(resTol.ok).toBe(true);
     if (resTol.ok) {
       expect(resTol.policy.release_train.early_deploy_tolerance_minutes).toBe(0);
@@ -617,6 +619,11 @@ describe("parseReleasePolicyV1_0_3 & getTrainWindows (P6-03B / P6-01c)", () => {
     const unknownVer = clonePolicy103();
     unknownVer.policy_version = "1.0.4";
     expect(parseReleasePolicyV1_0_3(unknownVer)).toMatchObject({
+      ok: false,
+      reason: "policy_version_unsupported",
+    });
+
+    expect(parseReleasePolicy(clonePolicy103())).toMatchObject({
       ok: false,
       reason: "policy_version_unsupported",
     });

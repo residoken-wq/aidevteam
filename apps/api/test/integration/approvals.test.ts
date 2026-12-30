@@ -3,7 +3,6 @@ import { RequestMethod } from "@nestjs/common";
 import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import {
   ApprovalQueuesResponseSchema,
-  RELEASE_POLICY_V1_0_3_FIXTURE,
   RELEASE_POLICY_V1_0_4_FIXTURE,
   computeReleaseManifestDigest,
   type ReleaseManifestV1,
@@ -484,9 +483,9 @@ describe("P6-06b GET /approvals/queues", () => {
       )
     ).rows[0]!.id;
 
-    const approverId = RELEASE_POLICY_V1_0_3_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
+    const approverId = RELEASE_POLICY_V1_0_4_FIXTURE.approval_channel.allowed_approver_user_ids[0]!;
 
-    // 1. Valid 1.0.3 manifest in Org A (fresh production approval within 120m TTL)
+    // 1. Valid 1.0.4 manifest in Org A (fresh production approval within 120m TTL)
     const validManifest: ReleaseManifestV1 = {
       manifest_version: 1,
       project_slug: projASlug,
@@ -498,7 +497,7 @@ describe("P6-06b GET /approvals/queues", () => {
       pull_requests: [101],
       migrations: [],
       rollback_plan: "Roll back to previous version.",
-      policy_version: "1.0.3",
+      policy_version: "1.0.4",
     };
     validManifestDigest = computeReleaseManifestDigest(validManifest);
 
@@ -531,7 +530,7 @@ describe("P6-06b GET /approvals/queues", () => {
       ],
     );
 
-    // 2. Expired 1.0.3 manifest in Org A (decided 4 hours ago > 120m TTL)
+    // 2. Expired 1.0.4 manifest in Org A (decided 4 hours ago > 120m TTL)
     const expiredManifest: ReleaseManifestV1 = {
       manifest_version: 1,
       project_slug: projASlug,
@@ -543,7 +542,7 @@ describe("P6-06b GET /approvals/queues", () => {
       pull_requests: [100],
       migrations: [],
       rollback_plan: "Roll back expired.",
-      policy_version: "1.0.3",
+      policy_version: "1.0.4",
     };
     expiredManifestDigest = computeReleaseManifestDigest(expiredManifest);
 
@@ -787,7 +786,7 @@ describe("P6-06b GET /approvals/queues", () => {
     }
   });
 
-  it("returns empty project_train_overrides under 1.0.3", async () => {
+  it("returns empty project_train_overrides under default 1.0.4 (project_overrides: [])", async () => {
     const resA = await qApi().get("/approvals/queues").set("Cookie", as("viewerA")).expect(200);
     expect(resA.body.project_train_overrides).toEqual([]);
   });
