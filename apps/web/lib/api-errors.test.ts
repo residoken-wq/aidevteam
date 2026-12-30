@@ -52,7 +52,58 @@ describe("apiErrorMessage", () => {
 
   it("has fixed messages for auth errors and garbage bodies", () => {
     expect(apiErrorMessage(403, null)).toMatch(/không có quyền/);
+    expect(apiErrorMessage(404, null)).toBe("Không tìm thấy.");
     expect(apiErrorMessage(500, "<script>")).toBe("Có lỗi xảy ra. Vui lòng thử lại.");
+  });
+});
+
+describe("assisted run errors", () => {
+  it("maps invalid_pr_url with expected URL format", () => {
+    expect(
+      apiErrorMessage(422, { statusCode: 422, message: "invalid_pr_url", reason: "malformed_pr_url" }),
+    ).toMatch(/https:\/\/github\.com\/<owner>\/<repo>\/pull\//);
+  });
+
+  it("maps project_repo_not_linked with next step to link repo", () => {
+    expect(
+      apiErrorMessage(422, { statusCode: 422, message: "project_repo_not_linked", reason: "project_repo_not_linked" }),
+    ).toMatch(/liên kết repository.*GitHub/i);
+  });
+
+  it("maps pr_repo_mismatch with next step to check PR or repo link", () => {
+    expect(
+      apiErrorMessage(422, { statusCode: 422, message: "pr_repo_mismatch", reason: "repo_mismatch" }),
+    ).toMatch(/không thuộc repository đã liên kết/i);
+  });
+
+  it("maps run_not_assisted with next step to create assisted run", () => {
+    expect(
+      apiErrorMessage(409, { statusCode: 409, message: "run_not_assisted" }),
+    ).toMatch(/không ở chế độ assisted/i);
+  });
+
+  it("maps run_not_linkable with next step to reload or create new run", () => {
+    expect(
+      apiErrorMessage(409, { statusCode: 409, message: "run_not_linkable" }),
+    ).toMatch(/RUNNING/);
+  });
+
+  it("maps project_not_found with next step", () => {
+    expect(
+      apiErrorMessage(404, { statusCode: 404, message: "project_not_found" }),
+    ).toMatch(/Không tìm thấy dự án/);
+  });
+
+  it("maps task_not_found with next step", () => {
+    expect(
+      apiErrorMessage(404, { statusCode: 404, message: "task_not_found" }),
+    ).toMatch(/Không tìm thấy task/);
+  });
+
+  it("maps run_not_found with next step", () => {
+    expect(
+      apiErrorMessage(404, { statusCode: 404, message: "run_not_found" }),
+    ).toMatch(/Không tìm thấy lượt chạy/);
   });
 });
 

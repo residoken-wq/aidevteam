@@ -79,6 +79,7 @@ export class AgentMonitorService {
            LEFT JOIN worker_instances wi ON wi.id = ar.lease_owner
           WHERE ar.org_id = $1
             AND ar.status IN ('QUEUED', 'RUNNING')
+            AND ar.execution_mode = 'worker' -- assisted runs (MO-16C) have no worker, lease or heartbeat
           ORDER BY ar.queued_at ASC, ar.id ASC
           LIMIT $2`,
         [orgId, MONITOR_ACTIVE_RUNS_LIMIT],

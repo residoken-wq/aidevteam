@@ -1,6 +1,6 @@
-# Hướng dẫn sử dụng AI Dev Team Control Center (P9-02B)
+# Hướng dẫn sử dụng AI Dev Team Control Center (P9-02C)
 
-> Ngày: 28/12/2026 · Trạng thái: `DRAFT — chờ người review`.
+> Ngày: 29/12/2026 · Trạng thái: `DRAFT — chờ người review`.
 > Phạm vi: các màn hình **đang có trong code** `apps/web/app` tại thời điểm viết. Quyền đối chiếu với
 > [RBAC_MATRIX.md](../governance/RBAC_MATRIX.md) (nguồn sự thật trong code: `packages/contracts/src/rbac.ts`) và
 > danh sách màn hình trong [UX_FLOWS.md](../ux/UX_FLOWS.md). Chỗ chưa kiểm chứng được ghi `UNVERIFIED`.
@@ -123,6 +123,7 @@ Trang dự án có thanh tab dùng chung:
 | Hợp đồng | `/projects/:slug/contracts` | `task:read` / `task:write` | Lọc hợp đồng `pending`/`stale`/`approved`/`missing`/`all`; người có `task:write` duyệt trực tiếp; cảnh báo chất lượng |
 | Worker | `/projects/:slug/workers` | `worker:read` / `worker:write` | Worker gắn với dự án, trạng thái kết nối live, hướng dẫn kết nối VPS runner |
 | GitHub | `/projects/:slug/github` | `project:read`; gắn/gỡ repo cần `project:repo_link` (org_admin) | Thẻ trạng thái kết nối GitHub, gắn/gỡ repo, **Đồng bộ từ GitHub** thủ công cho PR/issue |
+| Tài liệu phát hành | `/projects/:slug/docs-drafts` | xem `docs_draft:read` (org_admin, maintainer, viewer); sinh/rà soát `org_admin`, `maintainer`; xuất bản chỉ `org_admin` | Bản nháp ghi chú phát hành, FAQ và đối chiếu tài liệu bằng AI (mục 4.13; mặc định đang tắt) |
 | Thành viên dự án | `/projects/:slug/members` | `project:assign` (org_admin) | Giao/gỡ quyền `read`/`write` của `project_member` trên dự án |
 
 Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyền cho GitHub App không tự hiện; bấm
@@ -133,9 +134,10 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 - **Kanban** (`/projects/:slug/tasks`): tạo task; kéo thả thẻ giữa các cột. Chuyển trạng thái không hợp lệ (theo
   `docs/architecture/STATE_MACHINES.md`) sẽ được hoàn tác kèm thông báo.
 - **Chi tiết task** (`/projects/:slug/tasks/:number`): mô tả, phụ thuộc, PR và review liên quan, khối
-  **Giao việc cho agent** 3 bước (chọn worker → kiểm tra → giao việc). Với worker `remote_coding`, nút giao việc bị
-  **khoá** cho tới khi hợp đồng task ở trạng thái `Đã duyệt`; worker `mock` không bị khoá. Giao việc cần
-  `dispatch:execute`.
+  **Giao việc cho agent** 3 bước (`1. Hợp đồng` → `2. Giao cho worker` → `3. Lượt chạy`). Với worker `remote_coding`,
+  nút **Giao việc** bị **khoá** cho tới khi hợp đồng task ở trạng thái `Đã duyệt`; worker `mock` không bị khoá. Giao
+  việc cần `dispatch:execute`. Ngay dưới form giao worker là mục chạy chế độ **assisted** trên máy cá nhân (mục
+  4.12).
 - **Hợp đồng của task** (`/projects/:slug/tasks/:number/contract`): soạn/sửa hợp đồng, duyệt, tạo GitHub issue, xem
   trước prompt gửi agent. Sửa hợp đồng đã duyệt sẽ hiện cảnh báo và hộp xác nhận; sau khi lưu, hợp đồng tự về
   `Chờ duyệt` và phải duyệt lại. Chi tiết: [CONTRACT_LIFECYCLE.md](../ux/CONTRACT_LIFECYCLE.md).
@@ -151,7 +153,8 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 - **Quyền:** xem `run:read` (mọi vai trò); huỷ lượt chạy cần `dispatch:execute`.
 - **Danh sách** (`/runs`): lọc theo trạng thái, dự án, worker; huỷ lượt chạy đang chờ/đang chạy.
 - **Chi tiết** (`/runs/:id`): trạng thái, log dạng văn bản đã che thông tin nhạy cảm, khối **Kết quả & việc tiếp
-  theo**, nút làm mới, nút huỷ (khi được phép).
+  theo**, nút làm mới, nút **Hủy** (khi lượt chạy đang `QUEUED` hoặc `RUNNING` và có quyền `dispatch:execute`). Với
+  lượt chạy chế độ **assisted**, trang hiển thị thêm khối **Thực thi chế độ assisted** (mục 4.12).
 - **Patch agent đề xuất:** khi agent đề xuất sửa mã nguồn, trang hiển thị tóm tắt, danh sách file, cảnh báo nếu có nội
   dung giống secret đã bị che, nút sao chép / tải file `.patch`. Người dùng tự kiểm tra (`git apply --check` rồi
   `git apply`) và tự áp dụng; hệ thống không tự áp dụng patch.
@@ -210,6 +213,129 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 - **Quyền:** xem `member:read`, gán/gỡ `member:write` (đều chỉ org_admin).
 - **Thao tác:** **Gán vai trò** cho thành viên bằng GitHub User ID; **Gỡ** từng vai trò. Người được gán phải có trong
   allowlist đăng nhập; nếu chưa có, API từ chối (`user_not_allowlisted`).
+
+### 4.12 Chế độ chạy assisted — tự chạy trên máy cá nhân (`/projects/:slug/tasks/:number`, `/runs/:id`)
+
+Khi không dùng worker/API tự động trên server, bạn có thể tạo một lượt chạy chế độ **assisted** để tự chạy công cụ AI
+trên máy cá nhân, mở Pull Request trên GitHub rồi gắn link PR lại vào Control Center. Server không gọi LLM API, không
+chạy tiến trình CLI và không tính chi phí ngân sách server.
+
+- **Ai được phép làm:**
+  - **Tạo lượt chạy assisted, gắn link PR, huỷ lượt chạy:** người có quyền `dispatch:execute` (`org_admin`, `maintainer`,
+    hoặc `project_member` được giao quyền ghi trên dự án), khi dự án chưa lưu trữ. `viewer` không thao tác được.
+  - **Xem lượt chạy và đọc brief:** mọi vai trò có quyền `run:read` (`org_admin`, `maintainer`, `viewer`, và
+    `project_member` được giao dự án).
+
+**Các bước thực hiện:**
+
+1. **Tạo lượt chạy assisted từ task (`/projects/:slug/tasks/:number`):**
+   - Điều kiện: task đang ở trạng thái **Cần làm** (`TODO`) hoặc **Đang làm** (`IN_PROGRESS`), không bị chặn bởi task
+     phụ thuộc, và chưa có lượt chạy nào đang `QUEUED` hoặc `RUNNING`. Chế độ này không bắt buộc phải chọn worker hay
+     duyệt hợp đồng trước như worker `remote_coding`.
+   - Tại khối **Giao việc cho agent** → bước **2. Giao cho worker**, ngay dưới dòng *"Hoặc tự chạy trên máy cá nhân
+     (không gọi LLM API / không tốn ngân sách server):"* là ô chọn **Công cụ chạy local** với 3 lựa chọn:
+     `Claude Code CLI`, `Codex CLI`, hoặc `Antigravity (agy)`.
+   - Chọn công cụ rồi bấm **Giao chế độ assisted** (nút đổi sang `Đang tạo...` khi đang gửi).
+   - Hệ thống tạo lượt chạy ở trạng thái **Đang chạy** (`RUNNING`), chuyển task từ **Cần làm** sang **Đang làm** (nếu
+     đang ở `TODO`), và mở trang chi tiết lượt chạy `/runs/:id`.
+
+2. **Đọc và sao chép brief (`/runs/:id`):**
+   - Trên trang chi tiết lượt chạy có khối **Thực thi chế độ assisted** (kèm nhãn công cụ `claude_code` / `codex` /
+     `agy`) và mục **Task brief an toàn (đã lọc secret)**.
+   - Brief chứa tiêu đề, mô tả, tiêu chí nghiệm thu của hợp đồng (nếu có) đã lọc secret/PII, tên repo gắn với dự án,
+     tên nhánh gợi ý (`ai/<mã-dự-án>-task-<số-task>`) và các nhắc nhở bắt buộc (chỉ dùng mã nguồn repo đã được PACE
+     duyệt, không đăng nhập tài khoản subscription cá nhân trên server, không đưa secret hoặc dữ liệu khách hàng vào
+     công cụ AI, đẩy lên nhánh `ai/*` và qua CI + review của người).
+   - Bấm **Sao chép brief** để chép nhanh vào clipboard (nút báo **Đã sao chép**, **Đã chọn — nhấn Ctrl+C**, hoặc
+     **Không thể sao chép** tuỳ trình duyệt).
+
+3. **Tự chạy công cụ trên máy cá nhân và mở Pull Request:**
+   - Mở công cụ đã chọn trên máy của bạn và làm việc theo brief vừa sao chép.
+   - Đẩy commit lên nhánh `ai/*` trên repository GitHub đã gắn với dự án và mở Pull Request trên GitHub.
+
+4. **Gắn link PR vào lượt chạy (`/runs/:id`):**
+   - Khi lượt chạy đang ở trạng thái **Đang chạy** (`RUNNING`) và bạn có quyền `dispatch:execute`, dưới phần brief có
+     trường **Gắn link Pull Request sau khi đẩy nhánh ai/*** (gợi ý `https://github.com/owner/repo/pull/123`).
+   - Dán đúng URL PR trên GitHub (`https://github.com/<owner>/<repo>/pull/<số>`) thuộc repo đã gắn với dự án rồi bấm
+     **Gắn link PR** (khi đang gửi hiện `Đang gắn...`).
+   - Khi hợp lệ: link hiện ở mục **Pull Request đã gắn**, lượt chạy chuyển sang **Thành công** (`SUCCEEDED`), và task
+     chuyển sang **Đang review** (`IN_REVIEW`) nếu đang ở `IN_PROGRESS`.
+
+5. **Huỷ lượt chạy khi không còn cần (`/runs/:id` hoặc `/runs`):**
+   - Khi lượt chạy đang ở trạng thái **Đang chờ worker** (`QUEUED`) hoặc **Đang chạy** (`RUNNING`), người có quyền
+     `dispatch:execute` bấm nút **Hủy** trên trang `/runs/:id` hoặc ở cột **Thao tác** tại `/runs`.
+   - Hộp thoại **Xác nhận hủy lượt chạy** hiện ra; bấm **Xác nhận hủy** để huỷ (hoặc **Không** để giữ nguyên). Lượt chạy
+     chuyển sang **Đã huỷ** (`CANCELLED`). Việc huỷ lượt chạy không tự đưa task từ `IN_PROGRESS` quay lại `TODO`; sau khi
+     huỷ, bạn có thể quay về trang task để tạo lượt chạy mới nếu task vẫn ở `TODO` hoặc `IN_PROGRESS`.
+
+**Ý nghĩa các thông báo lỗi thường gặp (assisted run & huỷ lượt chạy):**
+
+| Thông báo trên giao diện / mã lỗi | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| *"Chỉ có thể chạy task ở trạng thái Cần làm hoặc Đang làm."* (`task_not_dispatchable`) | Task đang ở trạng thái khác (`Backlog`, `Đang review`, `Hoàn thành`, `Đã hủy`) | Đưa task về `Cần làm` hoặc `Đang làm` nếu cần chạy lại |
+| *"Task đang bị chặn bởi các task phụ thuộc chưa hoàn thành."* (`task_blocked`) | Task có task phụ thuộc chưa `Hoàn thành` | Hoàn thành hoặc gỡ phụ thuộc của task chặn trước |
+| *"Task đang có một lượt chạy chờ hoặc đang chạy. Chờ lượt đó kết thúc hoặc hủy nó trước khi chạy lại."* (`task_run_active`) | Đã có một lượt chạy đang `QUEUED` hoặc `RUNNING` cho task này | Chờ lượt chạy hiện tại kết thúc, gắn PR (nếu đang assisted), hoặc bấm **Hủy** trước |
+| *"Chỉ có thể hủy lượt chạy đang ở hàng đợi hoặc đang chạy."* (`run_not_cancellable`) | Lượt chạy đã kết thúc (`SUCCEEDED`, `FAILED`, `CANCELLED`, `INTERRUPTED`) trước lúc xác nhận | Tải lại trang để xem trạng thái mới nhất |
+| *"Bạn không có quyền thực hiện thao tác này."* (HTTP 403) | Tài khoản thiếu quyền `dispatch:execute` hoặc không có quyền ghi trên dự án | Liên hệ `org_admin` kiểm tra vai trò hoặc quyền dự án |
+| *"Không tìm thấy dự án…"*, *"Không tìm thấy task…"*, *"Không tìm thấy lượt chạy…"* (HTTP 404) | Dự án đã lưu trữ/không tồn tại, hoặc số task / mã lượt chạy không tồn tại trong org | Kiểm tra lại org đang chọn và đường dẫn |
+| *"Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."* (HTTP 401) | Phiên làm việc đã hết hạn | Đăng nhập lại bằng GitHub |
+| *"URL Pull Request không hợp lệ…"* (`invalid_pr_url`) | URL không đúng mẫu `https://github.com/<owner>/<repo>/pull/<số>` | Chép lại URL từ trang Pull Request trên GitHub |
+| *"Dự án chưa liên kết repository GitHub nào…"* (`project_repo_not_linked`) | Dự án chưa gắn repo | Gắn repo ở tab **GitHub** của dự án rồi thử lại |
+| *"Pull Request không thuộc repository đã liên kết…"* (`pr_repo_mismatch`) | PR thuộc repo khác | Kiểm tra lại URL hoặc repo đã gắn với dự án |
+| *"Lượt chạy không còn ở trạng thái đang chạy (RUNNING)…"* (`run_not_linkable`) | Lượt chạy đã kết thúc hoặc đã huỷ | Tải lại trang, tạo lượt assisted mới nếu cần |
+
+### 4.13 Tài liệu phát hành — bản nháp AI (`/projects/:slug/docs-drafts`)
+
+Tab **Tài liệu phát hành** trong mỗi dự án giúp tạo và rà soát bản nháp release notes, FAQ và bảng đối chiếu tài
+liệu người dùng cho từng bản phát hành theo quy trình 3 trạng thái: `Bản nháp (DRAFT)` → `Đã rà soát (REVIEWED)` →
+`Đã xuất bản (PUBLISHED)`.
+
+- **Hiện tại tính năng này đang tắt mặc định:** cờ cấu hình máy chủ `DOCS_DRAFT_ENABLED` mặc định là `false` (trạng
+  thái bật trên môi trường production thực tế: `UNVERIFIED`). Khi cờ đang tắt, bạn vẫn xem được tab và danh sách (nếu
+  đã có dữ liệu), nhưng bấm **Sinh bản nháp** sẽ bị máy chủ từ chối và không tiêu tốn ngân sách AI.
+- **Nội dung do AI soạn phải có người kiểm tra:** bản nháp do AI sinh từ dữ liệu PR đã đồng bộ chỉ mang tính tham khảo.
+  Con người bắt buộc phải đọc, đối chiếu thực tế (đặc biệt khi dữ liệu PR bị cắt ngắn theo giới hạn ký tự) trước khi
+  rà soát và xuất bản.
+- **PUBLISHED chỉ đánh dấu trong Control Center:** chuyển sang `PUBLISHED` chỉ cập nhật trạng thái bản ghi trong cơ sở
+  dữ liệu; hệ thống **không** tự ghi file lên repository, **không** mở PR và **không** gửi nội dung ra bất kỳ dịch vụ
+  bên ngoài nào.
+
+**Vai trò theo từng bước:**
+
+| Bước / Thao tác | Trạng thái | Quyền & vai trò được phép | Nút / nhãn trên giao diện |
+|---|---|---|---|
+| Xem danh sách & chi tiết bản nháp | Mọi trạng thái | `docs_draft:read` (`org_admin`, `maintainer`, `viewer`; `project_member` không xem được) | Tab **Tài liệu phát hành**, lọc **Tất cả** / **Bản nháp (DRAFT)** / **Đã rà soát (REVIEWED)** / **Đã xuất bản (PUBLISHED)**, link **Xem chi tiết** |
+| Sinh bản nháp mới từ dữ liệu PR | Tạo mới ở `DRAFT` | `docs_draft:generate` (`org_admin`, `maintainer`) | Khối **Sinh bản nháp**: nhập **Phiên bản phát hành (X.Y.Z)**, **Target SHA (40 ký tự hex)** rồi bấm **Sinh bản nháp** |
+| Con người kiểm tra & rà soát | `DRAFT` → `REVIEWED` | `docs_draft:review` (`org_admin`, `maintainer`) | Nút **Đánh dấu đã rà soát** |
+| Đánh dấu đã xuất bản | `REVIEWED` → `PUBLISHED` | `docs_draft:publish` (chỉ `org_admin`; `maintainer` không thấy nút này) | Nút **Xuất bản** |
+
+**Chi tiết các trạng thái và nội dung:**
+
+- **Bản nháp (DRAFT):** luôn gắn nhãn `DRAFT — chưa được duyệt` và banner *"DRAFT — chưa được duyệt — Nội dung do AI
+  soạn thảo chỉ mang tính tham khảo, cần người rà soát trước khi đánh dấu xuất bản."* AI không có công cụ ghi và không
+  thể tự chuyển sang `REVIEWED` hoặc `PUBLISHED`.
+- **Đã rà soát (REVIEWED):** sau khi người có quyền `docs_draft:review` đối chiếu 3 phần (**1. Ghi chú phát hành**,
+  **2. Câu hỏi thường gặp (FAQ)**, **3. Bảng đối chiếu thay đổi tài liệu người dùng**) và bấm **Đánh dấu đã rà soát**.
+- **Đã xuất bản (PUBLISHED):** sau khi `org_admin` bấm **Xuất bản**; trang hiện banner *"Đã đánh dấu xuất bản trong
+  Control Center. Thao tác này chỉ cập nhật trạng thái bản ghi, không tự ghi file lên repo hay gọi GitHub."*
+- Nếu dữ liệu PR đầu vào vượt giới hạn ký tự, trang chi tiết hiện cảnh báo *"Dữ liệu PR đầu vào đã bị cắt ngắn theo
+  giới hạn ký tự trước khi gửi model; hãy đối chiếu kỹ các PR còn lại trong release."*
+
+**Ý nghĩa các thông báo lỗi thường gặp (Tài liệu phát hành):**
+
+| Thông báo trên giao diện | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| *"Bạn chưa có quyền xem bản nháp tài liệu phát hành trong tổ chức này."* | Tài khoản là `project_member` hoặc không có `docs_draft:read` | Dùng tài khoản `viewer`, `maintainer` hoặc `org_admin` |
+| *"Phiên bản phát hành phải có định dạng X.Y.Z (ví dụ 1.2.0)."* | Ô phiên bản không đúng dạng 3 cụm số `X.Y.Z` | Nhập lại đúng định dạng, ví dụ `0.16.0` |
+| *"target_sha phải gồm đúng 40 ký tự hex viết thường."* | Chuỗi SHA ngắn/dài hơn 40 ký tự hoặc có ký tự ngoài `0-9`, `a-f` | Dán đầy đủ 40 ký tự commit SHA viết thường |
+| *"Tính năng sinh bản nháp tài liệu bằng AI đang tắt trên máy chủ (DOCS_DRAFT_ENABLED=false)."* | Cờ `DOCS_DRAFT_ENABLED` trên máy chủ đang tắt | Liên hệ người vận hành nếu cần bật tính năng |
+| *"Tổ chức chưa được cấu hình ngân sách AI (org_budgets), không thể sinh bản nháp tài liệu."* | Org chưa đặt hạn mức ngân sách AI | Nhờ người vận hành cấu hình ngân sách bằng CLI (`budget org set`) |
+| *"Ngân sách AI hằng tháng của tổ chức đã vượt hạn mức, không thể sinh bản nháp tài liệu."* / *"Ngân sách tài khoản provider Anthropic đã vượt hạn mức."* / *"Ngân sách hệ thống đã vượt hạn mức."* | Hạn mức ngân sách tháng của org, provider account hoặc hệ thống đã hết | Chờ kỳ ngân sách mới hoặc nhờ người vận hành điều chỉnh hạn mức |
+| *"Tài khoản Anthropic của tổ chức đang ở chế độ Hỗ trợ (assisted), không thể gọi API sinh bản nháp tự động."* | Tài khoản Anthropic của org đang ở chế độ Hỗ trợ | `org_admin` chuyển chế độ hoặc dùng tài khoản Anthropic chế độ API (cần passkey) |
+| *"Tài khoản provider Anthropic không khả dụng hoặc chưa được duyệt."* / *"Chưa cấu hình API key Anthropic hợp lệ cho tổ chức."* | Org chưa có tài khoản Anthropic được duyệt giấy phép hoặc chưa đặt API key | Vào **Tài khoản provider** (mục 4.8) duyệt giấy phép và đặt API key |
+| *"Chưa cấu hình đơn giá cho model sinh bản nháp trên máy chủ (model_pricing_missing)."* / *"Lỗi kết nối tới Claude API khi sinh bản nháp. Vui lòng thử lại sau."* | Máy chủ thiếu bảng giá model hoặc mất kết nối tới Claude API | Báo người vận hành kiểm tra cấu hình hoặc thử lại sau |
+| *"Model AI đã từ chối sinh nội dung cho yêu cầu này."* / *"Đầu ra vượt quá giới hạn max_tokens khi sinh bản nháp."* / *"Đầu ra từ model AI không đúng định dạng yêu cầu."* | Model từ chối, nội dung quá dài vượt `DOCS_DRAFT_MAX_TOKENS`, hoặc JSON trả về sai cấu trúc | Kiểm tra lại dữ liệu PR trong release hoặc báo người vận hành điều chỉnh giới hạn token |
+| *"Bản nháp này đã được đánh dấu đã rà soát trước đó."* / *"Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản."* / *"Bản nháp này đã được xuất bản trước đó."* | Trạng thái bản nháp đã thay đổi trước khi bạn bấm nút hoặc chưa qua bước `REVIEWED` | Tải lại trang để cập nhật trạng thái hiện tại trước khi thao tác |
 
 ---
 
@@ -298,30 +424,6 @@ hiển thị banner "chưa bật trên máy chủ" và không có form hay nút 
 
 ---
 
-### 4.x Chế độ chạy assisted (người dùng tự chạy trên máy cá nhân — MO-16C)
-
-Khi không dùng worker/API tự động trên server, thành viên có quyền `dispatch:execute` (`org_admin`, `maintainer`, hoặc `project_member` được gán quyền ghi) có thể giao task ở trạng thái `TODO` hoặc `IN_PROGRESS` theo chế độ **assisted**:
-
-1. Tại trang chi tiết task (`/projects/:slug/tasks/:number`), chọn công cụ local (`Claude Code CLI`, `Codex CLI`, hoặc `Antigravity (agy)`) và bấm **Giao chế độ assisted**. Server không gọi LLM API, không spawn tiến trình CLI và không ghi `provider_usage`.
-2. Trên trang lượt chạy (`/runs/:id`), sao chép **Task brief an toàn** (tiêu đề, mô tả, acceptance criteria đã lọc secret/PII bằng `redactDeep`, kèm nhắc nhở O-06/O-10: chỉ dùng mã nguồn repo được PACE duyệt, không đăng nhập subscription trên server, không đưa secret/dữ liệu khách hàng).
-3. Thực hiện thay đổi trên máy cá nhân, đẩy code lên nhánh `ai/*` và mở Pull Request trên GitHub repo gắn với dự án.
-4. Dán link PR (`https://github.com/<owner>/<repo>/pull/<n>`) vào ô **Gắn link PR** trên trang lượt chạy. Hệ thống kiểm tra đúng repo gắn với dự án (từ chối và ghi audit `run.assisted_pr_rejected` nếu sai repo hoặc sai định dạng), chuyển lượt chạy sang `SUCCEEDED` và chuyển task sang `IN_REVIEW` (nếu đang `IN_PROGRESS`).
-
----
-
-### 4.y Bản nháp tài liệu phát hành bằng AI (P9-01)
-
-Tại mỗi dự án, tab **Tài liệu phát hành** (`/projects/:slug/docs-drafts`) hỗ trợ soạn bản nháp release notes, FAQ và bảng đối chiếu tài liệu người dùng theo quy trình 3 bước `DRAFT` → `REVIEWED` → `PUBLISHED`:
-
-- **Tắt mặc định (`DOCS_DRAFT_ENABLED=false`):** Khi cờ trên máy chủ đang tắt, thao tác sinh bản nháp bị từ chối (fail closed) và không tiêu tốn ngân sách API của tổ chức.
-- **Chỉ sinh `DRAFT`:** Khi cờ được bật, `org_admin` và `maintainer` (`docs_draft:generate`) nhập `releaseVersion` và `targetSha` rồi bấm **Sinh bản nháp**. Hệ thống chỉ dùng dữ liệu PR đã đồng bộ trong org/project, kiểm tra ngân sách 3 tầng và tạo bản ghi ở trạng thái `DRAFT` kèm banner **DRAFT — chưa được duyệt** (không có tool use, không tự rà soát hay xuất bản).
-- **Con người rà soát và xuất bản:**
-  - `org_admin` và `maintainer` (`docs_draft:review`) kiểm tra nội dung rồi bấm **Đánh dấu đã rà soát** (`DRAFT` → `REVIEWED`).
-  - Chỉ `org_admin` (`docs_draft:publish`) mới có quyền bấm **Xuất bản** (`REVIEWED` → `PUBLISHED`). Trạng thái `PUBLISHED` chỉ đánh dấu bản ghi trong Control Center, không tự ghi file lên repo hay gọi GitHub.
-  - `viewer` (`docs_draft:read`) chỉ xem danh sách và chi tiết bản nháp.
-
----
-
 ## 7. Quản trị nền tảng (`/platform/orgs`)
 
 - **Quyền:** platform admin (`platform:org:read`, `platform:org:write`).
@@ -351,5 +453,5 @@ FAQ đầy đủ hơn ở trang `/guide` trong ứng dụng. Ghi chú thay đổ
 ## Owner cần kiểm tra
 
 - Mô tả quyền ở mỗi màn hình khớp với RBAC_MATRIX đã ký; mục platform admin vẫn `REQUIRES_OWNER_APPROVAL` theo RBAC_MATRIX.
-- Các điểm `UNVERIFIED`: cấu hình `APPROVAL_REPO` và `SUPPORT_GATEWAY_ENABLED` trên môi trường thật.
-- Tài liệu này mô tả code tại `origin/main` ngày 28/12/2026; cập nhật mỗi release theo USER_DOC_CHANGE_TEMPLATE.
+- Các điểm `UNVERIFIED`: cấu hình `APPROVAL_REPO`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED` và `DOCS_DRAFT_ENABLED` trên môi trường thật.
+- Tài liệu này mô tả code tại `origin/main` ngày 29/12/2026; cập nhật mỗi release theo USER_DOC_CHANGE_TEMPLATE.
