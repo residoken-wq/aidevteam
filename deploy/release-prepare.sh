@@ -178,6 +178,8 @@ print("TARGET_SHA=" + m["target_sha"])
 print("API=" + imgs.get("api", ""))
 print("WEB=" + imgs.get("web", ""))
 print("MIGRATIONS=" + ",".join(m.get("migrations") or []))
+print("KIND=" + str(m.get("kind") or ""))
+print("INCIDENT_ID=" + str(m.get("incident_id") or "").strip())
 PY
 )" || stop "A1b cannot parse manifest.json"
 elif node -e "" >/dev/null 2>&1; then
@@ -189,6 +191,8 @@ console.log("TARGET_SHA=" + m.target_sha);
 console.log("API=" + (imgs.api || ""));
 console.log("WEB=" + (imgs.web || ""));
 console.log("MIGRATIONS=" + (m.migrations || []).join(","));
+console.log("KIND=" + (m.kind || ""));
+console.log("INCIDENT_ID=" + String(m.incident_id || "").trim());
 ' "$MANIFEST_FILE")" || stop "A1b cannot parse manifest.json"
 else
   stop "A1b neither python3 nor node found (release.sh --manifest needs one)"
@@ -196,6 +200,7 @@ fi
 field() { printf '%s\n' "$PARSED" | sed -n "s/^$1=//p" | head -n 1; }
 VERSION="$(field VERSION)"; TARGET_SHA="$(field TARGET_SHA)"
 API_IMAGE="$(field API)"; WEB_IMAGE="$(field WEB)"; MIGRATIONS="$(field MIGRATIONS)"
+KIND="$(field KIND)"; INCIDENT_ID="$(field INCIDENT_ID)"
 [[ "$VERSION" =~ $VERSION_RE ]] || stop "A1b invalid release_version in manifest: $VERSION"
 [[ "$TARGET_SHA" =~ $SHA40_RE ]] || stop "A1b invalid target_sha in manifest"
 [[ "$API_IMAGE" =~ $API_IMAGE_RE ]] || stop "A1b invalid api image in manifest"
@@ -209,6 +214,46 @@ ok "A1b manifest release_version=$VERSION target_sha=$TARGET_SHA migrations=${MI
 
 RELEASE_ENV="$ETC_DIR/release-$VERSION.env"
 [ "$PREV_ENV" != "$RELEASE_ENV" ] || stop "--prev-env must be the previous release's env, not $RELEASE_ENV"
+
+# ---------- A1c: --not-before is a release window (before any host change) ----------
+# The policy file is strict YAML kept in the repo: 2-space keys and one window per line. Anything else yields no value -> stop.
+POLICY_FILE="$SRC/policies/approval-policy.yaml"
+[ -f "$POLICY_FILE" ] || stop "A1c missing $POLICY_FILE"
+POLICY_VALUES="$(awk '
+  function value(s) { sub(/[ \t]+#.*$/, "", s); gsub(/["\047 \t]/, "", s); return s }
+  { sub(/\r$/, "") }
+  /^[ \t]*(#|$)/ { next }
+  /^[^ ]/ { section = $0; sub(/:.*/, "", section); in_windows = 0; next }
+  section == "release_train" && /^  execution_windows_local:/ { in_windows = 1; next }
+  in_windows && /^ +- / { sub(/^ +- /, ""); print "WINDOW=" value($0); next }
+  { in_windows = 0 }
+  section == "release_train" && /^  early_deploy_tolerance_minutes:/ { sub(/^[^:]*:/, ""); print "TOLERANCE=" value($0) }
+  section == "emergency_hotfix" && /^  release_train_exempt:/ { sub(/^[^:]*:/, ""); print "HOTFIX_EXEMPT=" value($0) }
+' "$POLICY_FILE")"
+WINDOWS="$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^WINDOW=//p')"
+TOLERANCE_MIN="$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^TOLERANCE=//p')"
+[ -n "$WINDOWS" ] && ! printf '%s\n' "$WINDOWS" | grep -qvE '^([01][0-9]|2[0-3]):[0-5][0-9]$' \
+  || stop "A1c missing or malformed release_train.execution_windows_local in policies/approval-policy.yaml"
+[[ "$TOLERANCE_MIN" =~ ^[1-9]?[0-9]$ ]] \
+  || stop "A1c missing or malformed release_train.early_deploy_tolerance_minutes in policies/approval-policy.yaml"
+RUN_EARLY_SECONDS="$(sed -n 's/^EARLY_SECONDS=//p' "$SRC/deploy/release-run.sh" 2>/dev/null | tr -d '\r')"
+[ "$RUN_EARLY_SECONDS" = "$((TOLERANCE_MIN * 60))" ] \
+  || stop "A1c early_deploy_tolerance_minutes ($TOLERANCE_MIN) does not match EARLY_SECONDS ($RUN_EARLY_SECONDS) in deploy/release-run.sh"
+NB_TIME="${NOT_BEFORE##* }"
+WINDOWS_TEXT="$(printf '%s\n' "$WINDOWS" | paste -sd, - | sed 's/,/, /g')"
+case "$KIND" in
+  release_train)
+    printf '%s\n' "$WINDOWS" | grep -qxF "$NB_TIME" \
+      || stop "A1c --not-before $NB_TIME is not a release window ($WINDOWS_TEXT); pass the window itself, release-run.sh already allows $TOLERANCE_MIN minutes early"
+    ok "A1c --not-before $NB_TIME is a release window ($WINDOWS_TEXT)" ;;
+  emergency_hotfix)
+    # Policy: SEV1/SEV2 hotfixes do not wait for the train. The kind comes from the checksum-verified manifest.
+    [ -n "$INCIDENT_ID" ] || stop "A1c emergency_hotfix manifest without incident_id"
+    [ "$(printf '%s\n' "$POLICY_VALUES" | sed -n 's/^HOTFIX_EXEMPT=//p')" = true ] \
+      || stop "A1c policy does not exempt emergency_hotfix from the release windows"
+    ok "A1c emergency_hotfix $INCIDENT_ID: release windows do not apply" ;;
+  *) stop "A1c unknown manifest kind: ${KIND:-missing}" ;;
+esac
 
 # ---------- A2: install release.sh, compare other deploy scripts ----------
 echo "== A2 deploy scripts"
@@ -354,5 +399,5 @@ echo "STEP 1 DONE for $VERSION. Step 2: the Owner comments exactly one line on t
 echo
 echo "/approve-production $MANIFEST_DIGEST"
 echo
-echo "Step 3 (not earlier than 15 minutes before $NOT_BEFORE Asia/Ho_Chi_Minh):"
+echo "Step 3 (not earlier than ${TOLERANCE_MIN} minutes before $NOT_BEFORE Asia/Ho_Chi_Minh):"
 echo "  $DEPLOY_DIR/release-run.sh --version $VERSION --approval-ref \"<link to that comment>\""

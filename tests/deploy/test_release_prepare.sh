@@ -5,16 +5,18 @@ set -uo pipefail
 SCRIPT="$ROOT/deploy/release-prepare.sh"
 
 reset_vps() {
-  rm -rf "$STATE"/* "$ETC/release-$VERSION.env" "$OPT"/*.before-* "$OPT/evidence"
+  rm -rf "$STATE"/* "$ETC/release-$VERSION.env" "$OPT"/*.before-* "$OPT/evidence" "$OPT/release-run.sh"
   printf '#!/usr/bin/env bash\necho old release.sh\n' > "$OPT/release.sh"
   for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh compose.yaml; do cp "$REPO/deploy/$f" "$OPT/$f"; done
+  cp "$ROOT/policies/approval-policy.yaml" "$REPO/policies/approval-policy.yaml"
+  cp "$ROOT/deploy/release-run.sh" "$REPO/deploy/release-run.sh"
   : > "$CALLS"
 }
 run_prepare() {
   bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json --manifest-sha256 "${M_SHA:-$MANIFEST_SHA}" \
     --release-sh-sha256 "$RELEASE_SH_SHA" --manifest-digest "$DIGEST" \
     --expected-flags "${FLAGS:-WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED}" --prev-env "$ETC/release-9.8.env" \
-    --not-before "2026-12-20 14:00" --github-user-id 1001 "$@" 2>&1
+    --not-before "${NB:-2026-12-20 09:00}" --github-user-id 1001 "$@" 2>&1
 }
 
 # 1. happy path
@@ -24,7 +26,7 @@ expect "happy path" 0 "$rc" "$out" "OK   A1 checksums" "OK   A5 CLAUDE_MANAGER_E
   "expected after release 0048|fake_table" "OK   A7 dry-run" "/approve-production $DIGEST"
 st="$(cat "$STATE/$VERSION.state" 2>/dev/null)"
 for line in "VERSION=$VERSION" "MANIFEST_DIGEST=$DIGEST" "API_IMAGE=$API" "WEB_IMAGE=$WEB" "EXPECTED_MIGRATION=0048|fake_table" \
-  "EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" "NOT_BEFORE=2026-12-20 14:00" "REMOTE_WORKERS=1" "RELEASE_SH_SHA256=$RELEASE_SH_SHA"; do
+  "EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" "NOT_BEFORE=2026-12-20 09:00" "REMOTE_WORKERS=1" "RELEASE_SH_SHA256=$RELEASE_SH_SHA"; do
   printf '%s\n' "$st" | grep -qxF "$line" && pass "state has $line" || fail "state lacks $line"
 done
 grep -qxF "API_IMAGE=$API" "$ETC/release-$VERSION.env" && grep -qxF "WEB_IMAGE=$WEB" "$ETC/release-$VERSION.env" \
@@ -128,14 +130,14 @@ printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$OLD_API" "$OLD_API" > "$ETC/release-nopg
 out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-nopg.env" \
-  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
 expect "release-env without PG keys stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
 reset_vps
 printf 'API_IMAGE=%s\nWEB_IMAGE=%s\nPGHOST=bad host;rm\nPGUSER=aidevteam\nPGDATABASE=aidevteam\n' "$OLD_API" "$OLD_API" > "$ETC/release-badpg.env"
 out="$(bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-badpg.env" \
-  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
 expect "invalid PGHOST stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
 
 # 12. patch release folder docs/releases/X.Y.Z/ is accepted (0.9.1 next to 0.9 of 0.9.0)
@@ -144,7 +146,7 @@ rm -rf "$REPO/docs/releases/9.9.1"; cp -r "$REPO/docs/releases/9.9" "$REPO/docs/
 out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9.1/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-9.8.env" \
-  --not-before "2026-12-20 14:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
 expect "patch release folder accepted" 0 "$rc" "$out" "OK   A1 checksums" "/approve-production $DIGEST"
 rm -rf "$REPO/docs/releases/9.9.1"
 for p in docs/releases/9.9.1.1/manifest.json docs/releases/9/manifest.json docs/releases/9.9.x/manifest.json docs/releases/9.9.1/../manifest.json; do
@@ -232,5 +234,98 @@ out="$(M_SHA="$m20_sha" FLAGS=DOCS_DRAFT_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAG
 expect "A5 accepts DOCS_DRAFT_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
   "OK   A5 CLAUDE_MANAGER_ENABLED,DOCS_DRAFT_ENABLED,WORKER_API_ENABLED"
 printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
+# 21. OPS-22: real policies/approval-policy.yaml parsed; both windows accepted (09:00 and 17:00)
+reset_vps
+m21_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+cmp -s "$REPO/policies/approval-policy.yaml" "$ROOT/policies/approval-policy.yaml" \
+  && pass "real policies/approval-policy.yaml used" || fail "real policies/approval-policy.yaml mismatch"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "real policy accepts 09:00 window" 0 "$rc" "$out" "OK   A1c --not-before 09:00 is a release window"
+reset_vps
+out="$(M_SHA="$m21_sha" NB="2026-12-20 17:00" run_prepare)"; rc=$?
+expect "real policy accepts 17:00 window" 0 "$rc" "$out" "OK   A1c --not-before 17:00 is a release window"
+grep -qxF "NOT_BEFORE=2026-12-20 17:00" "$STATE/$VERSION.state" \
+  && pass "state has NOT_BEFORE=2026-12-20 17:00" || fail "state lacks NOT_BEFORE=2026-12-20 17:00"
+
+# 22. OPS-22: 08:45 and 14:00 rejected with windows + early tolerance message, and nothing changed on host
+reset_vps
+out="$(M_SHA="$m21_sha" NB="2026-12-20 08:45" run_prepare)"; rc=$?
+expect "08:45 rejected before host change" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "15 minutes early"
+grep -qxF "echo old release.sh" "$OPT/release.sh" && pass "rejected 08:45 kept old release.sh" || fail "rejected 08:45 modified release.sh"
+[ ! -e "$OPT/release.sh.before-$VERSION" ] && [ ! -e "$OPT/release-run.sh" ] && [ ! -e "$ETC/release-$VERSION.env" ] && [ ! -e "$STATE/$VERSION.state" ] \
+  && pass "rejected 08:45 changed nothing on host" || fail "rejected 08:45 left host artifacts"
+[ ! -s "$CALLS" ] && pass "rejected 08:45 made no docker/psql/release.sh calls" || fail "rejected 08:45 ran host commands"
+
+reset_vps
+out="$(M_SHA="$m21_sha" NB="2026-12-20 14:00" run_prepare)"; rc=$?
+expect "14:00 rejected with windows and tolerance message" 1 "$rc" "$out" "STOP A1c" "09:00, 17:00" "15 minutes early"
+[ ! -e "$STATE/$VERSION.state" ] && [ ! -e "$ETC/release-$VERSION.env" ] \
+  && pass "rejected 14:00 changed nothing on host" || fail "rejected 14:00 left host artifacts"
+
+# 23. OPS-22: missing policy file or missing key fails closed
+reset_vps
+rm -f "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "missing approval-policy.yaml fails closed" 1 "$rc" "$out" "STOP A1c missing"
+[ ! -e "$STATE/$VERSION.state" ] && [ ! -e "$ETC/release-$VERSION.env" ] \
+  && pass "missing policy file changed nothing on host" || fail "missing policy file modified host"
+
+reset_vps
+grep -v "early_deploy_tolerance_minutes:" "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "missing early_deploy_tolerance_minutes fails closed" 1 "$rc" "$out" "STOP A1c"
+
+reset_vps
+sed '/execution_windows_local:/,/max_batches_per_project_per_day:/{/max_batches_per_project_per_day:/!d}' \
+  "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "missing execution_windows_local fails closed" 1 "$rc" "$out" "STOP A1c"
+
+# 24. OPS-22: malformed window or tolerance value fails closed; quoting & comments tolerated
+reset_vps
+sed "s/- '09:00'/- '25:00'/" "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 17:00" run_prepare)"; rc=$?
+expect "malformed window value 25:00 fails closed" 1 "$rc" "$out" "STOP A1c"
+
+reset_vps
+sed "s/early_deploy_tolerance_minutes: 15/early_deploy_tolerance_minutes: abc/" \
+  "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "malformed tolerance value abc fails closed" 1 "$rc" "$out" "STOP A1c"
+
+reset_vps
+sed -e 's/- '\''09:00'\''/- "09:00"  # morning/' -e 's/early_deploy_tolerance_minutes: 15/early_deploy_tolerance_minutes: "15"  # quoted/' \
+  "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "double-quoted values and comments tolerated" 0 "$rc" "$out" "OK   A1c --not-before 09:00 is a release window"
+
+# 25. OPS-22: tolerance mismatch between policy and release-run.sh stops before host changes
+reset_vps
+sed "s/early_deploy_tolerance_minutes: 15/early_deploy_tolerance_minutes: 10/" \
+  "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+out="$(M_SHA="$m21_sha" NB="2026-12-20 09:00" run_prepare)"; rc=$?
+expect "tolerance mismatch stops" 1 "$rc" "$out" "STOP A1c early_deploy_tolerance_minutes" "EARLY_SECONDS"
+[ ! -e "$STATE/$VERSION.state" ] && [ ! -e "$ETC/release-$VERSION.env" ] && [ ! -s "$CALLS" ] \
+  && pass "tolerance mismatch changed nothing on host" || fail "tolerance mismatch modified host"
+
+# 26. OPS-22: policy exempts emergency_hotfix from the windows; kind comes from the checksum-verified manifest
+m26="$REPO/docs/releases/9.9/manifest.json"; cp "$m26" "$TMP/manifest.orig"
+hotfix_run() { # <sed expression applied to the manifest> <not-before>
+  sed "$1" "$TMP/manifest.orig" > "$m26"
+  out="$(M_SHA="$(sha256sum "$m26" | cut -d' ' -f1)" NB="$2" run_prepare)"; rc=$?
+}
+HF='s/"kind": "release_train"/"kind": "emergency_hotfix", "incident_id": "INC-20261220-001"/'
+reset_vps; hotfix_run "$HF" "2026-12-20 03:20"
+expect "hotfix outside the windows accepted" 0 "$rc" "$out" "OK   A1c emergency_hotfix INC-20261220-001" "/approve-production $DIGEST"
+reset_vps; hotfix_run 's/"kind": "release_train"/"kind": "emergency_hotfix"/' "2026-12-20 03:20"
+expect "hotfix without incident_id rejected" 1 "$rc" "$out" "STOP A1c emergency_hotfix manifest without incident_id"
+reset_vps; hotfix_run 's/"kind": "release_train"/"kind": "other"/' "2026-12-20 09:00"
+expect "unknown kind rejected" 1 "$rc" "$out" "STOP A1c unknown manifest kind"
+reset_vps
+sed 's/release_train_exempt: true/release_train_exempt: false/' "$ROOT/policies/approval-policy.yaml" > "$REPO/policies/approval-policy.yaml"
+hotfix_run "$HF" "2026-12-20 03:20"
+expect "hotfix rejected when the policy does not exempt it" 1 "$rc" "$out" "STOP A1c policy does not exempt"
+cp "$TMP/manifest.orig" "$m26"
 
 finish
