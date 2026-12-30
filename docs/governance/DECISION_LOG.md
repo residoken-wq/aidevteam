@@ -264,6 +264,9 @@
 | D-2026-12-30-01 | 30/12/2026 | **Release 0.16.0:** duyệt production; deploy lúc `2026-12-30T01:47:36Z` (lô khung `09:00`, policy 1.0.3); `/approve-uat` lúc `2026-12-30T02:00:45Z` (kết quả từng ca UAT `UNVERIFIED`) | Owner (`residoken-wq`), comment trên PR #483 | `docs/releases/0.16.0/` | OWNER DECIDED |
 | D-2026-12-30-02 | 30/12/2026 | **Kích hoạt Release Policy v1.0.4:** Owner tự merge PR #484 lúc `2026-12-30T02:55:41Z`, sau khi 0.16.0 deploy; `project_overrides: []` nên giới hạn train không đổi. Manifest mới phải ghi `policy_version: "1.0.4"` | Owner (`residoken-wq`), merge PR #484 | PR #484 | OWNER DECIDED |
 | D-2026-12-30-03 | 30/12/2026 | **Điều phối ban ngày:** Claude tự điều phối agent tới 16:00 rồi báo cáo; không đổi SELF_MERGE_POLICY | Owner (`residoken-wq`), trong phiên Claude 30/12 | Phiên chat 30/12/2026 | OWNER DECIDED |
+| D-2026-12-30-04 | 30/12/2026 | **Release 0.16.1:** Owner chọn khung `17:00` ngày 30/12, duyệt merge hồ sơ #500 và duyệt production; deploy lúc `2026-12-30T10:44:55Z`, production nạp policy 1.0.4. UAT chưa được duyệt hợp lệ (comment sai cú pháp) | Owner (`residoken-wq`), form trong phiên Claude 30/12 và comment `/approve-production` trên PR #500 | `docs/releases/0.16.1/` | OWNER DECIDED |
+| D-2026-12-30-05 | 30/12/2026 | **Backup ngoài VPS (KI-010, R-33):** Owner chọn làm trong chiều 30/12 theo `docs/operations/BACKUP_OFFSITE.md`; Claude chỉ hướng dẫn và đối chiếu kết quả. Chưa có bằng chứng hoàn thành | Owner (`residoken-wq`), form trong phiên Claude 30/12 | Phiên chat 30/12/2026 | OWNER DECIDED (chưa xong) |
+| D-2026-12-30-06 | 30/12/2026 | **Gate G2 (MO-11):** làm ngày 31/12/2026, thay phần "chưa định ngày" của D-2026-12-29-12. MO-12 vẫn chờ bằng chứng G2 | Owner (`residoken-wq`), form trong phiên Claude 30/12 | Phiên chat 30/12/2026 | OWNER DECIDED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 
