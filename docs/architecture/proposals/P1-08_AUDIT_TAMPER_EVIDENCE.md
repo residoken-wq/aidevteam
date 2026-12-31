@@ -2,7 +2,7 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Trạng thái | `PROPOSED`, chờ Owner trả lời mục 9 |
+| Trạng thái | `ACCEPTED` (D-2026-12-31-12). Q6 chọn B, xem mục 4.6; các câu khác theo đề xuất |
 | Ngày | 31/12/2026 |
 | Phạm vi | Chỉ thiết kế. Chưa có code, migration hay thay đổi cấu hình |
 | Lý do | Acceptance của P1-08: "Actions logged; tamper-evident controls specified". Vế sau chưa có |
@@ -209,6 +209,17 @@ Mã `AUDIT_MISSING` (dòng ở ba bảng khoá UUID không có sự kiện audit
 - **Dữ liệu cũ:** lần chạy đầu niêm phong toàn bộ dòng đang có. Điều đó chỉ chứng minh dữ liệu không đổi **từ lúc niêm phong**, không chứng minh trước đó nguyên vẹn.
 - **Thời hạn lưu:** hiện không có job xoá `audit_events`; đề xuất giữ nguyên. Nếu sau này phải xoá, xoá trọn lô, giữ dòng `audit_seals` và thêm bản ghi xoá riêng để `verify` phân biệt.
 - **Cờ:** `AUDIT_SEAL_ENABLED=false` mặc định, chỉ bật khi đúng `"true"`, theo mẫu `WORKER_INSTANCE_RETENTION_ENABLED` (`apps/api/src/worker-config.ts:114`). Tắt cờ thì ghi audit không đổi. Job lỗi thì ghi log, không ảnh hưởng nghiệp vụ.
+
+### 4.6 Niêm phong thêm ba bảng (Q6 = B, D-2026-12-31-12)
+
+`release_approvals`, `release_manifests` và `hotfix_events` dùng khoá UUID, không có số thứ tự tăng dần. Thuật toán sàn `F` ở mục 4.3 không áp dụng được, nên các bảng này được niêm phong theo danh sách khoá:
+
+- **Một chuỗi chung.** `audit_seals` có thêm `source` (tên bảng, CHECK theo danh sách cố định) và `row_ids uuid[]`. Mỗi lô chỉ thuộc một nguồn: `audit_events` dùng `covered`, ba bảng kia dùng `row_ids`; CHECK bắt buộc đúng một trong hai. `covered`, `max_id` vì vậy cho phép NULL. `source` và `row_ids` nằm trong `seal_digest`.
+- **Chọn dòng:** mọi dòng nhìn thấy trong snapshot mà `id` chưa thuộc lô nào của nguồn đó, sắp theo `id`. Dòng commit muộn tự vào lô sau, không cần tính lỗ.
+- **Tuần tự hoá:** cùng quy tắc mục 4.2, mỗi nguồn một thẻ phiên bản và danh sách cột cố định. Lô bị giới hạn theo cả số dòng lẫn số byte, vì `canonical_json` có thể tới 256 KiB.
+- **Phát hiện được:** sửa dòng (`ROWS_MISMATCH`), xoá dòng (`ROW_MISSING`).
+- **Không phát hiện được bằng niêm phong:** dòng giả được **chèn thêm** sẽ được niêm phong như dòng thật, vì UUID không cho biết dòng nào đến trước. Bước bù: `verify` đối chiếu dòng ở ba bảng này với sự kiện audit tương ứng và báo `AUDIT_MISSING` (cảnh báo) khi không có. Phải kiểm mọi đường ghi hiện có đều tạo audit trước khi dùng mã này.
+- `hotfixes` (bảng trạng thái, được phép cập nhật) không niêm phong; lịch sử của nó nằm ở `hotfix_events`.
 
 ## 5. Tách role DB (C, task riêng)
 
