@@ -21,6 +21,23 @@ const ROOT = path.resolve(__dirname, "../..");
 const BUILD_VIDEO_PATH = path.join(__dirname, "build-video.mjs");
 const SAMPLE_PLAN_PATH = path.join(__dirname, "sample-plan.json");
 
+const FAKE_VERSION = "9.9.1";
+const FAKE_SHA = "a".repeat(40);
+const RELEASE_ARGS = ["--release-version", FAKE_VERSION, "--release-sha", FAKE_SHA];
+
+/** Same shape as the manifest.json written by run-capture.mjs. */
+function writeCaptureManifest(dir, images, override = (m) => m) {
+  const release = { release_version: FAKE_VERSION, release_sha: FAKE_SHA };
+  const manifest = {
+    plan_id: "fake-capture-plan",
+    ...release,
+    release_source: "operator_supplied",
+    release_verified: false,
+    files: images.map((image) => ({ file: image, sha256: sha256File(path.join(dir, image)), ...release })),
+  };
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(override(manifest)), "utf8");
+}
+
 const tempDirs = [];
 
 function makeScratchDir(prefix = "p904a-") {
@@ -109,6 +126,7 @@ function prepareSamplePlanWithPngs(targetDir) {
     fs.mkdirSync(path.dirname(imgPath), { recursive: true });
     fs.writeFileSync(imgPath, makeSyntheticPng(128, 80, colors[idx % colors.length]));
   });
+  writeCaptureManifest(targetDir, samplePlan.scenes.map((scene) => scene.image));
   const planPath = path.join(targetDir, "sample-plan.json");
   fs.writeFileSync(planPath, `${JSON.stringify(samplePlan, null, 2)}\n`, "utf8");
   return { planPath, samplePlan };
@@ -198,7 +216,7 @@ describe("doc-video build-video (P9-04A)", () => {
     const stdout = makeBufferStream();
     const stderr = makeBufferStream();
     const code = await buildVideo(
-      ["--plan", planPath, "--out", outDir, "--ffmpeg", "/custom/bin/ffmpeg"],
+      ["--plan", planPath, "--out", outDir, ...RELEASE_ARGS, "--ffmpeg", "/custom/bin/ffmpeg"],
       { cwd: ROOT, stdout: stdout.stream, stderr: stderr.stream, spawn: fakeSpawn },
     );
 
@@ -233,6 +251,14 @@ describe("doc-video build-video (P9-04A)", () => {
     assert.equal(manifest.outputs.subtitles.sha256, sha256File(path.join(outDir, "subtitles.srt")));
     assert.equal(manifest.outputs.video.sha256, sha256File(path.join(outDir, "video.mp4")));
     assert.equal(manifest.total_duration_s, 5);
+    assert.equal(manifest.release_version, FAKE_VERSION);
+    assert.equal(manifest.release_sha, FAKE_SHA);
+    assert.equal(manifest.release_source, "operator_supplied");
+    assert.equal(manifest.release_verified, false);
+    assert.deepEqual(manifest.capture_manifest, {
+      file: "manifest.json",
+      sha256: sha256File(path.join(planDir, "manifest.json")),
+    });
 
     const src = fs.readFileSync(BUILD_VIDEO_PATH, "utf8");
     assert.match(src, /shell:\s*false/);
@@ -254,7 +280,7 @@ describe("doc-video build-video (P9-04A)", () => {
       let spawned = false;
       const stderr = makeBufferStream();
       const code = await buildVideo(
-        ["--plan", planPath, "--out", outDir],
+        ["--plan", planPath, "--out", outDir, ...RELEASE_ARGS],
         {
           cwd: ROOT,
           stderr: stderr.stream,
@@ -264,6 +290,7 @@ describe("doc-video build-video (P9-04A)", () => {
           },
         },
       );
+      assert.match(stderr.read(), /^Plan error: /, `${tag} must be refused by plan validation`);
       assert.equal(spawned, false, `${tag} must not invoke ffmpeg`);
       assert.equal(fs.existsSync(outDir), false, `${tag} must not create outDir`);
       return { code, stderr: stderr.read() };
@@ -346,7 +373,7 @@ describe("doc-video build-video (P9-04A)", () => {
     };
 
     const stderr = makeBufferStream();
-    const code = await buildVideo(["--plan", planPath, "--out", outDir], {
+    const code = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS], {
       cwd: ROOT,
       stderr: stderr.stream,
       spawn: fakeSleepSpawn,
@@ -387,7 +414,7 @@ describe("doc-video build-video (P9-04A)", () => {
 
     const fakeSpawn = (_cmd, args, opts) => nodeSpawn(process.execPath, [fakeScript, ...args], opts);
 
-    const code1 = await buildVideo(["--plan", planPath, "--out", outDir], {
+    const code1 = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS], {
       cwd: ROOT,
       stdout: makeBufferStream().stream,
       stderr: makeBufferStream().stream,
@@ -400,7 +427,7 @@ describe("doc-video build-video (P9-04A)", () => {
     const firstSrt = fs.readFileSync(path.join(outDir, "subtitles.srt"), "utf8");
 
     const stderr2 = makeBufferStream();
-    const code2 = await buildVideo(["--plan", planPath, "--out", outDir], {
+    const code2 = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS], {
       cwd: ROOT,
       stdout: makeBufferStream().stream,
       stderr: stderr2.stream,
@@ -411,7 +438,7 @@ describe("doc-video build-video (P9-04A)", () => {
     assert.equal(fs.readFileSync(sentinelPath, "utf8"), "do-not-touch");
     assert.equal(fs.readFileSync(path.join(outDir, "subtitles.srt"), "utf8"), firstSrt);
 
-    const code3 = await buildVideo(["--plan", planPath, "--out", outDir, "--force"], {
+    const code3 = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS, "--force"], {
       cwd: ROOT,
       stdout: makeBufferStream().stream,
       stderr: makeBufferStream().stream,
@@ -431,7 +458,7 @@ describe("doc-video build-video (P9-04A)", () => {
 
     const stdout = makeBufferStream();
     const stderr = makeBufferStream();
-    const code = await buildVideo(["--plan", planPath, "--out", outDir], {
+    const code = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS], {
       cwd: ROOT,
       stdout: stdout.stream,
       stderr: stderr.stream,
@@ -483,7 +510,7 @@ describe("doc-video build-video (P9-04A)", () => {
 
     const resBadPlan = spawnSync(
       process.execPath,
-      [BUILD_VIDEO_PATH, "--plan", badPlanPath, "--out", path.join(scratch, "out")],
+      [BUILD_VIDEO_PATH, "--plan", badPlanPath, "--out", path.join(scratch, "out"), ...RELEASE_ARGS],
       { shell: false, encoding: "utf8" },
     );
     assert.equal(resBadPlan.status, 2);
@@ -495,5 +522,63 @@ describe("doc-video build-video (P9-04A)", () => {
     });
     assert.equal(resMissingArgs.status, 2);
     assert.match(resMissingArgs.stderr, /Argument error/i);
+  });
+
+  it("8. refuses images whose release is missing, mixed, different or not proven by the capture manifest (P9-07C)", async () => {
+    const other = { release_version: "9.9.2", release_sha: "b".repeat(40) };
+    const patchFile = (idx, patch) => (m) => ({
+      ...m,
+      files: m.files.map((f, i) => (i === idx ? { ...f, ...patch } : f)),
+    });
+    const cases = [
+      ["no manifest", null, /Capture manifest not found/],
+      ["version missing", (m) => ({ ...m, release_version: undefined }), /Capture manifest has no release_version/],
+      ["sha missing", (m) => ({ ...m, release_sha: undefined }), /Capture manifest has no release_version/],
+      ["different version", (m) => ({ ...m, release_version: "9.9.2" }), /captured for 9\.9\.2@a+, requested 9\.9\.1/],
+      ["different sha", (m) => ({ ...m, release_sha: other.release_sha }), /captured for 9\.9\.1@b+, requested/],
+      ["all different", (m) => ({ ...m, ...other, files: m.files.map((f) => ({ ...f, ...other })) }), /Capture manifest was captured for 9\.9\.2/],
+      ["one image without release", patchFile(1, { release_sha: undefined }), /Image 'scene-02\.png' has no release_version/],
+      ["one image of another version", patchFile(1, { release_version: "9.9.2" }), /Image 'scene-02\.png' was captured for 9\.9\.2/],
+      ["one image of another sha", patchFile(2, { release_sha: other.release_sha }), /Image 'scene-03\.png' was captured for/],
+      ["unused image of another release", (m) => ({ ...m, files: [...m.files, { file: "unused.png", sha256: "x", ...other }] }), /Image 'unused\.png' was captured for/],
+      ["image not listed", (m) => ({ ...m, files: m.files.slice(0, 2) }), /'scene-03\.png' is not listed/],
+      ["image swapped after capture", patchFile(0, { sha256: `sha256:${"0".repeat(64)}` }), /'scene-01\.png' does not match its sha256/],
+      ["duplicate entry", (m) => ({ ...m, files: [...m.files, m.files[0]] }), /more than once/],
+      ["claims to be verified", (m) => ({ ...m, release_verified: true }), /release_verified false/],
+      ["unknown source", (m) => ({ ...m, release_source: "app" }), /release_source 'operator_supplied'/],
+      ["no files array", (m) => ({ ...m, files: undefined }), /'files' array/],
+    ];
+    for (const [name, override, pattern] of cases) {
+      const scratch = makeScratchDir();
+      const { planPath, samplePlan } = prepareSamplePlanWithPngs(scratch);
+      if (override === null) {
+        fs.rmSync(path.join(scratch, "manifest.json"));
+      } else {
+        writeCaptureManifest(scratch, samplePlan.scenes.map((scene) => scene.image), override);
+      }
+      const outDir = path.join(scratch, "out");
+      const stderr = makeBufferStream();
+      const code = await buildVideo(["--plan", planPath, "--out", outDir, ...RELEASE_ARGS], {
+        cwd: ROOT,
+        stderr: stderr.stream,
+        spawn: () => assert.fail(`${name}: ffmpeg must not run`),
+      });
+      assert.equal(code, 2, name);
+      assert.match(stderr.read(), /^Release binding error: /, name);
+      assert.match(stderr.read(), pattern, name);
+      assert.equal(fs.existsSync(outDir), false, name);
+    }
+  });
+
+  it("9. requires --release-version and --release-sha", async () => {
+    for (const [extra, pattern] of [
+      [[], /--release-version X\.Y\.Z is required/],
+      [["--release-version", FAKE_VERSION], /--release-sha <40hex> is required/],
+      [["--release-version", FAKE_VERSION, "--release-sha", "abc"], /Invalid --release-sha/],
+    ]) {
+      const stderr = makeBufferStream();
+      assert.equal(await buildVideo(["--plan", "p.json", "--out", "o", ...extra], { stderr: stderr.stream }), 2);
+      assert.match(stderr.read(), pattern);
+    }
   });
 });

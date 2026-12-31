@@ -6,7 +6,7 @@
 
 Hai script hỗ trợ giảm thao tác thủ công khi lập hồ sơ release (mẫu `docs/releases/0.2/*.md`):
 
-1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.4"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§8, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`), in digest JSON chuẩn hoá (`computeReleaseManifestDigest`) làm `release_manifest_digest` (D-2026-12-06-02).
+1. `scripts/release-dossier.mjs` (`pnpm release:dossier`): tạo bản nháp `manifest.json` (hợp lệ với `parseReleaseManifest` trong `@aidevteam/contracts`, `policy_version: "1.0.4"`, `kind: "release_train"`) và `RELEASE_MANIFEST.md` (§1–§9, trạng thái `DRAFT — CLAUDE SOẠN, CHỜ OWNER DUYỆT`), in digest JSON chuẩn hoá (`computeReleaseManifestDigest`) làm `release_manifest_digest` (D-2026-12-06-02).
 2. `scripts/post-release-report.mjs` (`pnpm release:report`): đối chiếu comment `/approve-(uat|production)` trên PR manifest bằng GitHub API, tính lại SHA-256 của manifest tại `head.sha` của PR bằng `git show`, lọc/escape log triển khai và smoke, rồi xuất bản nháp `APPROVAL_RECORD.md` và `POST_RELEASE_REPORT.md` (trạng thái `DRAFT — CHỜ OWNER XÁC NHẬN`).
 
 Cả hai script đều **chỉ đọc** GitHub qua `execFileSync('gh', ['api', '--method', 'GET', ...])` (`shell: false`), không tạo PR, không comment, không push, không đọc `.env` hay biến môi trường chứa secret.
@@ -57,7 +57,9 @@ pnpm migration:compat --from 0047 [--to 0049] [--json]
 pnpm migration:compat --migrations 0048,0049 [--json]
 ```
 
-Khi truyền đủ 4 tham số tuỳ chọn cho `pnpm release:dossier` (`--window`, `--expected-flags`, `--prev-version`, `--github-user-id`; thiếu một phần sẽ báo lỗi exit `2`), §6 của `RELEASE_MANIFEST.md` được sinh sẵn lệnh 3 bước cho operator (`--not-before` giữ đúng `--window`, bước 3 ghi giờ sớm nhất trừ `early_deploy_tolerance_minutes`, `--release-sh-sha256` lấy từ git blob `origin/main:deploy/release.sh`, `--install-changed-scripts` chỉ thêm khi có script trong danh sách so sánh của `release-prepare.sh` đổi giữa `--prev-sha` và `origin/main`, vì bước 1 cài script từ `main`); giờ `--window` phải thuộc `release_train.execution_windows_local` trong `policies/approval-policy.yaml`, ngày phải hợp lệ theo lịch, và cờ `--expected-flags` phải khớp allowlist trong `deploy/release.sh`. Bỏ cả 4 tham số thì output giữ nguyên như cũ.
+Khi truyền đủ 4 tham số tuỳ chọn cho `pnpm release:dossier` (`--window`, `--expected-flags`, `--prev-version`, `--github-user-id`; thiếu một phần sẽ báo lỗi exit `2`), §6 của `RELEASE_MANIFEST.md` được sinh sẵn lệnh 3 bước cho operator (`--not-before` giữ đúng `--window`, bước 3 ghi giờ sớm nhất trừ `early_deploy_tolerance_minutes`, `--release-sh-sha256` lấy từ git blob `origin/main:deploy/release.sh`, `--install-changed-scripts` chỉ thêm khi có script trong danh sách so sánh của `release-prepare.sh` đổi giữa `--prev-sha` và `origin/main`, vì bước 1 cài script từ `main`); giờ `--window` phải thuộc `release_train.execution_windows_local` trong `policies/approval-policy.yaml`, ngày phải hợp lệ theo lịch, và cờ `--expected-flags` phải khớp allowlist trong `deploy/release.sh`. Bỏ cả 4 tham số thì §6 không có lệnh 3 bước.
+
+**Go/No-Go trong hồ sơ (`P10-05B`).** Script gọi `evaluateGoNoGo` ([`GO_NO_GO.md`](GO_NO_GO.md) §5) rồi ghi kết quả cùng mọi lý do vào §9 của `RELEASE_MANIFEST.md`, vào stdout (`go_no_go=…`, `go_no_go_reason=…`) và vào trường `go_no_go` khi dùng `--json`. Đây chỉ là gợi ý, người quyết định. Bản nháp luôn `NO_GO` vì script không đọc được DB và VPS production. Kết quả không đổi `manifest.json`, digest, lệnh 3 bước hay exit code.
 
 Ý nghĩa exit code của `pnpm migration:compat`:
 - `0`: mọi migration trong phạm vi là `additive`.

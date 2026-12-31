@@ -6,6 +6,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DB=e2e_ui_test
 API_PORT=3911; WEB_PORT=3910
 export BASE_URL="http://localhost:$WEB_PORT"
+# P9-07C: a doc capture must name its release. Checked here so a missing value fails before the DB and the builds.
+if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
+  [[ "${DOC_CAPTURE_RELEASE_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "DOC_CAPTURE_OUT needs DOC_CAPTURE_RELEASE_VERSION=X.Y.Z" >&2; exit 2; }
+  [[ "${DOC_CAPTURE_RELEASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "DOC_CAPTURE_OUT needs DOC_CAPTURE_RELEASE_SHA=<40 lowercase hex>" >&2; exit 2; }
+fi
 pids=()
 free_ports() { # next-server renames its process, so stop whatever listens on our ports
   for port in $API_PORT $WEB_PORT; do pid="$(lsof -ti tcp:$port 2>/dev/null || true)"; [ -n "$pid" ] && kill $pid 2>/dev/null || true; done
@@ -70,6 +75,8 @@ if [ -n "${DOC_CAPTURE_OUT:-}" ]; then
     --plan "${DOC_CAPTURE_PLAN:-$ROOT/docs/operations/capture-plans/seed_demo_v1.json}" \
     --base-url "$BASE_URL" \
     --out "$DOC_CAPTURE_OUT" \
+    --release-version "$DOC_CAPTURE_RELEASE_VERSION" \
+    --release-sha "$DOC_CAPTURE_RELEASE_SHA" \
     --session-cookie-from-env ADMIN_TOKEN \
     --var "taskNumber=$CAP_TASK_NUMBER" \
     --var "runId=$CAP_RUN_ID" \
