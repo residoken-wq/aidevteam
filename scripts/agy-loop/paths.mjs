@@ -41,6 +41,17 @@ export const EXCLUDED_PATH_PATTERNS = Object.freeze([
   // Máy trạng thái
   "packages/contracts/src/task.ts",
   "docs/architecture/STATE_MACHINES.md",
+  // Bổ sung bảo vệ manifest/lockfile/agent/Docker
+  "package.json",
+  "**/package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  ".npmrc",
+  "**/.npmrc",
+  ".agent/**",
+  ".agents/**",
+  "**/CLAUDE.md",
+  "**/Dockerfile*",
 ]);
 
 /**
@@ -85,18 +96,20 @@ export function validateGlobPattern(rawGlob) {
   return cleaned;
 }
 
-function matchSegment(patternSeg, textSeg) {
+function matchSegment(patternSeg, textSeg, caseInsensitive = false) {
+  const pStr = caseInsensitive ? patternSeg.toLowerCase() : patternSeg;
+  const tStr = caseInsensitive ? textSeg.toLowerCase() : textSeg;
   const memo = new Map();
   function dp(i, j) {
     const key = `${i}:${j}`;
     if (memo.has(key)) return memo.get(key);
     let res = false;
-    if (i === patternSeg.length && j === textSeg.length) {
+    if (i === pStr.length && j === tStr.length) {
       res = true;
-    } else if (i < patternSeg.length && patternSeg[i] === "*") {
-      res = dp(i + 1, j) || (j < textSeg.length && dp(i, j + 1));
-    } else if (i < patternSeg.length && j < textSeg.length) {
-      if (patternSeg[i] === "?" || patternSeg[i] === textSeg[j]) {
+    } else if (i < pStr.length && pStr[i] === "*") {
+      res = dp(i + 1, j) || (j < tStr.length && dp(i, j + 1));
+    } else if (i < pStr.length && j < tStr.length) {
+      if (pStr[i] === "?" || pStr[i] === tStr[j]) {
         res = dp(i + 1, j + 1);
       }
     }
@@ -106,21 +119,23 @@ function matchSegment(patternSeg, textSeg) {
   return dp(0, 0);
 }
 
-function segmentsOverlap(segA, segB) {
+function segmentsOverlap(segA, segB, caseInsensitive = false) {
+  const aStr = caseInsensitive ? segA.toLowerCase() : segA;
+  const bStr = caseInsensitive ? segB.toLowerCase() : segB;
   const memo = new Map();
   function dp(i, j) {
     const key = `${i}:${j}`;
     if (memo.has(key)) return memo.get(key);
     let res = false;
-    if (i === segA.length && j === segB.length) {
+    if (i === aStr.length && j === bStr.length) {
       res = true;
-    } else if (i < segA.length && segA[i] === "*") {
-      res = dp(i + 1, j) || (j < segB.length && dp(i, j + 1));
-    } else if (j < segB.length && segB[j] === "*") {
-      res = dp(i, j + 1) || (i < segA.length && dp(i + 1, j));
-    } else if (i < segA.length && j < segB.length) {
-      const a = segA[i];
-      const b = segB[j];
+    } else if (i < aStr.length && aStr[i] === "*") {
+      res = dp(i + 1, j) || (j < bStr.length && dp(i, j + 1));
+    } else if (j < bStr.length && bStr[j] === "*") {
+      res = dp(i, j + 1) || (i < aStr.length && dp(i + 1, j));
+    } else if (i < aStr.length && j < bStr.length) {
+      const a = aStr[i];
+      const b = bStr[j];
       if (a === b || a === "?" || b === "?") {
         res = dp(i + 1, j + 1);
       }
@@ -131,7 +146,7 @@ function segmentsOverlap(segA, segB) {
   return dp(0, 0);
 }
 
-export function matchesGlob(filePath, globPattern) {
+export function matchesGlob(filePath, globPattern, { caseInsensitive = false } = {}) {
   const validPath = normalizeAndValidateRepoPath(filePath);
   const validGlob = validateGlobPattern(globPattern);
   const pathSegs = validPath.split("/");
@@ -147,7 +162,7 @@ export function matchesGlob(filePath, globPattern) {
     } else if (gi < globSegs.length && globSegs[gi] === "**") {
       res = dp(gi + 1, pi) || (pi < pathSegs.length && dp(gi, pi + 1));
     } else if (gi < globSegs.length && pi < pathSegs.length) {
-      res = matchSegment(globSegs[gi], pathSegs[pi]) && dp(gi + 1, pi + 1);
+      res = matchSegment(globSegs[gi], pathSegs[pi], caseInsensitive) && dp(gi + 1, pi + 1);
     }
     memo.set(key, res);
     return res;
@@ -155,7 +170,7 @@ export function matchesGlob(filePath, globPattern) {
   return dp(0, 0);
 }
 
-export function globsOverlap(globA, globB) {
+export function globsOverlap(globA, globB, { caseInsensitive = false } = {}) {
   const segA = validateGlobPattern(globA).split("/");
   const segB = validateGlobPattern(globB).split("/");
 
@@ -171,7 +186,7 @@ export function globsOverlap(globA, globB) {
     } else if (j < segB.length && segB[j] === "**") {
       res = dp(i, j + 1) || (i < segA.length && dp(i + 1, j));
     } else if (i < segA.length && j < segB.length) {
-      res = segmentsOverlap(segA[i], segB[j]) && dp(i + 1, j + 1);
+      res = segmentsOverlap(segA[i], segB[j], caseInsensitive) && dp(i + 1, j + 1);
     }
     memo.set(key, res);
     return res;
@@ -181,12 +196,19 @@ export function globsOverlap(globA, globB) {
 
 export function isPathExcluded(filePath) {
   const valid = normalizeAndValidateRepoPath(filePath);
-  return EXCLUDED_PATH_PATTERNS.some((pattern) => matchesGlob(valid, pattern));
+  return EXCLUDED_PATH_PATTERNS.some((pattern) =>
+    matchesGlob(valid, pattern, { caseInsensitive: true }),
+  );
 }
 
 export function isPathAllowedByFiles(filePath, allowedFiles) {
   const valid = normalizeAndValidateRepoPath(filePath);
   return allowedFiles.some((pattern) => matchesGlob(valid, pattern));
+}
+
+function isGenericDirOrExtWildcard(globPattern) {
+  const lastSeg = globPattern.split("/").pop() ?? "";
+  return lastSeg === "**" || lastSeg === "*" || /^\*\.[A-Za-z0-9_-]+$/.test(lastSeg);
 }
 
 /**
@@ -200,7 +222,12 @@ export function validateBriefFiles(files) {
   for (const raw of files) {
     const glob = validateGlobPattern(raw);
     for (const excluded of EXCLUDED_PATH_PATTERNS) {
-      if (globsOverlap(glob, excluded)) {
+      // Recursive basename exclusions (e.g. **/package.json, **/Dockerfile*) block briefs that target
+      // those filenames while still letting directory scopes like apps/web/** pass (enforced at pre-push).
+      if (excluded.startsWith("**/") && isGenericDirOrExtWildcard(glob)) {
+        continue;
+      }
+      if (globsOverlap(glob, excluded, { caseInsensitive: true })) {
         throw new Error(`Brief Files pattern '${glob}' allows excluded path '${excluded}'`);
       }
     }

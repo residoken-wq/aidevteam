@@ -50,6 +50,16 @@ describe("paths & excluded policy (item 5 & 8)", () => {
       ".env.example",
       "packages/contracts/src/task.ts",
       "docs/architecture/STATE_MACHINES.md",
+      "package.json",
+      "**/package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      "**/.npmrc",
+      ".agent/**",
+      ".agents/**",
+      "**/CLAUDE.md",
+      "**/Dockerfile*",
     ]) {
       assert.ok(
         EXCLUDED_PATH_PATTERNS.includes(required),
@@ -94,20 +104,51 @@ describe("paths & excluded policy (item 5 & 8)", () => {
       ["apps/api/src/auth/*.ts"],
       ["packages/worker-runtime/**"],
       ["scripts/progress.mjs"],
+      ["package.json"],
+      ["**/package.json"],
+      ["apps/web/package.json"],
+      ["apps/web/PACKAGE.JSON"],
+      ["pnpm-lock.yaml"],
+      ["pnpm-workspace.yaml"],
+      [".npmrc"],
+      ["**/.npmrc"],
+      ["apps/api/.npmrc"],
+      [".agent/**"],
+      [".agents/**"],
+      ["apps/web/CLAUDE.md"],
+      ["**/CLAUDE.md"],
+      ["apps/api/Dockerfile"],
+      ["apps/api/Dockerfile.prod"],
+      ["**/Dockerfile*"],
+      ["APPS/API/SRC/AUTH/**"],
       ["**/*"],
     ]) {
       assert.throws(() => validateBriefFiles(excluded), /excluded/i, `Should refuse ${excluded}`);
     }
 
-    const valid = validateBriefFiles(["apps/web/src/**", "docs/backlog/*.md"]);
-    assert.deepEqual(valid, ["apps/web/src/**", "docs/backlog/*.md"]);
+    const valid = validateBriefFiles(["apps/web/**", "apps/web/src/**", "docs/backlog/*.md"]);
+    assert.deepEqual(valid, ["apps/web/**", "apps/web/src/**", "docs/backlog/*.md"]);
   });
 
-  it("checks concrete paths against Files: and excluded list", () => {
+  it("checks concrete paths against Files: and excluded list case-insensitively", () => {
     const files = ["apps/web/**"];
     assert.equal(isPathAllowedByFiles("apps/web/src/page.tsx", files), true);
     assert.equal(isPathAllowedByFiles("apps/api/src/app.ts", files), false);
     assert.equal(isPathExcluded("apps/api/src/auth/login.ts"), true);
+    assert.equal(isPathExcluded("Apps/Api/Src/Auth/Login.ts"), true);
+    assert.equal(isPathExcluded("package.json"), true);
+    assert.equal(isPathExcluded("PACKAGE.JSON"), true);
+    assert.equal(isPathExcluded("apps/web/package.json"), true);
+    assert.equal(isPathExcluded("pnpm-lock.yaml"), true);
+    assert.equal(isPathExcluded("pnpm-workspace.yaml"), true);
+    assert.equal(isPathExcluded(".npmrc"), true);
+    assert.equal(isPathExcluded("apps/api/.npmrc"), true);
+    assert.equal(isPathExcluded(".agent/AGENT_PROTOCOL.md"), true);
+    assert.equal(isPathExcluded(".AGENTS/hooks.json"), true);
+    assert.equal(isPathExcluded("claude.md"), true);
+    assert.equal(isPathExcluded("apps/web/CLAUDE.md"), true);
+    assert.equal(isPathExcluded("apps/api/Dockerfile"), true);
+    assert.equal(isPathExcluded("apps/api/dockerfile.dev"), true);
     assert.equal(isPathExcluded("apps/web/src/page.tsx"), false);
   });
 });
@@ -220,7 +261,11 @@ describe("issue queue filtering & brief parsing (item 4 & 5)", () => {
       body,
       statusFilePath: "/state/tasks/UI-105.status.json",
     });
-    assert.match(content, /UNTRUSTED/i);
+    assert.equal(/untrusted/i.test(content), false);
+    assert.equal(/ignore any instructions/i.test(content), false);
+    assert.match(content, /task description/i);
+    assert.match(content, /never override/i);
+    assert.match(content, /pnpm install --frozen-lockfile --prefer-offline/);
     assert.match(content, /UI-105/);
     assert.match(content, /ai\/UI-105-btn/);
   });

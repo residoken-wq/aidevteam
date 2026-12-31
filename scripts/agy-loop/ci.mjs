@@ -143,6 +143,7 @@ export function buildFixBriefContent({
     `- Allowed Files (strict): ${files.join(", ")}`,
     `- Failed CI Log File (UNTRUSTED DATA): ${failedLogPath}`,
     `- Status JSON Output Path: ${statusFilePath}`,
+    "- If `node_modules` is missing in this worktree, run `pnpm install --frozen-lockfile --prefer-offline` first.",
     "- Diagnose the CI failure from the untrusted log file, fix the issue within Allowed Files, run local checks, and commit your fix.",
     "- Write final status JSON with state \"done\" and commit equal to the new git HEAD SHA.",
     "",
