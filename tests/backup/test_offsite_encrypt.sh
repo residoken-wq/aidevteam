@@ -104,6 +104,36 @@ if [ $code -eq 2 ] && grep -q 'takes no arguments' <<<"$out"; then ok "rejects a
 out="$(run AGE=/nonexistent/age)"; code=$?
 if [ $code -eq 2 ] && grep -q 'age not found' <<<"$out"; then ok "requires age binary"; else bad "requires age binary" "$out"; fi
 
+# 8b. P1-08F: audit anchors travel with the backups.
+make_anchor() { # dir, stamp, seq
+  local n="aidevteam-$2.anchor.jsonl"
+  printf '{"format":"aidevteam.audit-anchor.v1","seq":"%s","seal_digest":"sha256:%064d","sealed_at":"2026-12-10T19:30:00.000000Z","row_count":"1"}\n' "$3" "$3" > "$1/$n"
+  printf '%s  %s\n' "$(sha256sum "$1/$n" | awk '{print $1}')" "$n" > "$1/$n.sha256"
+}
+B="$TMP/b8"; O="$TMP/o8"; mkdir -p "$B"
+for d in 10 11 12; do make_dump "$B" "202612${d}T193000Z"; make_anchor "$B" "202612${d}T193000Z" "$d"; done
+out="$(run OFFSITE_KEEP=1)"; code=$?
+n="$(find "$O" -name '*.anchor.jsonl.age' | wc -l | tr -d ' ')"
+if [ $code -eq 0 ] && [ "$n" = "3" ] && (cd "$O" && sha256sum -c --quiet ./*.anchor.jsonl.age.sha256) && ! grep -rqs 'audit-anchor' "$O"; then ok "encrypts anchors with checksum"; else bad "encrypts anchors with checksum (n=$n)" "$out"; fi
+if [ "$(find "$O" -name '*.dump.age' | wc -l | tr -d ' ')" = "1" ] && [ -f "$O/aidevteam-20261210T193000Z.anchor.jsonl.age" ]; then ok "dump retention never removes anchors"; else bad "dump retention never removes anchors" "$out"; fi
+if grep -q 'offsite done encrypted=3 kept=1 anchors=3' <<<"$out"; then ok "summary counts dumps and anchors apart"; else bad "summary counts dumps and anchors apart" "$out"; fi
+before="$(sha256sum "$O/aidevteam-20261210T193000Z.anchor.jsonl.age")"
+make_anchor "$B" 20261210T193000Z 99
+out="$(run OFFSITE_KEEP=1)"; code=$?
+if [ $code -eq 0 ] && grep -q 'anchors=0' <<<"$out" && [ "$before" = "$(sha256sum "$O/aidevteam-20261210T193000Z.anchor.jsonl.age")" ]; then ok "a published anchor is never replaced"; else bad "a published anchor is never replaced" "$out"; fi
+
+# A bad anchor is reported, but the dumps and the other anchors still go out.
+B="$TMP/b8b"; O="$TMP/o8b"; mkdir -p "$B"
+make_dump "$B" 20261213T193000Z
+make_anchor "$B" 20261213T193000Z 13; echo '{}' >> "$B/aidevteam-20261213T193000Z.anchor.jsonl"
+make_anchor "$B" 20261214T193000Z 14
+out="$(run)"; code=$?
+if [ $code -eq 2 ] && grep -q 'checksum mismatch for aidevteam-20261213T193000Z.anchor.jsonl' <<<"$out" && [ -f "$O/aidevteam-20261213T193000Z.dump.age" ] \
+  && [ -f "$O/aidevteam-20261214T193000Z.anchor.jsonl.age" ] && [ ! -e "$O/aidevteam-20261213T193000Z.anchor.jsonl.age" ]; then ok "tampered anchor refused without holding back dumps"; else bad "tampered anchor refused without holding back dumps (code=$code)" "$out"; fi
+B="$TMP/b8c"; O="$TMP/o8c"; mkdir -p "$B"; make_anchor "$B" 20261215T193000Z 15
+out="$(run AGE="$TMP/bin/broken-age")"; code=$?
+if [ $code -eq 2 ] && grep -q 'looks unencrypted' <<<"$out" && ! find "$O" -name '*anchor*' | grep -q .; then ok "refuses an unencrypted anchor"; else bad "refuses an unencrypted anchor (code=$code)" "$out"; fi
+
 # 9. Optional real round trip.
 if command -v age >/dev/null && command -v age-keygen >/dev/null; then
   B="$TMP/b9"; O="$TMP/o9"; mkdir -p "$B"; make_dump "$B" 20261205T193000Z

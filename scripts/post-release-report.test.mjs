@@ -575,4 +575,83 @@ describe("post-release-report (OPS-03)", () => {
     assert.equal(badManifestCode, 1);
     assert.match(badManifestStderr.read(), /Invalid manifest JSON/);
   });
+
+  describe("--audit-anchor (P1-08F)", () => {
+    const anchor = {
+      format: "aidevteam.audit-anchor.v1",
+      seq: "12",
+      seal_digest: `sha256:${"a".repeat(64)}`,
+      sealed_at: "2026-12-31T04:31:22.275576Z",
+      row_count: "7",
+    };
+    const line = JSON.stringify(anchor);
+
+    /** Runs the report with an anchor file holding `content`, or without the argument when it is undefined. */
+    async function report(content, extra = []) {
+      const scratch = makeScratchDir();
+      const file = (name, text) => {
+        const p = path.join(scratch, name);
+        fs.writeFileSync(p, text, "utf8");
+        return p;
+      };
+      const outDir = path.join(scratch, "out");
+      const stdout = makeBufferStream();
+      const stderr = makeBufferStream();
+      let apiCalls = 0;
+      const code = await runPostReleaseReport({
+        argv: [
+          "--repo", REPO, "--manifest-pr", String(PR_NUM), "--manifest", MANIFEST_REL,
+          "--deploy-log", file("deploy.log", "2026-12-05T06:00:17Z action=deploy result=OK\n"),
+          "--smoke-log", file("smoke.log", "PASS api-live\n"),
+          "--approver-ids", "900000001", "--out", outDir, "--digest-mode", "file-sha256", "--json",
+          ...(content === undefined ? [] : ["--audit-anchor", file("anchor.jsonl", content)]),
+          ...extra,
+        ],
+        repoRoot: ROOT,
+        ghApiGet: async (endpoint) => {
+          apiCalls++;
+          return endpoint.includes("/comments") ? [] : { number: PR_NUM, head: { sha: PR_HEAD_SHA } };
+        },
+        readManifestAtCommit: () => Buffer.from(MANIFEST_CONTENT, "utf8"),
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+      });
+      const reportPath = path.join(outDir, "POST_RELEASE_REPORT.md");
+      const md = fs.existsSync(reportPath) ? fs.readFileSync(reportPath, "utf8") : null;
+      return { code, md, apiCalls, err: stderr.read(), json: code === 0 ? JSON.parse(stdout.read()) : null };
+    }
+
+    it("writes CHƯA CẤU HÌNH when the argument is absent", async () => {
+      const r = await report(undefined);
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.md, /### 5\.1 Neo niêm phong audit\n\n`CHƯA CẤU HÌNH`/);
+      assert.equal(r.json.audit_anchor, null);
+      assert.equal(r.md.includes("aidevteam.audit-anchor"), false);
+    });
+
+    it("includes the anchor as a line that can be copied back into an anchor file", async () => {
+      const spaced = JSON.stringify(anchor, null, 1).replace(/\n/g, "");
+      for (const content of [`${line}\n`, `\uFEFF${line}\r\n`, spaced]) {
+        const r = await report(content);
+        assert.equal(r.code, 0, r.err);
+        assert.equal(r.md.includes(`\n\`\`\`json\n${line}\n\`\`\`\n`), true);
+        assert.equal(r.md.includes("CHƯA CẤU HÌNH"), false);
+        assert.deepEqual(r.json.audit_anchor, anchor);
+      }
+    });
+
+    it("rejects a bad, empty, repeated or missing anchor with exit 2, before any network call or output", async () => {
+      const bad = ["", "not json", JSON.stringify({ ...anchor, seq: "0" }), JSON.stringify({ ...anchor, note: "x" }), `${line}\n${line}\n`];
+      for (const content of bad) {
+        const r = await report(content);
+        assert.equal(r.code, 2, content);
+        assert.match(r.err, /^Input file error: (MALFORMED_ANCHOR|--audit-anchor)/);
+        assert.equal(r.md, null);
+        assert.equal(r.apiCalls, 0);
+      }
+      assert.equal((await report(undefined, ["--audit-anchor", "does/not/exist.jsonl"])).code, 2);
+      assert.equal((await report(undefined, ["--audit-anchor"])).code, 2);
+      assert.equal((await report(line, ["--audit-anchor", "again"])).code, 2);
+    });
+  });
 });
