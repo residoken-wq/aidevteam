@@ -1,7 +1,8 @@
 import { escapeMentions, redactText } from "./redact.mjs";
 
-export function buildCommentMarker(taskId, step) {
-  return `<!-- agy-loop:${taskId}:${step} -->`;
+export function buildCommentMarker(taskId, step, attempt = 1) {
+  const safeAttempt = Number.isInteger(attempt) && attempt >= 1 ? attempt : 1;
+  return `<!-- agy-loop:${taskId}:a${safeAttempt}:${step} -->`;
 }
 
 function safe(text, extraSecrets = []) {
@@ -55,6 +56,8 @@ export function formatReportComment({
   taskId,
   step,
   state,
+  branch = null,
+  attempt = 1,
   ac = [],
   checks = [],
   durations = [],
@@ -66,7 +69,7 @@ export function formatReportComment({
   summary = null,
   extraSecrets = [],
 }) {
-  const marker = buildCommentMarker(taskId, step);
+  const marker = buildCommentMarker(taskId, step, attempt);
   const lines = [
     marker,
     `### AGY Loop Report — ${safe(taskId, extraSecrets)} (${safe(state, extraSecrets)})`,
@@ -77,6 +80,10 @@ export function formatReportComment({
     lines.push(`**Summary:** ${safe(summary, extraSecrets)}`, "");
   }
 
+  lines.push(`- **Attempt:** ${Number.isInteger(attempt) && attempt >= 1 ? attempt : 1}`);
+  if (branch) {
+    lines.push(`- **Branch:** \`${safe(branch, extraSecrets)}\``);
+  }
   lines.push(`- **PR:** ${prUrl ? safe(prUrl, extraSecrets) : "N/A"}`);
   lines.push(`- **Fix rounds:** ${fixRound}/${maxFixRounds}`);
 

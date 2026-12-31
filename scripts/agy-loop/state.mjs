@@ -59,21 +59,37 @@ export function writeTaskStateAtomic(stateDir, stateObj, extraSecrets = []) {
   return sanitized;
 }
 
-export function findActiveTaskState(stateDir) {
+function readAllTaskStates(stateDir) {
   const dir = tasksDir(stateDir);
-  if (!fs.existsSync(dir)) return null;
+  if (!fs.existsSync(dir)) return [];
 
   const entries = fs.readdirSync(dir, { withFileTypes: true });
-  const active = [];
+  const tasks = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
     const raw = JSON.parse(fs.readFileSync(path.join(dir, entry.name), "utf8"));
-    if (raw && !TERMINAL_STATES.has(raw.state)) {
-      active.push(raw);
+    if (raw) {
+      tasks.push(raw);
     }
   }
-  active.sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? ""));
-  return active[0] ?? null;
+  tasks.sort((a, b) => Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? ""));
+  return tasks;
+}
+
+export function findGreenTaskStates(stateDir) {
+  return readAllTaskStates(stateDir).filter((t) => t.state === "GREEN");
+}
+
+export function findActiveWorkTaskState(stateDir) {
+  return (
+    readAllTaskStates(stateDir).find(
+      (t) => !TERMINAL_STATES.has(t.state) && t.state !== "GREEN",
+    ) ?? null
+  );
+}
+
+export function findActiveTaskState(stateDir) {
+  return readAllTaskStates(stateDir).find((t) => !TERMINAL_STATES.has(t.state)) ?? null;
 }
 
 export function readRateLimit(stateDir) {

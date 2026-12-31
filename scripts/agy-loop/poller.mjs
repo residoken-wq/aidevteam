@@ -15,11 +15,11 @@ import {
 } from "./ci.mjs";
 import { loadConfigFile, parseCliArgs, readTokenFile } from "./config.mjs";
 import {
+  createWorktree,
   getHeadSha,
   gitPushBranch,
   removeWorktree,
   resetWorktreeClean,
-  createWorktree,
   verifyBeforePush,
 } from "./git-ops.mjs";
 import {
@@ -27,7 +27,12 @@ import {
   GitHubClient,
   GitHubRateLimitError,
 } from "./github-client.mjs";
+import {
+  prepareAndVerifyWorktreeGuard,
+  verifyWorktreeGuardAfterRun,
+} from "./guard.mjs";
 import { acquireLock, releaseLock } from "./lock.mjs";
+import { createPollerLogger, DEFAULT_MAX_LOG_BYTES } from "./logger.mjs";
 import { redactText } from "./redact.mjs";
 import {
   buildCommentMarker,
@@ -36,13 +41,20 @@ import {
 } from "./report.mjs";
 import {
   clearRateLimit,
-  findActiveTaskState,
+  findActiveWorkTaskState,
+  findGreenTaskStates,
   getTaskArtifactDir,
   readRateLimit,
   readTaskState,
   writeRateLimitAtomic,
   writeTaskStateAtomic,
 } from "./state.mjs";
+
+const QUOTA_WAIT_MS = 60 * 60 * 1000;
+const MAX_QUOTA_WAITS = 12;
+const MAX_PUSH_FAILURES = 3;
+const NON_FAST_FORWARD_RE =
+  /non-fast-forward|\[rejected\].*\((?:non-fast-forward|fetch first)\)|tip of your current branch is behind/i;
 
 function readStatusFile(worktreeDir, stateStatusPath, taskId) {
   if (fs.existsSync(stateStatusPath)) {
@@ -67,18 +79,37 @@ export async function runPollerOnce({
   stdout = process.stdout,
   stderr = process.stderr,
   nowMs = () => Date.now(),
+  maxLogBytes = DEFAULT_MAX_LOG_BYTES,
 } = {}) {
   const config = loadConfigFile(configPath);
+  const logger = createPollerLogger({
+    stateDir: config.stateDir,
+    dryRun,
+    maxLogBytes,
+    nowMs,
+  });
+
+  const logOut = (msg) => {
+    const clean = redactText(msg);
+    stdout.write(`${clean}\n`);
+    logger.log(clean);
+  };
+  const logErr = (msg, secrets = []) => {
+    const clean = redactText(msg, secrets);
+    stderr.write(`${clean}\n`);
+    logger.log(clean);
+  };
+
   const stopFile = path.join(config.stateDir, "STOP");
   if (fs.existsSync(stopFile)) {
-    stdout.write("STOP file present in stateDir; exiting 0 without work.\n");
+    logOut("STOP file present in stateDir; exiting 0 without work.");
     return 0;
   }
 
   const rateLimit = readRateLimit(config.stateDir);
   if (rateLimit && rateLimit.retryAtMs > nowMs()) {
-    stdout.write(
-      `GitHub rate limit active until ${new Date(rateLimit.retryAtMs).toISOString()}; exiting 0.\n`,
+    logOut(
+      `GitHub rate limit active until ${new Date(rateLimit.retryAtMs).toISOString()}; exiting 0.`,
     );
     return 0;
   }
@@ -88,9 +119,7 @@ export async function runPollerOnce({
 
   const lock = dryRun ? { acquired: true, dryRun: true } : acquireLock(config.stateDir);
   if (!lock.acquired) {
-    stdout.write(
-      `Lock held by active PID ${String(lock.holderPid ?? "unknown")}; exiting 0.\n`,
-    );
+    logOut(`Lock held by active PID ${String(lock.holderPid ?? "unknown")}; exiting 0.`);
     return 0;
   }
 
@@ -98,6 +127,8 @@ export async function runPollerOnce({
   try {
     token = readTokenFile(config.tokenFile);
     const extraSecrets = [token];
+    logger.setExtraSecrets(extraSecrets);
+
     const client = new GitHubClient({
       repo: config.repo,
       token,
@@ -109,12 +140,14 @@ export async function runPollerOnce({
     const selfUser = await client.getSelfUser();
     const selfUserId = selfUser?.id;
 
-    const postCommentOnce = async (issueNumber, taskId, step, body) => {
+    const postCommentOnce = async (issueNumber, taskId, step, body, attempt = 1) => {
       if (dryRun) {
-        stdout.write(`[dry-run] would post comment ${taskId}:${step} on #${issueNumber}\n`);
+        stdout.write(
+          `[dry-run] would post comment ${taskId}:a${attempt}:${step} on #${issueNumber}\n`,
+        );
         return;
       }
-      const marker = buildCommentMarker(taskId, step);
+      const marker = buildCommentMarker(taskId, step, attempt);
       const exists = await client.hasSelfMarkerComment(issueNumber, selfUserId, marker);
       if (!exists) {
         await client.createIssueComment(issueNumber, body);
@@ -122,11 +155,14 @@ export async function runPollerOnce({
     };
 
     const blockTask = async (state, { reason, ownerAction, step = "blocked" }) => {
+      const attempt = state.attempt ?? 1;
       const updated = writeTaskStateAtomic(
         config.stateDir,
         {
           ...state,
+          attempt,
           state: "BLOCKED",
+          notBefore: null,
           blockedReason: reason,
           blockedOwnerAction: ownerAction,
         },
@@ -136,6 +172,8 @@ export async function runPollerOnce({
         taskId: updated.taskId,
         step,
         state: "BLOCKED",
+        branch: updated.branch,
+        attempt,
         ac: updated.lastStatus?.ac ?? [],
         checks: updated.lastStatus?.checks ?? [],
         durations: updated.durations ?? [],
@@ -147,15 +185,18 @@ export async function runPollerOnce({
         summary: reason,
         extraSecrets,
       });
-      await postCommentOnce(updated.issueNumber, updated.taskId, step, body);
+      await postCommentOnce(updated.issueNumber, updated.taskId, step, body, attempt);
+      logger.log(`Task ${updated.taskId} (attempt ${attempt}) BLOCKED (${step}): ${reason}`);
       return 0;
     };
 
     const runVerifyPushAndPr = async (state, statusResult) => {
+      const attempt = state.attempt ?? 1;
       let current = writeTaskStateAtomic(
         config.stateDir,
         {
           ...state,
+          attempt,
           state: "VERIFYING",
           lastStatus: statusResult ?? state.lastStatus,
           openQuestions: statusResult?.questions ?? state.openQuestions ?? [],
@@ -190,11 +231,44 @@ export async function runPollerOnce({
       }
 
       const headSha = getHeadSha(current.worktreeDir);
-      gitPushBranch({
-        worktreeDir: current.worktreeDir,
-        branch: current.branch,
-        token,
-      });
+      try {
+        gitPushBranch({
+          worktreeDir: current.worktreeDir,
+          branch: current.branch,
+          token,
+        });
+      } catch (pushErr) {
+        const pushMsg = redactText(
+          pushErr instanceof Error ? pushErr.message : String(pushErr),
+          extraSecrets,
+        );
+        const isNonFastForward = NON_FAST_FORWARD_RE.test(pushMsg);
+        const nextFailures = (current.consecutivePushFailures ?? 0) + 1;
+        if (isNonFastForward || nextFailures >= MAX_PUSH_FAILURES) {
+          return await blockTask(
+            { ...current, consecutivePushFailures: nextFailures },
+            {
+              reason: isNonFastForward
+                ? `git push rejected (non-fast-forward): ${pushMsg}`
+                : `git push failed ${nextFailures} consecutive times: ${pushMsg}`,
+              ownerAction: isNonFastForward
+                ? "Remote branch diverged (non-fast-forward); inspect remote branch and resolve manually."
+                : "Inspect git/network/auth push failure on Machine 2 and resolve manually.",
+              step: "blocked-push",
+            },
+          );
+        }
+        writeTaskStateAtomic(
+          config.stateDir,
+          { ...current, consecutivePushFailures: nextFailures },
+          extraSecrets,
+        );
+        logErr(
+          `git push failed (${nextFailures}/${MAX_PUSH_FAILURES}) for ${current.taskId}: ${pushMsg}`,
+          extraSecrets,
+        );
+        return 1;
+      }
 
       const existingPrs = await client.listOpenPullsForBranch(current.branch);
       let pr = existingPrs[0] ?? null;
@@ -225,6 +299,7 @@ export async function runPollerOnce({
           prNumber: pr.number,
           prUrl: pr.html_url,
           headSha,
+          consecutivePushFailures: 0,
         },
         extraSecrets,
       );
@@ -238,6 +313,8 @@ export async function runPollerOnce({
           taskId: current.taskId,
           step: stepName,
           state: "PR_OPEN",
+          branch: current.branch,
+          attempt,
           ac: current.lastStatus?.ac ?? [],
           checks: current.lastStatus?.checks ?? [],
           durations: current.durations ?? [],
@@ -248,12 +325,31 @@ export async function runPollerOnce({
           summary: `PR #${pr.number} opened/updated at ${headSha.slice(0, 7)}.`,
           extraSecrets,
         }),
+        attempt,
       );
+      logger.log(`Task ${current.taskId} PR #${pr.number} opened/updated at ${headSha.slice(0, 7)}.`);
       return 0;
     };
 
     const executeAgyStep = async (state, { prompt, statusPath, roundLabel }) => {
-      const startMs = Date.now();
+      const guardBefore = prepareAndVerifyWorktreeGuard({
+        repoDir: config.repoDir,
+        worktreeDir: state.worktreeDir,
+      });
+      if (!guardBefore.ok) {
+        return {
+          ok: false,
+          handled: await blockTask(state, {
+            reason: guardBefore.reason,
+            ownerAction:
+              "Ensure .agents/hooks.json, .agent/AGENT_PROTOCOL.md, .agent/bin/agy-settings.json, and .agent/bin/agy-guard.js are present, valid, and git-ignored in repoDir.",
+            step: `blocked-guard-${roundLabel}`,
+          }),
+        };
+      }
+
+      const startMs = nowMs();
+      logger.log(`Starting agy for ${state.taskId} (attempt ${state.attempt ?? 1}, step ${roundLabel}).`);
       const agyRes = runAgyImpl
         ? await runAgyImpl({
             agyBin: config.agyBin,
@@ -273,22 +369,78 @@ export async function runPollerOnce({
             cwd: state.worktreeDir,
             extraSecrets,
           });
-      const durationMs = agyRes.durationMs ?? Date.now() - startMs;
+      const durationMs = agyRes.durationMs ?? Math.max(0, nowMs() - startMs);
       const updatedState = {
         ...state,
         durations: [...(state.durations ?? []), { step: roundLabel, durationMs }],
       };
 
-      if (agyRes.authOrQuotaError) {
+      const guardAfter = verifyWorktreeGuardAfterRun(guardBefore);
+      if (!guardAfter.ok) {
         return {
           ok: false,
           handled: await blockTask(updatedState, {
-            reason: "agy authentication or quota error",
-            ownerAction: "Check agy authentication/quota on Machine 2; never switch accounts.",
+            reason: guardAfter.reason,
+            ownerAction:
+              "Guard or protocol files changed during agy execution; inspect repoDir and worktree before restarting.",
+            step: `blocked-guard-tamper-${roundLabel}`,
+          }),
+        };
+      }
+
+      const isAuthError = Boolean(agyRes.authError);
+      const isQuotaError = !isAuthError && Boolean(agyRes.quotaError);
+
+      if (isAuthError) {
+        return {
+          ok: false,
+          handled: await blockTask(updatedState, {
+            reason: "agy authentication error",
+            ownerAction: "Check agy authentication on Machine 2; never switch accounts.",
             step: `blocked-agy-auth-${roundLabel}`,
           }),
         };
       }
+
+      if (isQuotaError) {
+        const currentWaits = updatedState.quotaWaits ?? 0;
+        if (currentWaits >= MAX_QUOTA_WAITS) {
+          return {
+            ok: false,
+            handled: await blockTask(
+              { ...updatedState, quotaWaits: currentWaits + 1 },
+              {
+                reason: `agy quota/rate-limit persisted after ${MAX_QUOTA_WAITS} waits`,
+                ownerAction: "Check agy quota on Machine 2; never switch accounts.",
+                step: `blocked-agy-quota-${roundLabel}`,
+              },
+            ),
+          };
+        }
+
+        const nextWaits = currentWaits + 1;
+        const notBefore = nowMs() + QUOTA_WAIT_MS;
+        const isFix = state.state === "FIXING";
+        if (!isFix) {
+          removeWorktree({ repoDir: config.repoDir, worktreeDir: updatedState.worktreeDir });
+        }
+        writeTaskStateAtomic(
+          config.stateDir,
+          {
+            ...updatedState,
+            state: isFix ? "FIXING" : "CLAIMED",
+            worktreeDir: isFix ? updatedState.worktreeDir : null,
+            notBefore,
+            quotaWaits: nextWaits,
+          },
+          extraSecrets,
+        );
+        logOut(
+          `agy quota wait ${nextWaits}/${MAX_QUOTA_WAITS} for ${updatedState.taskId}; retry after ${new Date(notBefore).toISOString()}.`,
+        );
+        return { ok: false, handled: 0 };
+      }
+
       if (agyRes.timedOut || agyRes.outputTooLarge || agyRes.exitCode !== 0) {
         return {
           ok: false,
@@ -320,6 +472,24 @@ export async function runPollerOnce({
         expectedHeadSha: headSha,
       });
       if (!validation.valid) {
+        if (validation.agentReported && validation.status) {
+          return {
+            ok: false,
+            handled: await blockTask(
+              {
+                ...updatedState,
+                lastStatus: validation.status,
+                openQuestions: validation.status.questions ?? [],
+              },
+              {
+                reason: validation.reason,
+                ownerAction:
+                  "Agent reported blocked/failed; review its summary and open questions in this report.",
+                step: `blocked-status-${roundLabel}`,
+              },
+            ),
+          };
+        }
         return {
           ok: false,
           handled: await blockTask(updatedState, {
@@ -330,7 +500,11 @@ export async function runPollerOnce({
         };
       }
 
-      return { ok: true, state: updatedState, status: validation.status };
+      return {
+        ok: true,
+        state: { ...updatedState, notBefore: null, quotaWaits: 0 },
+        status: validation.status,
+      };
     };
 
     const runFixRound = async (state, failedLogPath) => {
@@ -371,8 +545,68 @@ export async function runPollerOnce({
       return await runVerifyPushAndPr(res.state, res.status);
     };
 
-    // 1. Check for an active task to resume, or claim the oldest eligible issue.
-    let state = findActiveTaskState(config.stateDir);
+    // 1. Check every GREEN task for PR merged/closed so GREEN tasks never stall the queue.
+    const greenTasks = findGreenTaskStates(config.stateDir);
+    for (const greenTask of greenTasks) {
+      const pr = await client.getPull(greenTask.prNumber);
+      if (pr.merged || (typeof pr.merged_at === "string" && pr.merged_at.length > 0)) {
+        if (dryRun) {
+          stdout.write(
+            `[dry-run] would mark GREEN task ${greenTask.taskId} DONE (PR #${greenTask.prNumber} merged)\n`,
+          );
+          continue;
+        }
+        const doneState = writeTaskStateAtomic(
+          config.stateDir,
+          { ...greenTask, state: "DONE" },
+          extraSecrets,
+        );
+        removeWorktree({ repoDir: config.repoDir, worktreeDir: doneState.worktreeDir });
+        const attempt = doneState.attempt ?? 1;
+        await postCommentOnce(
+          doneState.issueNumber,
+          doneState.taskId,
+          "done",
+          formatReportComment({
+            taskId: doneState.taskId,
+            step: "done",
+            state: "DONE",
+            branch: doneState.branch,
+            attempt,
+            ac: doneState.lastStatus?.ac ?? [],
+            checks: doneState.lastStatus?.checks ?? [],
+            durations: doneState.durations ?? [],
+            fixRound: doneState.fixRound ?? 0,
+            maxFixRounds: config.maxFixRounds,
+            prUrl: doneState.prUrl,
+            questions: doneState.openQuestions ?? [],
+            summary: `PR #${doneState.prNumber} merged.`,
+            extraSecrets,
+          }),
+          attempt,
+        );
+        logger.log(`GREEN task ${doneState.taskId} PR #${doneState.prNumber} merged -> DONE.`);
+      } else if (pr.state === "closed") {
+        if (dryRun) {
+          stdout.write(
+            `[dry-run] would mark GREEN task ${greenTask.taskId} BLOCKED (PR #${greenTask.prNumber} closed)\n`,
+          );
+          continue;
+        }
+        await blockTask(greenTask, {
+          reason: `PR #${greenTask.prNumber} closed without merge`,
+          ownerAction: `Inspect why PR #${greenTask.prNumber} was closed without merge and resolve manually.`,
+          step: "blocked-pr-closed",
+        });
+      } else {
+        logOut(
+          `Task ${greenTask.taskId} is GREEN; waiting for human merge on PR #${greenTask.prNumber}.`,
+        );
+      }
+    }
+
+    // 2. Resume the one active non-GREEN task (CLAIMED/RUNNING/VERIFYING/PR_OPEN/FIXING), or claim next issue.
+    let state = findActiveWorkTaskState(config.stateDir);
     const openIssues = await client.listOpenIssuesByLabel(config.label);
 
     if (!state) {
@@ -383,7 +617,9 @@ export async function runPollerOnce({
           const bodyHash = hashIssueBody(issue.body);
           const step = `malformed-${bodyHash.slice(0, 12)}`;
           if (dryRun) {
-            stdout.write(`[dry-run] would report malformed brief on #${issue.number}: ${parsed.error}\n`);
+            stdout.write(
+              `[dry-run] would report malformed brief on #${issue.number}: ${parsed.error}\n`,
+            );
             continue;
           }
           await postCommentOnce(
@@ -398,18 +634,28 @@ export async function runPollerOnce({
               summary: `Malformed brief: ${parsed.error}`,
               extraSecrets,
             }),
+            1,
           );
           continue;
         }
 
         const existing = readTaskState(config.stateDir, parsed.taskId);
+        const bodyHash = hashIssueBody(issue.body);
+        let nextAttempt = 1;
         if (existing) {
-          continue;
+          const canRestartBlocked =
+            existing.state === "BLOCKED" &&
+            !existing.prNumber &&
+            bodyHash !== existing.bodySha256;
+          if (!canRestartBlocked) {
+            continue;
+          }
+          nextAttempt = (existing.attempt ?? 1) + 1;
         }
 
         if (dryRun) {
           stdout.write(
-            `[dry-run] would claim task ${parsed.taskId} (#${issue.number}) branch ${parsed.branch}\n`,
+            `[dry-run] would claim task ${parsed.taskId} (#${issue.number}) branch ${parsed.branch} attempt ${nextAttempt}\n`,
           );
           return 0;
         }
@@ -421,9 +667,13 @@ export async function runPollerOnce({
             issueNumber: issue.number,
             branch: parsed.branch,
             files: parsed.files,
-            bodySha256: hashIssueBody(issue.body),
+            bodySha256: bodyHash,
             state: "CLAIMED",
+            attempt: nextAttempt,
             fixRound: 0,
+            quotaWaits: 0,
+            notBefore: null,
+            consecutivePushFailures: 0,
             prNumber: null,
             prUrl: null,
             headSha: null,
@@ -432,34 +682,80 @@ export async function runPollerOnce({
             blockedOwnerAction: null,
             openQuestions: [],
             lastStatus: null,
+            lastFailedLogPath: null,
             durations: [],
             createdAt: new Date().toISOString(),
           },
           extraSecrets,
         );
+
+        await postCommentOnce(
+          state.issueNumber,
+          state.taskId,
+          "claimed",
+          formatReportComment({
+            taskId: state.taskId,
+            step: "claimed",
+            state: "CLAIMED",
+            branch: state.branch,
+            attempt: state.attempt,
+            maxFixRounds: config.maxFixRounds,
+            summary: `Claimed task ${state.taskId} on branch \`${state.branch}\` (attempt ${state.attempt}).`,
+            extraSecrets,
+          }),
+          state.attempt,
+        );
+        logger.log(
+          `Claimed task ${state.taskId} (#${state.issueNumber}) branch ${state.branch} attempt ${state.attempt}.`,
+        );
         break;
       }
 
       if (!state) {
-        stdout.write("No eligible tasks in queue.\n");
+        logOut("No eligible tasks in queue.");
         return 0;
       }
-    } else if (dryRun) {
-      stdout.write(`[dry-run] would resume task ${state.taskId} in state ${state.state}\n`);
-      return 0;
+    } else {
+      if (typeof state.notBefore === "number" && state.notBefore > nowMs()) {
+        logOut(
+          `Task ${state.taskId} waiting for quota retry until ${new Date(state.notBefore).toISOString()}; exiting 0.`,
+        );
+        return 0;
+      }
+      if (dryRun) {
+        stdout.write(`[dry-run] would resume task ${state.taskId} in state ${state.state}\n`);
+        return 0;
+      }
     }
 
-    // Check whether the issue body changed after claim.
+    // 3. Check whether the issue was closed/unlabelled or its body changed after claim.
     const linkedIssue = openIssues.find((i) => i.number === state.issueNumber);
-    if (linkedIssue && hashIssueBody(linkedIssue.body) !== state.bodySha256) {
+    if (
+      (state.state === "CLAIMED" || state.state === "RUNNING" || state.state === "FIXING") &&
+      !linkedIssue
+    ) {
       return await blockTask(state, {
-        reason: "Issue body changed after claim",
-        ownerAction: "Review the changed brief and reset task state manually if intentional.",
-        step: "blocked-body-changed",
+        reason: "issue closed or label removed",
+        ownerAction:
+          "Reopen the issue and ensure the required label is present; edit the issue body to start a new attempt if no PR exists.",
+        step: "blocked-issue-unavailable",
       });
     }
 
-    // 2. Execute single step for current state.
+    if (linkedIssue && hashIssueBody(linkedIssue.body) !== state.bodySha256) {
+      const newHash = hashIssueBody(linkedIssue.body);
+      return await blockTask(
+        { ...state, bodySha256: newHash },
+        {
+          reason: "Issue body changed after claim",
+          ownerAction:
+            "Review the changed brief; edit the issue body again to trigger a new attempt (if no PR exists) or reset task state manually.",
+          step: "blocked-body-changed",
+        },
+      );
+    }
+
+    // 4. Execute single step for current state.
     if (state.state === "CLAIMED" || state.state === "RUNNING") {
       const artifactDir = getTaskArtifactDir(config.stateDir, state.taskId);
       const statusPath = path.join(artifactDir, "status.json");
@@ -490,7 +786,7 @@ export async function runPollerOnce({
       });
       state = writeTaskStateAtomic(
         config.stateDir,
-        { ...state, state: "RUNNING", worktreeDir },
+        { ...state, state: "RUNNING", worktreeDir, notBefore: null },
         extraSecrets,
       );
 
@@ -525,11 +821,14 @@ export async function runPollerOnce({
     if (state.state === "FIXING") {
       const failedLogPath =
         state.lastFailedLogPath ??
-        path.join(getTaskArtifactDir(config.stateDir, state.taskId), `ci-failure-round-${state.fixRound}.log`);
+        path.join(
+          getTaskArtifactDir(config.stateDir, state.taskId),
+          `ci-failure-round-${state.fixRound}.log`,
+        );
       return await runFixRound(state, failedLogPath);
     }
 
-    if (state.state === "PR_OPEN" || state.state === "GREEN") {
+    if (state.state === "PR_OPEN") {
       const pr = await client.getPull(state.prNumber);
       if (pr.merged || (typeof pr.merged_at === "string" && pr.merged_at.length > 0)) {
         const doneState = writeTaskStateAtomic(
@@ -538,6 +837,7 @@ export async function runPollerOnce({
           extraSecrets,
         );
         removeWorktree({ repoDir: config.repoDir, worktreeDir: doneState.worktreeDir });
+        const attempt = doneState.attempt ?? 1;
         await postCommentOnce(
           doneState.issueNumber,
           doneState.taskId,
@@ -546,6 +846,8 @@ export async function runPollerOnce({
             taskId: doneState.taskId,
             step: "done",
             state: "DONE",
+            branch: doneState.branch,
+            attempt,
             ac: doneState.lastStatus?.ac ?? [],
             checks: doneState.lastStatus?.checks ?? [],
             durations: doneState.durations ?? [],
@@ -556,7 +858,9 @@ export async function runPollerOnce({
             summary: `PR #${doneState.prNumber} merged.`,
             extraSecrets,
           }),
+          attempt,
         );
+        logger.log(`Task ${doneState.taskId} PR #${doneState.prNumber} merged -> DONE.`);
         return 0;
       }
 
@@ -568,16 +872,11 @@ export async function runPollerOnce({
         });
       }
 
-      if (state.state === "GREEN") {
-        stdout.write(`Task ${state.taskId} is GREEN; waiting for human merge on PR #${state.prNumber}.\n`);
-        return 0;
-      }
-
       const headSha = pr.head?.sha ?? state.headSha;
       const checkRuns = await client.listCheckRuns(headSha);
       const ciEval = evaluateCiChecks(checkRuns);
       if (ciEval.status === "pending") {
-        stdout.write(`Task ${state.taskId} CI pending on ${headSha.slice(0, 7)}.\n`);
+        logOut(`Task ${state.taskId} CI pending on ${headSha.slice(0, 7)}.`);
         return 0;
       }
       if (ciEval.status === "green") {
@@ -586,6 +885,7 @@ export async function runPollerOnce({
           { ...state, state: "GREEN", headSha },
           extraSecrets,
         );
+        const attempt = greenState.attempt ?? 1;
         await postCommentOnce(
           greenState.issueNumber,
           greenState.taskId,
@@ -594,6 +894,8 @@ export async function runPollerOnce({
             taskId: greenState.taskId,
             step: "green",
             state: "GREEN",
+            branch: greenState.branch,
+            attempt,
             ac: greenState.lastStatus?.ac ?? [],
             checks: ciEval.details,
             durations: greenState.durations ?? [],
@@ -604,7 +906,9 @@ export async function runPollerOnce({
             summary: "All required CI checks passed; ready for human review and merge.",
             extraSecrets,
           }),
+          attempt,
         );
+        logger.log(`Task ${greenState.taskId} CI green -> GREEN (PR #${greenState.prNumber}).`);
         return 0;
       }
 
@@ -614,6 +918,14 @@ export async function runPollerOnce({
           reason: `CI failed after ${state.fixRound} fix rounds`,
           ownerAction: `Review failing CI logs on PR #${state.prNumber} and fix manually.`,
           step: "blocked-max-fix",
+        });
+      }
+
+      if (!linkedIssue) {
+        return await blockTask(state, {
+          reason: "issue closed or label removed",
+          ownerAction: "Reopen the issue and ensure the required label is present before resuming fix rounds.",
+          step: "blocked-issue-unavailable",
         });
       }
 
@@ -649,15 +961,16 @@ export async function runPollerOnce({
       if (!dryRun) {
         writeRateLimitAtomic(config.stateDir, err.retryAtMs);
       }
-      stderr.write(`${redactText(err.message, token ? [token] : [])}\n`);
+      logErr(err.message, token ? [token] : []);
       return 0;
     }
     if (err instanceof GitHubAuthError) {
-      stderr.write(`${redactText(err.message, token ? [token] : [])}\n`);
+      logErr(err.message, token ? [token] : []);
       return 1;
     }
-    stderr.write(
-      `agy-loop error: ${redactText(err instanceof Error ? err.message : String(err), token ? [token] : [])}\n`,
+    logErr(
+      `agy-loop error: ${err instanceof Error ? err.message : String(err)}`,
+      token ? [token] : [],
     );
     return 1;
   } finally {

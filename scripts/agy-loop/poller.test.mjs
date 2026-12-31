@@ -51,6 +51,31 @@ function setupEnvironment(baseDir) {
   git(repoDir, ["remote", "add", "origin", remoteDir]);
   git(repoDir, ["push", "-u", "origin", "main"]);
 
+  fs.appendFileSync(path.join(repoDir, ".git", "info", "exclude"), "\n.agent/\n.agents/\n", "utf8");
+  fs.mkdirSync(path.join(repoDir, ".agents"), { recursive: true });
+  fs.mkdirSync(path.join(repoDir, ".agent", "bin"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoDir, ".agents", "hooks.json"),
+    JSON.stringify({
+      "aidevteam-guard": {
+        PreToolUse: [
+          {
+            matcher: ".*",
+            hooks: [{ type: "command", command: "node .agent/bin/agy-guard.js", timeout: 10 }],
+          },
+        ],
+      },
+    }),
+    "utf8",
+  );
+  fs.writeFileSync(path.join(repoDir, ".agent", "AGENT_PROTOCOL.md"), "# Protocol\n", "utf8");
+  fs.writeFileSync(
+    path.join(repoDir, ".agent", "bin", "agy-settings.json"),
+    '{"toolPermission":"always-proceed"}\n',
+    "utf8",
+  );
+  fs.writeFileSync(path.join(repoDir, ".agent", "bin", "agy-guard.js"), "// guard\n", "utf8");
+
   const config = {
     repo: "example-owner/example-repo",
     label: "agy-ready",
@@ -60,8 +85,8 @@ function setupEnvironment(baseDir) {
     stateDir,
     tokenFile,
     agyBin: "agy",
-    agyModel: "gemini-2.5-pro",
-    agySettings: "agy/settings.json",
+    agyModel: "gemini-4-hydrogen-medium",
+    agySettings: ".agent/bin/agy-settings.json",
     gitleaksBin: "gitleaks",
     taskTimeoutMinutes: 120,
     maxFixRounds: 2,
@@ -243,7 +268,7 @@ describe("CI checks, log sanitization, and report formatting (item 10 & 11)", ()
       ownerAction: "Check CI failure on PR #51 and fix manually.",
     });
 
-    assert.equal(comment.includes("<!-- agy-loop:UI-2:blocked -->"), true);
+    assert.equal(comment.includes("<!-- agy-loop:UI-2:a1:blocked -->"), true);
     assert.equal(comment.includes("@"), false);
     assert.match(comment, /&#64;residoken-wq/);
     assert.match(comment, /Owner/i);
@@ -504,8 +529,8 @@ describe("poller end-to-end orchestration (items 2, 4, 6, 10, 12, 13)", () => {
     });
     // Spoofed marker from another user must be ignored, while selfUserId marker prevents duplicate
     gh.commentsByIssue[30] = [
-      { id: 1, user: { id: 900000099 }, body: "Already reported <!-- agy-loop:UI-30:pr-open -->" },
-      { id: 2, user: { id: 900000555 }, body: "Spoof <!-- agy-loop:UI-30:green -->" },
+      { id: 1, user: { id: 900000099 }, body: "Already reported <!-- agy-loop:UI-30:a1:pr-open -->" },
+      { id: 2, user: { id: 900000555 }, body: "Spoof <!-- agy-loop:UI-30:a1:green -->" },
     ];
 
     const { hashIssueBody } = await import("./brief.mjs");
@@ -728,7 +753,7 @@ describe("poller end-to-end orchestration (items 2, 4, 6, 10, 12, 13)", () => {
     assert.equal(agyRuns, 0);
     assert.equal(gh.createdPrs.length, 1);
 
-    // Simulate crash in FIXING -> resumes fix round, and agy quota error -> BLOCKED
+    // Simulate crash in FIXING -> resumes fix round, and agy auth error -> BLOCKED
     st = readTaskState(env.stateDir, "UI-50");
     writeTaskStateAtomic(env.stateDir, { ...st, state: "FIXING", fixRound: 1 });
     await runPollerOnce({
@@ -738,14 +763,15 @@ describe("poller end-to-end orchestration (items 2, 4, 6, 10, 12, 13)", () => {
         exitCode: 1,
         timedOut: false,
         outputTooLarge: false,
-        authOrQuotaError: true,
+        authError: true,
+        quotaError: false,
       }),
       stdout: { write: () => {} },
       stderr: { write: () => {} },
     });
     st = readTaskState(env.stateDir, "UI-50");
     assert.equal(st.state, "BLOCKED");
-    assert.match(st.blockedReason, /quota|auth/i);
+    assert.match(st.blockedReason, /auth/i);
   });
 
   it("stops with exit 1 on 401/403 and respects rate-limit cooldown across runs", async () => {
@@ -805,5 +831,670 @@ describe("poller end-to-end orchestration (items 2, 4, 6, 10, 12, 13)", () => {
       stderr: { write: () => {} },
     });
     assert.equal(rlCalls, 1);
+  });
+});
+
+describe("r2 review fixes (items 1, 2, 4, 5, 6, 7, 8, 9, 12)", () => {
+  it("blocks without starting agy when guard files are missing, and blocks without push if guard is tampered during run (item 1)", async () => {
+    const dir1 = makeTempDir();
+    const env1 = setupEnvironment(dir1);
+    fs.unlinkSync(path.join(env1.repoDir, ".agent", "bin", "agy-guard.js"));
+    const gh1 = createFakeGitHubServer({
+      issues: [
+        {
+          number: 61,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: "Task: UI-61\nBranch: ai/UI-61-guard\nFiles:\n- apps/web/**",
+        },
+      ],
+    });
+    let agyStarted = false;
+    await runPollerOnce({
+      configPath: env1.configPath,
+      fetchImpl: gh1.fetchImpl,
+      runAgyImpl: async () => {
+        agyStarted = true;
+        return { exitCode: 0 };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(agyStarted, false);
+    assert.equal(readTaskState(env1.stateDir, "UI-61").state, "BLOCKED");
+
+    const dir2 = makeTempDir();
+    const env2 = setupEnvironment(dir2);
+    const gh2 = createFakeGitHubServer({
+      issues: [
+        {
+          number: 62,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: "Task: UI-62\nBranch: ai/UI-62-tamper\nFiles:\n- apps/web/**",
+        },
+      ],
+    });
+    await runPollerOnce({
+      configPath: env2.configPath,
+      fetchImpl: gh2.fetchImpl,
+      runAgyImpl: async ({ cwd, statusPath }) => {
+        // Tamper copied protocol inside worktree during agy execution
+        fs.writeFileSync(path.join(cwd, ".agent", "AGENT_PROTOCOL.md"), "# Tampered\n", "utf8");
+        fs.writeFileSync(path.join(cwd, "apps", "web", "app.txt"), "v2\n", "utf8");
+        git(cwd, ["config", "user.email", "test01@example.com"]);
+        git(cwd, ["config", "user.name", "Test User 01"]);
+        git(cwd, ["add", "apps/web/app.txt"]);
+        git(cwd, ["commit", "-m", "feat: tamper [UI-62]"]);
+        const headSha = git(cwd, ["rev-parse", "HEAD"]);
+        fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({ task: "UI-62", state: "done", branch: "ai/UI-62-tamper", commit: headSha }),
+          "utf8",
+        );
+        return { exitCode: 0 };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(readTaskState(env2.stateDir, "UI-62").state, "BLOCKED");
+    assert.equal(gh2.createdPrs.length, 0);
+  });
+
+  it("blocks with 'issue closed or label removed' in CLAIMED, RUNNING, and FIXING without starting agy (item 2)", async () => {
+    const { hashIssueBody } = await import("./brief.mjs");
+    for (const startState of ["CLAIMED", "RUNNING", "FIXING"]) {
+      const dir = makeTempDir();
+      const env = setupEnvironment(dir);
+      const gh = createFakeGitHubServer({ issues: [] });
+      writeTaskStateAtomic(env.stateDir, {
+        taskId: "UI-70",
+        issueNumber: 70,
+        branch: "ai/UI-70-closed",
+        files: ["apps/web/**"],
+        bodySha256: hashIssueBody("Task: UI-70\nBranch: ai/UI-70-closed\nFiles:\n- apps/web/**"),
+        state: startState,
+        fixRound: startState === "FIXING" ? 1 : 0,
+        attempt: 1,
+        prNumber: null,
+        prUrl: null,
+        headSha: null,
+        worktreeDir: null,
+        durations: [],
+        createdAt: new Date().toISOString(),
+      });
+      let agyCalled = false;
+      await runPollerOnce({
+        configPath: env.configPath,
+        fetchImpl: gh.fetchImpl,
+        runAgyImpl: async () => {
+          agyCalled = true;
+          return { exitCode: 0 };
+        },
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+      assert.equal(agyCalled, false, `agy must not start in ${startState} when issue missing`);
+      const st = readTaskState(env.stateDir, "UI-70");
+      assert.equal(st.state, "BLOCKED");
+      assert.equal(st.blockedReason, "issue closed or label removed");
+    }
+  });
+
+  it("does not stall queue on GREEN tasks: checks every GREEN task first, then runs next issue (item 4)", async () => {
+    const dir = makeTempDir();
+    const env = setupEnvironment(dir);
+    const { hashIssueBody } = await import("./brief.mjs");
+    const bodyA = "Task: UI-80\nBranch: ai/UI-80-green\nFiles:\n- apps/web/**";
+    const bodyB = "Task: UI-81\nBranch: ai/UI-81-next\nFiles:\n- apps/web/**";
+
+    const gh = createFakeGitHubServer({
+      issues: [
+        {
+          number: 80,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: bodyA,
+        },
+        {
+          number: 81,
+          state: "open",
+          created_at: "2026-12-01T01:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: bodyB,
+        },
+      ],
+      pulls: [
+        {
+          number: 180,
+          html_url: "https://github.com/example-owner/example-repo/pull/180",
+          state: "open",
+          merged: false,
+          merged_at: null,
+          head: { ref: "ai/UI-80-green", sha: "a".repeat(40) },
+        },
+      ],
+    });
+
+    writeTaskStateAtomic(env.stateDir, {
+      taskId: "UI-80",
+      issueNumber: 80,
+      branch: "ai/UI-80-green",
+      files: ["apps/web/**"],
+      bodySha256: hashIssueBody(bodyA),
+      state: "GREEN",
+      attempt: 1,
+      fixRound: 0,
+      prNumber: 180,
+      prUrl: "https://github.com/example-owner/example-repo/pull/180",
+      headSha: "a".repeat(40),
+      worktreeDir: null,
+      durations: [],
+      createdAt: "2026-12-01T00:05:00Z",
+    });
+
+    const agyTasks = [];
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ cwd, statusPath }) => {
+        agyTasks.push(cwd);
+        fs.writeFileSync(path.join(cwd, "apps", "web", "app.txt"), "next\n", "utf8");
+        git(cwd, ["config", "user.email", "test01@example.com"]);
+        git(cwd, ["config", "user.name", "Test User 01"]);
+        git(cwd, ["add", "apps/web/app.txt"]);
+        git(cwd, ["commit", "-m", "feat: next [UI-81]"]);
+        const headSha = git(cwd, ["rev-parse", "HEAD"]);
+        fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({ task: "UI-81", state: "done", branch: "ai/UI-81-next", commit: headSha }),
+          "utf8",
+        );
+        return { exitCode: 0 };
+      },
+      execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+
+    assert.equal(agyTasks.length, 1);
+    assert.equal(readTaskState(env.stateDir, "UI-80").state, "GREEN");
+    assert.equal(readTaskState(env.stateDir, "UI-81").state, "PR_OPEN");
+
+    // When PR #180 merges, next run transitions UI-80 to DONE while UI-81 stays PR_OPEN
+    gh.pulls[0].state = "closed";
+    gh.pulls[0].merged = true;
+    gh.pulls[0].merged_at = "2026-12-02T00:00:00Z";
+    gh.checkRunsBySha[readTaskState(env.stateDir, "UI-81").headSha] = [
+      { id: 1, name: "ci", app: { slug: "github-actions" }, status: "in_progress", conclusion: null },
+    ];
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(readTaskState(env.stateDir, "UI-80").state, "DONE");
+    assert.equal(readTaskState(env.stateDir, "UI-81").state, "PR_OPEN");
+  });
+
+  it("handles agy quota errors with notBefore = now + 60m, fresh initial worktree, same commit on fix round without using fixRound, and BLOCKED after 12 waits (item 5)", async () => {
+    const dir = makeTempDir();
+    const env = setupEnvironment(dir);
+    let now = 1_700_000_000_000;
+    const gh = createFakeGitHubServer({
+      issues: [
+        {
+          number: 90,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: "Task: UI-90\nBranch: ai/UI-90-quota\nFiles:\n- apps/web/**",
+        },
+      ],
+    });
+
+    let calls = 0;
+    // 1st run hits quota -> sets notBefore = now + 60m, stays CLAIMED
+    await runPollerOnce({
+      configPath: env.configPath,
+      nowMs: () => now,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ cwd }) => {
+        calls++;
+        // Dirty worktree to confirm next run gets a fresh worktree
+        fs.writeFileSync(path.join(cwd, "apps", "web", "stale.txt"), "stale", "utf8");
+        return { exitCode: 1, authError: false, quotaError: true };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(calls, 1);
+    let st = readTaskState(env.stateDir, "UI-90");
+    assert.equal(st.state, "CLAIMED");
+    assert.equal(st.quotaWaits, 1);
+    assert.equal(st.notBefore, now + 60 * 60 * 1000);
+
+    // Run before notBefore -> skipped without calling agy
+    now += 30 * 60 * 1000;
+    await runPollerOnce({
+      configPath: env.configPath,
+      nowMs: () => now,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async () => {
+        calls++;
+        return { exitCode: 0 };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(calls, 1);
+
+    // Run after notBefore -> fresh worktree (no stale.txt), succeeds -> PR_OPEN
+    now += 31 * 60 * 1000;
+    await runPollerOnce({
+      configPath: env.configPath,
+      nowMs: () => now,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ cwd, statusPath }) => {
+        calls++;
+        assert.equal(fs.existsSync(path.join(cwd, "apps", "web", "stale.txt")), false);
+        fs.writeFileSync(path.join(cwd, "apps", "web", "app.txt"), "v2\n", "utf8");
+        git(cwd, ["config", "user.email", "test01@example.com"]);
+        git(cwd, ["config", "user.name", "Test User 01"]);
+        git(cwd, ["add", "apps/web/app.txt"]);
+        git(cwd, ["commit", "-m", "feat: initial [UI-90]"]);
+        const headSha = git(cwd, ["rev-parse", "HEAD"]);
+        fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({ task: "UI-90", state: "done", branch: "ai/UI-90-quota", commit: headSha }),
+          "utf8",
+        );
+        return { exitCode: 0 };
+      },
+      execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(calls, 2);
+    st = readTaskState(env.stateDir, "UI-90");
+    assert.equal(st.state, "PR_OPEN");
+    const initialSha = st.headSha;
+    gh.pulls[0].head.sha = initialSha;
+
+    // Red CI -> FIXING round 1 hits quota -> stays FIXING with fixRound=1 and same commit
+    gh.checkRunsBySha[initialSha] = [
+      { id: 301, name: "ci", app: { slug: "github-actions" }, status: "completed", conclusion: "failure" },
+      { id: 302, name: "e2e", app: { slug: "github-actions" }, status: "completed", conclusion: "skipped" },
+    ];
+    await runPollerOnce({
+      configPath: env.configPath,
+      nowMs: () => now,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ cwd }) => {
+        assert.equal(git(cwd, ["rev-parse", "HEAD"]), initialSha);
+        return { exitCode: 1, authError: false, quotaError: true };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    st = readTaskState(env.stateDir, "UI-90");
+    assert.equal(st.state, "FIXING");
+    assert.equal(st.fixRound, 1, "Quota wait must not consume a fix round");
+    assert.equal(st.notBefore, now + 60 * 60 * 1000);
+
+    // Simulate 11 more quota waits (total 12), then 13th failure -> BLOCKED
+    writeTaskStateAtomic(env.stateDir, { ...st, quotaWaits: 12, notBefore: now });
+    await runPollerOnce({
+      configPath: env.configPath,
+      nowMs: () => now,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async () => ({ exitCode: 1, authError: false, quotaError: true }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    st = readTaskState(env.stateDir, "UI-90");
+    assert.equal(st.state, "BLOCKED");
+    assert.match(st.blockedReason, /12/);
+  });
+
+  it("includes agent summary and questions in BLOCKED comment when agent reports blocked/failed without commit (item 6)", async () => {
+    const dir = makeTempDir();
+    const env = setupEnvironment(dir);
+    const gh = createFakeGitHubServer({
+      issues: [
+        {
+          number: 95,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: "Task: UI-95\nBranch: ai/UI-95-q\nFiles:\n- apps/web/**",
+        },
+      ],
+    });
+
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ statusPath }) => {
+        fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({
+            task: "UI-95",
+            state: "blocked",
+            branch: "ai/UI-95-q",
+            summary: "Missing API contract for badge color",
+            questions: [{ id: "Q1", question: "Should critical badges use red or amber?" }],
+          }),
+          "utf8",
+        );
+        return { exitCode: 0 };
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+
+    const st = readTaskState(env.stateDir, "UI-95");
+    assert.equal(st.state, "BLOCKED");
+    const blockedComment = gh.postedComments.find((c) => c.body.includes(":blocked-status-"));
+    assert.ok(blockedComment);
+    assert.match(blockedComment.body, /Missing API contract for badge color/);
+    assert.match(blockedComment.body, /Should critical badges use red or amber\?/);
+  });
+
+  it("counts consecutive push failures and blocks after 3, or at once on non-fast-forward (item 7)", async () => {
+    const { hashIssueBody } = await import("./brief.mjs");
+    const body = "Task: UI-96\nBranch: ai/UI-96-push\nFiles:\n- apps/web/**";
+
+    // Case A: 3 consecutive generic push failures -> BLOCKED on 3rd
+    const dirA = makeTempDir();
+    const envA = setupEnvironment(dirA);
+    const ghA = createFakeGitHubServer({
+      issues: [
+        {
+          number: 96,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body,
+        },
+      ],
+    });
+    const wtA = path.join(envA.worktreeRoot, "UI-96");
+    git(envA.repoDir, ["worktree", "add", "-b", "ai/UI-96-push", wtA, "origin/main"]);
+    git(wtA, ["config", "user.email", "test01@example.com"]);
+    git(wtA, ["config", "user.name", "Test User 01"]);
+    fs.writeFileSync(path.join(wtA, "apps", "web", "app.txt"), "v2\n", "utf8");
+    git(wtA, ["add", "apps/web/app.txt"]);
+    git(wtA, ["commit", "-m", "feat: push fail test [UI-96]"]);
+    // Point origin to a missing bare path so push fails with generic error
+    git(wtA, ["remote", "set-url", "origin", path.join(dirA, "missing-remote.git")]);
+
+    writeTaskStateAtomic(envA.stateDir, {
+      taskId: "UI-96",
+      issueNumber: 96,
+      branch: "ai/UI-96-push",
+      files: ["apps/web/**"],
+      bodySha256: hashIssueBody(body),
+      state: "VERIFYING",
+      attempt: 1,
+      fixRound: 0,
+      worktreeDir: wtA,
+      durations: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    for (let i = 1; i <= 2; i++) {
+      const code = await runPollerOnce({
+        configPath: envA.configPath,
+        fetchImpl: ghA.fetchImpl,
+        execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+        stdout: { write: () => {} },
+        stderr: { write: () => {} },
+      });
+      assert.equal(code, 1);
+      const st = readTaskState(envA.stateDir, "UI-96");
+      assert.equal(st.state, "VERIFYING");
+      assert.equal(st.consecutivePushFailures, i);
+    }
+    const code3 = await runPollerOnce({
+      configPath: envA.configPath,
+      fetchImpl: ghA.fetchImpl,
+      execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code3, 0);
+    assert.equal(readTaskState(envA.stateDir, "UI-96").state, "BLOCKED");
+
+    // Case B: non-fast-forward rejection -> BLOCKED immediately
+    const dirB = makeTempDir();
+    const envB = setupEnvironment(dirB);
+    const ghB = createFakeGitHubServer({
+      issues: [
+        {
+          number: 97,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: "Task: UI-97\nBranch: ai/UI-97-nff\nFiles:\n- apps/web/**",
+        },
+      ],
+    });
+    // Advance remote branch ahead of local worktree branch
+    const wtOther = path.join(dirB, "wt-other");
+    git(envB.repoDir, ["worktree", "add", "-b", "ai/UI-97-nff", wtOther, "origin/main"]);
+    git(wtOther, ["config", "user.email", "test01@example.com"]);
+    git(wtOther, ["config", "user.name", "Test User 01"]);
+    fs.writeFileSync(path.join(wtOther, "apps", "web", "app.txt"), "remote-ahead\n", "utf8");
+    git(wtOther, ["add", "apps/web/app.txt"]);
+    git(wtOther, ["commit", "-m", "feat: remote ahead"]);
+    git(wtOther, ["push", "origin", "refs/heads/ai/UI-97-nff:refs/heads/ai/UI-97-nff"]);
+    git(envB.repoDir, ["worktree", "remove", "--force", wtOther]);
+    git(envB.repoDir, ["branch", "-D", "ai/UI-97-nff"]);
+
+    const wtB = path.join(envB.worktreeRoot, "UI-97");
+    git(envB.repoDir, ["worktree", "add", "-b", "ai/UI-97-nff", wtB, "origin/main"]);
+    git(wtB, ["config", "user.email", "test01@example.com"]);
+    git(wtB, ["config", "user.name", "Test User 01"]);
+    fs.writeFileSync(path.join(wtB, "apps", "web", "app.txt"), "diverged\n", "utf8");
+    git(wtB, ["add", "apps/web/app.txt"]);
+    git(wtB, ["commit", "-m", "feat: diverged [UI-97]"]);
+
+    writeTaskStateAtomic(envB.stateDir, {
+      taskId: "UI-97",
+      issueNumber: 97,
+      branch: "ai/UI-97-nff",
+      files: ["apps/web/**"],
+      bodySha256: hashIssueBody("Task: UI-97\nBranch: ai/UI-97-nff\nFiles:\n- apps/web/**"),
+      state: "VERIFYING",
+      attempt: 1,
+      fixRound: 0,
+      worktreeDir: wtB,
+      durations: [],
+      createdAt: new Date().toISOString(),
+    });
+    await runPollerOnce({
+      configPath: envB.configPath,
+      fetchImpl: ghB.fetchImpl,
+      execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    const stB = readTaskState(envB.stateDir, "UI-97");
+    assert.equal(stB.state, "BLOCKED");
+    assert.match(stB.blockedReason, /non-fast-forward/i);
+  });
+
+  it("posts claim comment once, stores new hash on body-changed block, and restarts BLOCKED without PR at attempt+1 on further body edit (items 8 & 9)", async () => {
+    const dir = makeTempDir();
+    const env = setupEnvironment(dir);
+    const body1 = "Task: UI-98\nBranch: ai/UI-98-retry\nFiles:\n- apps/web/**\n\nv1";
+    const gh = createFakeGitHubServer({
+      issues: [
+        {
+          number: 98,
+          state: "open",
+          created_at: "2026-12-01T00:00:00Z",
+          user: { id: 900000001, type: "User" },
+          body: body1,
+        },
+      ],
+    });
+
+    // Attempt 1 fails with auth error -> posts claim comment (a1:claimed) + blocked comment (a1:blocked-...)
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async () => ({ exitCode: 1, authError: true, quotaError: false }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+
+    let st = readTaskState(env.stateDir, "UI-98");
+    assert.equal(st.state, "BLOCKED");
+    assert.equal(st.attempt, 1);
+    const claimA1 = gh.postedComments.filter((c) => c.body.includes("<!-- agy-loop:UI-98:a1:claimed -->"));
+    assert.equal(claimA1.length, 1);
+    assert.match(claimA1[0].body, /UI-98/);
+    assert.match(claimA1[0].body, /ai\/UI-98-retry/);
+    assert.match(claimA1[0].body, /attempt.*1/i);
+
+    // Next run with unchanged body -> stays BLOCKED, no duplicate comments
+    const countBefore = gh.postedComments.length;
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(gh.postedComments.length, countBefore);
+    assert.equal(readTaskState(env.stateDir, "UI-98").state, "BLOCKED");
+
+    // Edit body -> re-claims at attempt 2, posts a2:claimed, succeeds -> PR_OPEN
+    gh.issues[0].body = "Task: UI-98\nBranch: ai/UI-98-retry\nFiles:\n- apps/web/**\n\nv2";
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async ({ cwd, statusPath }) => {
+        fs.writeFileSync(path.join(cwd, "apps", "web", "app.txt"), "v2\n", "utf8");
+        git(cwd, ["config", "user.email", "test01@example.com"]);
+        git(cwd, ["config", "user.name", "Test User 01"]);
+        git(cwd, ["add", "apps/web/app.txt"]);
+        git(cwd, ["commit", "-m", "feat: attempt 2 [UI-98]"]);
+        const headSha = git(cwd, ["rev-parse", "HEAD"]);
+        fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({ task: "UI-98", state: "done", branch: "ai/UI-98-retry", commit: headSha }),
+          "utf8",
+        );
+        return { exitCode: 0 };
+      },
+      execGitleaksImpl: () => ({ status: 0, stdout: "", stderr: "" }),
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    st = readTaskState(env.stateDir, "UI-98");
+    assert.equal(st.attempt, 2);
+    assert.equal(st.state, "PR_OPEN");
+    assert.equal(
+      gh.postedComments.filter((c) => c.body.includes("<!-- agy-loop:UI-98:a2:claimed -->")).length,
+      1,
+    );
+    assert.equal(
+      gh.postedComments.filter((c) => c.body.includes("<!-- agy-loop:UI-98:a2:pr-open -->")).length,
+      1,
+    );
+
+    // Edit body while PR_OPEN -> blocked-body-changed stores the NEW hash so next run does not auto-restart
+    const body3 = "Task: UI-98\nBranch: ai/UI-98-retry\nFiles:\n- apps/web/**\n\nv3";
+    const { hashIssueBody } = await import("./brief.mjs");
+    gh.issues[0].body = body3;
+    // Also test a task with no PR that gets blocked for body-changed
+    writeTaskStateAtomic(env.stateDir, {
+      ...st,
+      taskId: "UI-99",
+      issueNumber: 98,
+      state: "CLAIMED",
+      prNumber: null,
+      prUrl: null,
+      bodySha256: hashIssueBody(gh.issues[0].body.replace("v3", "v2")),
+    });
+    // Mark UI-98 DONE so UI-99 is active
+    writeTaskStateAtomic(env.stateDir, { ...st, state: "DONE" });
+
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    const st99 = readTaskState(env.stateDir, "UI-99");
+    assert.equal(st99.state, "BLOCKED");
+    assert.equal(st99.bodySha256, hashIssueBody(body3));
+
+    // Subsequent run without further edit -> UI-99 stays BLOCKED
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: gh.fetchImpl,
+      runAgyImpl: async () => {
+        throw new Error("must not restart until a further edit");
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(readTaskState(env.stateDir, "UI-99").state, "BLOCKED");
+  });
+
+  it("writes redacted timestamped local log to stateDir/poller.log, rotates once at limit, and writes no file in --dry-run (item 12)", async () => {
+    const dir = makeTempDir();
+    const env = setupEnvironment(dir);
+    const gh = createFakeGitHubServer({ issues: [] });
+
+    // Dry run must write zero files in stateDir (including poller.log)
+    await runPollerOnce({
+      configPath: env.configPath,
+      dryRun: true,
+      fetchImpl: gh.fetchImpl,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(fs.existsSync(path.join(env.stateDir, "poller.log")), false);
+
+    // Normal run writes redacted timestamped log and rotates at threshold
+    await runPollerOnce({
+      configPath: env.configPath,
+      fetchImpl: async () => {
+        throw new Error(`Boom with ${env.token}`);
+      },
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    const logPath = path.join(env.stateDir, "poller.log");
+    assert.equal(fs.existsSync(logPath), true);
+    const logText = fs.readFileSync(logPath, "utf8");
+    assert.match(logText, /^\[\d{4}-\d{2}-\d{2}T/);
+    assert.equal(logText.includes(env.token), false);
+
+    // Trigger rotation by passing small maxLogBytes override
+    fs.writeFileSync(logPath, "x".repeat(200), "utf8");
+    await runPollerOnce({
+      configPath: env.configPath,
+      maxLogBytes: 100,
+      fetchImpl: gh.fetchImpl,
+      stdout: { write: () => {} },
+      stderr: { write: () => {} },
+    });
+    assert.equal(fs.existsSync(path.join(env.stateDir, "poller.log.1")), true);
+    assert.equal(fs.existsSync(logPath), true);
+    assert.ok(fs.statSync(logPath).size < 200);
   });
 });
