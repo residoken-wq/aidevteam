@@ -124,6 +124,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /support/products/{id}/kb/documents",
       "POST /support/products/{id}/tickets/{ticketId}/task",
       "POST /support/products/{id}/tickets/{ticketId}/severity",
+      "POST /support/products/{id}/tickets/{ticketId}/answer-suggestion",
       "POST /support/products/{id}/tickets/{ticketId}/status",
       "PUT /support/products/{id}/tickets/{ticketId}/duplicate-of",
       "POST /support/products/{id}/tickets/{ticketId}/hotfix",

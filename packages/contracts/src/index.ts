@@ -72,4 +72,5 @@ export * from "./support-ticket-status";
 export * from "./support-ticket-suggestions";
 export * from "./support-ticket-task";
 export * from "./support-evidence";
+export * from "./support-answer";
 export * from "./docs-draft";
