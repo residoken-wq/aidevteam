@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildSupportSuggestionBundle,
+  computeTicketSla,
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
   type SupportAdminTicketDetail,
@@ -124,6 +125,14 @@ const sampleTicket: SupportAdminTicket = {
   consent_at: "2026-12-07T01:10:00.000Z",
   status: "open",
   created_at: "2026-12-07T01:10:00.000Z",
+  sla: computeTicketSla({
+    severity: null,
+    status: "open",
+    createdAt: "2026-12-07T01:10:00.000Z",
+    closedAt: null,
+    responses: [],
+    now: "2026-12-07T01:15:00.000Z",
+  }),
 };
 
 describe("SupportTickets views & permission guards (P8-UI-01)", () => {
@@ -1498,6 +1507,175 @@ describe("Severity decision UI (P8-09B)", () => {
       } finally {
         globalThis.fetch = originalFetch;
       }
+    });
+  });
+
+  describe("Ticket SLA badges & detail section (TICKET-SLA-1)", () => {
+    const baseCreatedAt = "2026-12-30T00:00:00.000Z"; // 07:00 Asia/Ho_Chi_Minh
+
+    function ticketWithSla(
+      overrides: Partial<SupportAdminTicket>,
+      slaInput: Parameters<typeof computeTicketSla>[0],
+    ): SupportAdminTicket {
+      return {
+        ...sampleTicket,
+        ...overrides,
+        sla: computeTicketSla(slaInput),
+      };
+    }
+
+    it("renders 'Chưa có SEV nên chưa tính SLA' in both list and detail when state is no_severity", () => {
+      const noSev = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333341" },
+        {
+          severity: null,
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:10:00.000Z",
+        },
+      );
+
+      const listHtml = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: { items: [noSev], limit: 50, offset: 0 },
+          statusFilter: "",
+        }),
+      );
+      expect(listHtml).toContain(`data-testid="ticket-sla-badge-${noSev.id}"`);
+      expect(listHtml).toContain("Chưa có SEV nên chưa tính SLA");
+
+      const detailHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: noSev,
+        }),
+      );
+      expect(detailHtml).toContain('data-testid="ticket-sla-section"');
+      expect(detailHtml).toContain('data-testid="ticket-sla-badge"');
+      expect(detailHtml).toContain("Chưa có SEV nên chưa tính SLA");
+    });
+
+    it("renders Vietnamese labels, Asia/Ho_Chi_Minh times, and non-color indicators for on_track, due_soon, overdue, and stopped", () => {
+      const onTrack = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333342", status: "open" },
+        {
+          severity: "SEV2", // 60m -> 01:00 UTC = 08:00 Asia/Ho_Chi_Minh
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:20:00.000Z",
+        },
+      );
+
+      const dueSoon = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333343", status: "triaged" },
+        {
+          severity: "SEV1", // 15m -> 00:15 UTC = 07:15 Asia/Ho_Chi_Minh
+          status: "triaged",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:12:00.000Z",
+        },
+      );
+
+      const overdue = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333344", status: "open" },
+        {
+          severity: "SEV1",
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:20:00.000Z",
+        },
+      );
+
+      const stopped = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333345", status: "closed" },
+        {
+          severity: "SEV2",
+          status: "closed",
+          createdAt: baseCreatedAt,
+          closedAt: "2026-12-30T00:30:00.000Z", // 07:30 Asia/Ho_Chi_Minh
+          responses: [],
+          now: "2026-12-30T02:00:00.000Z",
+        },
+      );
+
+      const listHtml = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: {
+            items: [onTrack, dueSoon, overdue, stopped],
+            limit: 50,
+            offset: 0,
+          },
+          statusFilter: "",
+          timezone: "UTC", // SLA display must still show Asia/Ho_Chi_Minh
+        }),
+      );
+      expect(listHtml).toContain("Đúng hạn");
+      expect(listHtml).toContain("Còn 40 phút");
+      expect(listHtml).toContain("Sắp đến hạn");
+      expect(listHtml).toContain("Còn 3 phút");
+      expect(listHtml).toContain("Quá hạn");
+      expect(listHtml).toContain("Quá 5 phút");
+      expect(listHtml).toContain("Đã dừng (đã đóng)");
+      expect(listHtml).toContain("Asia/Ho_Chi_Minh");
+
+      // Detail views for each state
+      for (const [t, expectedText] of [
+        [onTrack, "Đúng hạn"],
+        [dueSoon, "Sắp đến hạn"],
+        [overdue, "Quá hạn"],
+        [stopped, "Đã dừng (đã đóng)"],
+      ] as const) {
+        const html = renderToStaticMarkup(
+          createElement(SupportTicketDetailView, {
+            product: sampleProduct,
+            ticket: t,
+            timezone: "UTC",
+          }),
+        );
+        expect(html).toContain('data-testid="ticket-sla-section"');
+        expect(html).toContain(expectedText);
+        expect(html).toContain("Asia/Ho_Chi_Minh");
+        expect(html).toContain("24/7");
+      }
+
+      // Responded ticket shows both first_response met and next_update deadline
+      const withNextUpdate = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333346", status: "triaged" },
+        {
+          severity: "SEV1",
+          status: "triaged",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: ["2026-12-30T00:05:00.000Z"],
+          now: "2026-12-30T00:10:00.000Z",
+        },
+      );
+      const nextHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: withNextUpdate,
+        }),
+      );
+      expect(nextHtml).toContain("Đạt hạn");
+      expect(nextHtml).toContain("Cập nhật định kỳ kế tiếp");
+      expect(nextHtml).toContain("Còn 25 phút");
+    });
+
+    it("does not add filters or auto-refresh polling in tickets-views.tsx", () => {
+      const src = fs.readFileSync(path.resolve(__dirname, "./tickets-views.tsx"), "utf8");
+      expect(src).not.toContain("setInterval");
+      expect(src).not.toContain("setTimeout");
+      expect(src).not.toContain("style={{");
     });
   });
 });
