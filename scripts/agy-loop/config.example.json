@@ -1,0 +1,15 @@
+{
+  "repo": "example-owner/example-repo",
+  "label": "agy-ready",
+  "allowedAuthorIds": [900000001],
+  "repoDir": "C:\\path\\to\\aidevteam",
+  "worktreeRoot": "C:\\path\\to\\agy-worktrees",
+  "stateDir": "C:\\path\\to\\agy-state",
+  "tokenFile": "C:\\path\\to\\github-token.txt",
+  "agyBin": "agy",
+  "agyModel": "gemini-2.5-pro",
+  "agySettings": "agy/settings.json",
+  "gitleaksBin": "gitleaks",
+  "taskTimeoutMinutes": 120,
+  "maxFixRounds": 2
+}
