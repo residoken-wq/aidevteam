@@ -10,6 +10,7 @@ const EXPECTED_TABLES = [
   "agent_runs",
   "agents",
   "audit_events",
+  "audit_seals",
   "docs_drafts",
   "epics",
   "fix_loop_escalations",

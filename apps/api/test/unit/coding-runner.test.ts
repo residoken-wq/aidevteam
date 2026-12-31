@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -342,6 +343,102 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(aclFailed.summary).toMatch(/^tests_sandbox_acl_failed: setfacl exit 1/);
     expect(aclFailed.summary).not.toContain(expectedWs);
     expect(published).toHaveLength(1);
+  });
+
+  describe("RUN-CANCEL-1: abort", () => {
+    const withTests = { ...contract, testCommands: [["pnpm", "test"]] };
+    type Stage = "context" | "sync" | "prepare" | "propose" | "tests" | "publish";
+
+    /** Runs with every stage succeeding, so only the abort can stop the run. Aborts inside `abortIn`. */
+    async function runAborting(abortIn: Stage | "before" | null) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const reached: string[] = [];
+      const signals: Array<AbortSignal | undefined> = [];
+      const enter = (stage: Stage) => {
+        reached.push(stage);
+        if (stage === abortIn) controller.abort();
+      };
+      if (abortIn === "before") controller.abort();
+      const cleanups: boolean[] = [];
+      const r = new CodingRunner(
+        null,
+        {
+          proposePatch: async (_org, _input, _runId, s) => {
+            signals.push(s);
+            enter("propose");
+            return { summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] };
+          },
+        },
+        {
+          repoRoot,
+          worktreeRoot,
+          baseRef: "main",
+          loadContext: async () => {
+            enter("context");
+            return ctx({ contract: withTests, contractApprovedSha256: canonicalContractSha256(withTests) });
+          },
+          syncRepo: async (t) => {
+            signals.push(t.signal);
+            enter("sync");
+            return { baseRef: "main" };
+          },
+          runTests: async (t) => {
+            signals.push(t.signal);
+            enter("tests");
+            return { status: "passed", results: [] };
+          },
+          publish: async (t) => {
+            signals.push(t.signal);
+            enter("publish");
+            return { prNumber: 1, htmlUrl: "https://github.com/example-org/example-repo/pull/1" };
+          },
+          onWorkspaceCleanup: (e) => cleanups.push(e.removed),
+        },
+      );
+      const worktree = path.join(worktreeRoot, RUN_ID);
+      // `prepare` has no hook: abort as soon as git creates the worktree directory.
+      const watcher =
+        abortIn === "prepare"
+          ? setInterval(() => {
+              if (fs.existsSync(worktree)) controller.abort();
+            }, 1)
+          : null;
+      const out = await r.run({ runId: RUN_ID, attempt: 1, signal });
+      if (watcher) clearInterval(watcher);
+      expect(fs.existsSync(worktree)).toBe(false);
+      expect(getEventListeners(signal, "abort")).toHaveLength(0);
+      expect(signals.every((s) => s === signal)).toBe(true);
+      return { out, reached, cleanups };
+    }
+
+    const branchHead = () => git(repo, "rev-parse", `refs/heads/${runBranchName(7, "Đổi hằng số", RUN_ID)}`);
+
+    it.each<[Stage | "before", string[]]>([
+      ["before", []],
+      ["context", ["context"]],
+      ["sync", ["context", "sync"]],
+      ["prepare", ["context", "sync"]],
+      ["propose", ["context", "sync", "propose"]],
+      ["tests", ["context", "sync", "propose", "tests"]],
+    ])("stops after an abort in stage %s without publishing, and still removes the worktree", async (stage, expected) => {
+      const { out, reached, cleanups } = await runAborting(stage);
+      expect(out).toEqual({ status: "FAILED", summary: "run_interrupted" });
+      expect(reached).toEqual(expected);
+      expect(cleanups).toEqual(["prepare", "propose", "tests"].includes(stage) ? [true] : []);
+      // A patch that arrives after the abort is not applied.
+      if (stage === "propose") expect(branchHead()).toBe(baseSha);
+    });
+
+    it("reports what a publish that was already in flight did, and is unaffected by a signal that never aborts", async () => {
+      const inFlight = await runAborting("publish");
+      expect(inFlight.out.status).toBe("SUCCESS");
+      expect(inFlight.out.summary).toContain("draft PR #1");
+      git(repo, "branch", "-D", runBranchName(7, "Đổi hằng số", RUN_ID));
+      const normal = await runAborting(null);
+      expect(normal.out.status).toBe("SUCCESS");
+      expect(normal.reached).toEqual(["context", "sync", "propose", "tests", "publish"]);
+    });
   });
 
   it("rejects relative roots and unsafe base refs at construction", () => {

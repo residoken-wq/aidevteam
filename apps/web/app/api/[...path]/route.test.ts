@@ -114,12 +114,44 @@ describe("API proxy route handler (/api/[...path])", () => {
     expect(sent.get("x-csrf-token")).toBe("tok-1");
     expect(sent.get("authorization")).toBe("Bearer embed-tok");
     expect(sent.get("idempotency-key")).toBe("idem-123");
-    expect(sent.get("x-request-id")).toBe("req-456");
+    expect(sent.get("x-request-id")).toBeNull();
     expect(sent.get("user-agent")).toBe("Vitest/1.0");
     expect(sent.get("x-forwarded-for")).toBe("203.0.113.5");
     expect(sent.get("x-real-ip")).toBe("203.0.113.5");
     expect(sent.get("x-internal-secret")).toBeNull();
     expect(sent.get("x-forwarded-host")).toBeNull();
+  });
+
+  it("forwards upstream X-Request-Id response header to browser on 200 and error responses", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "x-request-id": "srv-api-req-789",
+        },
+      }),
+    );
+
+    const req = new NextRequest("https://cc.example.com/api/projects");
+    const res = await GET(req, { params: Promise.resolve({ path: ["projects"] }) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-request-id")).toBe("srv-api-req-789");
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ statusCode: 404, message: "not_found" }), {
+        status: 404,
+        headers: {
+          "content-type": "application/json",
+          "x-request-id": "srv-api-req-404",
+        },
+      }),
+    );
+    const errRes = await GET(new NextRequest("https://cc.example.com/api/missing"), {
+      params: Promise.resolve({ path: ["missing"] }),
+    });
+    expect(errRes.status).toBe(404);
+    expect(errRes.headers.get("x-request-id")).toBe("srv-api-req-404");
   });
 
   it("preserves multiple set-cookie headers, location, and 204 null body", async () => {
