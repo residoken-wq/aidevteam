@@ -104,6 +104,8 @@ describe("config validation (item 1 & 2)", () => {
     const validated = validateConfig(parsed);
     assert.equal(validated.taskTimeoutMinutes, 120);
     assert.equal(validated.maxFixRounds, 2);
+    assert.equal(validated.agySettings, ".agent/bin/agy-settings.json");
+    assert.equal(validated.agyModel, "gemini-4-hydrogen-medium");
   });
 
   it("parses CLI flags (--config, --dry-run, --once) and rejects unknown flags", () => {

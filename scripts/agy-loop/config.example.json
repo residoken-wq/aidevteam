@@ -7,8 +7,8 @@
   "stateDir": "C:\\path\\to\\agy-state",
   "tokenFile": "C:\\path\\to\\github-token.txt",
   "agyBin": "agy",
-  "agyModel": "gemini-2.5-pro",
-  "agySettings": "agy/settings.json",
+  "agyModel": "gemini-4-hydrogen-medium",
+  "agySettings": ".agent/bin/agy-settings.json",
   "gitleaksBin": "gitleaks",
   "taskTimeoutMinutes": 120,
   "maxFixRounds": 2
