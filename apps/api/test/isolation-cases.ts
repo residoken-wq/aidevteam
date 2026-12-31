@@ -658,6 +658,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/agents/${b.agentSlug}`,
   },
+  "GET /agents/{id}/versions": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/agents/${b.agentId}/versions`,
+  },
   "POST /agents": {
     mode: "session_write",
     path: "/agents",

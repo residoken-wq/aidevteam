@@ -1,5 +1,14 @@
 import { Body, ConflictException, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req, UnprocessableEntityException } from "@nestjs/common";
-import { AgentCreateSchema, AgentListQuerySchema, AgentUpdateSchema, SlugSchema, type Agent } from "@aidevteam/contracts";
+import {
+  AgentConfigVersionListQuerySchema,
+  AgentCreateSchema,
+  AgentListQuerySchema,
+  AgentUpdateSchema,
+  SlugSchema,
+  type Agent,
+  type AgentConfigVersion,
+  type AgentConfigVersionListResponse,
+} from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
 import type { Request } from "express";
 import { writeAudit } from "../audit";
@@ -9,6 +18,8 @@ import { getAuth, getOrg } from "../rbac/auth-context";
 import { RequirePermission } from "../rbac/decorators";
 import { APP_CONFIG, DB_POOL } from "../tokens";
 import { parseOr422, rethrowConflict } from "../validation";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Row {
   id: string;
@@ -27,6 +38,34 @@ interface Row {
   updated_at: Date;
   archived_at: Date | null;
 }
+
+interface VersionRow {
+  id: string;
+  version: number;
+  name: string;
+  title: string | null;
+  model: string | null;
+  provider_account_slug: string | null;
+  provider_account_name: string | null;
+  description: string | null;
+  capabilities: string[];
+  max_active_tasks: number;
+  created_at: Date;
+}
+
+const toVersionDto = (r: VersionRow): AgentConfigVersion => ({
+  id: r.id,
+  version: r.version,
+  name: r.name,
+  title: r.title,
+  model: r.model,
+  providerAccountSlug: r.provider_account_slug,
+  providerAccountName: r.provider_account_name,
+  description: r.description,
+  capabilities: r.capabilities ?? [],
+  maxActiveTasks: r.max_active_tasks,
+  createdAt: r.created_at.toISOString(),
+});
 
 const SELECT = `SELECT a.id, a.slug, a.name, a.title, a.model, pa.slug AS provider_account_slug, m.slug AS reports_to_slug,
                        a.enabled, a.description, a.capabilities, a.max_active_tasks,
@@ -80,6 +119,30 @@ export class AgentsController {
       [getOrg(req).orgId, q.archived === "true", q.limit, q.offset],
     );
     return { items: r.rows.map(toDto), limit: q.limit, offset: q.offset };
+  }
+
+  @RequirePermission("agent:read")
+  @Get(":id/versions")
+  async listVersions(
+    @Req() req: Request,
+    @Param("id") id: string,
+    @Query() query: unknown,
+  ): Promise<AgentConfigVersionListResponse> {
+    const q = parseOr422(AgentConfigVersionListQuerySchema, query);
+    const orgId = getOrg(req).orgId;
+    const agent = await this.findByIdOrSlug(this.pool, orgId, id);
+    const r = await this.pool.query<VersionRow>(
+      `SELECT v.id, v.version, v.name, v.title, v.model,
+              pa.slug AS provider_account_slug, pa.name AS provider_account_name,
+              v.description, v.capabilities, v.max_active_tasks, v.created_at
+         FROM agent_config_versions v
+         LEFT JOIN provider_accounts pa ON pa.id = v.provider_account_id AND pa.org_id = v.org_id
+        WHERE v.org_id = $1 AND v.agent_id = $2
+        ORDER BY v.version DESC
+        LIMIT $3 OFFSET $4`,
+      [orgId, agent.id, q.limit, q.offset],
+    );
+    return { items: r.rows.map(toVersionDto), limit: q.limit, offset: q.offset };
   }
 
   @RequirePermission("agent:read")
@@ -308,5 +371,18 @@ export class AgentsController {
   private async findById(c: PoolClient | Pool, orgId: string, id: string): Promise<Row> {
     const r = await c.query<Row>(`${SELECT} WHERE a.org_id = $1 AND a.id = $2`, [orgId, id]);
     return r.rows[0]!;
+  }
+
+  private async findByIdOrSlug(c: PoolClient | Pool, orgId: string, idOrSlug: string): Promise<{ id: string }> {
+    let r;
+    if (UUID_RE.test(idOrSlug)) {
+      r = await c.query<{ id: string }>("SELECT id FROM agents WHERE org_id = $1 AND id = $2", [orgId, idOrSlug]);
+    } else if (SlugSchema.safeParse(idOrSlug).success) {
+      r = await c.query<{ id: string }>("SELECT id FROM agents WHERE org_id = $1 AND slug = $2", [orgId, idOrSlug]);
+    } else {
+      throw new NotFoundException();
+    }
+    if (!r.rows[0]) throw new NotFoundException();
+    return r.rows[0];
   }
 }
