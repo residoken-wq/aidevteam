@@ -21,6 +21,7 @@ import {
 import {
   formatAnchorLine,
   formatVerifyResult,
+  parseAnchorFile,
   verifyAuditSeals,
   type SealAnchor,
   type VerifyAuditSealsOptions,
@@ -622,6 +623,62 @@ describe("admin audit seal verify (P1-08E)", { timeout: 120_000 }, () => {
         await c.query("DELETE FROM audit_events WHERE id = 2");
       });
       expect(await cli(["seal", "verify"])).toMatchObject({ code: 1, out: expect.stringContaining("finding code=ROW_MISSING seal=2 source=audit_events rows=1 ids=2") });
+    });
+  });
+
+  describe("audit seal head (P1-08F)", () => {
+    async function head(url = process.env.TEST_DATABASE_URL!): Promise<{ code: number; out: string; err: string }> {
+      try {
+        const r = await run(process.execPath, [CLI, "audit", "seal", "head"], { env: { ...process.env, DATABASE_URL: url } });
+        return { code: 0, out: r.stdout, err: r.stderr };
+      } catch (e) {
+        const x = e as { code: number; stdout: string; stderr: string };
+        return { code: x.code, out: x.stdout, err: x.stderr };
+      }
+    }
+
+    it("prints exactly the newest seal as one anchor line that verify accepts", async () => {
+      await sealSteps(pool, [0, 1, 2]);
+      const r = await head();
+      expect(r).toEqual({ code: 0, out: formatAnchorLine((await verify()).r.head!), err: "" });
+      expect(parseAnchorFile(r.out)).toMatchObject([{ seq: "3" }]);
+      expect(await verify({ anchors: parseAnchorFile(r.out) })).toMatchObject({ exit: 0, r: { anchor: "matched" } });
+    });
+
+    it("orders seals by number, not as text", async () => {
+      await sealSteps(pool, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(parseAnchorFile((await head()).out)).toMatchObject([{ seq: "10" }]);
+    });
+
+    it("no seals is 4, an unreadable database 3, an unusable head 3; stdout stays empty", async () => {
+      expect(await head()).toEqual({ code: 4, out: "", err: expect.stringContaining("NO_SEALS") });
+      const u = new URL(process.env.TEST_DATABASE_URL!);
+      u.pathname = "/does_not_exist_test";
+      expect(await head(u.toString())).toEqual({ code: 3, out: "", err: "no anchor: DATABASE_ERROR: code=3D000\n" });
+      await sealSteps(pool, [0]);
+      await asOwner(pool, async (c) => {
+        await c.query("UPDATE audit_seals SET sealed_at = 'infinity'");
+      });
+      expect(await head()).toEqual({ code: 3, out: "", err: expect.stringContaining("MALFORMED_SEAL") });
+    });
+
+    it("missing table is 3 with the PostgreSQL code", async () => {
+      await pool.query("ALTER TABLE audit_seals RENAME TO audit_seals_hidden");
+      try {
+        expect(await head()).toEqual({ code: 3, out: "", err: "no anchor: DATABASE_ERROR: code=42P01\n" });
+      } finally {
+        await pool.query("ALTER TABLE audit_seals_hidden RENAME TO audit_seals");
+      }
+    });
+
+    it("works in a read-only session and writes nothing", async () => {
+      await sealSteps(pool, [0]);
+      const count = async () => (await pool.query("SELECT (SELECT count(*) FROM audit_events)::int AS e, (SELECT count(*) FROM audit_seals)::int AS s")).rows[0];
+      const before = await count();
+      const u = new URL(process.env.TEST_DATABASE_URL!);
+      u.searchParams.set("options", "-c default_transaction_read_only=on");
+      expect((await head(u.toString())).code).toBe(0);
+      expect(await count()).toEqual(before);
     });
   });
 

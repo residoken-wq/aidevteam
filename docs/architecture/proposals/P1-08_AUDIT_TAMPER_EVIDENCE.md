@@ -87,7 +87,7 @@ Biên nhận approval, manifest và hotfix đều có ghi audit kèm theo. Ví d
 
 | Nơi | Secret mới | Đánh giá |
 |---|---|---|
-| **N1. File neo kéo về máy ngoài VPS cùng backup** | Không | **Chọn.** Máy ngoài chủ động kéo và bỏ qua file đã có (`deploy/windows/pull-offsite-backup.ps1`), nên VPS không ghi đè được bản cũ. Phụ thuộc việc cài đặt R-33 (chưa đóng) |
+| **N1. File neo kéo về máy ngoài VPS cùng backup** | Không | **Chọn.** Máy ngoài chủ động kéo và bỏ qua file đã có (`deploy/windows/pull-offsite-backup.ps1`), nên VPS không ghi đè được bản cũ. Neo được mã hoá `age` như bản dump (D-2026-12-04-04). Phụ thuộc việc cài đặt R-33 (chưa đóng) |
 | **N2. Ghi vào báo cáo sau release (PR trong repo)** | Không | **Chọn.** Có lịch sử Git và người review; chạy được ngay cả khi R-33 chưa xong. Chỉ dày bằng nhịp release |
 | N3. Chính bản dump `.age` | Không | Có sẵn nhưng yếu: chỉ giữ 14 bản, cần private key của Owner để đọc |
 | N4. Job tự đẩy lên GitHub, dịch vụ dấu thời gian, kho WORM | Có, hoặc thêm phụ thuộc mạng | Để sau. Token đặt trên VPS cũng rơi vào tay kẻ chiếm VPS |
@@ -108,6 +108,7 @@ CREATE TABLE audit_seals (
   max_id        bigint NOT NULL,
   snap_xmin     xid8 NOT NULL,
   snap_xmax     xid8 NOT NULL,
+  seal_xid      xid8 NOT NULL,   -- ID giao dịch của chính lần niêm phong, cấp sau khi lấy snapshot (xem 4.3)
   canon_version smallint NOT NULL,
   rows_digest   text NOT NULL CHECK (rows_digest ~ '^sha256:[0-9a-f]{64}$'),
   seal_digest   text NOT NULL UNIQUE CHECK (seal_digest ~ '^sha256:[0-9a-f]{64}$'),
@@ -135,7 +136,7 @@ Mỗi dòng audit là một mảng JSON 11 phần tử, mỗi phần tử là ch
 | `occurred_at` là `infinity` → dừng với lỗi | `to_char` trả NULL (E5), không được băm như giá trị trống |
 
 - `rows_digest` = SHA-256 của các dòng nối nhau theo `id` tăng dần.
-- `seal_digest` = SHA-256 của mảng `["aidevteam.audit-seal.v1", seq, prev_digest, covered, row_count, max_id, snap_xmin, snap_xmax, canon_version, rows_digest, sealed_at]`, cùng quy tắc; `covered` viết dạng `"1-4,9-10"`.
+- `seal_digest` = SHA-256 của mảng `["aidevteam.audit-seal.v1", seq, prev_digest, covered, row_count, max_id, snap_xmin, snap_xmax, seal_xid, canon_version, rows_digest, sealed_at]`, cùng quy tắc; `covered` viết dạng `"1-4,9-10"`.
 
 Vector kiểm tra (Node và Python cho cùng kết quả):
 
@@ -153,11 +154,16 @@ Nguyên tắc: **lô ghi rõ tập `id` nó chứa**, không tuyên bố "mọi 
 1. Lấy khoá advisory cấp **phiên**, rồi mới `BEGIN ISOLATION LEVEL REPEATABLE READ`. Snapshot cố định từ câu lệnh đầu tiên ([tài liệu](https://www.postgresql.org/docs/16/transaction-iso.html)), nên lấy khoá bên trong giao dịch có thể dùng snapshot cũ.
 2. Tính **sàn** `F`: mọi `id` ≤ F chưa được phủ là lỗ đã chết.
 3. Chọn các dòng nhìn thấy có `id > F`, chưa thuộc lô nào, theo `id`, tối đa 1.000. Không có dòng nào thì không tạo lô.
-4. Tính digest, ghi lô kèm `xmin`/`xmax` của snapshot. Lặp tới khi hết dòng.
+4. Tính digest, ghi lô kèm `xmin`/`xmax` của snapshot và `seal_xid`. Lặp tới khi hết dòng.
 
 **Cách tính `F`.** Theo [tài liệu](https://www.postgresql.org/docs/16/functions-info.html), mọi giao dịch có ID nhỏ hơn `xmin` của snapshot đã commit và nhìn thấy được, hoặc đã rollback. Gọi `m` là lô gần nhất, `j` là lô bất kỳ có lô mốc sau nó, ký hiệu `j+1`:
 
-> Nếu `snap_xmin(m) ≥ snap_xmax(j+1)` thì mọi giao dịch bắt đầu trước lô `j+1` đã kết thúc trước lô `m`. Khi đó `F` = `max_id` lớn nhất tính tới lô `j`.
+> Nếu `snap_xmin(m) ≥ seal_xid(j+1)` thì mọi giao dịch bắt đầu trước lô `j+1` đã kết thúc trước lô `m`. Khi đó `F` = số nhỏ hơn giữa `max_id` lớn nhất tính tới lô `j` và `max_id` của chính lô `m`.
+
+Hai điểm chỉnh khi triển khai (P1-08D):
+
+- Dùng `seal_xid` thay cho `snap_xmax`: `snap_xmax` chỉ là "ID lớn nhất đã xong + 1", nên giao dịch đang mở có thể mang ID lớn hơn.
+- Chặn trên bởi `max_id` của lô `m`: lô `m` đọc theo thứ tự `id` và có thể dừng ở giới hạn số dòng hoặc số byte, nên không kết luận được gì về `id` lớn hơn.
 
 - Dùng `j+1` thay vì `j` vì `nextval` cấp `id` **trước khi** giao dịch có transaction ID (E3). Có một khoảng rất ngắn mà `id` đã cấp nhưng snapshot chưa thấy giao dịch. Lùi một lô che được khoảng này, với giả định nó ngắn hơn 60 giây: `j+1` phải là lô đầu tiên có `sealed_at` cách lô `j` ít nhất 60 giây, vì khi xử lý hàng tồn job tạo nhiều lô liền nhau.
 - Job **không** niêm phong dòng xuất hiện dưới `F`. `verify` báo đó là dòng chèn (E11).
@@ -171,7 +177,9 @@ Nguyên tắc: **lô ghi rõ tập `id` nó chứa**, không tuyên bố "mọi 
 admin audit seal verify [--anchor <file>] [--max-lag-minutes N] [--restored-after-seq N]
 ```
 
-Chạy trong một giao dịch `REPEATABLE READ READ ONLY`. Lệnh này **không** ghi audit, khác `release eligibility`, để chạy được bằng role chỉ đọc và trên bản restore.
+`admin audit seal head` (P1-08F) in neo của lô mới nhất: exit 0 đã in, 2 tham số sai, 3 không đọc được, 4 chưa có lô.
+
+`verify` chạy trong một giao dịch `REPEATABLE READ READ ONLY`. Lệnh này **không** ghi audit, khác `release eligibility`, để chạy được bằng role chỉ đọc và trên bản restore.
 
 | Exit | Nghĩa |
 |---|---|
@@ -191,6 +199,8 @@ Quy ước 0/1/2/3 giống `release eligibility` (`packages/db/src/admin-cli.ts:
 | `ANCHOR_MISMATCH` / `ANCHOR_AHEAD` | Digest khác neo / neo có lô mà DB không còn (cắt đuôi, hoặc restore) |
 | `SEAL_LAG` | Dòng chưa niêm phong cũ hơn ngưỡng, chỉ khi có `--max-lag-minutes` |
 | `BACKDATED` (cảnh báo, exit 0) | `occurred_at` cũ hơn dòng mới nhất của lô trước quá 1 giờ. Có thể hợp lệ vì `now()` là lúc bắt đầu giao dịch |
+
+Mã `AUDIT_MISSING` (dòng ở ba bảng khoá UUID không có sự kiện audit tương ứng) **chưa làm**: có một đường ghi `release_approvals` không tạo audit, được sửa ở PR #518.
 
 ### 4.5 Restore, dữ liệu cũ, thời hạn lưu, cờ
 
