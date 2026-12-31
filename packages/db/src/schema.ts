@@ -157,7 +157,11 @@ export const auditEvents = pgTable("audit_events", {
   /** Must already be redacted (no tokens, emails, phone numbers, national ids). */
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   occurredAt: ts("occurred_at").notNull().defaultNow(),
-});
+}, (t) => [
+  index("audit_events_deploy_gate_idx")
+    .on(t.targetId, t.id)
+    .where(sql`${t.action} = 'release.deploy_gate_checked'`),
+]);
 
 /** P1-08D: hash chain over append-only tables. Written only by audit-seal.ts; append-only by trigger. */
 export const auditSeals = pgTable(
@@ -209,6 +213,7 @@ export const releaseApprovals = pgTable(
   },
   (t) => [
     unique("release_approvals_source_comment_id_unique").on(t.sourceCommentId),
+    unique("release_approvals_id_project_org_unique").on(t.id, t.projectId, t.orgId),
     foreignKey({
       name: "release_approvals_project_same_org_fk",
       columns: [t.projectId, t.orgId],
@@ -2169,8 +2174,29 @@ export const docsDrafts = pgTable(
       .references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    editorUserIds: uuid("editor_user_ids").array().notNull().default(sql`'{}'`),
+    reviewedDigest: text("reviewed_digest"),
+    reviewedBy: uuid("reviewed_by").references(() => users.id),
+    reviewedAt: ts("reviewed_at"),
   },
   (t) => [
+    check("docs_drafts_reviewed_digest_check", sql`${t.reviewedDigest} ~ '^sha256:[0-9a-f]{64}$'`),
+    check(
+      "docs_drafts_review_complete_check",
+      sql`(${t.reviewedDigest} IS NULL AND ${t.reviewedBy} IS NULL AND ${t.reviewedAt} IS NULL) OR (${t.reviewedDigest} IS NOT NULL AND ${t.reviewedBy} IS NOT NULL AND ${t.reviewedAt} IS NOT NULL AND ${t.releaseManifestDigest} IS NOT NULL AND ${t.state} <> 'DRAFT')`,
+    ),
+    check("docs_drafts_editors_no_null_check", sql`array_position(${t.editorUserIds}, NULL) IS NULL`),
+    check(
+      "docs_drafts_reviewer_not_author_check",
+      sql`${t.reviewedBy} IS NULL OR (${t.reviewedBy} <> ${t.createdBy} AND ${t.reviewedBy} <> ALL (${t.editorUserIds}))`,
+    ),
+    unique("docs_drafts_id_project_org_unique").on(t.id, t.projectId, t.orgId),
+    foreignKey({
+      name: "docs_drafts_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
     foreignKey({
       name: "docs_drafts_project_same_org_fk",
       columns: [t.projectId, t.orgId],
@@ -2180,12 +2206,113 @@ export const docsDrafts = pgTable(
   ],
 );
 
+/** P9-05C: append-only record of each published document (trigger `forbid_mutation`). */
+export const docsPublications = pgTable(
+  "docs_publications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    draftId: uuid("draft_id").notNull(),
+    releaseVersion: text("release_version").notNull(),
+    version: integer("version").notNull(),
+    contentDigest: text("content_digest").notNull(),
+    releaseManifestDigest: text("release_manifest_digest").notNull(),
+    targetSha: text("target_sha").notNull(),
+    authorUserIds: uuid("author_user_ids").array().notNull(),
+    reviewerUserId: uuid("reviewer_user_id")
+      .notNull()
+      .references(() => users.id),
+    reviewedAt: ts("reviewed_at").notNull(),
+    publisherUserId: uuid("publisher_user_id")
+      .notNull()
+      .references(() => users.id),
+    publishedAt: ts("published_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("docs_publications_release_version_check", sql`${t.releaseVersion} ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'`),
+    check("docs_publications_version_check", sql`${t.version} > 0`),
+    check("docs_publications_content_digest_check", sql`${t.contentDigest} ~ '^sha256:[0-9a-f]{64}$'`),
+    check("docs_publications_target_sha_check", sql`${t.targetSha} ~ '^[0-9a-f]{40}$'`),
+    check(
+      "docs_publications_authors_check",
+      sql`cardinality(${t.authorUserIds}) > 0 AND array_position(${t.authorUserIds}, NULL) IS NULL`,
+    ),
+    check("docs_publications_reviewer_not_author_check", sql`${t.reviewerUserId} <> ALL (${t.authorUserIds})`),
+    check("docs_publications_publisher_not_author_check", sql`${t.publisherUserId} <> ALL (${t.authorUserIds})`),
+    foreignKey({
+      name: "docs_publications_draft_same_project_fk",
+      columns: [t.draftId, t.projectId, t.orgId],
+      foreignColumns: [docsDrafts.id, docsDrafts.projectId, docsDrafts.orgId],
+    }),
+    foreignKey({
+      name: "docs_publications_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
+    unique("docs_publications_draft_unique").on(t.draftId),
+    unique("docs_publications_release_version_unique").on(t.projectId, t.releaseVersion, t.version),
+    index("docs_publications_org_project_published_idx").on(t.orgId, t.projectId, t.publishedAt, t.id),
+  ],
+);
+
+/** DEPLOY-REC-1: append-only by trigger. Only the newest row (highest seq) of a project can be the live release. */
+export const deploymentRecords = pgTable(
+  "deployment_records",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity().unique(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    kind: text("kind", { enum: ["deployed", "withdrawn"] }).notNull(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    targetSha: text("target_sha"),
+    apiImage: text("api_image"),
+    webImage: text("web_image"),
+    pipelineRunId: text("pipeline_run_id"),
+    approvalReceiptId: uuid("approval_receipt_id"),
+    /** audit_events.id of the passed gate check; no foreign key on purpose. */
+    gateCheckId: bigint("gate_check_id", { mode: "number" }).unique(),
+    healthOutcome: text("health_outcome", { enum: ["passed"] }),
+    smokeOutcome: text("smoke_outcome", { enum: ["passed"] }),
+    publicSmokeOutcome: text("public_smoke_outcome", { enum: ["passed", "skipped", "not_configured"] }),
+    deployedAt: ts("deployed_at"),
+    withdrawnReason: text("withdrawn_reason", { enum: ["rollback", "manual_release", "other"] }),
+    actorGithubUserId: bigint("actor_github_user_id", { mode: "number" }),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "deployment_records_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "deployment_records_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
+    foreignKey({
+      name: "deployment_records_receipt_same_project_fk",
+      columns: [t.approvalReceiptId, t.projectId, t.orgId],
+      foreignColumns: [releaseApprovals.id, releaseApprovals.projectId, releaseApprovals.orgId],
+    }),
+    index("deployment_records_org_project_seq_idx").on(t.orgId, t.projectId, t.seq.desc()),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   audit_seals: auditSeals,
+  deployment_records: deploymentRecords,
   docs_drafts: docsDrafts,
+  docs_publications: docsPublications,
   epics,
   fix_loop_escalations: fixLoopEscalations,
   github_check_runs: githubCheckRuns,

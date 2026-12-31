@@ -1,11 +1,12 @@
 /**
- * QA-E2E-020 / P9-01C — browser E2E for release docs drafts review/publish:
+ * QA-E2E-020 / P9-01C / P9-05C — browser E2E for release docs drafts review/publish:
  * DOCS_DRAFT_ENABLED is off in E2E, so a DRAFT row is seeded via psql (valid DocsDraftContentSchema):
  * 1. Submitting "Sinh bản nháp" with the flag off shows a readable Vietnamese error and creates no row.
  * 2. Content is plain text: summary contains `<img src=x onerror=alert(1)>`, rendered as literal text with no <img>.
  * 3. viewer: sees list, detail and DRAFT banner; no generate form, no "Đánh dấu đã rà soát", no "Xuất bản".
- * 4. maintainer (not org_admin): clicks "Đánh dấu đã rà soát" -> REVIEWED; no "Xuất bản" button.
- * 5. org_admin: clicks "Xuất bản" -> PUBLISHED; notice says no file is written and GitHub is not called.
+ * 4. maintainer cannot review a draft they authored: the button is disabled with the reason, the API answers 403.
+ * 5. maintainer (not org_admin) reviews somebody else's draft -> REVIEWED, digest and reviewer shown; no "Xuất bản".
+ * 6. org_admin: "Xuất bản" is disabled because nothing proves the deployment; the API answers 409 and nothing is published.
  *
  * Fake data only. See tests/e2e/README.md.
  */
@@ -58,6 +59,7 @@ function runPsql(sql) {
   const projSlug = `docs-drafts-e2e-${Date.now().toString(36)}`;
   const projName = "Docs Drafts E2E Project";
   const draftId = randomUUID();
+  const ownDraftId = randomUUID();
 
   try {
     const mctx = await contextFor(browser, process.env.MAINT_TOKEN);
@@ -147,12 +149,24 @@ function runPsql(sql) {
       };
 
       const contentSql = JSON.stringify(content).replace(/'/g, "''");
-      const inserted = runPsql(`
+      // Reviews are bound to a registered release manifest of the same version and SHA.
+      runPsql(`
+        INSERT INTO release_manifests (
+          org_id, project_id, digest, target_sha, release_version, kind, canonical_json, created_by_github_user_id
+        )
+        SELECT p.org_id, p.id, 'sha256:${"e".repeat(64)}', 'abcdef0123456789abcdef0123456789abcdef01',
+               '1.2.0', 'release_train', '{}', 900000001
+          FROM projects p
+          JOIN orgs o ON o.id = p.org_id
+         WHERE o.slug = 'org-test-a' AND p.slug = '${projSlug}';
+      `);
+      // draftId is authored by another user, ownDraftId by the maintainer who later tries to review it.
+      const seedDraft = (id, authorGithubId) => runPsql(`
         INSERT INTO docs_drafts (
           id, org_id, project_id, release_version, target_sha, state,
           content, model, content_truncated, created_by
         )
-        SELECT '${draftId}',
+        SELECT '${id}',
                p.org_id,
                p.id,
                '1.2.0',
@@ -164,11 +178,12 @@ function runPsql(sql) {
                u.id
           FROM projects p
           JOIN orgs o ON o.id = p.org_id
-          JOIN users u ON u.github_user_id = 900000001
+          JOIN users u ON u.github_user_id = ${authorGithubId}
          WHERE o.slug = 'org-test-a' AND p.slug = '${projSlug}'
         RETURNING id;
       `);
-      assert.equal(inserted, draftId);
+      assert.equal(seedDraft(draftId, 900000002), draftId);
+      assert.equal(seedDraft(ownDraftId, 900000003), ownDraftId);
     });
 
     await step("viewer sees list, detail, DRAFT banner, plain-text XSS summary, and no write buttons", async () => {
@@ -207,6 +222,25 @@ function runPsql(sql) {
       assert.equal(await vpage.getByRole("button", { name: "Xuất bản" }).count(), 0);
     });
 
+    const postAs = (page, id, action, data) =>
+      page.request.post(`${BASE}/api/projects/${projSlug}/docs-drafts/${id}/${action}`, {
+        headers: { origin: new URL(BASE).origin },
+        data,
+      });
+
+    await step("maintainer cannot review their own draft: disabled button with reason, API 403", async () => {
+      await mpage.goto(`${BASE}/projects/${projSlug}/docs-drafts/${ownDraftId}`);
+      const btn = mpage.getByTestId("docs-draft-review-btn");
+      await btn.waitFor();
+      assert.equal(await btn.isDisabled(), true);
+      assert.match(await mpage.getByTestId("docs-draft-action-reasons").innerText(), /không được tự rà soát/);
+
+      const contentDigest = await mpage.getByTestId("docs-draft-content-digest").innerText();
+      const res = await postAs(mpage, ownDraftId, "review", { contentDigest });
+      assert.equal(res.status(), 403);
+      assert.equal((await res.json()).message, "docs_draft_self_review");
+    });
+
     await step("maintainer marks draft reviewed -> REVIEWED and sees no Xuất bản button", async () => {
       await mpage.goto(`${BASE}/projects/${projSlug}/docs-drafts/${draftId}`);
       await mpage.getByRole("heading", { name: "Bản nháp release 1.2.0" }).waitFor();
@@ -223,35 +257,28 @@ function runPsql(sql) {
       assert.equal(reviewRes.status(), 200);
 
       await mpage.getByTestId("docs-draft-detail-state").filter({ hasText: "Đã rà soát (REVIEWED)" }).waitFor();
+      assert.match(await mpage.getByTestId("docs-draft-content-digest").innerText(), /^sha256:[0-9a-f]{64}$/);
+      assert.doesNotMatch(await mpage.getByTestId("docs-draft-reviewer").innerText(), /Chưa có/);
       assert.equal(await mpage.getByTestId("docs-draft-unapproved-banner").count(), 0);
       assert.equal(await mpage.getByTestId("docs-draft-review-btn").count(), 0);
       assert.equal(await mpage.getByTestId("docs-draft-publish-btn").count(), 0);
       assert.equal(await mpage.getByRole("button", { name: "Xuất bản" }).count(), 0);
     });
 
-    await step("org_admin publishes reviewed draft -> PUBLISHED with local-only notice", async () => {
+    await step("org_admin cannot publish while no deployment evidence exists: disabled button, API 409", async () => {
       await apage.goto(`${BASE}/projects/${projSlug}/docs-drafts/${draftId}`);
-      await apage.getByRole("heading", { name: "Bản nháp release 1.2.0" }).waitFor();
       await apage.getByTestId("docs-draft-detail-state").filter({ hasText: "Đã rà soát (REVIEWED)" }).waitFor();
 
-      const publishBtn = apage.getByRole("button", { name: "Xuất bản" });
+      const publishBtn = apage.getByTestId("docs-draft-publish-btn");
       await publishBtn.waitFor();
+      assert.equal(await publishBtn.isDisabled(), true);
+      assert.match(await apage.getByTestId("docs-draft-action-reasons").innerText(), /chưa có bằng chứng/);
 
-      const [publishRes] = await Promise.all([
-        apage.waitForResponse((r) => r.request().method() === "POST" && r.url().includes(`/docs-drafts/${draftId}/publish`)),
-        publishBtn.click(),
-      ]);
-      assert.equal(publishRes.status(), 200);
-
-      await apage.getByTestId("docs-draft-detail-state").filter({ hasText: "Đã xuất bản (PUBLISHED)" }).waitFor();
-      const publishedBanner = apage.getByTestId("docs-draft-published-banner");
-      await publishedBanner.waitFor();
-      const noticeText = await publishedBanner.innerText();
-      assert.match(noticeText, /không tự ghi file/i);
-      assert.match(noticeText, /gọi GitHub/i);
-
-      assert.equal(await apage.getByTestId("docs-draft-publish-btn").count(), 0);
-      assert.equal(await apage.getByTestId("docs-draft-review-btn").count(), 0);
+      const res = await postAs(apage, draftId, "publish", {});
+      assert.equal(res.status(), 409);
+      assert.deepEqual((await res.json()).blocked, ["version_not_deployed"]);
+      assert.equal(runPsql(`SELECT state FROM docs_drafts WHERE id = '${draftId}'`), "REVIEWED");
+      assert.equal(runPsql(`SELECT count(*) FROM docs_publications WHERE draft_id = '${draftId}'`), "0");
     });
   } finally {
     await browser.close();

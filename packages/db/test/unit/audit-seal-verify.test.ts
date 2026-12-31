@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { CliUsageError } from "../../src/admin";
-import { formatAnchorLine, parseAnchorFile, parseAuditSealVerifyArgs, runAuditSealVerify } from "../../src/audit-seal-verify";
+import {
+  formatAnchorLine,
+  parseAnchorFile,
+  parseAuditSealVerifyArgs,
+  runAuditSealHead,
+  runAuditSealVerify,
+} from "../../src/audit-seal-verify";
 
 /** P1-08E: arguments and anchor file format. Fake data only. */
 const head = { seq: "12", sealDigest: `sha256:${"a".repeat(64)}`, sealedAt: "2026-12-31T04:31:22.275576Z", rowCount: "7" };
@@ -56,6 +62,25 @@ describe("anchor file", () => {
       JSON.stringify({ format: good.format, seq: "1" }),
     ];
     for (const b of bad) expect(() => parseAnchorFile(b), b).toThrow(/^MALFORMED_ANCHOR: (line 1|no anchor in file)$/);
+  });
+});
+
+describe("audit seal head without a usable environment (P1-08F)", () => {
+  it.each([[["seal", "head", "extra"]], [["seal", "head", "--anchor", "a"]]])("rejects %j before opening the database", async (args) => {
+    const openPool = vi.fn();
+    await expect(runAuditSealHead(args, { openPool, write: vi.fn(), writeError: vi.fn() })).rejects.toThrow(CliUsageError);
+    expect(openPool).not.toHaveBeenCalled();
+  });
+
+  it("returns 3 and keeps stdout empty when DATABASE_URL is not set", async () => {
+    const write = vi.fn();
+    let err = "";
+    const openPool = (): never => {
+      throw new Error("DATABASE_URL is not set");
+    };
+    expect(await runAuditSealHead(["seal", "head"], { openPool, write, writeError: (t) => (err += t) })).toBe(3);
+    expect(write).not.toHaveBeenCalled();
+    expect(err).toBe("no anchor: DATABASE_ERROR: DATABASE_URL is not set or not valid\n");
   });
 });
 

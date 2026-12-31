@@ -2,22 +2,30 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import {
+  buildDocsDraftArtifactManifest,
+  computeDocArtifactManifestDigest,
   DOCS_DRAFT_MODEL,
   DOCS_DRAFT_STATUS_BANNER,
   DocsDraftContentSchema,
   DocsDraftGenerateRequestSchema,
   DocsDraftListQuerySchema,
+  DocsDraftReviewRequestSchema,
+  evaluateDocPublishReadiness,
+  permissionsFor,
+  type DocArtifactManifest,
+  type DocPublishBlockedReason,
+  type DocPublishDeployed,
   type DocsDraft,
   type DocsDraftContent,
   type DocsDraftGenerateRequest,
   type DocsDraftListResponse,
+  type DocsDraftPerson,
   type DocsDraftState,
   redact,
   redactDeep,
 } from "@aidevteam/contracts";
-import type { Pool } from "@aidevteam/db";
+import { findCurrentDeployment, type Pool, type PoolClient } from "@aidevteam/db";
 import {
-  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -99,7 +107,46 @@ const FALLBACK_TEMPLATE_HEADINGS = {
   ],
 };
 
+export interface DocsDeploymentQuery {
+  orgId: string;
+  projectId: string;
+  releaseVersion: string;
+  targetSha: string;
+  releaseManifestDigest: string;
+}
+
+/**
+ * Answers "is this release deployed to production?" from recorded evidence, or null when nothing proves it.
+ * An approval, a passed deploy gate or an attached release train is not a deployment.
+ */
+export type DocsDeploymentEvidenceSource = (
+  query: DocsDeploymentQuery,
+  db: Pool | PoolClient,
+) => Promise<DocPublishDeployed | null>;
+
+/**
+ * DEPLOY-REC-1: the newest deployment record of the project, written by deploy/release.sh after its health
+ * check and smoke. It must match the document's release exactly and still be current, so documents of a
+ * superseded or rolled back release stay refused. A skipped public smoke check is not a passed one.
+ */
+const deploymentRecordEvidence: DocsDeploymentEvidenceSource = async (query, db) => {
+  const current = await findCurrentDeployment(db, query.orgId, query.projectId);
+  if (
+    current === null ||
+    current.releaseVersion !== query.releaseVersion ||
+    current.targetSha !== query.targetSha ||
+    current.releaseManifestDigest !== query.releaseManifestDigest ||
+    current.health !== "passed" ||
+    current.smoke !== "passed" ||
+    current.publicSmoke !== "passed"
+  ) {
+    return null;
+  }
+  return { version: current.releaseVersion, target_sha: current.targetSha };
+};
+
 export interface DocsDraftServiceOptions {
+  deploymentEvidence?: DocsDeploymentEvidenceSource;
   client?: ClaudeClientInterface;
   clientFactory?: (apiKey: string) => ClaudeClientInterface;
   pricingTable?: PricingTable;
@@ -128,6 +175,28 @@ interface DocsDraftRow {
   created_by: string;
   created_at: Date;
   updated_at: Date;
+  release_manifest_digest: string | null;
+  editor_user_ids: string[];
+  reviewed_digest: string | null;
+  reviewed_by: string | null;
+  reviewed_at: Date | null;
+  reviewer: DocsDraftPerson | null;
+  authors: DocsDraftPerson[];
+  publication: DocsDraft["publication"];
+}
+
+type DbClient = Pool | PoolClient;
+
+/** A refused review or publish. Thrown inside the transaction, audited after it rolled back. */
+class TransitionRefused extends Error {
+  constructor(
+    readonly status: 403 | 404 | 409,
+    readonly code: string,
+    readonly details: { fromState?: string; currentState?: string; blocked?: DocPublishBlockedReason[] } = {},
+    readonly audited = true,
+  ) {
+    super(code);
+  }
 }
 
 interface MergedPullRequestRow {
@@ -164,9 +233,64 @@ function parseManifestPullRequests(canonicalJson: string): number[] | null {
   return parsed.success ? parsed.data.pull_requests : null;
 }
 
-const DRAFT_COLUMNS = `d.id, d.org_id, d.project_id, p.slug AS project_slug,
-  d.release_version, d.target_sha, d.state, d.content, d.model, d.usage_id,
-  d.content_truncated, d.created_by, d.created_at, d.updated_at`;
+const personJson = (alias: string) =>
+  `json_build_object('githubUserId', ${alias}.github_user_id, 'githubLogin', ${alias}.github_login)`;
+
+/**
+ * Drafts created before P9-05C have no stored manifest digest: the newest manifest of the same version and
+ * SHA is shown instead, and the next review pins it.
+ */
+const DRAFT_SELECT = `
+  SELECT d.id, d.org_id, d.project_id, p.slug AS project_slug,
+         d.release_version, d.target_sha, d.state, d.content, d.model, d.usage_id,
+         d.content_truncated, d.created_by, d.created_at, d.updated_at,
+         COALESCE(d.release_manifest_digest, (
+           SELECT rm.digest
+             FROM release_manifests rm
+            WHERE rm.org_id = d.org_id AND rm.project_id = d.project_id
+              AND rm.release_version = d.release_version AND rm.target_sha = d.target_sha
+            ORDER BY rm.created_at DESC, rm.id DESC
+            LIMIT 1
+         )) AS release_manifest_digest,
+         d.editor_user_ids, d.reviewed_digest, d.reviewed_by, d.reviewed_at,
+         (SELECT ${personJson("u")} FROM users u WHERE u.id = d.reviewed_by) AS reviewer,
+         (SELECT json_agg(${personJson("u")} ORDER BY u.github_user_id)
+            FROM users u
+           WHERE u.id = d.created_by OR u.id = ANY (d.editor_user_ids)) AS authors,
+         (SELECT json_build_object(
+                   'version', pub.version,
+                   'contentDigest', pub.content_digest,
+                   'releaseManifestDigest', pub.release_manifest_digest,
+                   'targetSha', pub.target_sha,
+                   'reviewer', ${personJson("rv")},
+                   'reviewedAt', pub.reviewed_at,
+                   'publisher', ${personJson("pb")},
+                   'publishedAt', pub.published_at)
+            FROM docs_publications pub
+            JOIN users rv ON rv.id = pub.reviewer_user_id
+            JOIN users pb ON pb.id = pub.publisher_user_id
+           WHERE pub.draft_id = d.id AND pub.org_id = d.org_id) AS publication
+    FROM docs_drafts d
+    JOIN projects p ON p.id = d.project_id AND p.org_id = d.org_id`;
+
+function artifactManifestOf(row: DocsDraftRow): DocArtifactManifest | null {
+  return buildDocsDraftArtifactManifest({
+    releaseVersion: row.release_version,
+    targetSha: row.target_sha,
+    releaseManifestDigest: row.release_manifest_digest,
+    content: row.content,
+  });
+}
+
+function contentDigestOf(row: DocsDraftRow): string | null {
+  const manifest = artifactManifestOf(row);
+  return manifest === null ? null : computeDocArtifactManifestDigest(manifest);
+}
+
+/** Authors are the person who requested the draft (Claude only typed it) and everyone who edited it. */
+function authorUserIdsOf(row: DocsDraftRow): string[] {
+  return [...new Set([row.created_by, ...row.editor_user_ids])];
+}
 
 function extractHeadings(filePath: string): string[] | null {
   if (!existsSync(filePath)) return null;
@@ -206,6 +330,7 @@ export class DocsDraftService {
   private readonly secretResolverDeps?: ProviderSecretResolverDeps;
   private readonly maxUntrustedChars: number;
   private readonly docsDir: string | null;
+  private readonly deploymentEvidence: DocsDeploymentEvidenceSource;
 
   constructor(
     @Inject(DB_POOL) private readonly pool: Pool,
@@ -218,16 +343,16 @@ export class DocsDraftService {
     this.secretResolverDeps = options.secretResolverDeps;
     this.maxUntrustedChars = options.maxUntrustedChars ?? DEFAULT_MAX_UNTRUSTED_CHARS;
     this.docsDir = resolveDocsDir(options.docsDir);
+    this.deploymentEvidence = options.deploymentEvidence ?? deploymentRecordEvidence;
   }
 
   async generateDraft(params: {
     orgId: string;
     projectId: string;
-    projectSlug: string;
     actor: DocsDraftActor;
     body: unknown;
   }): Promise<DocsDraft> {
-    const { orgId, projectId, projectSlug, actor, body } = params;
+    const { orgId, projectId, actor, body } = params;
 
     // 1. Flag check (fail closed when disabled).
     if (this.config.docsDraft?.enabled !== true) {
@@ -433,16 +558,15 @@ export class DocsDraftService {
       statusBanner: DOCS_DRAFT_STATUS_BANNER,
     });
 
-    let inserted: DocsDraftRow;
+    let draftId: string;
     try {
-      const insertRes = await this.pool.query<Omit<DocsDraftRow, "project_slug">>(
+      const insertRes = await this.pool.query<{ id: string }>(
         `INSERT INTO docs_drafts (
            org_id, project_id, release_version, target_sha, state,
-           content, model, usage_id, content_truncated, created_by
+           content, model, usage_id, content_truncated, created_by, release_manifest_digest
          )
-         VALUES ($1, $2, $3, $4, 'DRAFT', $5::jsonb, $6, $7, $8, $9)
-         RETURNING id, org_id, project_id, release_version, target_sha, state,
-                   content, model, usage_id, content_truncated, created_by, created_at, updated_at`,
+         VALUES ($1, $2, $3, $4, 'DRAFT', $5::jsonb, $6, $7, $8, $9, $10)
+         RETURNING id`,
         [
           orgId,
           projectId,
@@ -453,9 +577,10 @@ export class DocsDraftService {
           usageId,
           contentTruncated,
           actor.userId,
+          manifest.digest,
         ],
       );
-      inserted = { ...insertRes.rows[0]!, project_slug: projectSlug };
+      draftId = insertRes.rows[0]!.id;
     } catch (err) {
       await this.markFailedAndAudit(orgId, usageId, actualModel, response, costUsdMicros, actor, "db_insert_failed");
       throw err;
@@ -480,9 +605,9 @@ export class DocsDraftService {
       actorUserId: actor.userId,
       actorGithubUserId: actor.githubUserId,
       targetType: "docs_draft",
-      targetId: inserted.id,
+      targetId: draftId,
       metadata: {
-        draftId: inserted.id,
+        draftId,
         projectId,
         releaseVersion: input.releaseVersion,
         targetSha: input.targetSha,
@@ -494,7 +619,7 @@ export class DocsDraftService {
       },
     });
 
-    return this.toDto(inserted);
+    return this.getDraft(orgId, projectId, draftId);
   }
 
   async listDrafts(
@@ -504,9 +629,7 @@ export class DocsDraftService {
   ): Promise<DocsDraftListResponse> {
     const q = parseOr422(DocsDraftListQuerySchema, query);
     const res = await this.pool.query<DocsDraftRow>(
-      `SELECT ${DRAFT_COLUMNS}
-         FROM docs_drafts d
-         JOIN projects p ON p.id = d.project_id AND p.org_id = d.org_id
+      `${DRAFT_SELECT}
         WHERE d.org_id = $1
           AND d.project_id = $2
           AND ($3::text IS NULL OR d.state = $3)
@@ -516,7 +639,7 @@ export class DocsDraftService {
       [orgId, projectId, q.state ?? null, q.releaseVersion ?? null, q.limit, q.offset],
     );
     return {
-      items: res.rows.map((r) => this.toDto(r)),
+      items: res.rows.map((r) => this.toDto(r, null)),
       limit: q.limit,
       offset: q.offset,
     };
@@ -526,134 +649,277 @@ export class DocsDraftService {
     if (!UuidSchema.safeParse(draftId).success) {
       throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
     }
-    const res = await this.pool.query<DocsDraftRow>(
-      `SELECT ${DRAFT_COLUMNS}
-         FROM docs_drafts d
-         JOIN projects p ON p.id = d.project_id AND p.org_id = d.org_id
-        WHERE d.org_id = $1 AND d.project_id = $2 AND d.id = $3
-        LIMIT 1`,
-      [orgId, projectId, draftId],
-    );
-    if (!res.rows[0]) {
+    const row = await this.loadDraft(this.pool, orgId, projectId, draftId);
+    if (!row) {
       throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
     }
-    return this.toDto(res.rows[0]);
+    return this.toDto(row, row.publication ? null : await this.publishBlockers(this.pool, row));
   }
 
+  /** Records a review of exactly the digest the reviewer read. Authors are refused (D-2026-12-31-11). */
   async reviewDraft(
     orgId: string,
     projectId: string,
     draftId: string,
     actor: DocsDraftActor,
+    body: unknown,
   ): Promise<DocsDraft> {
-    return this.transitionDraftState(orgId, projectId, draftId, actor, {
-      fromState: "DRAFT",
-      toState: "REVIEWED",
-      auditAction: "docs_draft.reviewed",
+    const input = parseOr422(DocsDraftReviewRequestSchema, body);
+
+    await this.transition(orgId, projectId, draftId, actor, async (client, row) => {
+      if (authorUserIdsOf(row).includes(actor.userId)) {
+        throw new TransitionRefused(403, "docs_draft_self_review");
+      }
+      const digest = contentDigestOf(row);
+      if (row.publication || (row.state === "REVIEWED" && row.reviewed_digest === digest)) {
+        throw new TransitionRefused(
+          409,
+          "docs_draft_already_reviewed",
+          { fromState: "DRAFT", currentState: row.state },
+          false,
+        );
+      }
+      if (digest === null) throw new TransitionRefused(409, "docs_draft_manifest_missing");
+      if (input.contentDigest !== digest) {
+        throw new TransitionRefused(409, "docs_draft_digest_mismatch");
+      }
+
+      await client.query(
+        `UPDATE docs_drafts
+            SET state = 'REVIEWED', release_manifest_digest = $4,
+                reviewed_digest = $5, reviewed_by = $6, reviewed_at = now(), updated_at = now()
+          WHERE org_id = $1 AND project_id = $2 AND id = $3`,
+        [orgId, projectId, draftId, row.release_manifest_digest, digest, actor.userId],
+      );
+      await writeAudit(client, {
+        action: "docs_draft.reviewed",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "docs_draft",
+        targetId: draftId,
+        metadata: {
+          draftId,
+          projectId,
+          fromState: row.state,
+          toState: "REVIEWED",
+          contentDigest: digest,
+          releaseManifestDigest: row.release_manifest_digest,
+        },
+      });
     });
+
+    return this.getDraft(orgId, projectId, draftId);
   }
 
+  /**
+   * Publishes the reviewed digest as an immutable record in the DB; never writes files or calls external
+   * services. Authors are refused, and so is a release without recorded deployment evidence.
+   */
   async publishDraft(
     orgId: string,
     projectId: string,
     draftId: string,
     actor: DocsDraftActor,
   ): Promise<DocsDraft> {
-    // PUBLISHED only marks the record in DB; never writes files or calls external services.
-    return this.transitionDraftState(orgId, projectId, draftId, actor, {
-      fromState: "REVIEWED",
-      toState: "PUBLISHED",
-      auditAction: "docs_draft.published",
+    await this.transition(orgId, projectId, draftId, actor, async (client, row) => {
+      const state = { fromState: "REVIEWED", currentState: row.state };
+      if (row.publication) {
+        throw new TransitionRefused(409, "docs_draft_already_published", state, false);
+      }
+      if (row.state === "DRAFT") {
+        throw new TransitionRefused(409, "docs_draft_not_reviewed", state, false);
+      }
+      const authorUserIds = authorUserIdsOf(row);
+      if (authorUserIds.includes(actor.userId)) {
+        throw new TransitionRefused(403, "docs_draft_self_publish");
+      }
+      const digest = contentDigestOf(row);
+      // Also covers rows reviewed or published before reviews stored a digest.
+      if (digest === null || row.reviewed_digest !== digest) {
+        throw new TransitionRefused(409, "docs_draft_review_stale", state);
+      }
+      const blocked = await this.publishBlockers(client, row);
+      if (blocked.length > 0) {
+        throw new TransitionRefused(409, "docs_publish_blocked", { blocked });
+      }
+
+      // The project row lock serialises the version number between drafts of the same release.
+      await client.query("SELECT 1 FROM projects WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE", [
+        projectId,
+        orgId,
+      ]);
+      const publication = await client.query<{ version: number }>(
+        `INSERT INTO docs_publications (
+           org_id, project_id, draft_id, release_version, version, content_digest,
+           release_manifest_digest, target_sha, author_user_ids, reviewer_user_id, reviewed_at, publisher_user_id
+         )
+         SELECT $1, $2, $3, $4,
+                (SELECT COALESCE(max(version), 0) + 1 FROM docs_publications
+                  WHERE project_id = $2 AND release_version = $4),
+                $5, $6, $7, $8::uuid[], d.reviewed_by, d.reviewed_at, $9
+           FROM docs_drafts d
+          WHERE d.org_id = $1 AND d.project_id = $2 AND d.id = $3
+         RETURNING version`,
+        [
+          orgId,
+          projectId,
+          draftId,
+          row.release_version,
+          digest,
+          row.release_manifest_digest,
+          row.target_sha,
+          authorUserIds,
+          actor.userId,
+        ],
+      );
+      await client.query(
+        `UPDATE docs_drafts SET state = 'PUBLISHED', updated_at = now()
+          WHERE org_id = $1 AND project_id = $2 AND id = $3`,
+        [orgId, projectId, draftId],
+      );
+      await writeAudit(client, {
+        action: "docs_draft.published",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "docs_draft",
+        targetId: draftId,
+        metadata: {
+          draftId,
+          projectId,
+          fromState: row.state,
+          toState: "PUBLISHED",
+          version: publication.rows[0]!.version,
+          contentDigest: digest,
+          releaseManifestDigest: row.release_manifest_digest,
+          targetSha: row.target_sha,
+          reviewerUserId: row.reviewed_by,
+        },
+      });
     });
+
+    return this.getDraft(orgId, projectId, draftId);
   }
 
-  private async transitionDraftState(
+  private async loadDraft(
+    db: DbClient,
+    orgId: string,
+    projectId: string,
+    draftId: string,
+  ): Promise<DocsDraftRow | undefined> {
+    const res = await db.query<DocsDraftRow>(
+      `${DRAFT_SELECT} WHERE d.org_id = $1 AND d.project_id = $2 AND d.id = $3`,
+      [orgId, projectId, draftId],
+    );
+    return res.rows[0];
+  }
+
+  /**
+   * Runs one state change under a row lock. The change and its audit event commit together: a transition
+   * without its audit record must not exist. Refusals are audited after the rollback (codes only).
+   */
+  private async transition(
     orgId: string,
     projectId: string,
     draftId: string,
     actor: DocsDraftActor,
-    opts: {
-      fromState: DocsDraftState;
-      toState: DocsDraftState;
-      auditAction: "docs_draft.reviewed" | "docs_draft.published";
-    },
-  ): Promise<DocsDraft> {
+    apply: (client: DbClient, row: DocsDraftRow) => Promise<void>,
+  ): Promise<void> {
     if (!UuidSchema.safeParse(draftId).success) {
       throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
     }
-
-    // State change and audit commit together: a transition without its audit record must not exist.
     const client = await this.pool.connect();
-    let updated: DocsDraftRow | undefined;
     try {
       await client.query("BEGIN");
-      const updateRes = await client.query<DocsDraftRow>(
-        `UPDATE docs_drafts d
-            SET state = $4,
-                updated_at = now()
-           FROM projects p
-          WHERE p.id = d.project_id
-            AND p.org_id = d.org_id
-            AND d.org_id = $1
-            AND d.project_id = $2
-            AND d.id = $3
-            AND d.state = $5
-         RETURNING ${DRAFT_COLUMNS}`,
-        [orgId, projectId, draftId, opts.toState, opts.fromState],
+      // Lock first, then read in a new statement: the publication subquery must see what a concurrent
+      // publisher committed while we waited.
+      await client.query(
+        "SELECT 1 FROM docs_drafts WHERE org_id = $1 AND project_id = $2 AND id = $3 FOR UPDATE",
+        [orgId, projectId, draftId],
       );
-      updated = updateRes.rows[0];
-      if (updated) {
+      const row = await this.loadDraft(client, orgId, projectId, draftId);
+      if (!row) throw new TransitionRefused(404, "docs_draft_not_found", {}, false);
+      await apply(client, row);
+      await client.query("COMMIT");
+      return;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (!(err instanceof TransitionRefused)) throw err;
+      if (err.audited) {
         await writeAudit(client, {
-          action: opts.auditAction,
+          action: "docs_draft.rejected",
           orgId,
           actorUserId: actor.userId,
           actorGithubUserId: actor.githubUserId,
           targetType: "docs_draft",
-          targetId: updated.id,
+          targetId: draftId,
           metadata: {
-            draftId: updated.id,
+            reason: err.code,
+            draftId,
             projectId,
-            fromState: opts.fromState,
-            toState: opts.toState,
+            ...(err.details.blocked ? { blocked: err.details.blocked.join(",") } : {}),
           },
         });
       }
-      await client.query("COMMIT");
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw err;
+      throw new HttpException(
+        { statusCode: err.status, message: err.code, reason: err.code, ...err.details },
+        err.status,
+      );
     } finally {
       client.release();
     }
+  }
 
-    if (!updated) {
-      const existing = await this.pool.query<{ state: DocsDraftState }>(
-        `SELECT state
-           FROM docs_drafts
-          WHERE org_id = $1 AND project_id = $2 AND id = $3
-          LIMIT 1`,
-        [orgId, projectId, draftId],
-      );
-      const currentState = existing.rows[0]?.state;
-      if (!currentState) {
-        throw new NotFoundException({ statusCode: 404, message: "docs_draft_not_found" });
-      }
-      const message =
-        opts.toState === "REVIEWED"
-          ? "docs_draft_already_reviewed"
-          : currentState === "DRAFT"
-            ? "docs_draft_not_reviewed"
-            : "docs_draft_already_published";
-      throw new ConflictException({
-        statusCode: 409,
-        message,
-        reason: message,
-        fromState: opts.fromState,
-        currentState,
-      });
-    }
+  /** Everything `evaluateDocPublishReadiness` needs, read from the DB. No self-review exception is ever passed. */
+  private async publishBlockers(
+    db: DbClient,
+    row: DocsDraftRow,
+  ): Promise<DocPublishBlockedReason[]> {
+    const manifest = artifactManifestOf(row);
+    if (manifest === null) return ["review_missing"];
 
-    return this.toDto(updated);
+    return evaluateDocPublishReadiness({
+      manifest,
+      reviews:
+        row.reviewer && row.reviewed_digest && row.reviewed_at
+          ? [
+              {
+                reviewer_github_user_id: row.reviewer.githubUserId,
+                manifest_digest: row.reviewed_digest,
+                decision: "approve",
+                reviewed_at: row.reviewed_at.toISOString(),
+              },
+            ]
+          : [],
+      author_github_user_ids: row.authors.map((a) => a.githubUserId),
+      eligible_reviewer_github_user_ids: await this.eligibleReviewers(db, row),
+      self_review_exception: null,
+      deployed: await this.deploymentEvidence({
+        orgId: row.org_id,
+        projectId: row.project_id,
+        releaseVersion: row.release_version,
+        targetSha: row.target_sha,
+        releaseManifestDigest: manifest.release_manifest_digest,
+      }, db),
+    }).blocked;
+  }
+
+  /** The recorded reviewer, if they may still sign in and still hold the review permission in this org. */
+  private async eligibleReviewers(db: DbClient, row: DocsDraftRow): Promise<number[]> {
+    if (!row.reviewer) return [];
+    const res = await db.query<{ key: string }>(
+      `SELECT r.key
+         FROM role_bindings rb
+         JOIN roles r ON r.id = rb.role_id AND r.org_id = rb.org_id
+         JOIN users u ON u.id = rb.user_id AND u.disabled_at IS NULL
+         JOIN user_allowlist al ON al.github_user_id = u.github_user_id
+        WHERE rb.org_id = $1 AND rb.user_id = $2`,
+      [row.org_id, row.reviewed_by],
+    );
+    return permissionsFor(res.rows.map((r) => r.key)).has("docs_draft:review")
+      ? [row.reviewer.githubUserId]
+      : [];
   }
 
   private async resolveProviderKey(
@@ -923,7 +1189,8 @@ export class DocsDraftService {
     });
   }
 
-  private toDto(row: DocsDraftRow): DocsDraft {
+  private toDto(row: DocsDraftRow, publishBlocked: DocPublishBlockedReason[] | null): DocsDraft {
+    const contentDigest = contentDigestOf(row);
     return {
       id: row.id,
       orgId: row.org_id,
@@ -939,6 +1206,24 @@ export class DocsDraftService {
       createdBy: row.created_by,
       createdAt: row.created_at.toISOString(),
       updatedAt: row.updated_at.toISOString(),
+      releaseManifestDigest: row.release_manifest_digest,
+      contentDigest,
+      authors: row.authors,
+      review:
+        row.reviewer && row.reviewed_digest && row.reviewed_at
+          ? {
+              contentDigest: row.reviewed_digest,
+              reviewer: row.reviewer,
+              reviewedAt: row.reviewed_at.toISOString(),
+              current: row.reviewed_digest === contentDigest,
+            }
+          : null,
+      publication: row.publication && {
+        ...row.publication,
+        reviewedAt: new Date(row.publication.reviewedAt).toISOString(),
+        publishedAt: new Date(row.publication.publishedAt).toISOString(),
+      },
+      publishBlocked,
     };
   }
 }

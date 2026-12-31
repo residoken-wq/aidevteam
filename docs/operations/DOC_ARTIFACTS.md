@@ -3,12 +3,36 @@
 | Thuộc tính | Giá trị |
 |---|---|
 | Spec ID | `ai-dev-team-doc-artifacts` |
-| Trạng thái | `POLICY_APPROVED (D-2026-12-20-14) — PURE CONTRACTS IMPLEMENTED (P9-05A, P9-05B)` |
+| Trạng thái | `POLICY_APPROVED (D-2026-12-20-14, D-2026-12-31-11)`; hàm thuần: P9-05A, P9-05B; lưu trữ và chặn xuất bản: P9-05C; GitHub Release: chưa làm |
 | Phạm vi hiện tại (P9-05A, P9-05B) | Hàm thuần trong [`packages/contracts/src/doc-artifact.ts`](../../packages/contracts/src/doc-artifact.ts) |
 | Tham chiếu | Master Plan P9-05 ("Review required; approved artifacts immutable/versioned"), [`DECISION_LOG.md`](../governance/DECISION_LOG.md) (`D-2026-12-20-14`), [`release-manifest.ts`](../../packages/contracts/src/release-manifest.ts), [`scripts/release-notes.mjs`](../../scripts/release-notes.mjs) (P9-02A) |
 | Ràng buộc cứng | **Không tự xuất bản, không ghi quyết định, không gọi GitHub/AI/mạng/DB/FS.** Review của bot hoặc `claude-review` không được tính là phê duyệt của con người (`D-2026-12-20-14`). |
 
 > Tài liệu này đặc tả phần hàm thuần trong `@aidevteam/contracts` (**P9-05A** và **P9-05B** theo quyết định [`D-2026-12-20-14`](../governance/DECISION_LOG.md)). Việc lưu trữ (GitHub Release + PostgreSQL theo `Q3 = A`), API ghi nhận review/audit, và bước xuất bản thực tế thuộc phần tích hợp P9-05 tiếp theo.
+
+---
+
+## 0. Phần đã nối vào hệ thống (P9-05C)
+
+`docs_drafts` (migration `0066_docs_publications`) nay dùng `evaluateDocPublishReadiness` khi xuất bản. Tải lên GitHub Release chưa làm.
+
+| Quy tắc | Cách thực hiện |
+|---|---|
+| Digest nội dung | `computeDocsDraftDigest`: digest của manifest tài liệu gồm một artifact (JSON chuẩn hoá của nội dung), nên bao trùm nội dung, phiên bản, `target_sha` và digest release manifest |
+| Rà soát | Người rà soát gửi `contentDigest` đã đọc; khác digest hiện tại thì `409 docs_draft_digest_mismatch`. Lưu `reviewed_digest`, `reviewed_by`, `reviewed_at` |
+| Tác giả | Người yêu cầu sinh bản nháp (`created_by`; Claude chỉ soạn thay) và mọi người trong `editor_user_ids`. Trigger bắt buộc ghi người sửa khi nội dung đổi. Hiện **chưa có API sửa nội dung** |
+| Không tự duyệt (`D-2026-12-31-11`) | So user ID phía máy chủ: `403 docs_draft_self_review` / `403 docs_draft_self_publish`; CHECK trong DB chặn lần nữa. `self_review_exception` ở mục 2.1 **không được dùng**: lớp gọi luôn truyền `null` |
+| Sửa sau rà soát | Trigger `docs_drafts_enforce_mutation` đưa bản ghi về `DRAFT` và xoá lượt rà soát |
+| Bản đã xuất bản | Một dòng `docs_publications` chỉ ghi thêm (không UPDATE/DELETE/TRUNCATE), `version` tăng dần trong cùng bản phát hành; nội dung nguồn bị khoá |
+| Người rà soát hợp lệ | Lúc xuất bản vẫn trong allowlist và còn quyền `docs_draft:review` trong org |
+| Bản ghi cũ không có digest | Không xuất bản được cho tới khi rà soát lại |
+
+**Bằng chứng deploy (DEPLOY-REC-1):** đọc từ bảng `deployment_records` do `deploy/release.sh` ghi sau khi health check và smoke đạt (`RELEASE_AUTOMATION.md` §5.2). Chỉ xuất bản được khi bản ghi **đang hiện hành** của đúng org và project khớp cả phiên bản, `target_sha` và digest release manifest, với health, smoke và smoke công khai đều `passed`. Thiếu một điều kiện thì vẫn từ chối với `version_not_deployed`.
+
+- **Bản đã bị thay thế hoặc rollback:** không xuất bản được, dù trước đó đã deploy thật. Đây là mặc định an toàn: tài liệu mới xuất bản luôn mô tả bản người dùng đang dùng. Tài liệu đã xuất bản trước đó không bị ảnh hưởng.
+- **Smoke công khai bị bỏ qua (`--skip-public-smoke`) hoặc chưa cấu hình `PUBLIC_URL`:** chưa đủ bằng chứng, từ chối.
+- **Không dùng làm bằng chứng:** `release_approvals`, `release_trains` và audit `release.deploy_gate_checked` (chỉ cho biết được phép deploy); `hotfix_events` và `support_product_releases.deployed_at` (người gõ vào).
+- **Hiện tại chưa có bản ghi nào trên production:** quy trình 3 bước còn chạy `--manual-approval`, nên mọi lần xuất bản vẫn bị từ chối.
 
 ---
 
@@ -78,6 +102,7 @@ Owner (`residoken-wq`) đã chốt các câu hỏi dưới đây tại [`DECISIO
 1. **Ai được quyền duyệt tài liệu phát hành trước khi xuất bản? → ĐÃ CHỐT: Q1 = B**
    - *Quyết định:* Owner hoặc `org_admin` trong allowlist và không phải tác giả. (Áp dụng qua `eligible_reviewer_github_user_ids` trong P9-05B.)
 2. **Có cho phép tác giả = người duyệt (self-review) khi dự án chỉ có 1 người vận hành hay không? → ĐÃ CHỐT: Q2 = B**
+   - *Đã thay bằng `D-2026-12-31-11`: không cho tự duyệt, không còn ngoại lệ.* Nội dung cũ để tra cứu:
    - *Quyết định:* Cho phép ngoại lệ tự duyệt khi được bật bằng cấu hình; bắt buộc có người override (không phải tác giả) và ghi audit. (Áp dụng qua `self_review_exception` và `overrides` trong P9-05B; khác đề xuất ban đầu A.)
 3. **Nơi lưu trữ artifact tài liệu đã duyệt (immutable storage) là ở đâu? → ĐÃ CHỐT: Q3 = A**
    - *Quyết định:* Đính kèm vào GitHub Release theo tag + lưu manifest và SHA-256 trong PostgreSQL Control Center (thuộc task tích hợp P9-05 sau).

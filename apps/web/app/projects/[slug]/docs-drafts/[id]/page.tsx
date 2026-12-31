@@ -35,6 +35,7 @@ export default async function ProjectDocsDraftDetailPage({
     <DocsDraftDetailView
       slug={slug}
       draft={draft}
+      viewerGithubUserId={me?.githubUserId ?? null}
       canReview={can(me, "docs_draft:review")}
       canPublish={can(me, "docs_draft:publish")}
       timezone={me?.activeOrg?.timezone}

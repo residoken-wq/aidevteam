@@ -32,6 +32,10 @@ const Utf8Encoder = (
   globalThis as unknown as { TextEncoder: new () => { encode(input: string): Uint8Array } }
 ).TextEncoder;
 
+export function utf8ByteLength(input: string): number {
+  return new Utf8Encoder().encode(input).length;
+}
+
 /** Pure-JS FIPS 180-4 SHA-256 hex digest so contracts stays free of node:* imports (safe in browser & Node). */
 export function sha256Hex(input: string): string {
   const bytes = new Utf8Encoder().encode(input);

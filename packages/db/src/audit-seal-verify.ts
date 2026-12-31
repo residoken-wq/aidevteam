@@ -62,7 +62,7 @@ export interface VerifyAuditSealsResult {
   /** Same meaning as the CLI exit code. 2 (usage) is decided before this runs. */
   exitCode: 0 | 1 | 3;
   seals: number;
-  head: { seq: string; sealDigest: string; sealedAt: string; rowCount: string } | null;
+  head: AuditSealHead | null;
   findings: SealFinding[];
   /** Seals holding a row much older than the seal before it. A warning: see §4.4. */
   backdated: { seq: string; count: number }[];
@@ -404,6 +404,10 @@ export async function verifyAuditSeals(
   pool: Pool,
   options: VerifyAuditSealsOptions = {},
 ): Promise<VerifyAuditSealsResult> {
+  return await inReadOnlySnapshot(pool, (c) => verifyInTransaction(c, options));
+}
+
+async function inReadOnlySnapshot<T>(pool: Pool, read: (c: PoolClient) => Promise<T>): Promise<T> {
   let c: PoolClient;
   try {
     c = await pool.connect();
@@ -415,7 +419,7 @@ export async function verifyAuditSeals(
   let failed = false;
   try {
     await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    return await verifyInTransaction(c, options);
+    return await read(c);
   } catch (err) {
     failed = true;
     throw toAuditSealError(err);
@@ -428,12 +432,35 @@ export async function verifyAuditSeals(
   }
 }
 
+export interface AuditSealHead {
+  seq: string;
+  sealDigest: string;
+  sealedAt: string;
+  rowCount: string;
+}
+
+/** The newest seal, or null when there is none. deploy/backup.sh has the same query for psql; keep them in step. */
+export async function readAuditSealHead(pool: Pool): Promise<AuditSealHead | null> {
+  const row = await inReadOnlySnapshot(pool, async (c) => {
+    const r = await c.query<{ seq: string; seal_digest: string; sealed_at: string | null; row_count: string }>(
+      `SELECT s.seq::text, s.seal_digest, ${timestampTextSql("s.sealed_at")} AS sealed_at, s.row_count::text
+         FROM audit_seals s
+        ORDER BY s.seq DESC
+        LIMIT 1`,
+    );
+    return r.rows[0] ?? null;
+  });
+  if (row === null) return null;
+  if (row.sealed_at === null) throw new AuditSealError("MALFORMED_SEAL", `seal=${row.seq} sealed_at`);
+  return { seq: row.seq, sealDigest: row.seal_digest, sealedAt: row.sealed_at, rowCount: row.row_count };
+}
+
 export const ANCHOR_FORMAT = "aidevteam.audit-anchor.v1";
 const MAX_ANCHOR_FILE_BYTES = 1024 * 1024;
 const SEQ_RE = /^[1-9]\d{0,18}$/;
 
-/** One anchor line. P1-08F writes these; it holds no audit content. */
-export function formatAnchorLine(head: { seq: string; sealDigest: string; sealedAt: string; rowCount: string }): string {
+/** One anchor line, holding no audit content. */
+export function formatAnchorLine(head: AuditSealHead): string {
   return `${JSON.stringify({
     format: ANCHOR_FORMAT,
     seq: head.seq,
@@ -490,7 +517,7 @@ function readAnchorFile(file: string): SealAnchor[] {
 }
 
 export const AUDIT_SEAL_VERIFY_USAGE =
-  "usage: admin-cli.js audit seal verify [--anchor <file>] [--max-lag-minutes N] [--restored-after-seq N]";
+  "usage: admin-cli.js audit seal verify [--anchor <file>] [--max-lag-minutes N] [--restored-after-seq N] | audit seal head";
 
 export interface AuditSealVerifyArgs {
   anchorFile?: string;
@@ -572,6 +599,39 @@ export async function runAuditSealVerify(args: readonly string[], deps: AuditSea
     const missingUrl = pool === null && !(err instanceof AuditSealError);
     const reason = missingUrl ? "DATABASE_ERROR: DATABASE_URL is not set or not valid" : toAuditSealError(err).message;
     deps.write(`unverifiable ${reason}\nresult=unverifiable\n`);
+    return 3;
+  } finally {
+    await pool?.end().catch(() => undefined);
+  }
+}
+
+export const AUDIT_SEAL_HEAD_USAGE = "usage: admin-cli.js audit seal head";
+
+export interface AuditSealHeadDeps extends AuditSealVerifyDeps {
+  writeError: (text: string) => void;
+}
+
+/**
+ * P1-08F: print the newest seal as one anchor line. Returns 0 printed, 3 cannot read, 4 no seals yet; usage errors
+ * throw (2). Only the anchor goes to stdout, so `> file` never leaves a half-valid anchor file.
+ */
+export async function runAuditSealHead(args: readonly string[], deps: AuditSealHeadDeps): Promise<number> {
+  if (args.length !== 2 || args[0] !== "seal" || args[1] !== "head") throw new CliUsageError(AUDIT_SEAL_HEAD_USAGE);
+  let pool: Pool | null = null;
+  try {
+    pool = deps.openPool();
+    const head = await readAuditSealHead(pool);
+    if (head === null) {
+      deps.writeError("no anchor: NO_SEALS: audit_seals is empty (is AUDIT_SEAL_ENABLED on?)\n");
+      return 4;
+    }
+    const line = formatAnchorLine(head);
+    parseAnchorFile(line); // never print a line that verify would reject later
+    deps.write(line);
+    return 0;
+  } catch (err) {
+    const reason = pool === null ? "DATABASE_ERROR: DATABASE_URL is not set or not valid" : toAuditSealError(err).message;
+    deps.writeError(`no anchor: ${reason}\n`);
     return 3;
   } finally {
     await pool?.end().catch(() => undefined);
