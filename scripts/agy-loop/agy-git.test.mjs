@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { AGY_ENV_ALLOWLIST, buildAgyArgv, buildAgyEnv, runAgy, validateStatusJson } from "./agy-runner.mjs";
+import { AGY_ENV_ALLOWLIST, buildAgyArgv, buildAgyEnv, classifyAgyFailure, runAgy, validateStatusJson } from "./agy-runner.mjs";
 import {
   buildGitleaksArgv,
   createWorktree,
@@ -489,5 +489,24 @@ describe("git-ops verification & safe push on real temporary git repos (item 8 &
     });
     assert.equal(res6.ok, false);
     assert.match(res6.reason, /merge/i);
+  });
+});
+
+describe("classifyAgyFailure", () => {
+  const transcript = '{"type":"tool","text":"expect(res.status).toBe(401); // unauthorized, 429"}\n';
+
+  it("ignores auth and quota words quoted in the transcript", () => {
+    const res = classifyAgyFailure({ exitCode: 1, stdout: transcript + '{"type":"result","error":"crash"}\n', stderr: "" });
+    assert.deepEqual(res, { quotaError: false, authError: false });
+  });
+
+  it("classifies stderr and the final event, and prefers quota over auth", () => {
+    assert.equal(classifyAgyFailure({ exitCode: 1, stdout: transcript + "{}", stderr: "not logged in" }).authError, true);
+    const quota = classifyAgyFailure({ exitCode: 1, stdout: transcript + '{"error":"RESOURCE_EXHAUSTED (401)"}', stderr: "" });
+    assert.deepEqual(quota, { quotaError: true, authError: false });
+  });
+
+  it("never classifies a successful run", () => {
+    assert.deepEqual(classifyAgyFailure({ exitCode: 0, stdout: "429", stderr: "401" }), { authError: false, quotaError: false });
   });
 });

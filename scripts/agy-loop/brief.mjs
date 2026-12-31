@@ -156,6 +156,7 @@ export function buildBriefFileContent({ taskId, branch, files, body, statusFileP
     `- Status JSON Output Path: ${statusFilePath}`,
     "- Required final status JSON fields: task, state (\"done\" | \"blocked\" | \"failed\"), branch, commit (full 40-char git HEAD SHA when state is \"done\"; optional when \"blocked\" or \"failed\"), summary, ac, checks, questions, notes.",
     "- Run `pnpm install --frozen-lockfile --prefer-offline` first, because the worktree has no `node_modules`.",
+    "- PostgreSQL is not available on this workstation: do not run `pnpm test:integration` or E2E, report them as NOT RUN. CI runs them on the PR.",
     "- Read `.agent/AGENT_PROTOCOL.md` if present in the repo. Do not modify files outside Allowed Files. Commit all changes cleanly on the task branch before exiting.",
     "",
     "## Task Description",

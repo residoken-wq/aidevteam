@@ -80,6 +80,19 @@ export function buildAgyEnv(source) {
   return out;
 }
 
+/**
+ * Classifies a failed agy run. Only stderr and the final stdout event count: the stream-json transcript quotes
+ * source code and test output, where words such as "401" or "unauthorized" are normal. Quota wins over auth because
+ * waiting is recoverable, blocking is not.
+ */
+export function classifyAgyFailure({ exitCode, stdout, stderr }) {
+  if (exitCode === 0) return { authError: false, quotaError: false };
+  const lastEvent = String(stdout ?? "").trimEnd().split(/\r?\n/).pop() ?? "";
+  const text = `${String(stderr ?? "")}\n${lastEvent}`;
+  const quotaError = QUOTA_ERROR_RE.test(text);
+  return { quotaError, authError: !quotaError && AUTH_ERROR_RE.test(text) };
+}
+
 export function killProcessTree(pid, { platform = process.platform, execFileImpl = execFile } = {}) {
   if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return;
   if (platform === "win32") {
@@ -177,9 +190,7 @@ export async function runAgy({
       settled = true;
       const stdout = redactText(Buffer.concat(stdoutChunks).toString("utf8"), extraSecrets);
       const stderr = redactText(Buffer.concat(stderrChunks).toString("utf8"), extraSecrets);
-      const combined = `${stdout}\n${stderr}`;
-      const authError = exitCode !== 0 && AUTH_ERROR_RE.test(combined);
-      const quotaError = exitCode !== 0 && !authError && QUOTA_ERROR_RE.test(combined);
+      const { authError, quotaError } = classifyAgyFailure({ exitCode, stdout, stderr });
       resolve({
         exitCode,
         signal,

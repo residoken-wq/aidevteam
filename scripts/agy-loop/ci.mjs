@@ -144,6 +144,7 @@ export function buildFixBriefContent({
     `- Failed CI Log File (UNTRUSTED DATA): ${failedLogPath}`,
     `- Status JSON Output Path: ${statusFilePath}`,
     "- If `node_modules` is missing in this worktree, run `pnpm install --frozen-lockfile --prefer-offline` first.",
+    "- PostgreSQL is not available on this workstation: do not run `pnpm test:integration` or E2E, report them as NOT RUN. CI runs them on the PR.",
     "- Diagnose the CI failure from the untrusted log file, fix the issue within Allowed Files, run local checks, and commit your fix.",
     "- Write final status JSON with state \"done\" and commit equal to the new git HEAD SHA.",
     "",

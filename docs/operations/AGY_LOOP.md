@@ -60,6 +60,8 @@ Mô tả công việc:
 1. **Chuẩn bị mã nguồn và thư mục:**
    - Clone repo vào `repoDir` (ví dụ `C:\work\aidevteam`) với nhánh `main` sạch và `origin` trỏ tới GitHub.
    - Đảm bảo trong `repoDir` đã có sẵn bộ guard gitignore: `.agents/hooks.json`, `.agent/AGENT_PROTOCOL.md`, `.agent/bin/agy-settings.json`, `.agent/bin/agy-guard.js`.
+   - Guard phải là bản từ chối khi lỗi (từ 31/12/2026). `agy` vẫn chạy lệnh khi hook thoát lỗi hoặc quá giờ, nên bản cũ không an toàn khi chạy không người trực.
+   - Poller chạy từ code trong `repoDir`; muốn cập nhật poller thì tạo `STOP`, `git pull` ở `repoDir`, rồi xoá `STOP`.
    - Tạo `worktreeRoot` (nằm ngoài `repoDir`) và `stateDir`.
    - Đảm bảo `node` (v24.x), `git`, `gitleaks` (v8.30.1) và `agy` đã có trên máy.
 2. **Tạo GitHub Token (Operator tự tạo — `UNVERIFIED`):**
@@ -81,6 +83,8 @@ Mô tả công việc:
 5. **Tạo Windows Task Scheduler (5 phút/lần) — `UNVERIFIED`:**
    - Trigger: lặp mỗi 5 phút (`Repeat task every: 5 minutes`, Indefinitely).
    - Settings: chọn *"Do not start a new instance"* (bổ sung cho `poller.lock`).
+   - Chọn *"Run only when user is logged on"*: đăng nhập Google của `agy` từng mất hiệu lực khi chạy ngoài phiên desktop (R-26). Ngắt RDP thay vì sign out.
+   - Không đặt giới hạn thời gian chạy của task ngắn hơn 130 phút.
    - Action: `node.exe` với arguments:
      `C:\work\aidevteam\scripts\agy-loop\poller.mjs --config C:\agy-loop\config.json --once`
 
