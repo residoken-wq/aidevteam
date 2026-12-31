@@ -30,6 +30,8 @@ sudo -u aidevteam-backup env PGHOST=<db-host> PGPORT=5432 PGUSER=<backup-user> P
 
 Kết quả: `aidevteam-<UTC>.dump` + `.sha256`. Script kiểm tra archive đọc được (`pg_restore --list`) trước khi công bố, rồi xóa bản cũ quá `BACKUP_KEEP` (chỉ xóa file đúng mẫu tên).
 
+Khi có lô niêm phong audit, script ghi thêm `aidevteam-<UTC>.anchor.jsonl` + `.sha256` (P1-08F). Không lấy được neo thì chỉ có dòng `WARNING: no audit anchor…`, backup vẫn thành công. Xem [AUDIT_SEAL.md](./AUDIT_SEAL.md) §3.
+
 ### Lịch backup hằng đêm (operator làm tay)
 
 > **Lưu ý:** Repo này **không** tự cài đặt cron hay systemd timer trên server thật. Người vận hành tự cấu hình lịch chạy hằng đêm trên VPS để đáp ứng **RPO 24 giờ** (`D-2026-12-21-07`).
@@ -96,6 +98,8 @@ env PGHOST=<db-host> PGUSER=<admin-user> /opt/aidevteam/restore.sh --file /var/b
 
 `restore.sh` từ chối khi: checksum không khớp, target không rỗng, thiếu `--yes`, tên target không hợp lệ. Restore chạy trong một transaction, lỗi giữa chừng thì target vẫn rỗng.
 
+**Đối chiếu neo audit** trước khi bật lại worker, nếu đã có lô niêm phong: [AUDIT_SEAL.md](./AUDIT_SEAL.md) §3.4.
+
 **Chuyển ứng dụng sang DB đã restore** (khi DB chính hỏng): đổi `DATABASE_URL` trong `/etc/aidevteam/app.env` sang `aidevteam_restore`, khởi động lại stack, kiểm tra `/health/ready` = 200. Đây là thao tác production → cần Owner duyệt theo policy.
 
 ## 5. Diễn tập (đề xuất trước UAT 03/12)
@@ -104,7 +108,7 @@ env PGHOST=<db-host> PGUSER=<admin-user> /opt/aidevteam/restore.sh --file /var/b
 3. Xóa DB diễn tập.
 
 ## 6. Bằng chứng test & tài liệu liên quan
-`tests/backup/test_backup_restore.sh` (17 kiểm tra, chạy trong CI): seed dữ liệu giả → backup → restore vào DB rỗng → số dòng 11 bảng khớp, phiên bản schema khớp, trigger append-only của audit vẫn hoạt động sau restore; từ chối target không rỗng / archive bị sửa / thiếu `--yes` / tên target có ký tự lạ / `PGPASSWORD`; retention đúng.
+`tests/backup/test_backup_restore.sh` (31 kiểm tra, chạy trong CI): seed dữ liệu giả → backup → restore vào DB rỗng → số dòng 11 bảng khớp, phiên bản schema khớp, trigger append-only của audit vẫn hoạt động sau restore; từ chối target không rỗng / archive bị sửa / thiếu `--yes` / tên target có ký tự lạ / `PGPASSWORD`; retention đúng.
 
 - Runbook vận hành sự cố & khôi phục tổng hợp: [OPS_RUNBOOK.md](./OPS_RUNBOOK.md)
 - Diễn tập DR tự động: `tests/dr/test_dr_drill.sh` · Báo cáo kết quả diễn tập: [DR_DRILL_REPORT.md](../reports/DR_DRILL_REPORT.md)

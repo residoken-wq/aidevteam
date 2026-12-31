@@ -9,6 +9,8 @@
 #   2. encrypts it with age to $OFFSITE_DIR/<name>.age using ONLY public recipients (AGE_RECIPIENTS_FILE);
 #   3. writes <name>.age.sha256 so the puller can verify the transfer;
 #   4. keeps the newest $OFFSITE_KEEP encrypted copies.
+# P1-08F: audit anchors ($BACKUP_DIR/aidevteam-<UTC>.anchor.jsonl + .sha256) are published the same way, after the
+# dumps, and are never removed. A bad anchor makes the run exit 2 without holding back dumps or other anchors.
 # The off-VPS puller (a dedicated SSH user in group $OFFSITE_GROUP) can read ONLY $OFFSITE_DIR, i.e. ciphertext.
 # The age private key never lives on the VPS or in the repository; the Owner keeps it offline.
 #
@@ -28,6 +30,7 @@ OFFSITE_KEEP="${OFFSITE_KEEP:-14}"
 OFFSITE_GROUP="${OFFSITE_GROUP-aidevteam-offsite}"
 AGE="${AGE:-age}"
 NAME_RE='^aidevteam-[0-9]{8}T[0-9]{6}Z\.dump$'
+ANCHOR_RE='^aidevteam-[0-9]{8}T[0-9]{6}Z\.anchor\.jsonl$'
 ENC_RE='^aidevteam-[0-9]{8}T[0-9]{6}Z\.dump\.age$'
 
 die() { echo "ERROR: $*" >&2; exit 2; }
@@ -59,35 +62,45 @@ publish_mode=600
 [ -z "$OFFSITE_GROUP" ] || publish_mode=640
 
 encrypted=0
-mapfile -t dumps < <(find "$BACKUP_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -E "$NAME_RE" | sort)
-for name in "${dumps[@]}"; do
-  out="$OFFSITE_DIR/$name.age"
-  [ ! -e "$out" ] || continue
-  src="$BACKUP_DIR/$name"
-  [ -f "$src.sha256" ] || { log "skip file=$name reason=missing_sha256"; continue; }
-  want="$(awk '{print $1}' "$src.sha256")"
-  got="$(sha256sum "$src" | awk '{print $1}')"
-  [ "$want" = "$got" ] || die "checksum mismatch for $name; refusing to publish an off-site copy"
+tmp=""
+trap '[ -z "$tmp" ] || rm -f "$tmp"' EXIT
+problem() { echo "ERROR: $*" >&2; return 1; }
+
+# publish_encrypted <file name in BACKUP_DIR>: returns 1 when it was not published. Callers test the result, which turns
+# set -e off in here, so every step checks its own result.
+publish_encrypted() {
+  local name="$1" out="$OFFSITE_DIR/$1.age" src="$BACKUP_DIR/$1" want got sum
+  [ ! -e "$out" ] || return 0
+  [ -f "$src.sha256" ] || { log "skip file=$name reason=missing_sha256"; return 0; }
+  want="$(awk '{print $1}' "$src.sha256")" || return 1
+  got="$(sha256sum "$src" | awk '{print $1}')" || return 1
+  [ "$want" = "$got" ] || { problem "checksum mismatch for $name; refusing to publish an off-site copy"; return 1; }
 
   tmp="$out.partial"
-  trap 'rm -f "$tmp"' EXIT
-  "$AGE" -R "$AGE_RECIPIENTS_FILE" -o "$tmp" "$src"
-  [ -s "$tmp" ] || die "age produced an empty file for $name"
-  # Never publish something that still contains the plaintext pg_dump header.
-  if head -c 5 "$tmp" | grep -q 'PGDMP'; then
-    die "output for $name looks unencrypted; refusing to publish"
+  "$AGE" -R "$AGE_RECIPIENTS_FILE" -o "$tmp" "$src" || { problem "age failed for $name"; return 1; }
+  [ -s "$tmp" ] || { problem "age produced an empty file for $name"; return 1; }
+  # Never publish something that still starts like the plaintext (a pg_dump header or an anchor line).
+  if head -c 5 "$tmp" | grep -q 'PGDMP' || cmp -s <(head -c 5 "$tmp") <(head -c 5 "$src"); then
+    problem "output for $name looks unencrypted; refusing to publish"
+    return 1
   fi
-  sum="$(sha256sum "$tmp" | awk '{print $1}')"
-  chmod "$publish_mode" "$tmp"
-  [ -z "$OFFSITE_GROUP" ] || chgrp "$OFFSITE_GROUP" "$tmp"
-  mv "$tmp" "$out"
-  printf '%s  %s\n' "$sum" "$name.age" > "$out.sha256"
-  chmod "$publish_mode" "$out.sha256"
-  [ -z "$OFFSITE_GROUP" ] || chgrp "$OFFSITE_GROUP" "$out.sha256"
-  trap - EXIT
+  sum="$(sha256sum "$tmp" | awk '{print $1}')" || return 1
+  chmod "$publish_mode" "$tmp" || return 1
+  [ -z "$OFFSITE_GROUP" ] || chgrp "$OFFSITE_GROUP" "$tmp" || return 1
+  mv "$tmp" "$out" || return 1
+  tmp=""
+  printf '%s  %s\n' "$sum" "$name.age" > "$out.sha256" || return 1
+  chmod "$publish_mode" "$out.sha256" || return 1
+  [ -z "$OFFSITE_GROUP" ] || chgrp "$OFFSITE_GROUP" "$out.sha256" || return 1
   encrypted=$((encrypted + 1))
   log "offsite encrypted file=$name.age bytes=$(stat -c %s "$out") sha256=$sum"
+}
+
+mapfile -t dumps < <(find "$BACKUP_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -E "$NAME_RE" | sort)
+for name in "${dumps[@]}"; do
+  publish_encrypted "$name" || exit 2
 done
+encrypted_dumps=$encrypted
 
 # Retention: only files that match our exact naming pattern are ever deleted.
 mapfile -t copies < <(find "$OFFSITE_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -E "$ENC_RE" | sort -r)
@@ -97,4 +110,17 @@ if [ "${#copies[@]}" -gt "$OFFSITE_KEEP" ]; then
     log "offsite retention removed file=$old"
   done
 fi
-log "offsite done encrypted=$encrypted kept=$(find "$OFFSITE_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -cE "$ENC_RE" || true)"
+
+anchor_failed=0
+encrypted=0
+mapfile -t anchors < <(find "$BACKUP_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -E "$ANCHOR_RE" | sort)
+for name in "${anchors[@]}"; do
+  if ! publish_encrypted "$name"; then
+    anchor_failed=1
+    [ -z "$tmp" ] || rm -f "$tmp"
+    tmp=""
+  fi
+done
+
+log "offsite done encrypted=$encrypted_dumps kept=$(find "$OFFSITE_DIR" -maxdepth 1 -type f -printf '%f\n' | grep -cE "$ENC_RE" || true) anchors=$encrypted"
+[ "$anchor_failed" -eq 0 ] || die "one or more audit anchors were not published (see above)"

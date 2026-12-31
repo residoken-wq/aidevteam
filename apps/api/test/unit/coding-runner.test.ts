@@ -10,7 +10,14 @@ import { syncRepoMirror } from "@aidevteam/worker-runtime";
 import { pathToFileURL } from "node:url";
 import { RepoSyncError } from "../../src/github/repo-sync";
 import { ManagerError } from "../../src/manager/errors";
-import { CodingRunner, parseApprovedContract, runBranchName, type CodingPatchProposer, type CodingRunContext } from "../../src/runs/coding-runner";
+import {
+  CodingRunner,
+  parseApprovedContract,
+  runBranchName,
+  type CodingPatchProposer,
+  type CodingRunContext,
+  type CodingRunnerOptions,
+} from "../../src/runs/coding-runner";
 
 const RUN_ID = "3f2a9c1e-0000-4000-8000-000000000001";
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -267,6 +274,7 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
         taskNumber: 7,
         taskTitle: "Đổi hằng số",
         runId: RUN_ID,
+        onPushed: expect.any(Function),
         summary: "set a to 2",
       },
     ]);
@@ -343,6 +351,83 @@ describe("CodingRunner (D-6, D6-1)", { timeout: 60_000 }, () => {
     expect(aclFailed.summary).toMatch(/^tests_sandbox_acl_failed: setfacl exit 1/);
     expect(aclFailed.summary).not.toContain(expectedWs);
     expect(published).toHaveLength(1);
+  });
+
+  describe("RUN-PROGRESS-1: milestones", () => {
+    type Tests = Awaited<ReturnType<NonNullable<CodingRunnerOptions["runTests"]>>>;
+    const withTests = { ...contract, testCommands: [["pnpm", "test"]] };
+    const passed: Tests = { status: "passed", results: [{ index: 0, exitCode: 0, timedOut: false, outputTail: "private output" }] };
+
+    async function runWithMilestones(over: Partial<CodingRunnerOptions> = {}, tests: Tests = passed, signal?: AbortSignal) {
+      const sent: unknown[] = [];
+      const r = new CodingRunner(null, new FakeProposer({ summary: "private summary", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] }), {
+        repoRoot,
+        worktreeRoot,
+        baseRef: "main",
+        loadContext: async () => ctx({ contract: withTests, contractApprovedSha256: canonicalContractSha256(withTests) }),
+        runTests: async () => tests,
+        publish: async (t) => {
+          t.onPushed?.();
+          return { prNumber: 1, htmlUrl: "https://github.com/example-org/example-repo/pull/1" };
+        },
+        milestones: () => (m) => void sent.push(m),
+        ...over,
+      });
+      return { out: await r.run({ runId: RUN_ID, attempt: 1, signal }), sent };
+    }
+
+    it("reports the fixed steps in order, with the test exit code as the only detail", async () => {
+      const { out, sent } = await runWithMilestones();
+      expect(out.status).toBe("SUCCESS");
+      expect(sent).toEqual([
+        { milestone: "repo_prepared" },
+        { milestone: "agent_started" },
+        { milestone: "patch_ready" },
+        { milestone: "tests_started" },
+        { milestone: "tests_finished", exitCode: 0 },
+        { milestone: "push_done" },
+      ]);
+    });
+
+    it.each<[string, Tests, number | null]>([
+      ["failed", { status: "failed", results: [{ index: 0, exitCode: 0, timedOut: false, outputTail: "" }, { index: 1, exitCode: 3, timedOut: false, outputTail: "private" }] }, 3],
+      ["timeout", { status: "timeout", results: [{ index: 0, exitCode: 137, timedOut: true, outputTail: "" }] }, null],
+      ["error", { status: "error", results: [{ index: 0, exitCode: null, timedOut: false, outputTail: "" }] }, null],
+      ["out of range", { status: "failed", results: [{ index: 0, exitCode: 3221225477, timedOut: false, outputTail: "" }] }, null],
+    ])("tests that end with %s report the last command's exit code or null, and no push", async (_label, tests, exitCode) => {
+      const { out, sent } = await runWithMilestones({}, tests);
+      expect(out.status).toBe("FAILED");
+      expect(sent.at(-1)).toEqual({ milestone: "tests_finished", exitCode });
+    });
+
+    it("a reporter that throws, at creation or on a milestone, does not change the run", async () => {
+      const boom = () => {
+        throw new Error("reporter down");
+      };
+      const plain = (await runWithMilestones()).out;
+      git(repo, "branch", "-D", runBranchName(7, "Đổi hằng số", RUN_ID));
+      const onSend = (await runWithMilestones({ milestones: () => boom })).out;
+      git(repo, "branch", "-D", runBranchName(7, "Đổi hằng số", RUN_ID));
+      const onCreate = (await runWithMilestones({ milestones: boom })).out;
+      const strip = (o: { status: string; summary: string }) => ({ ...o, summary: o.summary.replace(/[0-9a-f]{40}/, "<sha>") });
+      expect(strip(onSend)).toEqual(strip(plain));
+      expect(strip(onCreate)).toEqual(strip(plain));
+    });
+
+    it("reports nothing after an abort", async () => {
+      const controller = new AbortController();
+      const { sent } = await runWithMilestones(
+        {
+          runTests: async () => {
+            controller.abort();
+            return passed;
+          },
+        },
+        passed,
+        controller.signal,
+      );
+      expect(sent.at(-1)).toEqual({ milestone: "tests_started" });
+    });
   });
 
   describe("RUN-CANCEL-1: abort", () => {
