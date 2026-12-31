@@ -532,6 +532,7 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) =>
       `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+    body: () => ({ contentDigest: `sha256:${"a".repeat(64)}` }),
   },
   "POST /projects/{slug}/docs-drafts/{id}/publish": {
     mode: "direct_param",
@@ -1680,6 +1681,7 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "project_member lacks docs_draft:review at RBAC guard",
     resolvePath: (x) =>
       `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+    body: () => ({ contentDigest: `sha256:${"a".repeat(64)}` }),
   },
   "POST /projects/{slug}/docs-drafts/{id}/publish": {
     expectedStatus: 403,

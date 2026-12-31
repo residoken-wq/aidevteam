@@ -85,6 +85,13 @@ const CONFLICTS: Record<string, string> = {
   docs_draft_already_reviewed: "Bản nháp này đã được đánh dấu đã rà soát trước đó.",
   docs_draft_not_reviewed: "Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản.",
   docs_draft_already_published: "Bản nháp này đã được xuất bản trước đó.",
+  docs_draft_digest_mismatch:
+    "Nội dung tài liệu đã thay đổi so với bản bạn đang xem. Hãy tải lại trang, đọc lại rồi rà soát.",
+  docs_draft_manifest_missing:
+    "Không tìm thấy release manifest khớp phiên bản và target SHA của tài liệu nên chưa thể rà soát.",
+  docs_draft_review_stale:
+    "Lượt rà soát không gắn với nội dung hiện tại. Cần một người không phải tác giả rà soát lại trước khi xuất bản.",
+  docs_publish_blocked: "Tài liệu chưa đủ điều kiện xuất bản. Hãy tải lại trang để xem lý do.",
 };
 
 const UPSTREAM_502: Record<string, string> = {
@@ -140,13 +147,27 @@ const NOT_FOUND: Record<string, string> = {
   run_not_found: "Không tìm thấy lượt chạy. Hãy quay lại danh sách lượt chạy của task để kiểm tra.",
 };
 
+const FORBIDDEN: Record<string, string> = {
+  docs_draft_self_review: "Bạn là tác giả của tài liệu này nên không được tự rà soát. Hãy nhờ người khác.",
+  docs_draft_self_publish: "Bạn là tác giả của tài liệu này nên không được tự xuất bản. Hãy nhờ org_admin khác.",
+};
+
 export function apiErrorMessage(status: number, body: unknown): string {
   const b = (typeof body === "object" && body !== null ? body : {}) as {
     message?: unknown;
     reason?: unknown;
     missing?: unknown[];
+    blocked?: unknown[];
     issues?: Array<{ path?: unknown; message?: unknown; problem?: unknown; missing?: unknown[] }>;
   };
+  if (
+    status === 409 &&
+    b.message === "docs_publish_blocked" &&
+    Array.isArray(b.blocked) &&
+    b.blocked.includes("version_not_deployed")
+  ) {
+    return "Chưa thể xuất bản: hệ thống chưa có bằng chứng bản phát hành này đã được triển khai lên production.";
+  }
   if (status === 422 && Array.isArray(b.issues) && b.issues.some((i) => i?.problem === "secret_like")) {
     return "Giá trị vừa nhập trông giống một secret thật. Không dán secret vào đây — đặt secret trên máy worker rồi nhập tham chiếu (env:AIDEV_SECRET_… hoặc file:/run/secrets/…).";
   }
@@ -198,6 +219,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";
     if (b.message === "passkey_verification_failed") return "Xác thực passkey không thành công. Vui lòng thử lại.";
+  }
+  if (status === 403 && typeof b.message === "string" && Object.prototype.hasOwnProperty.call(FORBIDDEN, b.message)) {
+    return FORBIDDEN[b.message]!;
   }
   if (status === 403) return "Bạn không có quyền thực hiện thao tác này.";
   if (status === 401) return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
