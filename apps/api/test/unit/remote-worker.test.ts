@@ -3,11 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type TaskContract } from "@aidevteam/contracts";
+import { type CodingPatchProposal, type TaskContract } from "@aidevteam/contracts";
 import { describe, expect, it } from "vitest";
 import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "../../src/remote-worker-config";
 import { createRemoteCodingRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
 import { createConfiguredSdkRunner, loadSdkQuery } from "../../src/runs/remote/sdk-loader";
+import { WorkerProcess } from "../../src/runs/worker-process";
 import { parseControlCenterUrl, WorkerApiClient, WorkerApiError } from "../../src/runs/remote/worker-api-client";
 
 /** D-6 slice D6-4c: Worker API client, remote queue and remote worker config. Fake values only. */
@@ -553,5 +554,171 @@ describe("remote worker config (D6-4c)", () => {
       expect(err!.message).not.toContain("/run/secrets");
       expect(err!.message).not.toContain("not a token");
     }
+  });
+});
+
+describe("RUN-CANCEL-1: cancelling a remote_coding run", { timeout: 60_000 }, () => {
+  const approvedTask: TaskContract = {
+    version: 1,
+    objective: "Đổi hằng số a thành 2",
+    acceptanceCriteria: [{ id: "AC-1", text: "a bằng 2" }],
+    allowedPaths: ["src/**"],
+    forbiddenPaths: [],
+    testCommands: [["pnpm", "test"]],
+    outOfScope: [],
+    notes: null,
+  };
+  const PATCH = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-export const a = 1;", "+export const a = 2;", ""].join("\n");
+  const proposal: CodingPatchProposal = { summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] };
+  const never = (signal?: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new WorkerApiError(0, "aborted")), { once: true });
+    });
+
+  type Stage = "propose" | "tests" | "push_token" | "push" | "pull_request" | "none";
+
+  /** Real worker loop, queue, runner and git against a fake Worker API; the heartbeat reports the run lost at `cancelIn`. */
+  async function cancelDuring(cancelIn: Stage, whileRunning?: (worker: WorkerProcess) => Promise<void>) {
+    const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "run-cancel-")));
+    const origin = path.join(tmp, "origin");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: origin, encoding: "utf8" }).trim();
+    fs.mkdirSync(path.join(origin, "src"), { recursive: true });
+    fs.writeFileSync(path.join(origin, "src", "a.ts"), "export const a = 1;\n");
+    git("init", "-q", "-b", "main");
+    git("config", "core.autocrlf", "false");
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init");
+
+    const events: string[] = [];
+    let cancelled = false;
+    let claims = 0;
+    let runSignal: AbortSignal | undefined;
+    // Marks the stage; the target stage then waits until the worker has seen the cancel.
+    const enter = async (stage: Stage) => {
+      events.push(stage);
+      if (stage !== cancelIn) return;
+      cancelled = true;
+      while (!runSignal?.aborted) await new Promise((r) => setTimeout(r, 5));
+    };
+    const repo = { token: ["gh", "s_"].join("") + "y".repeat(24), fullName: "example-org/shop", defaultBranch: "main" };
+    const client = {
+      register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+      stop: async () => undefined,
+      claim: async () =>
+        claims++ > 0
+          ? null
+          : {
+              runId: RUN,
+              claimToken: CLAIM,
+              attempt: 1,
+              leaseExpiresAt: null,
+              orgSlug: "acme",
+              projectSlug: "shop",
+              taskNumber: 7,
+              title: "Task",
+              description: null,
+              contract: approvedTask,
+            },
+      heartbeat: async () => (cancelled ? { renewed: [], lost: [RUN] } : { renewed: [RUN], lost: [] }),
+      complete: async (_id: string, body: { status: string }) => {
+        events.push(`complete:${body.status}`);
+        return true;
+      },
+      repoToken: async (_held: unknown, purpose: "fetch" | "push") => {
+        if (purpose === "push") await enter("push_token");
+        return repo;
+      },
+      proposePatch: async (_held: unknown, _files: unknown, signal?: AbortSignal) => {
+        if (cancelIn === "propose") {
+          events.push("propose");
+          cancelled = true;
+          return never(signal);
+        }
+        await enter("propose");
+        return proposal;
+      },
+      pullRequest: async () => {
+        await enter("pull_request");
+        return { prNumber: 7, htmlUrl: "https://github.com/example-org/shop/pull/7" };
+      },
+    };
+    const queue = new RemoteRunQueue(client, { instanceId: INSTANCE });
+    const coding = createRemoteCodingRunner(queue, client, {
+      repoRoot: path.join(tmp, "repos"),
+      worktreeRoot: path.join(tmp, "worktrees"),
+      publish: true,
+      testRemoteUrl: pathToFileURL(origin).href,
+      push: async (o) => {
+        expect(o.signal).toBeUndefined();
+        await enter("push");
+      },
+      runTests: async (input) => {
+        expect(input.signal).toBe(runSignal);
+        await enter("tests");
+        return { status: input.signal?.aborted ? "aborted" : "passed", results: [] };
+      },
+    });
+    const worker = new WorkerProcess(
+      null,
+      { workerLabel: "remote:test", concurrency: 1, heartbeatMs: 20, leaseMs: 120_000, runnerTimeoutMs: 40_000 },
+      {
+        runQueue: queue,
+        runner: {
+          run: (input) => {
+            runSignal = input.signal;
+            return coding.run(input);
+          },
+        },
+      },
+    );
+    try {
+      await worker.start();
+      const deadline = Date.now() + 30_000;
+      while ((claims === 0 || worker.getActiveJobCount() === 0) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+      await whileRunning?.(worker);
+      while (worker.getActiveJobCount() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+      expect(worker.getActiveJobCount()).toBe(0);
+      await worker.stop(1000);
+      expect(fs.existsSync(path.join(tmp, "worktrees", RUN))).toBe(false);
+      return { events, aborted: runSignal?.aborted };
+    } finally {
+      await worker.stop(1000);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  it.each<[Stage, string[]]>([
+    ["propose", ["propose"]],
+    ["tests", ["propose", "tests"]],
+    ["push_token", ["propose", "tests", "push_token"]],
+    // A push already running is left to finish (the remote ends in a known state), but no PR is requested.
+    ["push", ["propose", "tests", "push_token", "push"]],
+    // A PR request already sent is not cut off: Control Center decides it under a row lock.
+    ["pull_request", ["propose", "tests", "push_token", "push", "pull_request"]],
+  ])("a cancel during %s stops there and never reports a result for the run", async (stage, expected) => {
+    const { events } = await cancelDuring(stage);
+    expect(events).toEqual(expected);
+  });
+
+  it("shutdown drains a run that was not cancelled: the signal stays quiet and the run completes", async () => {
+    const { events, aborted } = await cancelDuring("none", (worker) => worker.stop(30_000));
+    expect(aborted).toBe(false);
+    expect(events).toEqual(["propose", "tests", "push_token", "push", "pull_request", "complete:SUCCEEDED"]);
+  });
+
+  it("aborts in-flight Worker API calls that take the run signal", async () => {
+    const controller = new AbortController();
+    const client = new WorkerApiClient({
+      baseUrl: "https://cc.example.com",
+      token: TOKEN,
+      fetchFn: ((_url: URL | string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        })) as typeof fetch,
+    });
+    const held = { runId: RUN, instanceId: INSTANCE, claimToken: CLAIM };
+    const calls = [client.proposePatch(held, [], controller.signal), client.repoToken(held, "push", controller.signal)];
+    controller.abort();
+    for (const call of calls) await expect(call).rejects.toMatchObject({ code: "aborted" });
   });
 });

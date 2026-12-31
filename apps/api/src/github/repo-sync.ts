@@ -52,6 +52,8 @@ export interface RepoSyncTarget {
   projectSlug: string;
   repoRoot: string;
   repoPath: string;
+  /** RUN-CANCEL-1: stops a running fetch when the run is cancelled. */
+  signal?: AbortSignal;
 }
 
 export interface RepoSyncResult {
@@ -80,7 +82,13 @@ export class GithubRepoSyncer {
       throw new RepoSyncError("repo_sync_failed");
     }
     try {
-      await this.mirror({ repoRoot: target.repoRoot, repoPath: target.repoPath, fullName: repo.fullName, token });
+      await this.mirror({
+        repoRoot: target.repoRoot,
+        repoPath: target.repoPath,
+        fullName: repo.fullName,
+        token,
+        signal: target.signal,
+      });
     } catch {
       throw new RepoSyncError("repo_sync_failed");
     }
@@ -162,6 +170,8 @@ export interface RunPublishTarget {
   runId: string;
   /** Model-written summary: untrusted, sanitized before it reaches GitHub. */
   summary: string;
+  /** RUN-CANCEL-1: checked before the push and before the PR; a push or PR request already running finishes. */
+  signal?: AbortSignal;
 }
 
 export interface RunPublishResult {
@@ -201,6 +211,7 @@ export class GithubRunPublisher {
     } catch {
       throw new RepoSyncError("publish_push_failed");
     }
+    target.signal?.throwIfAborted();
     try {
       await this.push({
         repoRoot: target.repoRoot,
@@ -213,6 +224,7 @@ export class GithubRunPublisher {
       throw new RepoSyncError("publish_push_failed");
     }
 
+    target.signal?.throwIfAborted();
     const [owner, name] = repo.fullName.split("/") as [string, string];
     const body = runPullRequestBody(target);
     try {

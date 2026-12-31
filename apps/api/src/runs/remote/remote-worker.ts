@@ -250,7 +250,7 @@ function buildRemoteSyncRepo(
 ): NonNullable<CodingRunnerOptions["syncRepo"]> {
   const mirror = options.mirror ?? syncRepoMirror;
   return async (target) => {
-    const repo = await client.repoToken(queue.held(target.runId), "fetch");
+    const repo = await client.repoToken(queue.held(target.runId), "fetch", target.signal);
     if (!BRANCH_RE.test(repo.defaultBranch) || repo.defaultBranch.includes("..")) {
       throw new RemoteRunError("repo_unavailable");
     }
@@ -261,6 +261,7 @@ function buildRemoteSyncRepo(
         fullName: repo.fullName,
         token: repo.token,
         testRemoteUrl: options.testRemoteUrl,
+        signal: target.signal,
       });
     } catch {
       throw new RemoteRunError("repo_sync_failed");
@@ -269,6 +270,12 @@ function buildRemoteSyncRepo(
   };
 }
 
+/**
+ * RUN-CANCEL-1: the abort is checked right before the push and right before the PR request. A push or PR request that
+ * is already running is left to finish: cutting it off would only hide whether the remote accepted it. An abort during
+ * the push therefore leaves a complete `ai/*` branch without a PR (branches are per run, so a retry never collides);
+ * an abort during the PR request is settled by Control Center, which refuses a run that is no longer RUNNING.
+ */
 function buildRemotePublish(
   queue: RemoteRunQueue,
   client: WorkerApiPort,
@@ -287,7 +294,9 @@ function buildRemotePublish(
       .catch(() => "");
     if (local !== target.headSha) throw new RemoteRunError("publish_branch_mismatch");
     const held = queue.held(target.runId);
-    const repo = await client.repoToken(held, "push");
+    target.signal?.throwIfAborted();
+    const repo = await client.repoToken(held, "push", target.signal);
+    target.signal?.throwIfAborted();
     try {
       await push({
         repoRoot: target.repoRoot,
@@ -300,6 +309,7 @@ function buildRemotePublish(
     } catch {
       throw new RemoteRunError("publish_push_failed");
     }
+    target.signal?.throwIfAborted();
     return client.pullRequest(held, { branch: target.branch, headSha: target.headSha, summary: target.summary.slice(0, 2000) });
   };
 }
@@ -314,10 +324,15 @@ export function createRemoteCodingRunner(
   options: RemoteCodingRunnerOptions,
 ): CodingRunner {
   const proposer: CodingPatchProposer = {
-    async proposePatch(_orgId: string, input: CodingPatchInput, runId?: string): Promise<CodingPatchProposal> {
+    async proposePatch(
+      _orgId: string,
+      input: CodingPatchInput,
+      runId?: string,
+      signal?: AbortSignal,
+    ): Promise<CodingPatchProposal> {
       if (!runId) throw new RemoteRunError("run_not_held");
       // Title and description are rebuilt by Control Center from the approved contract; only files are sent.
-      return client.proposePatch(queue.held(runId), input.files);
+      return client.proposePatch(queue.held(runId), input.files, signal);
     },
   };
 
