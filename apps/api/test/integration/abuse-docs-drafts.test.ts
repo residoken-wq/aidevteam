@@ -128,6 +128,9 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
   const api = () => request(app.getHttpServer());
   const base = (slug: string) => `/projects/${slug}/docs-drafts`;
 
+  /** Any well-formed digest: requests that must fail before the digest is compared. */
+  const anyDigest = { contentDigest: `sha256:${"0".repeat(64)}` };
+
   const validBody = (overrides: Record<string, unknown> = {}) => ({
     releaseVersion: "2.0.0",
     targetSha: "a".repeat(40),
@@ -177,6 +180,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       { key: "pm_a", ghId: 900000304, orgSlug: "org-test-a", role: "project_member", activeOrgId: orgAId },
       { key: "no_role_a", ghId: 900000305, activeOrgId: orgAId },
       { key: "admin_b", ghId: 900000306, orgSlug: "org-test-b", role: "org_admin", activeOrgId: orgBId },
+      { key: "admin_a2", ghId: 900000307, orgSlug: "org-test-a", role: "org_admin", activeOrgId: orgAId },
     ];
 
     for (const u of users) {
@@ -279,6 +283,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       docsDraftOptions: {
         client: fakeClient,
         pricingTable: TEST_PRICING_TABLE,
+        deploymentEvidence: async (q) => ({ version: q.releaseVersion, target_sha: q.targetSha }),
         secretResolverDeps: {
           env: {
             AIDEV_SECRET_ANTHROPIC_ABUSE_DOCS: FAKE_API_KEY,
@@ -301,6 +306,9 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       usage: { input_tokens: 150, output_tokens: 90 },
     });
 
+    await pool.query("ALTER TABLE docs_publications DISABLE TRIGGER USER");
+    await pool.query("DELETE FROM docs_publications");
+    await pool.query("ALTER TABLE docs_publications ENABLE TRIGGER USER");
     await pool.query("DELETE FROM docs_drafts");
     await pool.query("DROP TRIGGER IF EXISTS provider_usage_enforce_mutation ON provider_usage");
     await pool.query("DROP TRIGGER IF EXISTS provider_usage_no_truncate ON provider_usage");
@@ -336,6 +344,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       .send(validBody())
       .expect(201);
     const draftId = seedRes.body.id as string;
+    const reviewBody = { contentDigest: seedRes.body.contentDigest as string };
     llmCalls = 0;
 
     // 1. Unauthenticated -> 401 Unauthorized on all 5 endpoints
@@ -343,7 +352,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       ["generate", api().post(base(slugA1)).set("Origin", ORIGIN).send(validBody())],
       ["list", api().get(base(slugA1))],
       ["get", api().get(`${base(slugA1)}/${draftId}`)],
-      ["review", api().post(`${base(slugA1)}/${draftId}/review`).set("Origin", ORIGIN).send({})],
+      ["review", api().post(`${base(slugA1)}/${draftId}/review`).set("Origin", ORIGIN).send(reviewBody)],
       ["publish", api().post(`${base(slugA1)}/${draftId}/publish`).set("Origin", ORIGIN).send({})],
     ] as const) {
       const r = await req;
@@ -355,7 +364,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
     for (const originHeader of [undefined, "https://evil.example.com"]) {
       for (const [label, req] of [
         ["generate", api().post(base(slugA1)).set("Cookie", as("admin_a")).send(validBody())],
-        ["review", api().post(`${base(slugA1)}/${draftId}/review`).set("Cookie", as("admin_a")).send({})],
+        ["review", api().post(`${base(slugA1)}/${draftId}/review`).set("Cookie", as("admin_a")).send(reviewBody)],
         ["publish", api().post(`${base(slugA1)}/${draftId}/publish`).set("Cookie", as("admin_a")).send({})],
       ] as const) {
         const r = originHeader ? await req.set("Origin", originHeader) : await req;
@@ -418,7 +427,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
         .post(`${base(slugA1)}/${draftId}/review`)
         .set("Origin", ORIGIN)
         .set("Cookie", as(who))
-        .send({});
+        .send(reviewBody);
       expect(r.status, `review by ${who}`).toBe(expectedStatus);
       expect(r.body.message, `review by ${who}`).toBe(expectedMsg);
     }
@@ -427,11 +436,11 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       .post(`${base(slugA1)}/${draftId}/review`)
       .set("Origin", ORIGIN)
       .set("Cookie", as("maint_a"))
-      .send({});
+      .send(reviewBody);
     expect(revMaint.status).toBe(200);
     expect(revMaint.body.state).toBe("REVIEWED");
 
-    // 6. Publish: maint_a (403), viewer_a (403), pm_a (403), no_role_a (403 no_role), admin_b (404); admin_a -> 200
+    // 6. Publish: maint_a (403), viewer_a (403), pm_a (403), no_role_a (403 no_role), admin_b (404); author admin_a (403); admin_a2 -> 200
     for (const [who, expectedStatus, expectedMsg] of [
       ["maint_a", 403, "Forbidden"],
       ["viewer_a", 403, "Forbidden"],
@@ -448,10 +457,19 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       expect(r.body.message, `publish by ${who}`).toBe(expectedMsg);
     }
 
-    const pubAdmin = await api()
+    // The author holds docs_draft:publish and still may not publish their own document.
+    const pubAuthor = await api()
       .post(`${base(slugA1)}/${draftId}/publish`)
       .set("Origin", ORIGIN)
       .set("Cookie", as("admin_a"))
+      .send({});
+    expect(pubAuthor.status).toBe(403);
+    expect(pubAuthor.body.message).toBe("docs_draft_self_publish");
+
+    const pubAdmin = await api()
+      .post(`${base(slugA1)}/${draftId}/publish`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a2"))
       .send({});
     expect(pubAdmin.status).toBe(200);
     expect(pubAdmin.body.state).toBe("PUBLISHED");
@@ -467,7 +485,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       .post(`${base(slugA1)}/${genMaint.body.id}/review`)
       .set("Origin", ORIGIN)
       .set("Cookie", as("admin_a"))
-      .send({});
+      .send({ contentDigest: genMaint.body.contentDigest });
     expect(revAdmin.status).toBe(200);
     expect(revAdmin.body.state).toBe("REVIEWED");
   });
@@ -493,7 +511,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
     // Cross-project within same org (slugA2 accessing draftA1Id) -> 404 docs_draft_not_found
     for (const [label, req] of [
       ["get", api().get(`${base(slugA2)}/${draftA1Id}`).set("Cookie", as("admin_a"))],
-      ["review", api().post(`${base(slugA2)}/${draftA1Id}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({})],
+      ["review", api().post(`${base(slugA2)}/${draftA1Id}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send(anyDigest)],
       ["publish", api().post(`${base(slugA2)}/${draftA1Id}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({})],
     ] as const) {
       const r = await req;
@@ -507,7 +525,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
     // Cross-org using Org B's project slug with Org A's draftId -> 404 docs_draft_not_found
     for (const [label, req] of [
       ["get", api().get(`${base(slugB1)}/${draftA1Id}`).set("Cookie", as("admin_b"))],
-      ["review", api().post(`${base(slugB1)}/${draftA1Id}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_b")).send({})],
+      ["review", api().post(`${base(slugB1)}/${draftA1Id}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_b")).send(anyDigest)],
       ["publish", api().post(`${base(slugB1)}/${draftA1Id}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_b")).send({})],
     ] as const) {
       const r = await req;
@@ -521,7 +539,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       expect(g.status).toBe(404);
       expect(g.body.message).toBe("docs_draft_not_found");
 
-      const rev = await api().post(`${base(slugA1)}/${badId}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({});
+      const rev = await api().post(`${base(slugA1)}/${badId}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send(anyDigest);
       expect(rev.status).toBe(404);
       expect(rev.body.message).toBe("docs_draft_not_found");
 
@@ -630,12 +648,13 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       .send(validBody())
       .expect(201);
     const id1 = d1.body.id as string;
+    const review1 = { contentDigest: d1.body.contentDigest as string };
 
     // Publish directly from DRAFT -> 409 docs_draft_not_reviewed
     const pubFromDraft = await api()
       .post(`${base(slugA1)}/${id1}/publish`)
       .set("Origin", ORIGIN)
-      .set("Cookie", as("admin_a"))
+      .set("Cookie", as("admin_a2"))
       .send({});
     expect(pubFromDraft.status).toBe(409);
     expect(pubFromDraft.body.message).toBe("docs_draft_not_reviewed");
@@ -649,7 +668,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
           .post(`${base(slugA1)}/${id1}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("maint_a"))
-          .send({}),
+          .send(review1),
       ),
     );
     const revOk = revResults.filter((r) => r.status === 200);
@@ -669,7 +688,7 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
         api()
           .post(`${base(slugA1)}/${id1}/publish`)
           .set("Origin", ORIGIN)
-          .set("Cookie", as("admin_a"))
+          .set("Cookie", as("admin_a2"))
           .send({}),
       ),
     );
@@ -688,8 +707,8 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
     const revAfterPub = await api()
       .post(`${base(slugA1)}/${id1}/review`)
       .set("Origin", ORIGIN)
-      .set("Cookie", as("admin_a"))
-      .send({});
+      .set("Cookie", as("admin_a2"))
+      .send(review1);
     expect(revAfterPub.status).toBe(409);
     expect(revAfterPub.body.message).toBe("docs_draft_already_reviewed");
     expect(revAfterPub.body.currentState).toBe("PUBLISHED");
@@ -715,12 +734,13 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       .send(validBody({ releaseVersion: "2.0.1" }))
       .expect(201);
     const id2 = d2.body.id as string;
+    const review2 = { contentDigest: d2.body.contentDigest as string };
 
     const mixed = await Promise.all([
-      api().post(`${base(slugA1)}/${id2}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({}),
-      api().post(`${base(slugA1)}/${id2}/review`).set("Origin", ORIGIN).set("Cookie", as("maint_a")).send({}),
-      api().post(`${base(slugA1)}/${id2}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({}),
-      api().post(`${base(slugA1)}/${id2}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_a")).send({}),
+      api().post(`${base(slugA1)}/${id2}/review`).set("Origin", ORIGIN).set("Cookie", as("admin_a2")).send(review2),
+      api().post(`${base(slugA1)}/${id2}/review`).set("Origin", ORIGIN).set("Cookie", as("maint_a")).send(review2),
+      api().post(`${base(slugA1)}/${id2}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_a2")).send({}),
+      api().post(`${base(slugA1)}/${id2}/publish`).set("Origin", ORIGIN).set("Cookie", as("admin_a2")).send({}),
     ]);
     const mixedRevs = mixed.slice(0, 2);
     const mixedPubs = mixed.slice(2, 4);

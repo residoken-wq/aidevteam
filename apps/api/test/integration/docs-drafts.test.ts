@@ -18,7 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
-import { DocsDraftService } from "../../src/docs/docs-draft.service";
+import { DocsDraftService, type DocsDeploymentEvidenceSource } from "../../src/docs/docs-draft.service";
 import type {
   ClaudeClientInterface,
   ClaudeMessageCreateParams,
@@ -125,6 +125,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
       900000073, // viewer_a
       900000074, // pm_a
       900000075, // admin_b
+      900000076, // maintainer_a2
     ];
     for (const id of users) {
       await pool.query(
@@ -142,12 +143,14 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
     await grantRole(pool, 900000073, "org-test-a", "viewer");
     await grantRole(pool, 900000074, "org-test-a", "project_member");
     await grantRole(pool, 900000075, "org-test-b", "org_admin");
+    await grantRole(pool, 900000076, "org-test-a", "maintainer");
 
     tokens.admin_a = await sessionFor(pool, 900000071);
     tokens.maintainer_a = await sessionFor(pool, 900000072);
     tokens.viewer_a = await sessionFor(pool, 900000073);
     tokens.pm_a = await sessionFor(pool, 900000074);
     tokens.admin_b = await sessionFor(pool, 900000075);
+    tokens.maintainer_a2 = await sessionFor(pool, 900000076);
 
     orgAId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-a'")).rows[0]!.id;
     orgBId = (await pool.query<{ id: string }>("SELECT id FROM orgs WHERE slug = 'org-test-b'")).rows[0]!.id;
@@ -212,6 +215,9 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
   });
 
   beforeEach(async () => {
+    await pool.query("ALTER TABLE docs_publications DISABLE TRIGGER USER");
+    await pool.query("DELETE FROM docs_publications");
+    await pool.query("ALTER TABLE docs_publications ENABLE TRIGGER USER");
     await pool.query("DELETE FROM docs_drafts");
     await pool.query("DROP TRIGGER IF EXISTS provider_usage_enforce_mutation ON provider_usage");
     await pool.query("DROP TRIGGER IF EXISTS provider_usage_no_truncate ON provider_usage");
@@ -275,6 +281,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
       pricingTable?: PricingTable;
       secretEnv?: Record<string, string>;
       maxUntrustedChars?: number;
+      deploymentEvidence?: DocsDeploymentEvidenceSource;
     },
     fn: (app: INestApplication) => Promise<void>,
   ): Promise<void> {
@@ -296,6 +303,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
         client: opts.client,
         pricingTable: opts.pricingTable,
         maxUntrustedChars: opts.maxUntrustedChars,
+        deploymentEvidence: opts.deploymentEvidence,
         secretResolverDeps: {
           env: opts.secretEnv ?? { AIDEV_SECRET_ANTHROPIC_DOCS_A: fakeApiKey },
         },
@@ -641,7 +649,6 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
     const draft = await svc.generateDraft({
       orgId: orgAId,
       projectId: projAId,
-      projectSlug: "docs-proj-a",
       actor: { userId: adminAUserId, githubUserId: 900000071 },
       body: { releaseVersion: "1.0.0", targetSha: "a".repeat(40) },
     });
@@ -677,7 +684,13 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
     );
 
     await withApp(
-      { enabled: true, maxTokens: 2048, client: fakeClient, pricingTable: TEST_PRICING_TABLE },
+      {
+        enabled: true,
+        maxTokens: 2048,
+        client: fakeClient,
+        pricingTable: TEST_PRICING_TABLE,
+        deploymentEvidence: async (q) => ({ version: q.releaseVersion, target_sha: q.targetSha }),
+      },
       async (app) => {
         const srv = app.getHttpServer();
 
@@ -688,6 +701,8 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .send({ releaseVersion: "1.2.0", targetSha: "d".repeat(40) })
           .expect(201);
         const draftId = created.body.id as string;
+        const contentDigest = created.body.contentDigest as string;
+        const releaseManifestDigest = created.body.releaseManifestDigest as string;
         expect(created.body.state).toBe("DRAFT");
 
         // Publish from DRAFT -> 409 (even for org_admin)
@@ -704,7 +719,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("viewer_a"))
-          .send({})
+          .send({ contentDigest })
           .expect(403);
         await request(srv)
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
@@ -716,7 +731,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("pm_a"))
-          .send({})
+          .send({ contentDigest })
           .expect(403);
         await request(srv)
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
@@ -730,7 +745,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("admin_b"))
-          .send({})
+          .send({ contentDigest })
           .expect(404);
         await request(srv)
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
@@ -742,7 +757,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .post(`/projects/docs-proj-b/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("admin_b"))
-          .send({})
+          .send({ contentDigest })
           .expect(404);
         await request(srv)
           .post(`/projects/docs-proj-b/docs-drafts/${draftId}/publish`)
@@ -760,8 +775,8 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           await request(srv)
             .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
             .set("Origin", ORIGIN)
-            .set("Cookie", as("maintainer_a"))
-            .send({})
+            .set("Cookie", as("maintainer_a2"))
+            .send({ contentDigest })
             .expect(500);
         } finally {
           await pool.query("DROP TRIGGER fail_docs_audit ON audit_events");
@@ -770,18 +785,18 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
         const afterFailure = await pool.query<{ state: string }>("SELECT state FROM docs_drafts WHERE id = $1", [draftId]);
         expect(afterFailure.rows[0]?.state).toBe("DRAFT");
 
-        // Concurrent/double review: maintainer can review (200), second fails (409)
+        // Concurrent/double review: a maintainer who is not the author can review (200), second fails (409)
         const [r1, r2] = await Promise.all([
           request(srv)
             .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
             .set("Origin", ORIGIN)
-            .set("Cookie", as("maintainer_a"))
-            .send({}),
+            .set("Cookie", as("maintainer_a2"))
+            .send({ contentDigest }),
           request(srv)
             .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
             .set("Origin", ORIGIN)
             .set("Cookie", as("admin_a"))
-            .send({}),
+            .send({ contentDigest }),
         ]);
         const reviewStatuses = [r1.status, r2.status].sort((a, b) => a - b);
         expect(reviewStatuses).toEqual([200, 409]);
@@ -790,8 +805,8 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
         const doubleReview = await request(srv)
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
-          .set("Cookie", as("maintainer_a"))
-          .send({})
+          .set("Cookie", as("maintainer_a2"))
+          .send({ contentDigest })
           .expect(409);
         expect(doubleReview.body.message).toBe("docs_draft_already_reviewed");
 
@@ -826,7 +841,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/review`)
           .set("Origin", ORIGIN)
           .set("Cookie", as("admin_a"))
-          .send({})
+          .send({ contentDigest })
           .expect(409);
         await request(srv)
           .post(`/projects/docs-proj-a/docs-drafts/${draftId}/publish`)
@@ -835,7 +850,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           .send({})
           .expect(409);
 
-        // Audit metadata has IDs + from/to states only (no draft content or secrets)
+        // Audit metadata has IDs, digests + from/to states only (no draft content or secrets)
         const reviewedAudit = await pool.query<{ metadata: Record<string, unknown> }>(
           "SELECT metadata FROM audit_events WHERE action = 'docs_draft.reviewed'",
         );
@@ -845,6 +860,8 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           projectId: projAId,
           fromState: "DRAFT",
           toState: "REVIEWED",
+          contentDigest,
+          releaseManifestDigest,
         });
 
         const publishedAudit = await pool.query<{ metadata: Record<string, unknown> }>(
@@ -856,6 +873,11 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
           projectId: projAId,
           fromState: "REVIEWED",
           toState: "PUBLISHED",
+          version: 1,
+          contentDigest,
+          releaseManifestDigest,
+          targetSha: "d".repeat(40),
+          reviewerUserId: expect.any(String),
         });
       },
     );

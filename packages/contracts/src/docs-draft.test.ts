@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DOCS_DRAFT_MODEL,
   DOCS_DRAFT_STATUS_BANNER,
+  computeDocsDraftDigest,
   DocsDraftContentSchema,
+  DocsDraftReviewRequestSchema,
   DocsDraftGenerateRequestSchema,
   DocsDraftListQuerySchema,
 } from "./docs-draft";
@@ -83,5 +85,46 @@ describe("docs-draft contracts (P9-01B)", () => {
       state: "DRAFT",
       releaseVersion: "0.10.0",
     });
+  });
+
+  it("computes a digest that covers content, version, SHA and release manifest, ignoring key order (P9-05C)", () => {
+    const base = {
+      releaseVersion: "1.2.3",
+      targetSha: "a".repeat(40),
+      releaseManifestDigest: `sha256:${"b".repeat(64)}`,
+      content: { title: "Bản phát hành", items: [1, 2] },
+    };
+    const digest = computeDocsDraftDigest(base);
+    expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(computeDocsDraftDigest({ ...base, content: { items: [1, 2], title: "Bản phát hành" } })).toBe(digest);
+
+    for (const changed of [
+      { content: { ...base.content, title: "Bản phát hành." } },
+      { content: { ...base.content, items: [2, 1] } },
+      { releaseVersion: "1.2.4" },
+      { targetSha: "c".repeat(40) },
+      { releaseManifestDigest: `sha256:${"c".repeat(64)}` },
+    ]) {
+      expect(computeDocsDraftDigest({ ...base, ...changed })).not.toBe(digest);
+    }
+  });
+
+  it("gives no digest to a draft without a release manifest (P9-05C)", () => {
+    expect(
+      computeDocsDraftDigest({
+        releaseVersion: "1.2.3",
+        targetSha: "a".repeat(40),
+        releaseManifestDigest: null,
+        content: {},
+      }),
+    ).toBeNull();
+  });
+
+  it("requires a well-formed digest in a review request and nothing else (P9-05C)", () => {
+    const contentDigest = `sha256:${"a".repeat(64)}`;
+    expect(DocsDraftReviewRequestSchema.parse({ contentDigest })).toEqual({ contentDigest });
+    for (const bad of [{}, { contentDigest: "a".repeat(64) }, { contentDigest, reviewerId: 1 }]) {
+      expect(DocsDraftReviewRequestSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });

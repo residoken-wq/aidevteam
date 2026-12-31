@@ -260,6 +260,7 @@ import {
   DocsDraftGenerateRequestSchema,
   DocsDraftListQuerySchema,
   DocsDraftListResponseSchema,
+  DocsDraftReviewRequestSchema,
   DocsDraftSchema,
 } from "./docs-draft";
 
@@ -2918,20 +2919,22 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "POST",
     path: "/projects/{slug}/docs-drafts/{id}/review",
-    summary: "Transition a release documentation draft from DRAFT to REVIEWED",
+    summary: "Review a release documentation draft at an exact content digest (never by one of its authors)",
     permission: "docs_draft:review",
+    request: DocsDraftReviewRequestSchema,
     responses: {
       200: DocsDraftSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
   {
     method: "POST",
     path: "/projects/{slug}/docs-drafts/{id}/publish",
-    summary: "Transition a release documentation draft from REVIEWED to PUBLISHED",
+    summary: "Publish a reviewed release document of a deployed release as an immutable version (never by an author)",
     permission: "docs_draft:publish",
     responses: {
       200: DocsDraftSchema,
