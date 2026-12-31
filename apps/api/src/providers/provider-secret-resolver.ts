@@ -341,3 +341,121 @@ export async function resolveCodingProviderKey(
 
   throw new ManagerError("provider_key_unavailable", "provider_key_unavailable");
 }
+
+export type ResolveOrgAnthropicKeyResult =
+  | { readonly ok: true; readonly resolved: ResolvedProviderKey }
+  | { readonly ok: false; readonly reason: "provider_key_unavailable" | "provider_usage_mode_assisted" };
+
+/**
+ * Shared org-scoped Anthropic API key resolution for internal AI features (`docs_draft`, `support_answer`).
+ * Enforces same-org lookup, `usage_mode = 'api'`, `license_status = 'approved'`, not archived, and no cross-org fallback.
+ */
+export async function resolveOrgAnthropicKey(
+  pool: Pool,
+  params: {
+    readonly orgId: string;
+    readonly requestedAccountId?: string | null;
+    readonly defaultApiKey: string | null | undefined;
+    readonly defaultBudgetOrg: string | null | undefined;
+    readonly kekConfig?: KekStoreConfig | null;
+  },
+  deps?: ProviderSecretResolverDeps,
+): Promise<ResolveOrgAnthropicKeyResult> {
+  const resolverDeps: ProviderSecretResolverDeps | undefined =
+    deps?.kekStore || deps?.kekConfig || deps?.env || !params.kekConfig
+      ? deps
+      : { ...deps, kekConfig: params.kekConfig };
+
+  const requestedAccountId = params.requestedAccountId ?? null;
+  if (requestedAccountId !== null) {
+    const acctRes = await pool.query<{
+      id: string;
+      provider: string;
+      usage_mode: string;
+      license_status: string;
+      archived_at: Date | null;
+    }>(
+      `SELECT id, provider, usage_mode, license_status, archived_at
+         FROM provider_accounts
+        WHERE id = $1 AND org_id = $2`,
+      [requestedAccountId, params.orgId],
+    );
+    const acct = acctRes.rows[0];
+    if (!acct || acct.provider !== "anthropic" || acct.archived_at !== null || acct.license_status !== "approved") {
+      return { ok: false, reason: "provider_key_unavailable" };
+    }
+    if (acct.usage_mode !== "api") {
+      return { ok: false, reason: "provider_usage_mode_assisted" };
+    }
+    try {
+      const resolved = await resolveCodingProviderKey(
+        pool,
+        {
+          orgId: params.orgId,
+          providerAccountId: acct.id,
+          defaultApiKey: null,
+          defaultBudgetOrg: null,
+        },
+        resolverDeps,
+      );
+      return { ok: true, resolved };
+    } catch {
+      return { ok: false, reason: "provider_key_unavailable" };
+    }
+  }
+
+  // No explicit providerAccountId: look up org's own Anthropic accounts first (never cross-org).
+  const orgAccts = await pool.query<{
+    id: string;
+    usage_mode: string;
+    license_status: string;
+    secret_ref: string | null;
+  }>(
+    `SELECT id, usage_mode, license_status, secret_ref
+       FROM provider_accounts
+      WHERE org_id = $1 AND provider = 'anthropic' AND archived_at IS NULL
+      ORDER BY (usage_mode = 'api') DESC, created_at ASC`,
+    [params.orgId],
+  );
+
+  const usableApiAcct = orgAccts.rows.find(
+    (a) => a.usage_mode === "api" && a.license_status === "approved" && a.secret_ref !== null,
+  );
+  if (usableApiAcct) {
+    try {
+      const resolved = await resolveCodingProviderKey(
+        pool,
+        {
+          orgId: params.orgId,
+          providerAccountId: usableApiAcct.id,
+          defaultApiKey: null,
+          defaultBudgetOrg: null,
+        },
+        resolverDeps,
+      );
+      return { ok: true, resolved };
+    } catch {
+      return { ok: false, reason: "provider_key_unavailable" };
+    }
+  }
+
+  if (orgAccts.rows.some((a) => a.usage_mode !== "api")) {
+    return { ok: false, reason: "provider_usage_mode_assisted" };
+  }
+
+  try {
+    const resolved = await resolveCodingProviderKey(
+      pool,
+      {
+        orgId: params.orgId,
+        providerAccountId: null,
+        defaultApiKey: params.defaultApiKey,
+        defaultBudgetOrg: params.defaultBudgetOrg,
+      },
+      resolverDeps,
+    );
+    return { ok: true, resolved };
+  } catch {
+    return { ok: false, reason: "provider_key_unavailable" };
+  }
+}

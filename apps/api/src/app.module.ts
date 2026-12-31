@@ -78,6 +78,7 @@ import { SupportKbController } from "./support/kb/support-kb.controller";
 import { SupportKbProposalsController } from "./support/kb/support-kb-proposals.controller";
 import { SupportKbProposalsService } from "./support/kb/support-kb-proposals.service";
 import { SupportTicketsController } from "./support/tickets/support-tickets.controller";
+import { SupportAnswerService, type SupportAnswerServiceOptions } from "./support/tickets/support-answer.service";
 import { SupportTicketsService } from "./support/tickets/support-tickets.service";
 import { SupportEvidenceController } from "./support/evidence/support-evidence.controller";
 import { SupportEvidenceService } from "./support/evidence/support-evidence.service";
@@ -104,6 +105,7 @@ import {
   MOCK_RUNNER,
   PROVIDER_SECRET_EMAIL_TRANSPORT,
   SENTRY_EVIDENCE_FETCH,
+  SUPPORT_ANSWER_OPTIONS,
   SUPPORT_SECRET_RESOLVER,
   WEBAUTHN_VERIFIER,
   WORKER_RUN_DEPS,
@@ -197,6 +199,8 @@ export interface AppOptions {
   providerSecretEmailTransport?: EmailTransport | null;
   /** P9-01B test hook: mock Claude client / custom pricing table for DocsDraftService. */
   docsDraftOptions?: DocsDraftServiceOptions;
+  /** P8-03B test hook: mock Claude client / custom pricing table / rate limit for SupportAnswerService. */
+  supportAnswerOptions?: SupportAnswerServiceOptions;
 }
 
 class PoolCloser implements OnApplicationShutdown {
@@ -274,6 +278,10 @@ export class AppModule {
           provide: DOCS_DRAFT_OPTIONS,
           useValue: options.docsDraftOptions ?? {},
         },
+        {
+          provide: SUPPORT_ANSWER_OPTIONS,
+          useValue: options.supportAnswerOptions ?? {},
+        },
         AuthService,
         PasskeyService,
         ProviderSecretNotificationService,
@@ -303,6 +311,7 @@ export class AppModule {
         KbRetrievalService,
         SupportKbProposalsService,
         SupportTicketsService,
+        SupportAnswerService,
         SupportEvidenceService,
         DocsDraftService,
         // Global default-deny guard: every route must declare @Public, @Authenticated or @RequirePermission.
