@@ -3039,9 +3039,6 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     const projA2Id = (
       await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-crm'", [orgAId])
     ).rows[0]!.id;
-    const projBId = (
-      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-lms'", [orgBId])
-    ).rows[0]!.id;
     const stgEnvA1Id = (
       await pool.query<{ id: string }>(
         "SELECT id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging'",
