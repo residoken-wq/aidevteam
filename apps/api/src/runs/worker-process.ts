@@ -22,7 +22,10 @@ const RUNNER_STOP_GRACE_MS = 75_000;
 export type RunQueuePort = Pick<
   RunQueue,
   "registerInstance" | "stopInstance" | "claim" | "heartbeat" | "reapExpiredRuns" | "complete"
->;
+> & {
+  /** Called once per claimed run when the worker is done with it, whatever the outcome (RUN-CANCEL-1). */
+  releaseRun?(runId: string): void;
+};
 
 export type WorkerProcessConfig = Pick<
   WorkerConfig,
@@ -132,6 +135,9 @@ export class WorkerProcess {
       .then(() => this.waitForRunner(activeJob))
       .finally(() => {
         this.activeJobs.delete(job.id);
+        // Not earlier (e.g. when the heartbeat reports the run lost): the runner may still look its run up while it
+        // stops, and "run_not_held" there would hide the real reason.
+        this.runQueue.releaseRun?.(job.id);
       });
     this.activeJobs.set(job.id, activeJob);
 

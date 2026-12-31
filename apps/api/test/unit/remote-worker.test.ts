@@ -608,6 +608,7 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
     const events: string[] = [];
     const docker: string[] = [];
     let completed: { status: string; errorCode: string | null } | null = null;
+    let payloadHeldByRunner: boolean | null = null;
     let cancelled = false;
     let claims = 0;
     let runSignal: AbortSignal | undefined;
@@ -621,6 +622,7 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
       if (stage !== stopIn) return;
       stopNow();
       while (!runSignal?.aborted) await new Promise((r) => setTimeout(r, 5));
+      payloadHeldByRunner = queue.context(RUN) !== null;
     };
     const repo = { token: ["gh", "s_"].join("") + "y".repeat(24), fullName: "example-org/shop", defaultBranch: "main" };
     const client = {
@@ -717,10 +719,12 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
       await whileRunning?.(worker);
       while (worker.getActiveJobCount() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
       expect(worker.getActiveJobCount()).toBe(0);
-      // The slot is free only once the runner has cleaned up.
+      // The slot is free only once the runner has cleaned up, and nothing about the run stays in memory.
       expect(fs.existsSync(path.join(tmp, "worktrees", RUN))).toBe(false);
+      const maps = queue as unknown as Record<"claimed" | "cleanupEvidence" | "recordedErrorCodes", Map<string, unknown>>;
+      expect([maps.claimed.size, maps.cleanupEvidence.size, maps.recordedErrorCodes.size]).toEqual([0, 0, 0]);
       await worker.stop(1000);
-      return { events, docker, completed, aborted: runSignal?.aborted };
+      return { events, docker, completed, payloadHeldByRunner, aborted: runSignal?.aborted };
     } finally {
       timers.mockRestore();
       await worker.stop(1000);
@@ -737,9 +741,11 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
     // A PR request already sent is not cut off: Control Center decides it under a row lock.
     ["pull_request", ["propose", "tests", "push_token", "push", "pull_request"]],
   ])("a cancel during %s stops there and never reports a result for the run", async (stage, expected) => {
-    const { events, completed } = await stopDuring(stage);
+    const { events, completed, payloadHeldByRunner } = await stopDuring(stage);
     expect(events).toEqual(expected);
     expect(completed).toBeNull();
+    // The heartbeat already reported the run lost, but the payload stays until the runner is done with it.
+    if (stage !== "propose") expect(payloadHeldByRunner).toBe(true);
   });
 
   it.each<[Stage, string[]]>([

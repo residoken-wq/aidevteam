@@ -155,6 +155,16 @@ export class RemoteRunQueue implements RunQueuePort {
     return [];
   }
 
+  /**
+   * RUN-CANCEL-1: forgets a run the worker is done with. `complete()` does this for a finished run; a lost run is
+   * never completed, and a timed-out runner can still record evidence after `complete()`.
+   */
+  releaseRun(runId: string): void {
+    this.claimed.delete(runId);
+    this.cleanupEvidence.delete(runId);
+    this.recordedErrorCodes.delete(runId);
+  }
+
   recordCleanupEvidence(evidence: WorkspaceCleanupEvidence): void {
     this.cleanupEvidence.set(evidence.runId, evidence);
   }

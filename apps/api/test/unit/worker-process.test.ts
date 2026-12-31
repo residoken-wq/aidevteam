@@ -34,6 +34,9 @@ describe("WorkerProcess runner timeout", () => {
         if (completeError) throw completeError;
         return { applied: true, status: result.status };
       },
+      releaseRun: (runId) => {
+        events.push(`release ${runId}`);
+      },
     };
     const worker = new WorkerProcess(
       null,
@@ -83,7 +86,7 @@ describe("WorkerProcess runner timeout", () => {
 
       finish();
       await until(() => worker.getActiveJobCount() === 0);
-      expect(events).toEqual(["abort", "complete run-1"]);
+      expect(events).toEqual(["abort", "complete run-1", "release run-1"]);
       expect((await worker.pollAndClaim())?.id).toBe("run-2");
       await worker.stop();
     }
@@ -101,7 +104,7 @@ describe("WorkerProcess runner timeout", () => {
     expect(events).not.toContain("instance stopped");
     finish();
     await stopping;
-    expect(events.at(-1)).toBe("instance stopped");
+    expect(events.slice(-2)).toEqual(["release run-1", "instance stopped"]);
   });
 
   it("gives the slot back after the grace period when a runner ignores the abort", async () => {
@@ -110,7 +113,7 @@ describe("WorkerProcess runner timeout", () => {
     await worker.pollAndClaim();
     await until(() => worker.getActiveJobCount() === 0);
     expect(completed).toHaveLength(1);
-    expect(events).toEqual(["complete run-1"]);
+    expect(events).toEqual(["complete run-1", "release run-1"]);
     await worker.stop();
   });
 });
