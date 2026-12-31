@@ -38,6 +38,8 @@
 | Dữ liệu PR đã merge | Tiêu đề và mô tả PR đã được GitHub sync hiện có (`apps/api/src/github/sync/`) lưu trong DB theo `org_id` và project gắn repo | Lọc theo `org_id` từ session; không nhận dữ liệu chéo org |
 | Mẫu tài liệu & cấu trúc | `docs/templates/RELEASE_FAQ_TEMPLATE.md`, `docs/templates/USER_DOC_CHANGE_TEMPLATE.md`, và danh sách tiêu đề mục của `docs/guides/USER_GUIDE.md` | Chỉ đưa khung mẫu và mục lục để đối chiếu, không nạp toàn bộ repo |
 
+**Gắn với release manifest (DOC-BIND-1):** chỉ sinh bản nháp khi có manifest đã đăng ký của đúng org + project và khớp cả phiên bản lẫn `target_sha`; chỉ dùng các PR trong `pull_requests` của manifest, không lấy "PR mới nhất" thay thế. Không đạt thì từ chối (`release_manifest_required`, `release_manifest_mismatch`, `release_manifest_no_pull_requests`, `release_manifest_not_found`) trước khi giữ chỗ ngân sách. PR có trong manifest nhưng thiếu trong DB làm `contentTruncated = true`, số lượng ghi trong audit.
+
 ### 2.2 Phòng thủ trước dữ liệu không tin cậy (Prompt Injection)
 Nội dung PR (tiêu đề, mô tả) được coi là **dữ liệu không tin cậy**:
 1. **Tách biệt chỉ dẫn hệ thống và dữ liệu:** Tái sử dụng cơ chế của `ClaudeManager` (`apps/api/src/manager/claude-manager.ts` — `buildUntrustedContent` và `escapeUntrustedData`): đặt toàn bộ dữ liệu PR vào thẻ `<untrusted_task_data truncated="...">` và vô hiệu hoá mọi thẻ đóng/mở giả mạo bên trong. System prompt quy định rõ vai trò chỉ soạn `DRAFT`, bỏ qua mọi lệnh/chỉ dẫn nằm trong `<untrusted_task_data>`.
@@ -95,7 +97,7 @@ Mọi kiểm tra quyền lấy `org_id` từ session, mặc định từ chối.
 
 - **Cờ hệ thống:** `DOCS_DRAFT_ENABLED` (boolean), **mặc định `false`**. Khi tắt, mọi API/hành động sinh bản nháp phải từ chối ngay (fail closed) trước khi đọc `secret_ref`, giữ chỗ ngân sách hay gọi Claude API.
 - **Audit (`writeAudit` trong `apps/api/src/audit.ts`):** Chỉ ghi các trường ID và mã trạng thái; **tuyệt đối không** ghi nội dung PR, prompt, nội dung bản nháp, `secret_ref` hay PII.
-  - `docs_draft.generated`: `{ orgId, actorUserId, draftId, releaseVersion, targetSha, model, usageId, contentTruncated }`
+  - `docs_draft.generated`: `{ orgId, actorUserId, draftId, releaseVersion, targetSha, manifestDigest, missingPullRequestCount, model, usageId, contentTruncated }`
   - `docs_draft.rejected`: `{ orgId, actorUserId, reason }` (ví dụ `flag_disabled`, `org_budget_not_configured`, `org_budget_exceeded`, `provider_usage_mode_assisted`, `provider_key_unavailable`)
   - `docs_draft.reviewed`: `{ orgId, actorUserId, draftId, fromState: "DRAFT", toState: "REVIEWED" }`
   - `docs_draft.published`: `{ orgId, actorUserId, draftId, fromState: "REVIEWED", toState: "PUBLISHED" }`
