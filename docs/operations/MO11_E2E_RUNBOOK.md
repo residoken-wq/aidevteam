@@ -110,13 +110,13 @@ Harness không gọi `POST …/contract/approve`, không gọi Worker API (`/wor
 
 ## 4. Bằng chứng ứng với T-ID của Gate G2
 
-UAT v1.0 là `SOURCE_MISSING`. Repo không định nghĩa **T10** và **T12** (kế hoạch v1.1 chỉ nhắc tên ở Gate G2). Runbook này không tự đặt nghĩa cho hai mã đó; Owner cần chốt (giống D-2026-12-23-03 cho T01, T02, T08).
+UAT v1.0 là `SOURCE_MISSING`. Nghĩa của **T10** và **T12** do Owner chốt ngày 31/12/2026 (D-2026-12-31-04), giống cách làm với T01, T02, T08 (D-2026-12-23-03).
 
 | T-ID | Nghĩa trong repo | Kịch bản | Bằng chứng harness ghi |
 |---|---|---|---|
 | T08 | D-2026-12-23-03: credential runner (thu hồi/hết hạn → 401; giữ lease mà bị thu hồi thì không hoàn tất, lease hết hạn qua reaper; cap 2/org, 3/VPS) | crash-observe, late-callback-observe, happy | Lease hết hạn → `INTERRUPTED` + `lease_expired`; callback muộn không đổi run. Thu hồi/hết hạn credential và cap: **không** có ở harness (đã có test CI ở G1) |
-| T10 | Không có trong repo | happy, cancel (đề xuất) | Run ID, trạng thái, head SHA, link PR nháp, log đã redact |
-| T12 | Không có trong repo | crash, callback muộn, chi phí (đề xuất) | Như trên, thêm đối soát chi phí |
+| T10 | D-2026-12-31-04: chạy thành công và huỷ giữa chừng | happy, cancel | Run ID, trạng thái, head SHA, link PR nháp, log đã redact |
+| T12 | D-2026-12-31-04: runner crash, callback muộn, đối soát chi phí | crash-observe, late-callback-observe; chi phí ở mọi kịch bản | Như trên, thêm đối soát chi phí |
 | T13 | ADR-011 §5: run không push được vào `main` (ruleset) và chỉ tạo PR nháp | happy | PR `draft=true`, `merged=false`, `headSha` khớp summary, branch `ai/*`. Phần ruleset `main`: `UNVERIFIED`, chạy `pnpm ruleset:evidence --repo <owner>/mo11-sandbox --branch main` và đính kèm |
 
 Mục harness không quan sát được (operator có làm đúng bước không, runner có thật sự gửi callback muộn không, runner bỏ kết quả sau hủy) luôn ghi `UNVERIFIED`; đối chiếu bằng `journalctl -u <unit>` trên VPS runner (tìm `worker_api_409_run_not_held` hoặc heartbeat 410).
@@ -132,7 +132,6 @@ Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test
 
 ## Owner cần kiểm tra
 
-- Chốt nghĩa T10, T12 (UAT v1.0 `SOURCE_MISSING`).
 - Đồng ý thêm `scripts/mo11-e2e.test.mjs` vào `test:scripts` trong `package.json`.
 - Repo thử, trần ngân sách org pilot và lịch chạy E2E thật.
 
@@ -146,7 +145,7 @@ Test dùng HTTP server giả trên `127.0.0.1`, không gọi mạng ngoài. Test
 | G2-2 | Đặt trần ngân sách tháng `anthropic` cho org pilot (trang `/budgets`) | Owner | `CHƯA CẤU HÌNH` — kiểm bằng `--preflight` (`P5`) |
 | G2-3 | Cấu hình KEK + WebAuthn trên VPS, đăng ký passkey, rồi **đặt key Anthropic trên UI** cho account của org pilot (`secret_ref` dạng `db:`), không dùng `env:`/`file:` mới | Owner | Chờ 0.13.1 — kiểm bằng `--preflight` (`P4`) |
 | G2-4 | Agent của task thử: `model` trống (dùng mặc định) hoặc nằm trong `CODING_MODEL_ALLOWLIST`, nếu không run fail `model_not_allowed` (AGT-1) | Owner | kiểm bằng `--preflight` (`P6`) |
-| G2-5 | Chốt nghĩa T10, T12 (§4) | Owner | Chưa chốt |
+| G2-5 | Chốt nghĩa T10, T12 (§4) | Owner | Đã chốt (D-2026-12-31-04) |
 | G2-6 | Đồng ý thêm `scripts/mo11-e2e.test.mjs` vào `test:scripts` (§5) | Owner | Chưa duyệt |
 | G2-7 | Chạy 4 kịch bản §2, đính kèm bằng chứng `./mo11-out/evidence/` vào PR riêng | Owner chạy, Claude soạn báo cáo | — |
 
