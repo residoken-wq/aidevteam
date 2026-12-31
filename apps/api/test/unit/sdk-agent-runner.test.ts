@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type TaskContract, type WorkerApiClaimedRun } from "@aidevteam/contracts";
+import { canonicalContractSha256, type TaskContract, type WorkerApiClaimedRun } from "@aidevteam/contracts";
 import type { SdkAgentSandboxConfig, SdkQueryOptions } from "@aidevteam/worker-runtime";
 import { afterEach, describe, expect, it } from "vitest";
 import { createRemoteSdkAgentRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
@@ -499,6 +500,88 @@ describe("SdkAgentRunner (SDK-2b)", () => {
     await worker.stop(5000);
 
     expect(getInterruptedCount()).toBeGreaterThanOrEqual(1);
+    expect(fs.existsSync(path.join(worktreeRoot, RUN_ID))).toBe(false);
+  });
+
+  it.each<["query" | "commit" | "tests" | "publish" | "none", string[]]>([
+    ["query", ["query"]],
+    ["commit", ["query"]],
+    ["tests", ["query", "tests"]],
+    ["publish", ["query", "tests", "publish"]],
+    ["none", ["query", "tests", "publish"]],
+  ])("RUN-CANCEL-1: an abort during %s starts no later stage", async (abortIn, expected) => {
+    const root = createSampleOrigin();
+    const repoRoot = path.join(root, "repos");
+    const repoPath = path.join(repoRoot, "alpha", "beta");
+    fs.mkdirSync(path.dirname(repoPath), { recursive: true });
+    fs.cpSync(path.join(root, "origin"), repoPath, { recursive: true });
+    const worktreeRoot = path.join(root, "worktrees");
+    const controller = new AbortController();
+    const { signal } = controller;
+    const stages: string[] = [];
+    const signals: unknown[] = [];
+    const enter = (stage: string) => {
+      stages.push(stage);
+      if (stage === abortIn) controller.abort();
+    };
+    const { sdkQuery } = makeFakeQuery(async function* ({ options }) {
+      yield { type: "system", subtype: "init", tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"] };
+      fs.writeFileSync(path.join(options.cwd, "src", "allowed.ts"), "export const a = 2;\n");
+      yield { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0, result: "ok" };
+      enter("query");
+    });
+    const runner = new SdkAgentRunner(sdkQuery, {
+      repoRoot,
+      worktreeRoot,
+      baseRef: "main",
+      proxyBaseUrl: "https://cc.example.com/llm-proxy",
+      sandbox: baseSandbox,
+      loadContext: async () => ({
+        orgId: "alpha",
+        orgSlug: "alpha",
+        projectSlug: "beta",
+        taskNumber: 5,
+        title: "Abort",
+        description: null,
+        contract: baseContract,
+        contractApprovedSha256: canonicalContractSha256(baseContract),
+        runToken: "t".repeat(43),
+      }),
+      runTests: async (input) => {
+        signals.push(input.signal);
+        enter("tests");
+        return { status: "passed", results: [] };
+      },
+      publish: async (target) => {
+        signals.push(target.signal);
+        enter("publish");
+        return { prNumber: 1, htmlUrl: "https://github.com/example-org/beta/pull/1" };
+      },
+      requestApproval: async () => {
+        throw new Error("not used");
+      },
+      waitApproval: async () => {
+        throw new Error("not used");
+      },
+      appendEvents: async () => undefined,
+    });
+    // The commit has no hook: abort as soon as git writes its message file; branch checks still follow it.
+    const messageFile = path.join(repoPath, ".git", "worktrees", RUN_ID, "COMMIT_EDITMSG");
+    const watcher =
+      abortIn === "commit"
+        ? setInterval(() => {
+            if (fs.existsSync(messageFile)) controller.abort();
+          }, 1)
+        : null;
+    const out = await runner.run({ runId: RUN_ID, attempt: 1, signal });
+    if (watcher) clearInterval(watcher);
+    expect(signal.aborted).toBe(abortIn !== "none");
+    expect(stages).toEqual(expected);
+    // A publish already in flight reports what it did; every earlier abort is an interrupted run.
+    if (expected.includes("publish")) expect(out.summary).toContain("draft PR #1");
+    else expect(out).toEqual({ status: "FAILED", summary: "run_interrupted" });
+    expect(signals.every((s) => s === signal)).toBe(true);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
     expect(fs.existsSync(path.join(worktreeRoot, RUN_ID))).toBe(false);
   });
 

@@ -40,7 +40,7 @@ export interface TestCommandResult {
 }
 
 export interface TestRunResult {
-  status: "passed" | "failed" | "timeout" | "error" | "acl_failed";
+  status: "passed" | "failed" | "timeout" | "error" | "acl_failed" | "aborted";
   results: TestCommandResult[];
   /** Short safe reason when `status === "acl_failed"` (host worktree paths stripped). */
   reason?: string;
@@ -52,10 +52,13 @@ export interface ExecResult {
   output: string;
 }
 
-/** Runs one process (argv, no shell). Tests inject a fake. */
+/**
+ * Runs one process (argv, no shell). Tests inject a fake. An abort of `signal` ends the process the same way as the
+ * timeout (`onTimeout`, then SIGKILL) but leaves `timedOut` false; nothing is started if it is already aborted.
+ */
 export type SandboxExec = (
   argv: string[],
-  options: { env: Record<string, string>; timeoutMs: number; onTimeout: () => Promise<void> },
+  options: { env: Record<string, string>; timeoutMs: number; onTimeout: () => Promise<void>; signal?: AbortSignal },
 ) => Promise<ExecResult>;
 
 export class TestSandboxConfigError extends Error {
@@ -238,6 +241,7 @@ export async function grantWorktreeAcl(options: {
   env?: Record<string, string | undefined>;
   setfaclPath?: string;
   listDirectories?: (workspacePath: string) => string[];
+  signal?: AbortSignal;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   validateWorkspacePath(options.workspacePath);
   if (!Number.isInteger(options.usernsUidBase) || options.usernsUidBase < 0 || options.usernsUidBase + CONTAINER_UID_NUM > MAX_HOST_UID) {
@@ -260,6 +264,7 @@ export async function grantWorktreeAcl(options: {
         env,
         timeoutMs: Math.min(remaining, ACL_TIMEOUT_MS),
         onTimeout: async () => undefined,
+        signal: options.signal,
       });
     } catch {
       return { ok: false, reason: "setfacl execution failed" };
@@ -293,6 +298,10 @@ export async function grantWorktreeAcl(options: {
  * Runs the commands in order and stops at the first failure. The time budget is shared by all commands
  * (including worktree ACL setup when `usernsUidBase` is configured); on timeout the container is killed by name
  * (killing the docker CLI alone would leave it running).
+ *
+ * RUN-CANCEL-1: an abort of `signal` stops the current container the same way and returns `aborted`. The abort can
+ * land while `docker run` is still creating the container, when `docker kill` finds nothing yet, so once the CLI has
+ * exited (it sends no further create or start request) the same name is also force-removed.
  */
 export async function runTestCommands(options: {
   config: TestSandboxConfig;
@@ -304,6 +313,7 @@ export async function runTestCommands(options: {
   workerUid?: number;
   setfaclPath?: string;
   listDirectories?: (workspacePath: string) => string[];
+  signal?: AbortSignal;
 }): Promise<TestRunResult> {
   validateTestSandboxConfig(options.config);
   validateWorkspacePath(options.workspacePath);
@@ -314,6 +324,12 @@ export async function runTestCommands(options: {
   const env = buildDockerEnv(options.env ?? process.env);
   const deadline = Date.now() + options.config.timeoutMs;
   const results: TestCommandResult[] = [];
+  const { signal } = options;
+  if (signal?.aborted) return { status: "aborted", results };
+  // Never passes `signal` on: these commands have to run after the abort.
+  const dockerCleanup = async (...args: string[]): Promise<void> => {
+    await exec([docker, ...args], { env, timeoutMs: 30_000, onTimeout: async () => undefined }).catch(() => undefined);
+  };
 
   if (options.config.usernsUidBase !== undefined && options.config.usernsUidBase !== null) {
     const workerUid = options.workerUid ?? (typeof process.getuid === "function" ? process.getuid() : undefined);
@@ -329,7 +345,9 @@ export async function runTestCommands(options: {
       env: options.env ?? process.env,
       setfaclPath: options.setfaclPath ?? options.config.setfaclPath,
       listDirectories: options.listDirectories,
+      signal,
     });
+    if (signal?.aborted) return { status: "aborted", results };
     if (!acl.ok) return { status: "acl_failed", results: [], reason: acl.reason };
   }
 
@@ -341,16 +359,17 @@ export async function runTestCommands(options: {
     }
     const name = testContainerName(options.runId, index);
     const argv = [docker, ...buildTestDockerArgs(options.config, { workspacePath: options.workspacePath, command, name })];
-    let res: ExecResult;
+    let res: ExecResult | null;
     try {
-      res = await exec(argv, {
-        env,
-        timeoutMs: remaining,
-        onTimeout: async () => {
-          await exec([docker, "kill", name], { env, timeoutMs: 30_000, onTimeout: async () => undefined }).catch(() => undefined);
-        },
-      });
+      res = await exec(argv, { env, timeoutMs: remaining, onTimeout: () => dockerCleanup("kill", name), signal });
     } catch {
+      res = null;
+    }
+    if (signal?.aborted) {
+      await dockerCleanup("rm", "--force", name);
+      return { status: "aborted", results };
+    }
+    if (!res) {
       results.push({ index, exitCode: null, timedOut: false, outputTail: "" });
       return { status: "error", results };
     }
@@ -377,12 +396,16 @@ export function outputTail(output: string): string {
   return clean.slice(-OUTPUT_TAIL_CHARS);
 }
 
-/** Default exec: spawn without a shell, keep the last 64 KiB of output, kill on timeout. */
-export const spawnExec: SandboxExec = (argv, { env, timeoutMs, onTimeout }) =>
+/** Default exec: spawn without a shell, keep the last 64 KiB of output, kill on timeout or abort. */
+export const spawnExec: SandboxExec = (argv, { env, timeoutMs, onTimeout, signal }) =>
   new Promise<ExecResult>((resolve, reject) => {
     const [file, ...args] = argv;
     if (!file) {
       reject(new Error("empty argv"));
+      return;
+    }
+    if (signal?.aborted) {
+      resolve({ exitCode: null, timedOut: false, output: "" });
       return;
     }
     const child = spawn(file, args, { env, shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -394,16 +417,27 @@ export const spawnExec: SandboxExec = (argv, { env, timeoutMs, onTimeout }) =>
     };
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
+    const release = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    // Timeout and abort share one stop: whichever comes first releases the other, so the kill hook runs once.
+    const stop = () => {
+      release();
+      void onTimeout().finally(() => child.kill("SIGKILL"));
+    };
+    const onAbort = () => stop();
     const timer = setTimeout(() => {
       timedOut = true;
-      void onTimeout().finally(() => child.kill("SIGKILL"));
+      stop();
     }, timeoutMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", (err) => {
-      clearTimeout(timer);
+      release();
       reject(err);
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      release();
       resolve({ exitCode: code, timedOut, output: buf.toString("utf8") });
     });
   });

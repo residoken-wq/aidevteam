@@ -305,7 +305,7 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 | Bước / Thao tác | Trạng thái | Quyền & vai trò được phép | Nút / nhãn trên giao diện |
 |---|---|---|---|
 | Xem danh sách & chi tiết bản nháp | Mọi trạng thái | `docs_draft:read` (`org_admin`, `maintainer`, `viewer`; `project_member` không xem được) | Tab **Tài liệu phát hành**, lọc **Tất cả** / **Bản nháp (DRAFT)** / **Đã rà soát (REVIEWED)** / **Đã xuất bản (PUBLISHED)**, link **Xem chi tiết** |
-| Sinh bản nháp mới từ dữ liệu PR | Tạo mới ở `DRAFT` | `docs_draft:generate` (`org_admin`, `maintainer`) | Khối **Sinh bản nháp**: nhập **Phiên bản phát hành (X.Y.Z)**, **Target SHA (40 ký tự hex)** rồi bấm **Sinh bản nháp** |
+| Sinh bản nháp mới từ dữ liệu PR | Tạo mới ở `DRAFT` | `docs_draft:generate` (`org_admin`, `maintainer`) | Khối **Sinh bản nháp**: nhập **Phiên bản phát hành (X.Y.Z)**, **Target SHA (40 ký tự hex)** rồi bấm **Sinh bản nháp**. Hai giá trị phải khớp một release manifest đã đăng ký của dự án; bản nháp chỉ lấy các PR có trong manifest đó |
 | Con người kiểm tra & rà soát | `DRAFT` → `REVIEWED` | `docs_draft:review` (`org_admin`, `maintainer`) | Nút **Đánh dấu đã rà soát** |
 | Đánh dấu đã xuất bản | `REVIEWED` → `PUBLISHED` | `docs_draft:publish` (chỉ `org_admin`; `maintainer` không thấy nút này) | Nút **Xuất bản** |
 
@@ -318,8 +318,9 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
   **2. Câu hỏi thường gặp (FAQ)**, **3. Bảng đối chiếu thay đổi tài liệu người dùng**) và bấm **Đánh dấu đã rà soát**.
 - **Đã xuất bản (PUBLISHED):** sau khi `org_admin` bấm **Xuất bản**; trang hiện banner *"Đã đánh dấu xuất bản trong
   Control Center. Thao tác này chỉ cập nhật trạng thái bản ghi, không tự ghi file lên repo hay gọi GitHub."*
-- Nếu dữ liệu PR đầu vào vượt giới hạn ký tự, trang chi tiết hiện cảnh báo *"Dữ liệu PR đầu vào đã bị cắt ngắn theo
-  giới hạn ký tự trước khi gửi model; hãy đối chiếu kỹ các PR còn lại trong release."*
+- Nếu dữ liệu PR vượt giới hạn ký tự hoặc có PR chưa đồng bộ, trang chi tiết hiện cảnh báo *"Model không nhận đủ dữ liệu
+  PR của release (vượt giới hạn ký tự hoặc PR chưa được đồng bộ); hãy đối chiếu bản nháp với danh sách PR trong release
+  manifest."*
 
 **Ý nghĩa các thông báo lỗi thường gặp (Tài liệu phát hành):**
 
@@ -335,6 +336,9 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 | *"Tài khoản provider Anthropic không khả dụng hoặc chưa được duyệt."* / *"Chưa cấu hình API key Anthropic hợp lệ cho tổ chức."* | Org chưa có tài khoản Anthropic được duyệt giấy phép hoặc chưa đặt API key | Vào **Tài khoản provider** (mục 4.8) duyệt giấy phép và đặt API key |
 | *"Chưa cấu hình đơn giá cho model sinh bản nháp trên máy chủ (model_pricing_missing)."* / *"Lỗi kết nối tới Claude API khi sinh bản nháp. Vui lòng thử lại sau."* | Máy chủ thiếu bảng giá model hoặc mất kết nối tới Claude API | Báo người vận hành kiểm tra cấu hình hoặc thử lại sau |
 | *"Model AI đã từ chối sinh nội dung cho yêu cầu này."* / *"Đầu ra vượt quá giới hạn max_tokens khi sinh bản nháp."* / *"Đầu ra từ model AI không đúng định dạng yêu cầu."* | Model từ chối, nội dung quá dài vượt `DOCS_DRAFT_MAX_TOKENS`, hoặc JSON trả về sai cấu trúc | Kiểm tra lại dữ liệu PR trong release hoặc báo người vận hành điều chỉnh giới hạn token |
+| *"Chưa có release manifest nào được đăng ký cho phiên bản và target SHA này trong dự án…"* | Phiên bản/SHA nhập sai hoặc manifest của bản phát hành chưa được đăng ký | Kiểm tra lại hai giá trị, hoặc nhờ người vận hành đăng ký manifest bằng CLI (`release manifest create`) |
+| *"Phiên bản hoặc target SHA không khớp với release manifest đã chọn."* / *"Release manifest này không có danh sách pull request hợp lệ nên không thể sinh bản nháp."* | Yêu cầu gửi digest của bản phát hành khác, hoặc manifest có danh sách PR rỗng/không hợp lệ | Dùng đúng phiên bản và SHA của manifest; nhờ người vận hành đăng ký manifest có đủ danh sách PR |
+| *"Chưa có pull request đã merge nào của release này trong dữ liệu đồng bộ…"* | Dự án liên kết sai repository hoặc GitHub chưa đồng bộ | Kiểm tra repository đã liên kết và lần đồng bộ GitHub gần nhất rồi thử lại |
 | *"Bản nháp này đã được đánh dấu đã rà soát trước đó."* / *"Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản."* / *"Bản nháp này đã được xuất bản trước đó."* | Trạng thái bản nháp đã thay đổi trước khi bạn bấm nút hoặc chưa qua bước `REVIEWED` | Tải lại trang để cập nhật trạng thái hiện tại trước khi thao tác |
 
 ---

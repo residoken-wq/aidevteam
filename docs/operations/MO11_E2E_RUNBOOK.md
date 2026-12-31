@@ -119,6 +119,8 @@ UAT v1.0 là `SOURCE_MISSING`. Nghĩa của **T10** và **T12** do Owner chốt 
 | T12 | D-2026-12-31-04: runner crash, callback muộn, đối soát chi phí | crash-observe, late-callback-observe; chi phí ở mọi kịch bản | Như trên, thêm đối soát chi phí |
 | T13 | ADR-011 §5: run không push được vào `main` (ruleset) và chỉ tạo PR nháp | happy | PR `draft=true`, `merged=false`, `headSha` khớp summary, branch `ai/*`. Phần ruleset `main`: `UNVERIFIED`, chạy `pnpm ruleset:evidence --repo <owner>/mo11-sandbox --branch main` và đính kèm |
 
+**T10, kịch bản hủy khi run đang chạy test:** runner chỉ biết run bị hủy ở nhịp heartbeat kế tiếp (mặc định 40 giây), sau đó kill rồi xoá container test của đúng run đó. Xác nhận container đã mất bằng lệnh chỉ đọc trên VPS runner, dưới user chạy `<unit>`, khoảng 1–2 phút sau khi hủy: `docker ps -a --filter "name=aidevteam-test-<12 ký tự cuối của run ID>" --format '{{.Names}} {{.Status}}'`. Runner theo org (`aidevteam-remote-worker@<org>`) dùng Docker rootless: phải đặt thêm `DOCKER_HOST=unix:///run/user/<uid>/docker.sock` của user đó, nếu không lệnh hỏi nhầm daemon và luôn trả rỗng. Kỳ vọng: không có dòng nào. Chạy cùng lệnh trước khi hủy để có bằng chứng container đang chạy. Kiểm chứng với Docker/gVisor thật: `UNVERIFIED` cho tới khi chạy bước này.
+
 Mục harness không quan sát được (operator có làm đúng bước không, runner có thật sự gửi callback muộn không, runner bỏ kết quả sau hủy) luôn ghi `UNVERIFIED`; đối chiếu bằng `journalctl -u <unit>` trên VPS runner (tìm `worker_api_409_run_not_held` hoặc heartbeat 410).
 
 ## 5. Test harness
