@@ -95,7 +95,7 @@ async function contextFor(browser, token) {
       const historySection = vpage.getByTestId("agent-version-history");
       await historySection.waitFor();
       await historySection.getByTestId("agent-history-select").selectOption("lead-e2e");
-      await historySection.getByTestId("agent-version-v1").waitFor();
+      await historySection.getByTestId("agent-version-v1").filter({ hasText: "Agent lead-e2e" }).waitFor();
       assert.match(await historySection.textContent(), /claude-opus-5-5/);
       assert.ok(!(await historySection.textContent()).includes("AIDEV_SECRET_AGENT_E2E_PA"), "secret reference leaked in version history");
     });

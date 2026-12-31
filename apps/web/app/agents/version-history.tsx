@@ -85,11 +85,10 @@ export function AgentVersionHistory({
   }, [initialSlug, initialVersions, agents]);
 
   async function loadVersions(slug: string) {
+    // Clear first: the previous agent's history must never show under the newly selected agent.
     setSelectedSlug(slug);
-    if (!slug) {
-      setVersions([]);
-      return;
-    }
+    setVersions([]);
+    if (!slug) return;
     setLoading(true);
     setError(null);
     try {
@@ -98,7 +97,6 @@ export function AgentVersionHistory({
       });
       if (!res.ok) {
         setError(`Không tải được lịch sử cấu hình (HTTP ${res.status}).`);
-        setVersions([]);
         return;
       }
       const data = (await res.json()) as { items?: AgentConfigVersion[] };
