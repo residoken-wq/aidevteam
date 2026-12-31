@@ -208,8 +208,8 @@ export function DocsDraftDetailView({
 
       {draft.contentTruncated ? (
         <div role="status" className="banner-warning" data-testid="docs-draft-truncated-banner">
-          Dữ liệu PR đầu vào đã bị cắt ngắn theo giới hạn ký tự trước khi gửi model; hãy đối chiếu
-          kỹ các PR còn lại trong release.
+          Model không nhận đủ dữ liệu PR của release (vượt giới hạn ký tự hoặc PR chưa được đồng bộ);
+          hãy đối chiếu bản nháp với danh sách PR trong release manifest.
         </div>
       ) : null}
 

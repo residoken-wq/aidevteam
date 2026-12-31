@@ -356,6 +356,23 @@ export class ApprovalVerifyService {
 
     const { receipt } = decision;
     await this.inTransaction(async (client) => {
+      // Settle the claim first: a worker that lost its lease must not leave a receipt without audit and notification.
+      const upd = await client.query<{ id: string }>(
+        `UPDATE release_approval_verifications
+            SET state = 'recorded',
+                org_id = $2,
+                reason = NULL,
+                lease_until = NULL,
+                updated_at = now()
+          WHERE id = $1 AND state = 'running'
+          RETURNING id`,
+        [claimed.id, receipt.org_id],
+      );
+
+      if (upd.rows.length === 0) {
+        return false;
+      }
+
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO release_approvals (
            org_id, project_id, manifest_id, environment, decision, target_sha,
@@ -380,22 +397,6 @@ export class ApprovalVerifyService {
           receipt.decided_at,
         ],
       );
-
-      const upd = await client.query<{ id: string }>(
-        `UPDATE release_approval_verifications
-            SET state = 'recorded',
-                org_id = $2,
-                reason = NULL,
-                lease_until = NULL,
-                updated_at = now()
-          WHERE id = $1 AND state = 'running'
-          RETURNING id`,
-        [claimed.id, receipt.org_id],
-      );
-
-      if (upd.rows.length === 0) {
-        return false;
-      }
 
       if (inserted.rows.length > 0) {
         await writeAudit(client, {
