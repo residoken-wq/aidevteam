@@ -74,6 +74,19 @@ export async function loadReleaseManifestContracts(repoRoot = DEFAULT_REPO_ROOT)
   return { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION };
 }
 
+/** Anchor parser and writer of `admin audit seal` (P1-08F). */
+export async function loadAuditAnchorFormat(repoRoot = DEFAULT_REPO_ROOT) {
+  const { parseAnchorFile, formatAnchorLine } = await importWorkspaceDist(
+    "@aidevteam/db/dist/audit-seal-verify.js",
+    "packages/db/dist/audit-seal-verify.js",
+    repoRoot,
+  );
+  if (typeof parseAnchorFile !== "function" || typeof formatAnchorLine !== "function") {
+    throw new Error("Missing audit anchor exports from @aidevteam/db; run 'pnpm build:packages' first");
+  }
+  return { parseAnchorFile, formatAnchorLine };
+}
+
 export async function loadReleasePolicyLoader(repoRoot = DEFAULT_REPO_ROOT) {
   const mod = await importWorkspaceDist(
     "@aidevteam/db",
