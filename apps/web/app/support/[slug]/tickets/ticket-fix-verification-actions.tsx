@@ -33,6 +33,7 @@ export const FIX_VERIFICATION_INVALID_REASON_LABELS: Record<
 > = {
   not_fixed: "Đã có quyết định mới hơn là chưa sửa xong hoặc ticket đã được mở lại.",
   deployment_withdrawn: "Bản deploy gắn với xác nhận này đã bị rút lại (withdrawn).",
+  older_release_deployed: "Bản đang chạy là phiên bản cũ hơn bản đã được xác nhận.",
   verification_before_deploy: "Thời điểm xác nhận sớm hơn thời điểm deploy.",
 };
 

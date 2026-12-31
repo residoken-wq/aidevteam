@@ -156,11 +156,15 @@ export function computeTicketSla(input: SupportTicketSlaInput): SupportTicketSla
   const updateIntervalMs = targets.update_interval_minutes * MINUTE_MS;
   const firstDueMs = createdMs + firstIntervalMs;
 
-  const sortedResponseMs = parsed.responses.map((ts) => Date.parse(ts)).sort((a, b) => a - b);
+  const effectiveCloseMs = isClosed ? (closedMs ?? nowMs) : null;
+
+  // The clock stops at closing: a message published later (such as the "closed" notice) is not a response.
+  const sortedResponseMs = parsed.responses
+    .map((ts) => Date.parse(ts))
+    .filter((ms) => effectiveCloseMs === null || ms <= effectiveCloseMs)
+    .sort((a, b) => a - b);
   const firstRespMs = sortedResponseMs.length > 0 ? sortedResponseMs[0]! : null;
   const lastRespMs = sortedResponseMs.length > 0 ? sortedResponseMs[sortedResponseMs.length - 1]! : null;
-
-  const effectiveCloseMs = isClosed ? (closedMs ?? nowMs) : null;
 
   let firstResponse: SupportTicketSlaFirstResponse;
   if (firstRespMs !== null) {

@@ -739,16 +739,16 @@ export class DocsDraftService {
       if (digest === null || row.reviewed_digest !== digest) {
         throw new TransitionRefused(409, "docs_draft_review_stale", state);
       }
-      const blocked = await this.publishBlockers(client, row);
-      if (blocked.length > 0) {
-        throw new TransitionRefused(409, "docs_publish_blocked", { blocked });
-      }
-
-      // The project row lock serialises the version number between drafts of the same release.
+      // The project row lock serialises the version number between drafts of the same release. Deployment records
+      // and withdrawals take it too, so the evidence read below cannot change before this commits.
       await client.query("SELECT 1 FROM projects WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE", [
         projectId,
         orgId,
       ]);
+      const blocked = await this.publishBlockers(client, row);
+      if (blocked.length > 0) {
+        throw new TransitionRefused(409, "docs_publish_blocked", { blocked });
+      }
       const publication = await client.query<{ version: number }>(
         `INSERT INTO docs_publications (
            org_id, project_id, draft_id, release_version, version, content_digest,

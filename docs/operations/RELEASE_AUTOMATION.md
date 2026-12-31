@@ -207,7 +207,7 @@ bash tests/deploy/test_release.sh
 
 ### 5.2 Bản ghi deploy (DEPLOY-REC-1)
 
-Bảng `deployment_records` (migration `0067_deployment_records`) chỉ ghi thêm: trigger chặn UPDATE, DELETE và TRUNCATE. Hiện chỉ việc xuất bản tài liệu dùng bảng này (`DOC_ARTIFACTS.md` §0).
+Bảng `deployment_records` (migration `0067_deployment_records`) chỉ ghi thêm: trigger chặn UPDATE, DELETE và TRUNCATE. Hai chức năng dùng bảng này: xuất bản tài liệu (`DOC_ARTIFACTS.md` §0) và thông báo "đã sửa" cho ticket CSKH (`SUPPORT_STATUS_FEEDBACK.md` §6). Quên `withdraw` sau khi rollback tay thì cả hai vẫn coi bản đã gỡ là đang chạy.
 
 > **Quy trình 3 bước hiện chưa ghi bản ghi nào.** `release-run.sh` gọi `release.sh --manual-approval`, chế độ này không có biên nhận gate. Bản ghi chỉ xuất hiện khi `release.sh` chạy với đủ 5 khoá gate. Chuyển `release-run.sh` sang chế độ gate là quyết định của Owner.
 
