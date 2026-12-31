@@ -157,7 +157,11 @@ export const auditEvents = pgTable("audit_events", {
   /** Must already be redacted (no tokens, emails, phone numbers, national ids). */
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   occurredAt: ts("occurred_at").notNull().defaultNow(),
-});
+}, (t) => [
+  index("audit_events_deploy_gate_idx")
+    .on(t.targetId, t.id)
+    .where(sql`${t.action} = 'release.deploy_gate_checked'`),
+]);
 
 /** P1-08D: hash chain over append-only tables. Written only by audit-seal.ts; append-only by trigger. */
 export const auditSeals = pgTable(
@@ -209,6 +213,7 @@ export const releaseApprovals = pgTable(
   },
   (t) => [
     unique("release_approvals_source_comment_id_unique").on(t.sourceCommentId),
+    unique("release_approvals_id_project_org_unique").on(t.id, t.projectId, t.orgId),
     foreignKey({
       name: "release_approvals_project_same_org_fk",
       columns: [t.projectId, t.orgId],
@@ -2253,11 +2258,59 @@ export const docsPublications = pgTable(
   ],
 );
 
+/** DEPLOY-REC-1: append-only by trigger. Only the newest row (highest seq) of a project can be the live release. */
+export const deploymentRecords = pgTable(
+  "deployment_records",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity().unique(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    kind: text("kind", { enum: ["deployed", "withdrawn"] }).notNull(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    targetSha: text("target_sha"),
+    apiImage: text("api_image"),
+    webImage: text("web_image"),
+    pipelineRunId: text("pipeline_run_id"),
+    approvalReceiptId: uuid("approval_receipt_id"),
+    /** audit_events.id of the passed gate check; no foreign key on purpose. */
+    gateCheckId: bigint("gate_check_id", { mode: "number" }).unique(),
+    healthOutcome: text("health_outcome", { enum: ["passed"] }),
+    smokeOutcome: text("smoke_outcome", { enum: ["passed"] }),
+    publicSmokeOutcome: text("public_smoke_outcome", { enum: ["passed", "skipped", "not_configured"] }),
+    deployedAt: ts("deployed_at"),
+    withdrawnReason: text("withdrawn_reason", { enum: ["rollback", "manual_release", "other"] }),
+    actorGithubUserId: bigint("actor_github_user_id", { mode: "number" }),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "deployment_records_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "deployment_records_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
+    foreignKey({
+      name: "deployment_records_receipt_same_project_fk",
+      columns: [t.approvalReceiptId, t.projectId, t.orgId],
+      foreignColumns: [releaseApprovals.id, releaseApprovals.projectId, releaseApprovals.orgId],
+    }),
+    index("deployment_records_org_project_seq_idx").on(t.orgId, t.projectId, t.seq.desc()),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   audit_seals: auditSeals,
+  deployment_records: deploymentRecords,
   docs_drafts: docsDrafts,
   docs_publications: docsPublications,
   epics,

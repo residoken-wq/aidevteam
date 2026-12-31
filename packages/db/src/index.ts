@@ -42,6 +42,15 @@ export {
   type AuditSealOptions,
   type AuditSealResult,
 } from "./audit-seal";
+export {
+  findCurrentDeployment,
+  listDeployments,
+  recordDeployment,
+  withdrawDeployment,
+  type CurrentDeployment,
+  type DeploymentRecordArgs,
+  type RecordDeploymentOutcome,
+} from "./deployment-records";
 export { AuditSealError, type AuditSealErrorCode } from "./audit-seal-canon";
 export type { Pool, PoolClient } from "pg";
 export {
