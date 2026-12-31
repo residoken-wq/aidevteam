@@ -35,6 +35,16 @@ describe("RunDetail component (AC-8)", () => {
     expect(html).not.toContain("Đã ngừng thử lại");
   });
 
+  it("shows auto-refresh only while the run is active (P4-07B)", () => {
+    const render = (run: Run) => renderToStaticMarkup(createElement(RunDetail, { run, canCancel: false }));
+    expect(render(baseRun)).toContain("Tự cập nhật mỗi 5 giây");
+    expect(render({ ...baseRun, status: "RUNNING" })).toContain("Tự cập nhật mỗi 5 giây");
+    expect(render({ ...baseRun, status: "RUNNING", executionMode: "assisted" })).toContain("Tự cập nhật mỗi 15 giây");
+    for (const status of ["SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"] as const) {
+      expect(render({ ...baseRun, status })).not.toContain("run-auto-refresh");
+    }
+  });
+
   it("renders retry info with link to previous run when retryOf is present", () => {
     const retriedRun: Run = {
       ...baseRun,
