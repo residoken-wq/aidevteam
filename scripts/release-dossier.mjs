@@ -10,6 +10,8 @@
  * - Git inspection via `git ls-tree` / `git show` / `git diff` using execFileSync with argv array (no shell).
  * - Validates `--window` against `policies/approval-policy.yaml` via `@aidevteam/db` policy loader and `--expected-flags` against `deploy/release.sh`.
  * - Never reads `.env` or secrets, never prints Authorization headers, never writes outside `--out` inside repo.
+ * - Prints the advisory `evaluateGoNoGo` result (P10-05B). What this script cannot read is passed as unknown, so the draft
+ *   is NO_GO; a human decides. The result never changes `manifest.json`, its digest, the commands or the exit code.
  * - Fails closed (`BLOCKED: ...`, exit 1, no files written) if `ci` or `build-image` is missing/unsuccessful or digests are missing/invalid.
  */
 import { execFileSync } from "node:child_process";
@@ -72,6 +74,109 @@ export async function loadReleaseManifestContracts(repoRoot = DEFAULT_REPO_ROOT)
     throw new Error("Missing release manifest exports from @aidevteam/contracts");
   }
   return { parseReleaseManifest, computeReleaseManifestDigest, EFFECTIVE_POLICY_VERSION };
+}
+
+export async function loadGoNoGoEvaluator(repoRoot = DEFAULT_REPO_ROOT) {
+  const contracts = await importWorkspaceDist("@aidevteam/contracts", "packages/contracts/dist/index.js", repoRoot);
+  if (typeof contracts.evaluateGoNoGo !== "function") {
+    throw new Error("Missing evaluateGoNoGo export from @aidevteam/contracts; run 'pnpm build:packages'");
+  }
+  return contracts.evaluateGoNoGo;
+}
+
+/** Placeholder trigger: the input schema has no "unknown" for high risk, and an empty list would mean "none found". */
+export const HIGH_RISK_NOT_ASSESSED = "not_assessed_by_release_dossier";
+
+/**
+ * Builds the `evaluateGoNoGo` input from what the dossier really read. Everything else is null/false (P10-05B):
+ * the registered digest, the opened train and the backup evidence are in the production DB/VPS, and high-risk triggers
+ * and exceptions are human decisions.
+ */
+export function buildGoNoGoInput({
+  manifest,
+  manifestDigest,
+  ciRunId,
+  ciCheckRun,
+  buildRunId,
+  buildCheckRuns,
+  prevMigrations,
+  currMigrations,
+  prevImages,
+}) {
+  const ci = [];
+  const addRun = (workflow, runId, checkRuns) => {
+    const shas = checkRuns.map((cr) => cr?.head_sha);
+    // Without the SHA reported by GitHub the run is left out, so the evaluator reports `ci_missing`.
+    if (shas.some((sha) => typeof sha !== "string")) return;
+    const failed = checkRuns.find((cr) => cr.conclusion !== "success");
+    ci.push({
+      workflow,
+      run_id: runId,
+      head_sha: shas.find((sha) => sha !== manifest.target_sha) ?? manifest.target_sha,
+      conclusion: (failed ?? checkRuns[0]).conclusion,
+    });
+  };
+  addRun("ci", ciRunId, [ciCheckRun]);
+  addRun("build-image", buildRunId, buildCheckRuns);
+
+  const sameMigrations = [...new Set(prevMigrations)].sort().join() === [...new Set(currMigrations)].sort().join();
+  return {
+    manifest,
+    manifest_digest_claimed: manifestDigest,
+    registered_digest: null,
+    ci,
+    evidence: {
+      // The generated plan names the images to go back to only when the previous build was readable.
+      rollback_plan_present: Boolean(prevImages?.api && prevImages?.web),
+      backup_plan_present: false,
+      migrations_additive: sameMigrations ? true : null,
+      high_risk_triggers: [HIGH_RISK_NOT_ASSESSED],
+      high_risk_acknowledged: false,
+    },
+    exceptions: [],
+    train: null,
+  };
+}
+
+const GO_NO_GO_REASON_NOTES = {
+  manifest_not_registered: "Script không đọc DB production nên không biết digest đã đăng ký chưa. Bước 1 (`release-prepare.sh`, mục A8) đăng ký manifest.",
+  train_missing: "Script không đọc DB nên không biết release train đã mở chưa. `--window` chỉ là khung dự kiến.",
+  backup_plan_missing: "Chưa có bằng chứng backup trước migrate. §7 chỉ là văn bản mẫu.",
+  high_risk_not_acknowledged: "Script không phân loại rủi ro cao. Người duyệt đối chiếu danh mục trong policy và xác nhận.",
+  migrations_unknown: "Danh sách migration thay đổi so với bản trước, script chưa kiểm tính additive. Chạy `pnpm migration:compat`.",
+  rollback_plan_missing: "Không đọc được image của bản trước nên kế hoạch rollback ở §7 còn thiếu.",
+};
+
+export function describeGoNoGo(result) {
+  return {
+    ...result,
+    advisory: true,
+    missing: result.reasons.map((reason) => ({
+      reason,
+      note: GO_NO_GO_REASON_NOTES[reason] ?? "Xem `docs/operations/GO_NO_GO.md` §3.",
+    })),
+    not_evaluated: ["approval_uat", "approval_production"],
+  };
+}
+
+function renderGoNoGoSection(goNoGo) {
+  const rows =
+    goNoGo.missing.length > 0
+      ? goNoGo.missing.map(({ reason, note }) => `| \`${reason}\` | ${note} |`).join("\n")
+      : "| (không có) | — |";
+  return `
+## 9. Go/No-Go (gợi ý, người quyết định)
+
+Kết quả \`evaluateGoNoGo\` lúc soạn nháp: **\`${goNoGo.verdict}\`**
+
+- Đây chỉ là gợi ý. Kết quả này **không** phải approval, không thay gate lúc deploy; Owner là người quyết định.
+- Những gì script không đọc được đều tính là chưa có, nên \`NO_GO\` ở bản nháp là bình thường.
+- Approval UAT và production: **chưa có** ở bản nháp. \`evaluateGoNoGo\` không xét approval; \`admin release gate\` kiểm approval production lúc deploy.
+
+| Lý do / còn thiếu | Giải thích |
+|---|---|
+${rows}
+`;
 }
 
 export async function loadReleasePolicyLoader(repoRoot = DEFAULT_REPO_ROOT) {
@@ -589,6 +694,7 @@ function renderReleaseManifestMarkdown({
   rollbackPlan,
   jsonDigest,
   policyVersion,
+  goNoGo,
   operatorCommands = null,
 }) {
   const prevShort = prevSha.slice(0, 7);
@@ -679,7 +785,7 @@ Digest dùng để duyệt (D-2026-12-06-02) là digest của \`manifest.json\` 
 \`\`\`text
 ${jsonDigest}
 \`\`\`
-`;
+${renderGoNoGoSection(goNoGo)}`;
 }
 
 export async function runReleaseDossier({
@@ -752,8 +858,10 @@ export async function runReleaseDossier({
   };
 
   let contracts;
+  let evaluateGoNoGo;
   try {
     contracts = await loadReleaseManifestContracts(repoRoot);
+    evaluateGoNoGo = await loadGoNoGoEvaluator(repoRoot);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Failed to load contracts";
     stderr.write(`Contract error: ${msg}\n`);
@@ -844,9 +952,11 @@ export async function runReleaseDossier({
   }
 
   let migrations;
+  let prevMigrations;
+  let currMigrations;
   try {
-    const prevMigrations = listMigrationsAtSha(args.prevSha, repoRoot);
-    const currMigrations = listMigrationsAtSha(args.sha, repoRoot);
+    prevMigrations = listMigrationsAtSha(args.prevSha, repoRoot);
+    currMigrations = listMigrationsAtSha(args.sha, repoRoot);
     migrations = computeNewMigrations(prevMigrations, currMigrations);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "git ls-tree error";
@@ -898,6 +1008,22 @@ export async function runReleaseDossier({
   const jsonDigest = contracts.computeReleaseManifestDigest(parsed.manifest);
   const manifestJsonText = `${JSON.stringify(parsed.manifest, null, 2)}\n`;
   const manifestJsonBytes = Buffer.from(manifestJsonText, "utf8");
+
+  const goNoGo = describeGoNoGo(
+    evaluateGoNoGo(
+      buildGoNoGoInput({
+        manifest: parsed.manifest,
+        manifestDigest: jsonDigest,
+        ciRunId,
+        ciCheckRun: ciCr,
+        buildRunId,
+        buildCheckRuns: [buildApiCr, buildWebCr],
+        prevMigrations,
+        currMigrations,
+        prevImages,
+      }),
+    ),
+  );
 
   let operatorCommands = null;
   if (args.operatorOptions && loadedPolicy) {
@@ -964,6 +1090,7 @@ export async function runReleaseDossier({
     rollbackPlan,
     jsonDigest,
     policyVersion: contracts.EFFECTIVE_POLICY_VERSION,
+    goNoGo,
     operatorCommands,
   });
   const manifestDigest = jsonDigest;
@@ -990,6 +1117,7 @@ export async function runReleaseDossier({
           pipeline_runs: parsed.manifest.pipeline_runs,
           pull_requests: parsed.manifest.pull_requests,
           migrations: parsed.manifest.migrations,
+          go_no_go: goNoGo,
           files: {
             manifest_json: manifestJsonPath,
             release_manifest_md: manifestMdPath,
@@ -1002,6 +1130,10 @@ export async function runReleaseDossier({
   } else {
     stdout.write(`Wrote ${manifestJsonPath}\n`);
     stdout.write(`Wrote ${manifestMdPath}\n`);
+    stdout.write(`go_no_go=${goNoGo.verdict} (advisory, a human decides)\n`);
+    for (const { reason } of goNoGo.missing) {
+      stdout.write(`go_no_go_reason=${reason}\n`);
+    }
     stdout.write(`manifest_digest=${manifestDigest} json_digest=${jsonDigest}\n`);
   }
   return 0;
