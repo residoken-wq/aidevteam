@@ -49,7 +49,7 @@ Nguyên tắc giữ nguyên:
 ### Phiên bản cấu hình agent khi run đang chạy (P2-05C)
 
 - Khi run chuyển sang `RUNNING`, `agent_runs.agent_config_version_id` ghi lại phiên bản cấu hình agent tại thời điểm claim. Trong lúc run chạy, cả 4 điểm đọc runtime (`CodingAdapterResolver.runBinding`, `ClaudeCodingAdapter`, `loadCodingRunContext` dùng cho `WorkerRunService` / `CodingRunner`, và `/llm-proxy` `authenticate`) đều lấy `model` và `provider_account_id` từ `agent_config_versions` (join theo `id` và `org_id`), kể cả khi giá trị trong phiên bản là `NULL` (không dùng `COALESCE` fallback sang `agents`). Run cũ chưa có `agent_config_version_id` vẫn đọc từ `agents`.
-- **Hệ quả vận hành:** sửa `model` hoặc đổi `provider_account_id` của agent không ảnh hưởng đến run đang chạy (chỉ áp dụng cho run mới hoặc lần claim sau). Các kiểm tra an toàn (`usage_mode`, `license_status`, `archived_at` của tài khoản provider, thu hồi token/secret, agent bị tắt/lưu trữ) vẫn đọc trạng thái hiện tại: muốn dừng ngay hoặc cắt quyền truy cập của run đang chạy thì phải huỷ run hoặc khoá/lưu trữ/chuyển `usage_mode = assisted`/thu hồi secret của tài khoản provider.
+- **Hệ quả vận hành:** sửa `model` hoặc đổi `provider_account_id` của agent không ảnh hưởng đến run đang chạy (chỉ áp dụng cho run mới hoặc lần claim sau). Các kiểm tra an toàn (`usage_mode`, `license_status`, `archived_at` của tài khoản provider, thu hồi token/secret) vẫn đọc trạng thái hiện tại. Tắt hoặc lưu trữ **agent** chỉ chặn lúc dispatch, không dừng run đang chạy. Muốn dừng ngay hoặc cắt quyền truy cập của run đang chạy thì phải huỷ run hoặc khoá/lưu trữ/chuyển `usage_mode = assisted`/thu hồi secret của tài khoản provider.
 
 ## 3. Chia phần (mỗi phần một PR, Owner review)
 
