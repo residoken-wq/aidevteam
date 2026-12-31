@@ -235,6 +235,11 @@ import {
   SupportAdminTicketDetailSchema,
 } from "./support-ticket-duplicate-link";
 import {
+  SupportTicketFixVerificationCreateResponseSchema,
+  SupportTicketFixVerificationCreateSchema,
+  SupportTicketFixVerificationGetResponseSchema,
+} from "./support-ticket-fix-verification";
+import {
   SupportTicketHotfixLinkCreateSchema,
   SupportTicketHotfixLinkResponseSchema,
   SupportTicketHotfixUnlinkResponseSchema,
@@ -2765,6 +2770,33 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}/fix-verification",
+    summary: "Get latest fix verification, validity, and eligible deployed releases for a support ticket (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketFixVerificationGetResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/fix-verification",
+    summary: "Record a human post-deploy fix verification (fixed or not_fixed) on a bug ticket (org_admin or maintainer with task:write; append-only, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketFixVerificationCreateSchema,
+    responses: {
+      201: SupportTicketFixVerificationCreateResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 
