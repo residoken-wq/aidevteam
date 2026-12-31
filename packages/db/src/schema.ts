@@ -2130,8 +2130,29 @@ export const docsDrafts = pgTable(
       .references(() => users.id),
     createdAt: ts("created_at").notNull().defaultNow(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    editorUserIds: uuid("editor_user_ids").array().notNull().default(sql`'{}'`),
+    reviewedDigest: text("reviewed_digest"),
+    reviewedBy: uuid("reviewed_by").references(() => users.id),
+    reviewedAt: ts("reviewed_at"),
   },
   (t) => [
+    check("docs_drafts_reviewed_digest_check", sql`${t.reviewedDigest} ~ '^sha256:[0-9a-f]{64}$'`),
+    check(
+      "docs_drafts_review_complete_check",
+      sql`(${t.reviewedDigest} IS NULL AND ${t.reviewedBy} IS NULL AND ${t.reviewedAt} IS NULL) OR (${t.reviewedDigest} IS NOT NULL AND ${t.reviewedBy} IS NOT NULL AND ${t.reviewedAt} IS NOT NULL AND ${t.releaseManifestDigest} IS NOT NULL AND ${t.state} <> 'DRAFT')`,
+    ),
+    check("docs_drafts_editors_no_null_check", sql`array_position(${t.editorUserIds}, NULL) IS NULL`),
+    check(
+      "docs_drafts_reviewer_not_author_check",
+      sql`${t.reviewedBy} IS NULL OR (${t.reviewedBy} <> ${t.createdBy} AND ${t.reviewedBy} <> ALL (${t.editorUserIds}))`,
+    ),
+    unique("docs_drafts_id_project_org_unique").on(t.id, t.projectId, t.orgId),
+    foreignKey({
+      name: "docs_drafts_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
     foreignKey({
       name: "docs_drafts_project_same_org_fk",
       columns: [t.projectId, t.orgId],
@@ -2141,11 +2162,64 @@ export const docsDrafts = pgTable(
   ],
 );
 
+/** P9-05C: append-only record of each published document (trigger `forbid_mutation`). */
+export const docsPublications = pgTable(
+  "docs_publications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    draftId: uuid("draft_id").notNull(),
+    releaseVersion: text("release_version").notNull(),
+    version: integer("version").notNull(),
+    contentDigest: text("content_digest").notNull(),
+    releaseManifestDigest: text("release_manifest_digest").notNull(),
+    targetSha: text("target_sha").notNull(),
+    authorUserIds: uuid("author_user_ids").array().notNull(),
+    reviewerUserId: uuid("reviewer_user_id")
+      .notNull()
+      .references(() => users.id),
+    reviewedAt: ts("reviewed_at").notNull(),
+    publisherUserId: uuid("publisher_user_id")
+      .notNull()
+      .references(() => users.id),
+    publishedAt: ts("published_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("docs_publications_release_version_check", sql`${t.releaseVersion} ~ '^[0-9]+\\.[0-9]+\\.[0-9]+$'`),
+    check("docs_publications_version_check", sql`${t.version} > 0`),
+    check("docs_publications_content_digest_check", sql`${t.contentDigest} ~ '^sha256:[0-9a-f]{64}$'`),
+    check("docs_publications_target_sha_check", sql`${t.targetSha} ~ '^[0-9a-f]{40}$'`),
+    check(
+      "docs_publications_authors_check",
+      sql`cardinality(${t.authorUserIds}) > 0 AND array_position(${t.authorUserIds}, NULL) IS NULL`,
+    ),
+    check("docs_publications_reviewer_not_author_check", sql`${t.reviewerUserId} <> ALL (${t.authorUserIds})`),
+    check("docs_publications_publisher_not_author_check", sql`${t.publisherUserId} <> ALL (${t.authorUserIds})`),
+    foreignKey({
+      name: "docs_publications_draft_same_project_fk",
+      columns: [t.draftId, t.projectId, t.orgId],
+      foreignColumns: [docsDrafts.id, docsDrafts.projectId, docsDrafts.orgId],
+    }),
+    foreignKey({
+      name: "docs_publications_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
+    unique("docs_publications_draft_unique").on(t.draftId),
+    unique("docs_publications_release_version_unique").on(t.projectId, t.releaseVersion, t.version),
+    index("docs_publications_org_project_published_idx").on(t.orgId, t.projectId, t.publishedAt, t.id),
+  ],
+);
+
 export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   docs_drafts: docsDrafts,
+  docs_publications: docsPublications,
   epics,
   fix_loop_escalations: fixLoopEscalations,
   github_check_runs: githubCheckRuns,
