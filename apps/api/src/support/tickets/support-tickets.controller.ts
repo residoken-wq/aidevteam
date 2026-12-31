@@ -4,6 +4,7 @@ import type {
   SupportTicketDuplicateLinkResponse,
   SupportTicketDuplicateUnlinkResponse,
   SupportTicketSeverityDecisionResponse,
+  SupportTicketStatusChangeResponse,
   SupportTicketStatusFeedbackPublishResponse,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
@@ -167,6 +168,30 @@ export class SupportTicketsController {
         userId: actor.userId,
         githubUserId: actor.githubUserId,
         roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/status")
+  @HttpCode(200)
+  async changeTicketStatus(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketStatusChangeResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.changeTicketStatus(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
         permissions: org.permissions,
       },
       productId,
