@@ -35,14 +35,15 @@ CREATE TRIGGER agent_config_versions_no_truncate
   BEFORE TRUNCATE ON agent_config_versions
   FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
 
--- Backfill existing agents as version 1.
+-- Backfill existing agents as version 1. created_at is the migration time, not the agent's: earlier edits were
+-- never recorded, so this is only known to be the configuration as of now.
 INSERT INTO agent_config_versions (
   org_id, agent_id, version, name, title, model, provider_account_id,
-  description, capabilities, max_active_tasks, created_at
+  description, capabilities, max_active_tasks
 )
 SELECT
   org_id, id, 1, name, title, model, provider_account_id,
-  description, capabilities, max_active_tasks, created_at
+  description, capabilities, max_active_tasks
 FROM agents;
 
 -- Record a new immutable version on agent INSERT and on UPDATE when any config column actually changes.

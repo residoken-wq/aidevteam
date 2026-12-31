@@ -174,7 +174,7 @@ describe("P2-05B agent config versions & run claim attribution", { timeout: 60_0
     await pool?.end();
   });
 
-  it("GET /agents/:id/versions returns paginated newest-first history with providerAccountName, never secret_ref, and enforces RBAC + cross-org 404", async () => {
+  it("GET /agents/:id/versions returns paginated newest-first history without provider account name or secret_ref, and enforces RBAC + cross-org 404", async () => {
     await write("post", "/agents", "maintA")
       .send({
         slug: "hist-agent",
@@ -215,7 +215,6 @@ describe("P2-05B agent config versions & run claim attribution", { timeout: 60_0
       title: "Lead Engineer",
       model: null,
       providerAccountSlug: "pa-ver-a",
-      providerAccountName: "Provider Ver Alpha",
       description: "Updated desc",
       capabilities: ["backend"],
       maxActiveTasks: 5,
@@ -224,7 +223,6 @@ describe("P2-05B agent config versions & run claim attribution", { timeout: 60_0
       version: 1,
       title: "Engineer",
       model: "claude-opus-5-5",
-      providerAccountName: "Provider Ver Alpha",
     });
 
     // Must never contain secret_ref or orgId

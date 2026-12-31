@@ -11,7 +11,7 @@ export function describeVersionChanges(
 ): string {
   if (!previous) {
     if (current.version === 1) {
-      const providerLabel = current.providerAccountName ?? current.providerAccountSlug ?? "—";
+      const providerLabel = current.providerAccountSlug ?? "—";
       const capsLabel = current.capabilities.length > 0 ? current.capabilities.join(", ") : "—";
       const parts = [
         `Tên: ${current.name}`,
@@ -24,7 +24,7 @@ export function describeVersionChanges(
       if (current.description) {
         parts.push(`Mô tả: ${current.description}`);
       }
-      return `Khởi tạo (${parts.join("; ")})`;
+      return `Bản đầu được lưu (${parts.join("; ")})`;
     }
     return "Không có bản trước trong trang này";
   }
@@ -40,11 +40,10 @@ export function describeVersionChanges(
     changes.push(`Model: ${previous.model ?? "(mặc định)"} → ${current.model ?? "(mặc định)"}`);
   }
   if (
-    current.providerAccountSlug !== previous.providerAccountSlug ||
-    current.providerAccountName !== previous.providerAccountName
+    current.providerAccountSlug !== previous.providerAccountSlug
   ) {
-    const prevProvider = previous.providerAccountName ?? previous.providerAccountSlug ?? "—";
-    const nextProvider = current.providerAccountName ?? current.providerAccountSlug ?? "—";
+    const prevProvider = previous.providerAccountSlug ?? "—";
+    const nextProvider = current.providerAccountSlug ?? "—";
     changes.push(`Tài khoản provider: ${prevProvider} → ${nextProvider}`);
   }
   const prevCaps = previous.capabilities.join(", ");
@@ -127,6 +126,7 @@ export function AgentVersionHistory({
             <select
               aria-label="Chọn agent xem lịch sử cấu hình"
               value={selectedSlug}
+              disabled={loading}
               onChange={(e) => void loadVersions(e.target.value)}
               data-testid="agent-history-select"
             >

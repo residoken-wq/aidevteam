@@ -46,7 +46,6 @@ interface VersionRow {
   title: string | null;
   model: string | null;
   provider_account_slug: string | null;
-  provider_account_name: string | null;
   description: string | null;
   capabilities: string[];
   max_active_tasks: number;
@@ -60,7 +59,6 @@ const toVersionDto = (r: VersionRow): AgentConfigVersion => ({
   title: r.title,
   model: r.model,
   providerAccountSlug: r.provider_account_slug,
-  providerAccountName: r.provider_account_name,
   description: r.description,
   capabilities: r.capabilities ?? [],
   maxActiveTasks: r.max_active_tasks,
@@ -133,7 +131,7 @@ export class AgentsController {
     const agent = await this.findByIdOrSlug(this.pool, orgId, id);
     const r = await this.pool.query<VersionRow>(
       `SELECT v.id, v.version, v.name, v.title, v.model,
-              pa.slug AS provider_account_slug, pa.name AS provider_account_name,
+              pa.slug AS provider_account_slug,
               v.description, v.capabilities, v.max_active_tasks, v.created_at
          FROM agent_config_versions v
          LEFT JOIN provider_accounts pa ON pa.id = v.provider_account_id AND pa.org_id = v.org_id

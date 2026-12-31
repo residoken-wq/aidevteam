@@ -141,7 +141,6 @@ describe("agent contracts", () => {
       title: "Senior Engineer",
       model: "claude-opus-5-5",
       providerAccountSlug: "claude-main",
-      providerAccountName: "Claude Main",
       description: "Works on API",
       capabilities: ["backend", "sql"],
       maxActiveTasks: 5,

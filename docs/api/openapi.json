@@ -730,12 +730,6 @@
                               "null"
                             ]
                           },
-                          "providerAccountName": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
                           "description": {
                             "type": [
                               "string",
@@ -765,7 +759,6 @@
                           "title",
                           "model",
                           "providerAccountSlug",
-                          "providerAccountName",
                           "description",
                           "capabilities",
                           "maxActiveTasks",

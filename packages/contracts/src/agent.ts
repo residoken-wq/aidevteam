@@ -108,7 +108,6 @@ export const AgentConfigVersionSchema = z
     title: z.string().nullable(),
     model: z.string().nullable(),
     providerAccountSlug: z.string().nullable(),
-    providerAccountName: z.string().nullable(),
     description: z.string().nullable(),
     capabilities: z.array(SlugSchema),
     maxActiveTasks: z.number().int(),

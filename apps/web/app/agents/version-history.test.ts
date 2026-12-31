@@ -11,7 +11,6 @@ const v1: AgentConfigVersion = {
   title: "Engineer",
   model: "claude-opus-5-5",
   providerAccountSlug: "claude-main",
-  providerAccountName: "Claude Main",
   description: "Builds APIs",
   capabilities: ["backend"],
   maxActiveTasks: 3,
@@ -32,10 +31,10 @@ const v2: AgentConfigVersion = {
 describe("AgentVersionHistory & describeVersionChanges (P2-05B)", () => {
   it("describes initial version and field-by-field diffs in plain text", () => {
     const initText = describeVersionChanges(v1, undefined);
-    expect(initText).toContain("Khởi tạo");
+    expect(initText).toContain("Bản đầu được lưu");
     expect(initText).toContain("Tên: Backend Dev");
     expect(initText).toContain("Model: claude-opus-5-5");
-    expect(initText).toContain("Tài khoản provider: Claude Main");
+    expect(initText).toContain("Tài khoản provider: claude-main");
 
     const diffText = describeVersionChanges(v2, v1);
     expect(diffText).toContain("Chức danh: Engineer → Senior Engineer");
