@@ -89,7 +89,29 @@ exit 0
   if ($r.Code -ne 0 -and $r.Out -match 'private key') { Ok 'refuses age private key in DestDir' } else { Bad 'refuses age private key in DestDir' $r.Out }
   Remove-Item -LiteralPath (Join-Path $dest 'key.txt')
 
-  # 7. Parameter validation.
+  # 7. P1-08F: audit anchors are pulled, never replaced and never removed by retention.
+  $anchor = 'aidevteam-20261130T193000Z.anchor.jsonl.age'
+  Add-Remote $anchor $enc $null
+  Set-Content -LiteralPath (Join-Path $remote 'aidevteam-20261130T193000Z.anchor.jsonl') -Value 'plaintext must never be copied'
+  $r = Run-Pull @{ Keep = 1 }
+  if ($r.Code -eq 0 -and $r.Out -match 'anchors=1' -and (Test-Path (Join-Path $dest $anchor)) -and -not (Test-Path (Join-Path $dest 'aidevteam-20261130T193000Z.anchor.jsonl'))) { Ok 'copies encrypted anchors' } else { Bad 'copies encrypted anchors' $r.Out }
+  $r = Run-Pull @{ Keep = 1 }
+  $dumps = @(Get-ChildItem -LiteralPath $dest -File -Filter '*.dump.age')
+  if ($r.Code -eq 0 -and $dumps.Count -eq 1 -and (Test-Path (Join-Path $dest $anchor))) { Ok 'retention never removes anchors' } else { Bad 'retention never removes anchors' $r.Out }
+  $before = (Get-FileHash -LiteralPath (Join-Path $dest $anchor)).Hash
+  Add-Remote $anchor ([Text.Encoding]::ASCII.GetBytes("age-encryption.org/v1`nrewritten-on-the-vps")) $null
+  $r = Run-Pull @{ Keep = 1 }
+  if ($r.Code -eq 0 -and $r.Out -match 'anchors=0' -and $before -eq (Get-FileHash -LiteralPath (Join-Path $dest $anchor)).Hash) { Ok 'an anchor already pulled is never replaced' } else { Bad 'an anchor already pulled is never replaced' $r.Out }
+
+  # 8. A bad anchor fails the run, but new dumps are still copied and old ones still removed.
+  $badAnchor = 'aidevteam-20261206T193000Z.anchor.jsonl.age'
+  Add-Remote $badAnchor ([Text.Encoding]::ASCII.GetBytes('{"format":"aidevteam.audit-anchor.v1"}')) $null
+  Add-Remote 'aidevteam-20261206T193000Z.dump.age' $enc $null
+  $r = Run-Pull @{ Keep = 1 }
+  $dumps = @(Get-ChildItem -LiteralPath $dest -File -Filter '*.dump.age' | ForEach-Object Name)
+  if ($r.Code -eq 1 -and $r.Out -match 'not encrypted' -and ($dumps -join ',') -eq 'aidevteam-20261206T193000Z.dump.age' -and -not (Test-Path (Join-Path $dest $badAnchor)) -and -not (Test-Path (Join-Path $dest "$badAnchor.partial"))) { Ok 'refuses an unencrypted anchor after handling dumps' } else { Bad 'refuses an unencrypted anchor after handling dumps' ($r.Out + ' | ' + ($dumps -join ',')) }
+
+  # 9. Parameter validation.
   $r = Run-Pull @{ RemoteHost = 'bad host;rm' }
   if ($r.Code -ne 0) { Ok 'rejects invalid RemoteHost' } else { Bad 'rejects invalid RemoteHost' $r.Out }
 } finally {
