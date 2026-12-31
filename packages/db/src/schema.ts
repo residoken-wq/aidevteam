@@ -380,6 +380,50 @@ export const agents = pgTable(
   ],
 );
 
+/**
+ * P2-05B (migration 0071): append-only snapshots of agent configuration (never stores secret_ref).
+ * Written by DB trigger on agents INSERT/UPDATE (IS DISTINCT FROM on config columns).
+ */
+export const agentConfigVersions = pgTable(
+  "agent_config_versions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    agentId: uuid("agent_id").notNull(),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    title: text("title"),
+    model: text("model"),
+    providerAccountId: uuid("provider_account_id"),
+    description: text("description"),
+    capabilities: text("capabilities")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    maxActiveTasks: integer("max_active_tasks").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("agent_config_versions_agent_version_unique").on(t.agentId, t.version),
+    unique("agent_config_versions_id_org_unique").on(t.id, t.orgId),
+    foreignKey({
+      name: "agent_config_versions_agent_same_org_fk",
+      columns: [t.agentId, t.orgId],
+      foreignColumns: [agents.id, agents.orgId],
+    }),
+    foreignKey({
+      name: "agent_config_versions_provider_same_org_fk",
+      columns: [t.providerAccountId, t.orgId],
+      foreignColumns: [providerAccounts.id, providerAccounts.orgId],
+    }),
+    index("agent_config_versions_org_agent_version_idx").on(t.orgId, t.agentId, t.version.desc()),
+    check("agent_config_versions_capabilities_len_check", sql`cardinality(${t.capabilities}) <= 20`),
+    check("agent_config_versions_max_active_tasks_range", sql`${t.maxActiveTasks} >= 1 AND ${t.maxActiveTasks} <= 50`),
+  ],
+);
+
 export const milestones = pgTable(
   "milestones",
   {
@@ -605,6 +649,8 @@ export const agentRuns = pgTable(
     fixReviewId: uuid("fix_review_id"),
     // SDK-2a (migration 0058, ADR-013 §2.5): set while a tool approval is pending; the run stays RUNNING.
     awaitingApprovalSince: ts("awaiting_approval_since"),
+    // P2-05B (migration 0071): agent config version captured when the run transitions to RUNNING.
+    agentConfigVersionId: uuid("agent_config_version_id"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
@@ -620,6 +666,11 @@ export const agentRuns = pgTable(
       name: "agent_runs_fix_review_same_org_fk",
       columns: [t.fixReviewId, t.orgId],
       foreignColumns: [prReviews.id, prReviews.orgId],
+    }),
+    foreignKey({
+      name: "agent_runs_agent_config_version_same_org_fk",
+      columns: [t.agentConfigVersionId, t.orgId],
+      foreignColumns: [agentConfigVersions.id, agentConfigVersions.orgId],
     }),
     uniqueIndex("agent_runs_active_or_succeeded_fix_review_uniq")
       .on(t.fixReviewId)
@@ -2388,6 +2439,7 @@ export const deploymentRecords = pgTable(
 );
 
 export const allTables = {
+  agent_config_versions: agentConfigVersions,
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AgentCreateSchema, AgentModelsResponseSchema, AgentUpdateSchema } from "./agent";
+import {
+  AgentConfigVersionListQuerySchema,
+  AgentConfigVersionListResponseSchema,
+  AgentConfigVersionSchema,
+  AgentCreateSchema,
+  AgentModelsResponseSchema,
+  AgentUpdateSchema,
+} from "./agent";
 
 describe("agent contracts", () => {
   it("accepts a full agent and trims name/title", () => {
@@ -124,5 +131,35 @@ describe("agent contracts", () => {
         byProvider: [{ provider: "openai", models: ["gpt-x"], defaultModel: null }],
       }).success,
     ).toBe(false);
+  });
+
+  it("P2-05B: AgentConfigVersion schemas enforce strict fields, omit secretRef and orgId, and validate pagination", () => {
+    const item = {
+      id: "a0000000-0000-4000-a000-000000000001",
+      version: 2,
+      name: "Backend Dev",
+      title: "Senior Engineer",
+      model: "claude-opus-5-5",
+      providerAccountSlug: "claude-main",
+      providerAccountName: "Claude Main",
+      description: "Works on API",
+      capabilities: ["backend", "sql"],
+      maxActiveTasks: 5,
+      createdAt: "2026-12-31T10:00:00.000Z",
+    };
+    expect(AgentConfigVersionSchema.parse(item)).toEqual(item);
+    expect(AgentConfigVersionSchema.safeParse({ ...item, secretRef: "env:X" }).success).toBe(false);
+    expect(AgentConfigVersionSchema.safeParse({ ...item, orgId: "x" }).success).toBe(false);
+    expect(AgentConfigVersionSchema.safeParse({ ...item, version: 0 }).success).toBe(false);
+
+    expect(AgentConfigVersionListQuerySchema.parse({})).toEqual({ limit: 50, offset: 0 });
+    expect(AgentConfigVersionListQuerySchema.safeParse({ limit: 101 }).success).toBe(false);
+    expect(AgentConfigVersionListQuerySchema.safeParse({ org_id: "x" }).success).toBe(false);
+
+    expect(AgentConfigVersionListResponseSchema.parse({ items: [item], limit: 50, offset: 0 })).toEqual({
+      items: [item],
+      limit: 50,
+      offset: 0,
+    });
   });
 });
