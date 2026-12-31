@@ -8,6 +8,11 @@ import { PatchActions } from "./patch-actions";
 import { buildPatchFileName, diffLineClass, isLongPatch, parseDiffLines } from "./patch-diff";
 import { RefreshRunButton } from "./refresh-button";
 
+export function formatAgentConfigVersion(v: Run["agentConfigVersion"] | undefined): string {
+  if (!v) return "Không có dữ liệu";
+  return `v${v.version} · ${v.model ?? "(mặc định)"}`;
+}
+
 export function RunDetail({
   run,
   canCancel,
@@ -123,6 +128,10 @@ export function RunDetail({
           <dt>Worker</dt>
           <dd data-testid="run-worker">
             {run.workerSlug ?? (run.executionMode === "assisted" ? `assisted (${run.assistedTool ?? "—"})` : "—")}
+          </dd>
+          <dt>Cấu hình agent</dt>
+          <dd data-testid="run-agent-config-version">
+            {formatAgentConfigVersion(run.agentConfigVersion)}
           </dd>
           <dt>Lần thử (attempt)</dt>
           <dd data-testid="run-attempt" className="tabular-nums">
