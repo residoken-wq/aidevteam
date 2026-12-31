@@ -164,7 +164,7 @@ Phải có đúng một trong `--dry-run` hoặc `--yes-delete-data`; `--days N`
 - `search_tsv` dùng `to_tsvector('simple', title || ' ' || body_markdown)` và truy vấn dùng `websearch_to_tsquery('simple', $q)` (không thêm extension Postgres như `unaccent` hay `pgvector`).
 - **Không bỏ dấu:** Từ có dấu và không dấu là hai token khác nhau (ví dụ `"đăng nhập"` không khớp `"dang nhap"`).
 - **Không tách từ tiếng Việt:** Cấu hình `simple` tách theo khoảng trắng và dấu câu, nên từ ghép tách thành từng tiếng riêng lẻ; tìm cụm chính xác nên dùng dấu ngoặc kép trong `websearch_to_tsquery` hoặc viết tiêu đề/từ khoá rõ nghĩa.
-- **Chưa có LLM / embedding:** Việc sinh câu trả lời bằng LLM và vector embedding thuộc phạm vi **P8-03B** (chờ quyết định Owner về provider, chi phí và dữ liệu gửi ra ngoài).
+- **Không có embedding:** truy xuất chỉ dùng full-text PostgreSQL. Claude chỉ soạn gợi ý từ kết quả tra cứu, xem §7.3.
 
 ### 7.3 Gợi ý trả lời ticket từ KB đã duyệt (P8-03B, tắt mặc định)
 
