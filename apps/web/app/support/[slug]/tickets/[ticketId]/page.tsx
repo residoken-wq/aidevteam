@@ -103,6 +103,7 @@ export default async function SupportTicketDetailPage({
       statusFeedbackUnavailable={statusFeedbackUnavailable}
       canChangeStatus={canWriteTicket}
       canDecideSeverity={canWriteTicket}
+      canManageHotfix={canWriteTicket}
       canManageDuplicates={canWriteTicket}
       canProposeKbEdit={canProposeKbEdit}
       kbDocuments={kbDocuments}

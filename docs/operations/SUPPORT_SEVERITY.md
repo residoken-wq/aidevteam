@@ -104,6 +104,23 @@ Hàm thuần `computeTicketSla({ severity, status, createdAt, closedAt, response
 - `GET …/suggestions` trả thêm `severity_decision` (quyết định mới nhất hoặc `null`). Trang chi tiết ticket hiển thị quyết định này và form chốt SEV cho người có `task:write`.
 - Không tự động mở hotfix, không gửi thông báo: `hotfix_eligible` chỉ là thông tin hiển thị; hotfix vẫn theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7 với Owner duyệt riêng.
 
+### 4.2 Liên kết ticket SEV1/SEV2 với hotfix đã mở (TICKET-HOTFIX-1)
+
+- Hotfix do operator mở bằng CLI (`admin release hotfix open`, bảng `hotfixes`); gắn ticket không mở, không đổi trạng thái và không duyệt hotfix.
+- Endpoint:
+  - `POST /support/products/{id}/tickets/{ticketId}/hotfix` body `.strict()` `{ incident_id }` (`^INC-\d{8}-\d{3}$`): khoá ticket `FOR UPDATE`, tìm hotfix theo `org_id` + project của ticket + `incident_id` (không thấy → `404`, không lộ hotfix ở project khác).
+  - `DELETE /support/products/{id}/tickets/{ticketId}/hotfix`: gỡ liên kết khi gắn nhầm; không có liên kết → `404`.
+- Quyền & guard: giống `POST …/severity` và `POST …/status` (`support_ticket:read` + `task:write` cho `org_admin`/`maintainer`, kiểm tra project scope `write` và CSRF Origin; `viewer`/`project_member` nhận `403`).
+- Ràng buộc nghiệp vụ:
+  - Chỉ gắn được khi SEV do **người** chốt mới nhất trong `support_ticket_severity_decisions` là `SEV1` hoặc `SEV2` (nếu chưa chốt hoặc là `SEV3`/`SEV4` → `422 severity_not_hotfix_eligible`, không dùng SEV gợi ý);
+  - Ticket đã đóng (`status = 'closed'`) → `409 ticket_closed`;
+  - Hotfix ở trạng thái `CANCELLED` → `409 hotfix_cancelled`;
+  - Ticket không có project → `422 ticket_has_no_project`;
+  - Gắn lại đúng hotfix cũ → `200` (idempotent, không ghi thêm); đã gắn hotfix khác → `409 ticket_hotfix_already_linked`.
+- Lưu trữ & retention: bảng `support_ticket_hotfix_links` (migration `0068`, `UNIQUE (org_id, ticket_id)` — một ticket gắn tối đa một hotfix, một hotfix có nhiều ticket). `support-retention.ts` xoá link cùng ticket quá hạn trước khi xoá ticket (không xoá bản ghi `hotfixes`).
+- Audit trong cùng transaction: `support_ticket.hotfix_linked` và `support_ticket.hotfix_unlinked`, metadata chỉ gồm các ID (`productId`, `ticketId`, `hotfix_id`) và `incident_id`, không chép nội dung ticket.
+- Danh sách và chi tiết ticket quản trị (`GET …/tickets`, `GET …/tickets/{ticketId}`) trả thêm `hotfix: { incident_id, severity, state } | null` (gộp trong truy vấn trang `adminTicketSql`, không N+1); widget `/support/embed/*` không nhận trường này.
+
 ---
 
 ## 5. Giới hạn và ràng buộc an toàn

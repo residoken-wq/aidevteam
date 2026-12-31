@@ -210,6 +210,16 @@ describe("support-ticket contracts (P8-04A)", () => {
           },
         }).success,
       ).toBe(false);
+      expect(
+        SupportEmbedTicketSchema.safeParse({
+          ...base,
+          hotfix: {
+            incident_id: "INC-20261231-001",
+            severity: "SEV1",
+            state: "INCIDENT_CONFIRMED",
+          },
+        }).success,
+      ).toBe(false);
     });
 
     it("exports support-ticket schemas from barrel", () => {

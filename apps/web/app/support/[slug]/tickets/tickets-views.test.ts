@@ -65,6 +65,12 @@ import {
   truncateIdentityRef,
 } from "./tickets-views";
 import {
+  linkTicketHotfix,
+  TICKET_HOTFIX_POLICY_NOTE,
+  TicketHotfixActions,
+  unlinkTicketHotfix,
+} from "./ticket-hotfix-actions";
+import {
   changeTicketStatus,
   TICKET_STATUS_CLOSE_CONFIRM_MESSAGE,
   TicketStatusActions,
@@ -133,6 +139,7 @@ const sampleTicket: SupportAdminTicket = {
     responses: [],
     now: "2026-12-07T01:15:00.000Z",
   }),
+  hotfix: null,
 };
 
 describe("SupportTickets views & permission guards (P8-UI-01)", () => {
@@ -1676,6 +1683,168 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(src).not.toContain("setInterval");
       expect(src).not.toContain("setTimeout");
       expect(src).not.toContain("style={{");
+    });
+  });
+
+  describe("Ticket Hotfix link UI (TICKET-HOTFIX-1)", () => {
+    const linkedHotfix = {
+      incident_id: "INC-20261231-001",
+      severity: "SEV1" as const,
+      state: "INCIDENT_CONFIRMED" as const,
+    };
+
+    it("renders incident_id badge in ticket list when linked and em dash when unlinked", () => {
+      const linkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        id: "33333333-3333-4333-8333-333333333351",
+        hotfix: linkedHotfix,
+      };
+      const unlinkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        id: "33333333-3333-4333-8333-333333333352",
+        hotfix: null,
+      };
+
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: { items: [linkedTicket, unlinkedTicket], limit: 50, offset: 0 },
+          statusFilter: "",
+        }),
+      );
+      expect(html).toContain(`data-testid="ticket-hotfix-badge-${linkedTicket.id}"`);
+      expect(html).toContain("INC-20261231-001");
+      expect(html).not.toContain(`data-testid="ticket-hotfix-badge-${unlinkedTicket.id}"`);
+    });
+
+    it("renders unlinked state for read-only caller vs caller with task:write", () => {
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          canManageHotfix: false,
+        }),
+      );
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-section"');
+      expect(readonlyHtml).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-none"');
+      expect(readonlyHtml).not.toContain('data-testid="ticket-hotfix-form"');
+
+      const writeHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          canManageHotfix: true,
+        }),
+      );
+      expect(writeHtml).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-form"');
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-input"');
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-link-btn"');
+      expect(writeHtml).toContain("Gắn hotfix");
+    });
+
+    it("renders linked state with incident_id, severity, state, and unlink button only when canManageHotfix is true", () => {
+      const linkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        hotfix: linkedHotfix,
+      };
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(TicketHotfixActions, {
+          productId: sampleProduct.id,
+          ticketId: linkedTicket.id,
+          hotfix: linkedTicket.hotfix,
+          canManageHotfix: false,
+        }),
+      );
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-linked"');
+      expect(readonlyHtml).toContain("INC-20261231-001");
+      expect(readonlyHtml).toContain("SEV1");
+      expect(readonlyHtml).toContain("INCIDENT_CONFIRMED");
+      expect(readonlyHtml).not.toContain('data-testid="ticket-hotfix-unlink-btn"');
+
+      const writeHtml = renderToStaticMarkup(
+        createElement(TicketHotfixActions, {
+          productId: sampleProduct.id,
+          ticketId: linkedTicket.id,
+          hotfix: linkedTicket.hotfix,
+          canManageHotfix: true,
+        }),
+      );
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-unlink-btn"');
+      expect(writeHtml).toContain("Gỡ liên kết");
+    });
+
+    it("uses ConfirmDialog without window.confirm or inline style and translates error codes cleanly", async () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, "./ticket-hotfix-actions.tsx"),
+        "utf8",
+      );
+      expect(src).toContain("ConfirmDialog");
+      expect(src).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(src).not.toContain("dangerouslySetInnerHTML");
+      expect(src).not.toContain("window.confirm");
+      expect(src).not.toMatch(/\bconfirm\s*\(/);
+      expect(src).not.toContain("style={{");
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 422,
+          json: async () => ({ message: "severity_not_hotfix_eligible" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "ticket_hotfix_already_linked" }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ticket_id: sampleTicket.id,
+            hotfix_id: "77777777-7777-4777-8777-777777777777",
+            incident_id: "INC-20261231-001",
+            removed: true,
+            requiresHuman: true,
+          }),
+        });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const err422 = await linkTicketHotfix(sampleProduct.id, sampleTicket.id, "INC-20261231-001");
+        expect(err422.ok).toBe(false);
+        if (!err422.ok) expect(err422.error).toContain("SEV1 hoặc SEV2");
+
+        const err409 = await linkTicketHotfix(sampleProduct.id, sampleTicket.id, "INC-20261231-002");
+        expect(err409.ok).toBe(false);
+        if (!err409.ok) expect(err409.error).toContain("đã gắn với một hotfix khác");
+
+        const okDel = await unlinkTicketHotfix(sampleProduct.id, sampleTicket.id);
+        expect(okDel.ok).toBe(true);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("passes canManageHotfix from task:write on SupportTicketDetailPage", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-hotfix-form"');
+      expect(html).toContain(TICKET_HOTFIX_POLICY_NOTE);
     });
   });
 });

@@ -229,11 +229,16 @@ import {
   SupportTicketCreateSchema,
 } from "./support-ticket";
 import {
-  SupportAdminTicketDetailSchema,
   SupportTicketDuplicateLinkPutSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
+  SupportAdminTicketDetailSchema,
 } from "./support-ticket-duplicate-link";
+import {
+  SupportTicketHotfixLinkCreateSchema,
+  SupportTicketHotfixLinkResponseSchema,
+  SupportTicketHotfixUnlinkResponseSchema,
+} from "./support-ticket-hotfix";
 import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
@@ -2729,6 +2734,34 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
     permission: "support_ticket:read",
     responses: {
       200: SupportTicketDuplicateUnlinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/hotfix",
+    summary: "Link a SEV1/SEV2 support ticket to an already-opened hotfix in the same org and project (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketHotfixLinkCreateSchema,
+    responses: {
+      200: SupportTicketHotfixLinkResponseSchema,
+      201: SupportTicketHotfixLinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/support/products/{id}/tickets/{ticketId}/hotfix",
+    summary: "Remove the hotfix link on a support ticket (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketHotfixUnlinkResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,

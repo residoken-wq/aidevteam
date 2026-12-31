@@ -753,6 +753,36 @@ async function assertBasicA11y(page, path) {
         assert.equal(statusRes.status, 403, `Expected 403 for viewer/pm on POST status, got ${statusRes.status}`);
       }
     });
+
+    await step("TICKET-HOTFIX-1: ticket hotfix section shows policy note, validates input, and denies viewer/pm on hotfix API", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      const hfSection = adminPage.getByTestId("ticket-hotfix-section");
+      await hfSection.waitFor();
+      const hfText = await hfSection.innerText();
+      assert.ok(
+        hfText.includes("Hotfix do operator mở bằng CLI; gắn ticket không mở và không duyệt hotfix."),
+        `Missing hotfix policy note: ${hfText}`,
+      );
+      await hfSection.getByTestId("ticket-hotfix-input").fill("INC-20261231-999");
+      await hfSection.getByTestId("ticket-hotfix-link-btn").click();
+      await hfSection.getByTestId("ticket-hotfix-error").waitFor();
+
+      for (const token of [process.env.VIEWER_TOKEN, process.env.PM_TOKEN]) {
+        const hfRes = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/hotfix`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE,
+              cookie: `${COOKIE}=${token}`,
+            },
+            body: JSON.stringify({ incident_id: "INC-20261231-999" }),
+          },
+        );
+        assert.equal(hfRes.status, 403, `Expected 403 for viewer/pm on POST hotfix, got ${hfRes.status}`);
+      }
+    });
   } finally {
     await browser.close();
   }
