@@ -813,6 +813,59 @@ describe("Release Approval Verification Service Integration (P6-05 Phần D)", {
     expect(notifications).toHaveLength(0);
   });
 
+  it("7b: a verification that lost its lease records nothing, and the retry records receipt, audit and notification", async () => {
+    const commentId = 7433253417;
+    const createdAt = "2026-12-05T06:18:27Z";
+    await postIssueCommentWebhook({
+      repoId: LINKED_REPO_ID,
+      repoFullName: LINKED_REPO_FULL_NAME,
+      commentId,
+      body: `/approve-uat ${manifestDigest}`,
+    });
+    await new GithubSyncService(pool).processBatch(10);
+
+    const notifications: ApprovalNotificationEvent[] = [];
+    let loseLease = true;
+    const fetchFn = fakeGithubFetch(async () => {
+      if (loseLease) {
+        // What the expired-lease sweep does while this worker is still waiting for GitHub.
+        await pool.query(
+          "UPDATE release_approval_verifications SET state = 'pending', lease_until = NULL WHERE comment_id = $1",
+          [commentId],
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: commentId,
+          html_url: `https://github.com/${LINKED_REPO_FULL_NAME}/pull/105#issuecomment-${commentId}`,
+          body: `/approve-uat ${manifestDigest}`,
+          user: { id: OWNER_GITHUB_ID, type: "User", login: "test-user-01" },
+          created_at: createdAt,
+          updated_at: createdAt,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const verifyService = buildVerifyService({ fetchFn, notifications });
+    const receipts = () =>
+      pool.query<{ id: string }>("SELECT id FROM release_approvals WHERE source_comment_id = $1", [commentId]);
+
+    await verifyService.processBatch(1);
+    expect((await receipts()).rows).toHaveLength(0);
+    expect(notifications).toHaveLength(0);
+
+    loseLease = false;
+    await verifyService.processBatch(1);
+    const rows = (await receipts()).rows;
+    expect(rows).toHaveLength(1);
+    const audit = await pool.query(
+      "SELECT 1 FROM audit_events WHERE action = 'release.approval_recorded' AND target_id = $1",
+      [rows[0]!.id],
+    );
+    expect(audit.rowCount).toBe(1);
+    expect(notifications).toHaveLength(1);
+  });
+
   it("12: when flag is disabled, loop does not start and processor only enqueues pending without calling GitHub", async () => {
     const workerCfg = loadWorkerConfig({ DATABASE_URL: process.env.TEST_DATABASE_URL! });
     expect(workerCfg.releaseApprovalVerify?.enabled).toBe(false);

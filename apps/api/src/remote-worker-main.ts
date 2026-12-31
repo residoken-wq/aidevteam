@@ -2,6 +2,7 @@ import { Logger } from "@nestjs/common";
 import { redact } from "@aidevteam/contracts";
 import { runTestCommands } from "@aidevteam/worker-runtime";
 import { loadRemoteWorkerConfig, readWorkerToken } from "./remote-worker-config";
+import type { CodingRunnerOptions } from "./runs/coding-runner";
 import type { MockRunner } from "./runs/mock-runner";
 import { createRemoteCodingRunner, RemoteRunQueue } from "./runs/remote/remote-worker";
 import { createConfiguredSdkRunner } from "./runs/remote/sdk-loader";
@@ -23,9 +24,8 @@ async function main(): Promise<void> {
     sdkAgentEnabled: config.sdkAgent.enabled,
   });
   const sandbox = config.testSandbox;
-  const runTests = sandbox
-    ? (input: { runId: string; workspacePath: string; commands: string[][] }) =>
-        runTestCommands({ config: sandbox, ...input })
+  const runTests: CodingRunnerOptions["runTests"] = sandbox
+    ? (input) => runTestCommands({ config: sandbox, ...input })
     : undefined;
   const codingRunner = createRemoteCodingRunner(queue, client, {
     repoRoot: config.repoRoot,

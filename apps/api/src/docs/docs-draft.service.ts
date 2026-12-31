@@ -141,6 +141,29 @@ interface MergedPullRequestRow {
   gh_updated_at: Date;
 }
 
+interface ReleaseManifestRow {
+  digest: string;
+  release_version: string;
+  target_sha: string;
+  canonical_json: string;
+}
+
+/** Same rule as ReleaseManifestV1Schema.pull_requests, except an empty list is not usable here. */
+const ManifestPullRequestsSchema = z.object({
+  pull_requests: z.array(z.number().int().positive().max(2_147_483_647)).min(1).max(500),
+});
+
+function parseManifestPullRequests(canonicalJson: string): number[] | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(canonicalJson);
+  } catch {
+    return null;
+  }
+  const parsed = ManifestPullRequestsSchema.safeParse(raw);
+  return parsed.success ? parsed.data.pull_requests : null;
+}
+
 const DRAFT_COLUMNS = `d.id, d.org_id, d.project_id, p.slug AS project_slug,
   d.release_version, d.target_sha, d.state, d.content, d.model, d.usage_id,
   d.content_truncated, d.created_by, d.created_at, d.updated_at`;
@@ -232,8 +255,18 @@ export class DocsDraftService {
     // 3. Resolve Anthropic key (usage_mode must be 'api', strictly org-scoped, no cross-org fallback).
     const resolvedKey = await this.resolveProviderKey(orgId, actor, input.providerAccountId ?? null);
 
-    // 4. Load org/project-scoped DB inputs (manifest + merged PRs) and template headings.
-    const mergedPrs = await this.loadMergedPullRequests(orgId, projectId, input);
+    // 4. Bind to a registered manifest, then load only its merged PRs (org/project-scoped) and
+    // template headings. Rejections here happen before any budget reservation or provider call.
+    const manifest = await this.resolveReleaseManifest(orgId, projectId, actor, input);
+    const mergedPrs = await this.loadMergedPullRequests(orgId, projectId, manifest.pullRequests);
+    if (mergedPrs.length === 0) {
+      // Nothing to write about: a paid call here could only produce invented content.
+      return this.rejectManifest(orgId, actor, "release_manifest_prs_not_synced");
+    }
+    const foundPrNumbers = new Set(mergedPrs.map((pr) => pr.number));
+    const missingPullRequestCount = manifest.pullRequests.filter(
+      (n) => !foundPrNumbers.has(n),
+    ).length;
     const templateHeadings = this.loadTemplateHeadings();
 
     // 5. Redact inputs, then wrap untrusted PR data in <untrusted_task_data> with escaping and maxChars truncation.
@@ -254,10 +287,12 @@ export class DocsDraftService {
       mergedPullRequests: redactedPrs,
     };
 
-    const { content: wrappedUntrusted, isTruncated: contentTruncated } = buildUntrustedContent(
+    const { content: wrappedUntrusted, isTruncated } = buildUntrustedContent(
       untrustedPayload,
       this.maxUntrustedChars,
     );
+    // The flag tells reviewers the model did not see every PR of the release, whatever the cause.
+    const contentTruncated = isTruncated || missingPullRequestCount > 0;
 
     const userMessage = [
       `Target release: ${input.releaseVersion} (target_sha: ${input.targetSha})`,
@@ -451,6 +486,8 @@ export class DocsDraftService {
         projectId,
         releaseVersion: input.releaseVersion,
         targetSha: input.targetSha,
+        manifestDigest: manifest.digest,
+        missingPullRequestCount,
         model: actualModel,
         usageId,
         contentTruncated,
@@ -752,56 +789,66 @@ export class DocsDraftService {
     }
   }
 
+  /**
+   * Binds the request to one registered release manifest of the same org + project (DOC-BIND-1).
+   * Fails closed: no manifest, a different version/SHA, or no valid PR list rejects the request.
+   */
+  private async resolveReleaseManifest(
+    orgId: string,
+    projectId: string,
+    actor: DocsDraftActor,
+    input: DocsDraftGenerateRequest,
+  ): Promise<{ digest: string; pullRequests: number[] }> {
+    const res = await this.pool.query<ReleaseManifestRow>(
+      `SELECT digest, release_version, target_sha, canonical_json
+         FROM release_manifests
+        WHERE org_id = $1
+          AND project_id = $2
+          AND (
+            digest = $3
+            OR ($3::text IS NULL AND release_version = $4 AND target_sha = $5)
+          )
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [orgId, projectId, input.manifestDigest ?? null, input.releaseVersion, input.targetSha],
+    );
+    const manifest = res.rows[0];
+
+    if (!manifest) {
+      if (input.manifestDigest) {
+        await this.auditRejected(orgId, actor, "release_manifest_not_found");
+        throw new NotFoundException({ statusCode: 404, message: "release_manifest_not_found" });
+      }
+      return this.rejectManifest(orgId, actor, "release_manifest_required");
+    }
+    if (
+      manifest.release_version !== input.releaseVersion ||
+      manifest.target_sha !== input.targetSha
+    ) {
+      return this.rejectManifest(orgId, actor, "release_manifest_mismatch");
+    }
+    const pullRequests = parseManifestPullRequests(manifest.canonical_json);
+    if (!pullRequests) {
+      return this.rejectManifest(orgId, actor, "release_manifest_no_pull_requests");
+    }
+    return { digest: manifest.digest, pullRequests };
+  }
+
+  private async rejectManifest(
+    orgId: string,
+    actor: DocsDraftActor,
+    reason: string,
+  ): Promise<never> {
+    await this.auditRejected(orgId, actor, reason);
+    throw new UnprocessableEntityException({ statusCode: 422, message: reason, reason });
+  }
+
   private async loadMergedPullRequests(
     orgId: string,
     projectId: string,
-    input: DocsDraftGenerateRequest,
+    prNumbers: number[],
   ): Promise<MergedPullRequestRow[]> {
-    let manifestJson: string | null;
-    if (input.manifestDigest) {
-      const mRes = await this.pool.query<{ canonical_json: string }>(
-        `SELECT canonical_json
-           FROM release_manifests
-          WHERE org_id = $1 AND project_id = $2 AND digest = $3
-          LIMIT 1`,
-        [orgId, projectId, input.manifestDigest],
-      );
-      if (!mRes.rows[0]) {
-        throw new NotFoundException({
-          statusCode: 404,
-          message: "release_manifest_not_found",
-        });
-      }
-      manifestJson = mRes.rows[0].canonical_json;
-    } else {
-      const mRes = await this.pool.query<{ canonical_json: string }>(
-        `SELECT canonical_json
-           FROM release_manifests
-          WHERE org_id = $1 AND project_id = $2 AND release_version = $3 AND target_sha = $4
-          ORDER BY created_at DESC
-          LIMIT 1`,
-        [orgId, projectId, input.releaseVersion, input.targetSha],
-      );
-      manifestJson = mRes.rows[0]?.canonical_json ?? null;
-    }
-
-    let prNumbers: number[] | null = null;
-    if (manifestJson) {
-      try {
-        const parsed = JSON.parse(manifestJson) as { pull_requests?: unknown };
-        if (Array.isArray(parsed.pull_requests)) {
-          const validNums = parsed.pull_requests.filter(
-            (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0,
-          );
-          if (validNums.length > 0) {
-            prNumbers = validNums;
-          }
-        }
-      } catch {
-        prNumbers = null;
-      }
-    }
-
+    // No LIMIT: the manifest schema caps the list at 500, and maxUntrustedChars caps the prompt.
     const res = await this.pool.query<MergedPullRequestRow>(
       `SELECT gr.full_name AS repo_full_name,
               gpr.number,
@@ -820,9 +867,8 @@ export class DocsDraftService {
           AND pr.project_id = $2
           AND gr.removed_at IS NULL
           AND gpr.merged = true
-          AND ($3::int[] IS NULL OR gpr.number = ANY($3::int[]))
-        ORDER BY gpr.gh_updated_at DESC, gpr.repo_id ASC, gpr.number DESC
-        LIMIT 100`,
+          AND gpr.number = ANY($3::int[])
+        ORDER BY gpr.gh_updated_at DESC, gpr.repo_id ASC, gpr.number DESC`,
       [orgId, projectId, prNumbers],
     );
     return res.rows;
