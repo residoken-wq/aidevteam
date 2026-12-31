@@ -113,17 +113,25 @@ export class WorkerApiClient {
     return (await this.post(`runs/${uuid(runId)}/complete`, body, WorkerApiCompleteResponseSchema, 200)).applied;
   }
 
-  repoToken(held: HeldRunRef, purpose: "fetch" | "push"): Promise<WorkerApiRepoTokenResponse> {
-    return this.post(`runs/${uuid(held.runId)}/repo-token`, { ...heldBody(held), purpose }, WorkerApiRepoTokenResponseSchema, 200);
+  repoToken(held: HeldRunRef, purpose: "fetch" | "push", signal?: AbortSignal): Promise<WorkerApiRepoTokenResponse> {
+    return this.post(
+      `runs/${uuid(held.runId)}/repo-token`,
+      { ...heldBody(held), purpose },
+      WorkerApiRepoTokenResponseSchema,
+      200,
+      this.timeoutMs,
+      signal,
+    );
   }
 
-  async proposePatch(held: HeldRunRef, files: CodingFile[]): Promise<CodingPatchProposal> {
+  async proposePatch(held: HeldRunRef, files: CodingFile[], signal?: AbortSignal): Promise<CodingPatchProposal> {
     const res = await this.post(
       `runs/${uuid(held.runId)}/propose-patch`,
       { ...heldBody(held), files },
       WorkerApiProposePatchResponseSchema,
       200,
       PROPOSE_TIMEOUT_MS,
+      signal,
     );
     return res.proposal;
   }
@@ -186,8 +194,9 @@ export class WorkerApiClient {
     schema: S,
     expected: number,
     timeoutMs = this.timeoutMs,
+    signal?: AbortSignal,
   ): Promise<z.infer<S>> {
-    return this.requestJson("POST", path, body, schema, expected, timeoutMs);
+    return this.requestJson("POST", path, body, schema, expected, timeoutMs, undefined, signal);
   }
 
   private async requestJson<S extends z.ZodTypeAny>(

@@ -37,7 +37,6 @@ import {
   type SdkAgentSandboxConfig,
   type SdkAgentSpawnChild,
   type SdkQueryOptions,
-  type TestRunResult,
 } from "@aidevteam/worker-runtime";
 import {
   approvedContract,
@@ -94,7 +93,7 @@ export interface SdkAgentRunnerOptions {
   loadContext: (runId: string) => Promise<SdkAgentRunContext | null>;
   syncRepo?: CodingRunnerOptions["syncRepo"];
   publish?: CodingRunnerOptions["publish"];
-  runTests?: (input: { runId: string; workspacePath: string; commands: string[][] }) => Promise<TestRunResult>;
+  runTests?: CodingRunnerOptions["runTests"];
   onWorkspaceCleanup?: (evidence: WorkspaceCleanupEvidence) => void;
   onErrorCode?: (runId: string, errorCode: string) => void;
   requestApproval: (
@@ -141,7 +140,9 @@ export class SdkAgentRunner implements MockRunner {
   async run(input: MockRunnerInput): Promise<CodingRunOutput> {
     try {
       return await this.execute(input);
-    } catch (err) {
+    } catch (caught) {
+      // RUN-CANCEL-1: whatever a stage failed with, the abort is the cause (same as CodingRunner).
+      const err = input.signal?.aborted ? new SdkAgentRunFailure("run_interrupted") : caught;
       if (err instanceof SdkAgentRunFailure) {
         this.options.onErrorCode?.(input.runId, err.errorCode);
       } else if (err instanceof TaskWorkspaceVerificationError) {
@@ -493,6 +494,7 @@ export class SdkAgentRunner implements MockRunner {
         protectedRefs: workspace.protectedRefs,
         manager,
       });
+      signal?.throwIfAborted();
 
       const turnsUsed = typeof lastResult.num_turns === "number" ? lastResult.num_turns : 0;
       const costText =
@@ -507,7 +509,7 @@ export class SdkAgentRunner implements MockRunner {
           testsRequiredButNotRun = true;
           counts += `; ${commands.length} test command(s) not run (no sandbox)`;
         } else {
-          const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands });
+          const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands, signal });
           if (tests.status === "acl_failed") {
             throw new SdkAgentRunFailure("tests_sandbox_acl_failed", describeAclFailure(tests, workspace.path));
           }
@@ -518,6 +520,7 @@ export class SdkAgentRunner implements MockRunner {
         }
       }
 
+      signal?.throwIfAborted();
       if (this.options.publish && !testsRequiredButNotRun) {
         const pr = await this.options.publish({
           orgId: ctx.orgId,
@@ -530,6 +533,7 @@ export class SdkAgentRunner implements MockRunner {
           taskTitle: ctx.title,
           runId,
           summary: `${ctx.title} (${counts})`,
+          signal,
         });
         return {
           status: "SUCCESS",
