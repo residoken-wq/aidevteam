@@ -170,7 +170,12 @@ async function runWithAbort(abortIn: EarlyStage | "query", rmExitCode = 0) {
     enter("query");
     yield { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0, result: "ok" };
   });
-  const runner = new SdkAgentRunner(sdkQuery, {
+  let queriesStarted = 0;
+  const countedQuery: SdkQueryFn = (params) => {
+    queriesStarted += 1;
+    return sdkQuery(params);
+  };
+  const runner = new SdkAgentRunner(countedQuery, {
     repoRoot,
     worktreeRoot,
     baseRef: "main",
@@ -218,7 +223,7 @@ async function runWithAbort(abortIn: EarlyStage | "query", rmExitCode = 0) {
   });
   if (abortIn === "before") controller.abort();
   const out = await runner.run({ runId: RUN_ID, attempt: 1, signal });
-  return { out, stages, docker, signal, syncSignal, worktreeRoot };
+  return { out, stages, queriesStarted, docker, signal, syncSignal, worktreeRoot };
 }
 
 describe("SdkAgentRunner (SDK-2b)", () => {
@@ -711,6 +716,7 @@ describe("SdkAgentRunner (SDK-2b)", () => {
   ])("RUN-CANCEL-2: an abort during %s never reaches the query or a later step", async (abortIn, expected) => {
     const t = await runWithAbort(abortIn);
     expect(t.stages).toEqual(expected);
+    expect(t.queriesStarted).toBe(abortIn === "query" ? 1 : 0);
     expect(t.out).toEqual({ status: "FAILED", summary: "run_interrupted" });
     if (expected.includes("sync")) expect(t.syncSignal).toBe(t.signal);
     if (expected.includes("acl")) expect(posixPaths.aclSignals).toEqual([t.signal]);
