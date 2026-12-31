@@ -94,10 +94,14 @@ export function resetWorktreeClean(worktreeDir) {
   defaultExecGit(worktreeDir, ["clean", "-fd"]);
 }
 
-function defaultExecGitleaks(gitleaksBin, cwd) {
-  const res = spawnSync(
+export function buildGitleaksArgv(baseRef = "origin/main") {
+  return ["git", "--no-banner", "--redact", `--log-opts=${baseRef}..HEAD`, "."];
+}
+
+export function defaultExecGitleaks(gitleaksBin, cwd, baseRef = "origin/main", spawnSyncImpl = spawnSync) {
+  const res = spawnSyncImpl(
     gitleaksBin,
-    ["git", "--no-banner", "--redact", "--log-opts=HEAD", "."],
+    buildGitleaksArgv(baseRef),
     {
       cwd,
       encoding: "utf8",
@@ -127,7 +131,7 @@ export function verifyBeforePush({
   expectedBranch,
   allowedFiles,
   gitleaksBin,
-  execGitleaksImpl = (bin, cwd) => defaultExecGitleaks(bin, cwd),
+  execGitleaksImpl = (bin, cwd, base) => defaultExecGitleaks(bin, cwd, base),
   baseRef = "origin/main",
 }) {
   let currentBranch;
@@ -206,7 +210,7 @@ export function verifyBeforePush({
     }
   }
 
-  const gl = execGitleaksImpl(gitleaksBin, worktreeDir);
+  const gl = execGitleaksImpl(gitleaksBin, worktreeDir, baseRef);
   if (gl.status !== 0) {
     return {
       ok: false,

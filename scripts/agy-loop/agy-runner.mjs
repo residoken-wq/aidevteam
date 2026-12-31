@@ -27,8 +27,10 @@ export const AGY_ENV_ALLOWLIST = Object.freeze([
   "TZ",
 ]);
 
-const AUTH_QUOTA_RE =
-  /(unauthenticated|unauthorized|not logged in|login required|invalid[_ ]api[_ ]key|quota[_ ]exceeded|insufficient[_ ]quota|resource_exhausted|rate[_ ]limit|\b401\b|\b429\b)/i;
+const AUTH_ERROR_RE =
+  /(unauthenticated|unauthorized|not logged in|login required|invalid[_ ]api[_ ]key|authentication[_ ]failed|\b401\b)/i;
+const QUOTA_ERROR_RE =
+  /(quota[_ ]exceeded|insufficient[_ ]quota|resource_exhausted|rate[_ ]limit|too many requests|exhausted your capacity|\b429\b)/i;
 
 /**
  * Builds the validated argv array for agy CLI matching packages/worker-runtime/src/agy/argv.ts.
@@ -176,13 +178,16 @@ export async function runAgy({
       const stdout = redactText(Buffer.concat(stdoutChunks).toString("utf8"), extraSecrets);
       const stderr = redactText(Buffer.concat(stderrChunks).toString("utf8"), extraSecrets);
       const combined = `${stdout}\n${stderr}`;
-      const authOrQuotaError = exitCode !== 0 && AUTH_QUOTA_RE.test(combined);
+      const authError = exitCode !== 0 && AUTH_ERROR_RE.test(combined);
+      const quotaError = exitCode !== 0 && !authError && QUOTA_ERROR_RE.test(combined);
       resolve({
         exitCode,
         signal,
         timedOut,
         outputTooLarge,
-        authOrQuotaError,
+        authError,
+        quotaError,
+        authOrQuotaError: authError || quotaError,
         durationMs: Date.now() - startMs,
         stdoutPreview: stdout.slice(-2000),
         stderrPreview: stderr.slice(-2000),
@@ -212,8 +217,35 @@ export function validateStatusJson({
   if (parsed.task !== expectedTaskId) {
     return { valid: false, reason: `Status task mismatch: ${String(parsed.task)} !== ${expectedTaskId}` };
   }
-  if (parsed.branch && parsed.branch !== expectedBranch) {
+  if (parsed.branch !== expectedBranch) {
     return { valid: false, reason: `Status branch mismatch: ${String(parsed.branch)} !== ${expectedBranch}` };
+  }
+
+  const baseStatus = {
+    task: parsed.task,
+    state: parsed.state,
+    branch: parsed.branch,
+    summary: typeof parsed.summary === "string" ? parsed.summary : "",
+    ac: Array.isArray(parsed.ac) ? parsed.ac : [],
+    checks: Array.isArray(parsed.checks) ? parsed.checks : [],
+    questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+    notes: typeof parsed.notes === "string" ? parsed.notes : "",
+  };
+
+  if (parsed.state === "blocked" || parsed.state === "failed") {
+    return {
+      valid: false,
+      agentReported: true,
+      reason: baseStatus.summary
+        ? `Agent reported '${parsed.state}': ${baseStatus.summary}`
+        : `Agent reported state '${parsed.state}'`,
+      status: {
+        ...baseStatus,
+        commit: typeof parsed.commit === "string" && SHA_40_RE.test(parsed.commit)
+          ? parsed.commit.toLowerCase()
+          : null,
+      },
+    };
   }
   if (parsed.state !== "done") {
     return { valid: false, reason: `Status state is '${String(parsed.state)}', expected 'done'` };
@@ -228,15 +260,8 @@ export function validateStatusJson({
   return {
     valid: true,
     status: {
-      task: parsed.task,
-      state: parsed.state,
-      branch: parsed.branch ?? expectedBranch,
+      ...baseStatus,
       commit: parsed.commit.toLowerCase(),
-      summary: typeof parsed.summary === "string" ? parsed.summary : "",
-      ac: Array.isArray(parsed.ac) ? parsed.ac : [],
-      checks: Array.isArray(parsed.checks) ? parsed.checks : [],
-      questions: Array.isArray(parsed.questions) ? parsed.questions : [],
-      notes: typeof parsed.notes === "string" ? parsed.notes : "",
     },
   };
 }

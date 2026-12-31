@@ -5,7 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { AGY_ENV_ALLOWLIST, buildAgyArgv, buildAgyEnv, runAgy, validateStatusJson } from "./agy-runner.mjs";
-import { createWorktree, gitPushBranch, removeWorktree, verifyBeforePush } from "./git-ops.mjs";
+import {
+  buildGitleaksArgv,
+  createWorktree,
+  defaultExecGitleaks,
+  gitPushBranch,
+  removeWorktree,
+  verifyBeforePush,
+} from "./git-ops.mjs";
 
 const tempDirs = [];
 
@@ -148,17 +155,17 @@ describe("agy-runner (item 7 & 13)", () => {
     assert.equal(status.valid, true);
   });
 
-  it("rejects forged status JSON (wrong commit, wrong task, wrong branch, state != done)", () => {
+  it("rejects forged status JSON (wrong commit, wrong task, wrong branch) and captures agent blocked/failed summary and questions without commit", () => {
     const headSha = "a".repeat(40);
     const otherSha = "b".repeat(40);
 
     const cases = [
       "not json",
       JSON.stringify({ task: "OTHER-1", state: "done", branch: "ai/UI-1-fix", commit: headSha }),
-      JSON.stringify({ task: "UI-1", state: "blocked", branch: "ai/UI-1-fix", commit: headSha }),
       JSON.stringify({ task: "UI-1", state: "done", branch: "main", commit: headSha }),
       JSON.stringify({ task: "UI-1", state: "done", branch: "ai/UI-1-fix", commit: otherSha }),
       JSON.stringify({ task: "UI-1", state: "done", branch: "ai/UI-1-fix", commit: "not-a-sha" }),
+      JSON.stringify({ task: "UI-1", state: "done", commit: headSha }),
     ];
 
     for (const rawText of cases) {
@@ -169,6 +176,27 @@ describe("agy-runner (item 7 & 13)", () => {
         expectedHeadSha: headSha,
       });
       assert.equal(res.valid, false, `Expected forged status rejection for ${rawText}`);
+      assert.equal(Boolean(res.agentReported), false);
+    }
+
+    for (const reportedState of ["blocked", "failed"]) {
+      const res = validateStatusJson({
+        rawText: JSON.stringify({
+          task: "UI-1",
+          state: reportedState,
+          branch: "ai/UI-1-fix",
+          summary: "Need owner clarification",
+          questions: [{ id: "Q1", question: "Which endpoint?" }],
+        }),
+        expectedTaskId: "UI-1",
+        expectedBranch: "ai/UI-1-fix",
+        expectedHeadSha: headSha,
+      });
+      assert.equal(res.valid, false);
+      assert.equal(res.agentReported, true);
+      assert.equal(res.status.state, reportedState);
+      assert.equal(res.status.summary, "Need owner clarification");
+      assert.deepEqual(res.status.questions, [{ id: "Q1", question: "Which endpoint?" }]);
     }
   });
 
@@ -215,15 +243,15 @@ describe("agy-runner (item 7 & 13)", () => {
     assert.equal(capRes.outputTooLarge, true);
   });
 
-  it("detects agy auth/quota error without switching accounts", async () => {
+  it("separates agy authentication errors from quota/rate-limit errors without switching accounts", async () => {
     const dir = makeTempDir();
     const authFailAgy = path.join(dir, "auth-fail.mjs");
     fs.writeFileSync(
       authFailAgy,
-      'process.stderr.write("Error 429: RESOURCE_EXHAUSTED quota exceeded"); process.exit(1);',
+      'process.stderr.write("Error 401: not logged in"); process.exit(1);',
       "utf8",
     );
-    const res = await runAgy({
+    const authRes = await runAgy({
       agyBin: authFailAgy,
       prompt: "Read brief.md",
       model: "gemini-2.5-pro",
@@ -233,7 +261,27 @@ describe("agy-runner (item 7 & 13)", () => {
       sourceEnv: process.env,
       spawnImpl: (bin, argv, opts) => spawn(process.execPath, [bin, ...argv], opts),
     });
-    assert.equal(res.authOrQuotaError, true);
+    assert.equal(authRes.authError, true);
+    assert.equal(authRes.quotaError, false);
+
+    const quotaFailAgy = path.join(dir, "quota-fail.mjs");
+    fs.writeFileSync(
+      quotaFailAgy,
+      'process.stderr.write("Error 429: RESOURCE_EXHAUSTED quota exceeded"); process.exit(1);',
+      "utf8",
+    );
+    const quotaRes = await runAgy({
+      agyBin: quotaFailAgy,
+      prompt: "Read brief.md",
+      model: "gemini-2.5-pro",
+      settingsPath: "agy/settings.json",
+      timeoutMinutes: 1,
+      cwd: dir,
+      sourceEnv: process.env,
+      spawnImpl: (bin, argv, opts) => spawn(process.execPath, [bin, ...argv], opts),
+    });
+    assert.equal(quotaRes.quotaError, true);
+    assert.equal(quotaRes.authError, false);
   });
 });
 
@@ -277,6 +325,60 @@ describe("git-ops verification & safe push on real temporary git repos (item 8 &
     assert.equal(git(remoteDir, ["rev-parse", `refs/heads/${branch}`]), git(wt, ["rev-parse", "HEAD"]));
 
     removeWorktree({ repoDir, worktreeDir: wt });
+  });
+
+  it("runs gitleaks with --log-opts=origin/main..HEAD only", () => {
+    const dir = makeTempDir();
+    const { repoDir, worktreeRoot } = setupTempRepo(dir);
+    const branch = "ai/UI-10b-gitleaks";
+    const wt = createWorktree({ repoDir, worktreeRoot, branch, taskId: "UI-10B" });
+
+    assert.deepEqual(buildGitleaksArgv(), [
+      "git",
+      "--no-banner",
+      "--redact",
+      "--log-opts=origin/main..HEAD",
+      ".",
+    ]);
+
+    let captured = null;
+    const res = verifyBeforePush({
+      worktreeDir: wt,
+      expectedBranch: branch,
+      allowedFiles: ["apps/web/**"],
+      gitleaksBin: "gitleaks",
+      execGitleaksImpl: (bin, cwd, baseRef) =>
+        defaultExecGitleaks(bin, cwd, baseRef, (cmd, args, opts) => {
+          captured = { cmd, args, opts };
+          return { status: 0, stdout: "", stderr: "" };
+        }),
+    });
+    // No commits ahead of origin/main yet; test defaultExecGitleaks directly as well
+    assert.equal(res.ok, false);
+    assert.equal(captured, null);
+
+    git(wt, ["config", "user.email", "test01@example.com"]);
+    git(wt, ["config", "user.name", "Test User 01"]);
+    fs.writeFileSync(path.join(wt, "apps", "web", "gl.txt"), "ok\n", "utf8");
+    git(wt, ["add", "apps/web/gl.txt"]);
+    git(wt, ["commit", "-m", "feat(web): gitleaks range test [UI-10B]"]);
+
+    const res2 = verifyBeforePush({
+      worktreeDir: wt,
+      expectedBranch: branch,
+      allowedFiles: ["apps/web/**"],
+      gitleaksBin: "gitleaks",
+      execGitleaksImpl: (bin, cwd, baseRef) =>
+        defaultExecGitleaks(bin, cwd, baseRef, (cmd, args, opts) => {
+          captured = { cmd, args, opts };
+          return { status: 0, stdout: "", stderr: "" };
+        }),
+    });
+    assert.equal(res2.ok, true, res2.reason);
+    assert.equal(captured.cmd, "gitleaks");
+    assert.equal(captured.opts.shell, false);
+    assert.equal(captured.args.includes("--log-opts=origin/main..HEAD"), true);
+    assert.equal(captured.args.includes("--log-opts=HEAD"), false);
   });
 
   it("blocks path outside Files:, excluded path, dirty tree, merge commit, rename out of scope, and gitleaks failure", () => {
