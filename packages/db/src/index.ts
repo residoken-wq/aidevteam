@@ -36,6 +36,13 @@ export {
   type WorkerInstanceRetentionOptions,
   type WorkerInstanceRetentionResult,
 } from "./worker-instance-retention";
+export {
+  AUDIT_SEAL_LOCK_KEY,
+  sealAuditTables,
+  type AuditSealOptions,
+  type AuditSealResult,
+} from "./audit-seal";
+export { AuditSealError, type AuditSealErrorCode } from "./audit-seal-canon";
 export type { Pool, PoolClient } from "pg";
 export {
   DEFAULT_APPROVAL_POLICY_RELATIVE_PATH,
