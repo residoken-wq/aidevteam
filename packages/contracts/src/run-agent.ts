@@ -29,6 +29,24 @@ export const RUN_EVENT_KINDS = [
 ] as const;
 export type RunEventKind = (typeof RUN_EVENT_KINDS)[number];
 
+/**
+ * RUN-PROGRESS-1: coarse progress of a `remote_coding` run. The runner sends a code from this fixed list, never text,
+ * and the web translates it. Milestones reuse the existing progress kind `turn` (the CHECK of migration 0058 allows no
+ * new kind); the payload shape tells them apart from an agent's turn counter.
+ */
+export const RUN_MILESTONES = ["repo_prepared", "agent_started", "patch_ready", "tests_started", "tests_finished", "push_done"] as const;
+export type RunMilestone = (typeof RUN_MILESTONES)[number];
+export const RUN_MILESTONE_EVENT_KIND = "turn" satisfies RunEventKind;
+/** Highest seq of a milestone, which also bounds the rows a remote_coding run can store. */
+export const RUN_MILESTONE_MAX_SEQ = 20;
+
+export const RunMilestonePayloadSchema = z.union([
+  z.object({ milestone: z.enum(RUN_MILESTONES).exclude(["tests_finished"]) }).strict(),
+  /** Exit code of the last test command; null when it gave none (timeout, sandbox error). */
+  z.object({ milestone: z.literal("tests_finished"), exitCode: z.number().int().min(0).max(255).nullable() }).strict(),
+]);
+export type RunMilestonePayload = z.infer<typeof RunMilestonePayloadSchema>;
+
 /** Stored payload limit per event (UTF-8 bytes of the redacted JSON); larger payloads are cut and flagged. */
 export const RUN_EVENT_MAX_PAYLOAD_BYTES = 8 * 1024;
 export const RUN_EVENT_MAX_BATCH = 100;
@@ -90,6 +108,17 @@ export const WorkerApiRunEventsRequestSchema = z
       .refine((evs) => evs.every((e, i) => i === 0 || e.seq > evs[i - 1]!.seq), "events: seq must be strictly increasing"),
   })
   .strict();
+
+/** The only events accepted for a `remote_coding` run (checked after WorkerApiRunEventsRequestSchema). */
+export const WorkerApiMilestoneEventsSchema = z.array(
+  z
+    .object({
+      seq: z.number().int().min(1).max(RUN_MILESTONE_MAX_SEQ),
+      kind: z.literal(RUN_MILESTONE_EVENT_KIND),
+      payload: RunMilestonePayloadSchema,
+    })
+    .strict(),
+);
 
 export const WorkerApiRunEventsResponseSchema = z
   .object({
@@ -154,7 +183,7 @@ export const RunEventsStreamQuerySchema = z
 
 export const RunEventsResponseSchema = z
   .object({
-    /** Worker type of the run; the web shows the agent timeline only for `sdk_agent`. */
+    /** Worker type of the run; the web shows the agent timeline for `sdk_agent` and milestones for `remote_coding`. */
     workerType: z.string(),
     items: z.array(RunEventSchema),
     /** Pass as `after` for the next page; equals the request's `after` when there is nothing new. */
