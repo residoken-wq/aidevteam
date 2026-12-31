@@ -20,14 +20,14 @@
 | `project:write` | ✅ | ✅ | ❌ | ❌ | P2-10 |
 | `project:assign` | ✅ | ❌ | ❌ | ❌ | P2-13 (REQUIRES_OWNER_APPROVAL) |
 | `project:repo_link` | ✅ | ❌ | ❌ | ❌ | UXR-13: gắn/gỡ repo GitHub cho dự án |
-| `agent:read` | ✅ | ✅ | ✅ | ✅ | |
+| `agent:read` | ✅ | ✅ | ✅ | ✅ | `project_member` thấy mọi agent của org, không lọc theo project được giao |
 | `agent:write` | ✅ | ✅ | ❌ | ❌ | P2-05 |
 | `provider_account:read` | ✅ | ✅ | ✅ | ❌ | Chỉ thấy `secret_ref`, không bao giờ thấy secret (P1-07) |
 | `provider_account:write` | ✅ | ✅ | ❌ | ❌ | P2-07 |
 | `provider_account:license` | ✅ | ❌ | ❌ | ❌ | P2-09 (REQUIRES_OWNER_APPROVAL) |
 | `provider_account:usage_mode` | ✅ | ❌ | ❌ | ❌ | GEM-5: đổi usageMode, bắt buộc step-up passkey (D-2026-12-26-02) |
 | `provider_secret:write` | ✅ | ❌ | ❌ | ❌ | SEC-3: đặt/thay/xoá API key provider qua UI, chỉ ghi, bắt buộc step-up passkey (ADR-015, D-2026-12-25-03/04) |
-| `worker:read` | ✅ | ✅ | ✅ | ✅ | |
+| `worker:read` | ✅ | ✅ | ✅ | ✅ | `project_member` thấy mọi worker của org, không lọc theo project được giao |
 | `worker:write` | ✅ | ✅ | ❌ | ❌ | P2-08; chỉ worker loại mock ở 0.1 |
 | `task:read` | ✅ | ✅ | ✅ | ✅ | P2-13: project_member lọc theo assignment |
 | `task:write` | ✅ | ✅ | ❌ | ✅ | P2-13: project_member cần assignment write |
@@ -46,8 +46,8 @@
 | `support_kb_proposal:review` | ✅ | ❌ | ❌ | ❌ | Duyệt/từ chối đề xuất sửa KB (P9-06B). Owner D-2026-12-20-16; chặn tự duyệt (four-eyes) ở API và DB |
 | `docs_draft:read` | ✅ | ✅ | ✅ | ❌ | Xem bản nháp tài liệu phát hành (P9-01B, REQUIRES_OWNER_APPROVAL). Chỉ đọc nội dung đã redact |
 | `docs_draft:generate` | ✅ | ✅ | ❌ | ❌ | Sinh bản nháp tài liệu phát hành `DRAFT` bằng Claude API (P9-01B, REQUIRES_OWNER_APPROVAL) |
-| `docs_draft:review` | ✅ | ✅ | ❌ | ❌ | Duyệt bản nháp `DRAFT` → `REVIEWED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026) |
-| `docs_draft:publish` | ✅ | ❌ | ❌ | ❌ | Xuất bản bản nháp `REVIEWED` → `PUBLISHED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026) |
+| `docs_draft:review` | ✅ | ✅ | ❌ | ❌ | Duyệt bản nháp `DRAFT` → `REVIEWED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026). Người duyệt không được là tác giả (D-2026-12-31-11) |
+| `docs_draft:publish` | ✅ | ❌ | ❌ | ❌ | Xuất bản bản nháp `REVIEWED` → `PUBLISHED` (P9-01, REQUIRES_OWNER_APPROVAL, Owner Q3 29/12/2026). Người xuất bản không được là tác giả (D-2026-12-31-11) |
 
 **P2-13 — `project_member` (REQUIRES_OWNER_APPROVAL; Owner chọn phương án A 28/11/2026):** quyền theo bảng trên chỉ có hiệu lực trên project được giao (`project_assignments`, `read`/`write`); project không được giao → 404. Người giữ **nhiều role**: quyền là hợp các role, nhưng phần ghi của `project_member` (`task:write`, `dispatch:execute`) **vẫn chỉ áp dụng cho project được giao `write`** — được ghi trên mọi project chỉ khi có `org_admin`/`maintainer`; `viewer` + `project_member` đọc toàn org, ghi theo assignment (403 khi không được giao). Chỉ `org_admin` giao/gỡ (`project:assign`), có audit.
 
