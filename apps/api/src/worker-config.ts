@@ -50,6 +50,8 @@ const DEFAULT_RECONCILE_INTERVAL_SECONDS = 900;
 export const DEFAULT_SUPPORT_RETENTION_INTERVAL_SECONDS = 3600;
 /** OPS-21 (D-2026-12-29-04): how often the worker runs the stale worker_instances retention purge (hourly). */
 export const DEFAULT_WORKER_INSTANCE_RETENTION_INTERVAL_SECONDS = 3600;
+/** P1-08D (Q4 = A, D-2026-12-31-12): how often the worker seals audit rows. */
+export const DEFAULT_AUDIT_SEAL_INTERVAL_SECONDS = 300;
 const MIN_RECONCILE_INTERVAL_SECONDS = 60;
 const MAX_RECONCILE_INTERVAL_SECONDS = 86_400;
 
@@ -112,6 +114,11 @@ const WorkerEnvSchema = z
     ),
     // D-2026-12-29-04 (OPS-21, KI-031): stale worker_instances retention purge, off unless explicitly "true".
     WORKER_INSTANCE_RETENTION_ENABLED: z
+      .string()
+      .optional()
+      .transform((v) => v === "true"),
+    // P1-08D: hash-chained seals over audit tables, off unless explicitly "true".
+    AUDIT_SEAL_ENABLED: z
       .string()
       .optional()
       .transform((v) => v === "true"),
@@ -348,6 +355,7 @@ export interface WorkerConfig {
   githubSyncEnabled?: boolean;
   supportRetention?: { enabled: boolean; retentionDays: number; intervalSeconds: number };
   workerInstanceRetention?: { enabled: boolean; retentionDays: number; intervalSeconds: number };
+  auditSeal?: { enabled: boolean; intervalSeconds: number };
   githubReconcile?: GithubReconcileConfig;
   claudeManager?: {
     enabled: boolean;
@@ -475,6 +483,10 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
       enabled: e.WORKER_INSTANCE_RETENTION_ENABLED,
       retentionDays: DEFAULT_WORKER_INSTANCE_RETENTION_DAYS,
       intervalSeconds: DEFAULT_WORKER_INSTANCE_RETENTION_INTERVAL_SECONDS,
+    },
+    auditSeal: {
+      enabled: e.AUDIT_SEAL_ENABLED,
+      intervalSeconds: DEFAULT_AUDIT_SEAL_INTERVAL_SECONDS,
     },
     githubReconcile: {
       enabled: e.GITHUB_RECONCILE_ENABLED,

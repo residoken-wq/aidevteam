@@ -7,6 +7,8 @@
  *     --plan <plan.json> \
  *     --base-url <http://localhost:3910|http://127.0.0.1:3910> \
  *     --out <empty-or-new-dir> \
+ *     --release-version <X.Y.Z> \
+ *     --release-sha <40hex> \
  *     [--session-cookie-from-env NAME]
  *
  * Security invariants:
@@ -15,13 +17,16 @@
  * - Never accepts passwords; reads session token only from the named env var and never logs it.
  * - Fails closed if a sensitive route has `mask_count === 0` (deletes unmasked screenshot, exit 4).
  * - Refuses non-empty `--out` directory and never overwrites existing files.
- * - Emits `out/manifest.json` with `plan_digest`, `release_version`, `files[]`, and `requiresHuman: true`.
+ * - Emits `out/manifest.json` with `plan_digest`, `release_version`, `release_sha`, `files[]`, and `requiresHuman: true`.
+ * - The captured release comes only from `--release-version` / `--release-sha`, never from the plan. The app does not
+ *   expose its version, so the manifest records it as `operator_supplied` with `release_verified: false` (P9-07C).
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELEASE_SOURCE_OPERATOR, validateReleaseInput } from "../lib/capture-release.mjs";
 import { validateOutDir } from "../lib/gh.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -116,6 +121,8 @@ export function parseArgs(argv) {
     baseUrl: null,
     out: null,
     sessionCookieFromEnv: null,
+    releaseVersion: null,
+    releaseSha: null,
     vars: {},
   };
 
@@ -126,6 +133,8 @@ export function parseArgs(argv) {
       flag === "--base-url" ||
       flag === "--out" ||
       flag === "--session-cookie-from-env" ||
+      flag === "--release-version" ||
+      flag === "--release-sha" ||
       flag === "--var"
     ) {
       const value = argv[i + 1];
@@ -150,6 +159,12 @@ export function parseArgs(argv) {
           throw new ArgumentError(`Invalid env var name for --session-cookie-from-env: ${value}`);
         }
         args.sessionCookieFromEnv = value;
+      } else if (flag === "--release-version") {
+        if (args.releaseVersion !== null) throw new ArgumentError("Duplicate --release-version flag");
+        args.releaseVersion = value;
+      } else if (flag === "--release-sha") {
+        if (args.releaseSha !== null) throw new ArgumentError("Duplicate --release-sha flag");
+        args.releaseSha = value;
       } else if (flag === "--var") {
         const eqIdx = value.indexOf("=");
         if (eqIdx <= 0) {
@@ -178,6 +193,11 @@ export function parseArgs(argv) {
   if (!args.plan) throw new ArgumentError("--plan <file> is required");
   if (!args.baseUrl) throw new ArgumentError("--base-url <url> is required");
   if (!args.out) throw new ArgumentError("--out <dir> is required");
+  try {
+    validateReleaseInput(args.releaseVersion, args.releaseSha);
+  } catch (err) {
+    throw new ArgumentError(err.message, { cause: err });
+  }
 
   return args;
 }
@@ -362,6 +382,7 @@ export function sha256File(filePath) {
 export function buildCaptureManifest({
   plan,
   planDigest,
+  release,
   files,
   warnings = [],
   generatedAt = new Date().toISOString(),
@@ -369,12 +390,20 @@ export function buildCaptureManifest({
   return {
     plan_id: plan.plan_id,
     plan_digest: planDigest,
-    release_version: plan.release_version,
+    release_version: release.version,
+    release_sha: release.sha,
+    release_source: RELEASE_SOURCE_OPERATOR,
+    release_verified: false,
+    plan_declared_release_version: plan.release_version,
     dataset: plan.dataset,
     generated_at: generatedAt,
     requiresHuman: true,
     ...(warnings.length > 0 ? { warnings } : {}),
-    files,
+    files: files.map((entry) => ({
+      ...entry,
+      release_version: release.version,
+      release_sha: release.sha,
+    })),
   };
 }
 
@@ -567,6 +596,12 @@ export async function runCapture(argv, deps = {}) {
     return 3;
   }
 
+  if (planData.plan.release_version !== args.releaseVersion) {
+    stderr.write(
+      `Note: plan declares release_version ${planData.plan.release_version}; recording captured release ${args.releaseVersion} from --release-version.\n`,
+    );
+  }
+
   let playwright;
   try {
     playwright = await loadPlaywright();
@@ -634,6 +669,7 @@ export async function runCapture(argv, deps = {}) {
   const manifest = buildCaptureManifest({
     plan: planData.plan,
     planDigest: planData.digest,
+    release: { version: args.releaseVersion, sha: args.releaseSha },
     files: capturedFiles,
     warnings,
   });

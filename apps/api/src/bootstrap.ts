@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { AsyncResource } from "node:async_hooks";
 import type { INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { NestExpressApplication } from "@nestjs/platform-express";
@@ -19,6 +20,7 @@ import { RunQueue } from "./runs/run-queue.service";
 import { DB_POOL } from "./tokens";
 import { RedactingLogger } from "./logger";
 import { jsonOnlyContentTypeMiddleware } from "./json-content-type";
+import { requestContextMiddleware } from "./request-context";
 import { securityHeadersMiddleware } from "./security-headers";
 
 const MAX_WEBHOOK_BODY_BYTES = 5 * 1024 * 1024;
@@ -44,6 +46,9 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
   app.disable("x-powered-by");
   // Only listed proxies (e.g. the NPM server) may supply X-Forwarded-*; default trusts nobody.
   app.set("trust proxy", options.config.trustedProxies.length ? options.config.trustedProxies : false);
+
+  // Establish server-generated request ID & AsyncLocalStorage context before every other middleware.
+  app.use(requestContextMiddleware);
 
   // Attach security headers before every other middleware (including raw webhook and body parsers).
   app.use(securityHeadersMiddleware);
@@ -115,41 +120,50 @@ export async function createApp(options: AppOptions): Promise<INestApplication> 
       }
     }
 
-    req.on("data", (chunk: Buffer | string) => {
-      if (responded) return;
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-      totalBytes += buf.length;
-      if (totalBytes > MAX_WEBHOOK_DRAIN_BYTES) {
-        tooLarge = true;
-        chunks.length = 0;
-        res.setHeader("Connection", "close");
-        send413();
-        req.destroy();
-        return;
-      }
-      if (tooLarge || totalBytes > MAX_WEBHOOK_BODY_BYTES) {
-        tooLarge = true;
-        chunks.length = 0;
-        return;
-      }
-      chunks.push(buf);
-    });
+    req.on(
+      "data",
+      AsyncResource.bind((chunk: Buffer | string) => {
+        if (responded) return;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        totalBytes += buf.length;
+        if (totalBytes > MAX_WEBHOOK_DRAIN_BYTES) {
+          tooLarge = true;
+          chunks.length = 0;
+          res.setHeader("Connection", "close");
+          send413();
+          req.destroy();
+          return;
+        }
+        if (tooLarge || totalBytes > MAX_WEBHOOK_BODY_BYTES) {
+          tooLarge = true;
+          chunks.length = 0;
+          return;
+        }
+        chunks.push(buf);
+      }),
+    );
 
-    req.on("end", () => {
-      if (responded) return;
-      if (tooLarge) {
-        send413();
-        return;
-      }
-      req.body = chunks.length > 0 ? Buffer.concat(chunks) : Buffer.alloc(0);
-      next();
-    });
+    req.on(
+      "end",
+      AsyncResource.bind(() => {
+        if (responded) return;
+        if (tooLarge) {
+          send413();
+          return;
+        }
+        req.body = chunks.length > 0 ? Buffer.concat(chunks) : Buffer.alloc(0);
+        next();
+      }),
+    );
 
-    req.on("error", (err: Error) => {
-      if (responded) return;
-      chunks.length = 0;
-      next(err);
-    });
+    req.on(
+      "error",
+      AsyncResource.bind((err: Error) => {
+        if (responded) return;
+        chunks.length = 0;
+        next(err);
+      }),
+    );
   });
 
   app.enableShutdownHooks();
@@ -202,32 +216,41 @@ function readLimitedJson(req: Request, res: Response, next: NextFunction, maxByt
   const chunks: Buffer[] = [];
   let total = 0;
   let done = false;
-  req.on("data", (chunk: Buffer | string) => {
-    if (done) return;
-    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-    total += buf.length;
-    if (total > maxBytes) {
+  req.on(
+    "data",
+    AsyncResource.bind((chunk: Buffer | string) => {
+      if (done) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (total > maxBytes) {
+        done = true;
+        chunks.length = 0;
+        res.setHeader("Connection", "close");
+        res.status(413).json({ statusCode: 413, message: "payload_too_large" });
+        req.destroy();
+        return;
+      }
+      chunks.push(buf);
+    }),
+  );
+  req.on(
+    "end",
+    AsyncResource.bind(() => {
+      if (done) return;
       done = true;
-      chunks.length = 0;
-      res.setHeader("Connection", "close");
-      res.status(413).json({ statusCode: 413, message: "payload_too_large" });
-      req.destroy();
-      return;
-    }
-    chunks.push(buf);
-  });
-  req.on("end", () => {
-    if (done) return;
-    done = true;
-    try {
-      req.body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-    } catch {
-      res.status(400).json({ statusCode: 400, message: "invalid_json" });
-      return;
-    }
-    next();
-  });
-  req.on("error", () => {
-    done = true;
-  });
+      try {
+        req.body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+      } catch {
+        res.status(400).json({ statusCode: 400, message: "invalid_json" });
+        return;
+      }
+      next();
+    }),
+  );
+  req.on(
+    "error",
+    AsyncResource.bind(() => {
+      done = true;
+    }),
+  );
 }

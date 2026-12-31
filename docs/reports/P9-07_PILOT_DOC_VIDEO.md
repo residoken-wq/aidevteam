@@ -42,6 +42,32 @@
 
 ---
 
+### 2.1 Gắn ảnh và video với release (`P9-07C`)
+
+Lần chụp 28/12/2026 ở trên ghi `release_version: "0.1.0"` lấy từ plan và không có SHA, nên **không chứng minh được ảnh thuộc release nào**. Từ `P9-07C`, version và SHA là tham số bắt buộc lúc chụp và lúc ghép video; script ghép từ chối ảnh thiếu, lẫn hoặc khác release (chi tiết: [`DOC_CAPTURE_PLAN.md`](../operations/DOC_CAPTURE_PLAN.md) §6, [`DOC_VIDEO.md`](../operations/DOC_VIDEO.md) §2.2).
+
+Bộ ảnh và video 28/12 không dùng lại được với script mới. Để đóng `P9-07`, chụp lại từ checkout đúng SHA của release:
+
+```bash
+DOC_CAPTURE_OUT=artifacts/doc-capture/<X.Y.Z> \
+DOC_CAPTURE_RELEASE_VERSION=<X.Y.Z> DOC_CAPTURE_RELEASE_SHA=<40-hex> \
+  bash tests/e2e/run-local.sh
+
+node scripts/doc-video/assemble-from-capture.mjs \
+  --plan scripts/doc-video/plans/getting-started.json \
+  --capture-dir artifacts/doc-capture/<X.Y.Z> \
+  --out <thu-muc-ngoai-repo> \
+  --release-version <X.Y.Z> --release-sha <40-hex>
+```
+
+| Hạng mục | Trạng thái |
+|---|---|
+| Chụp lại 33 bước với version/SHA của một release thật | `UNVERIFIED` (chưa chạy) |
+| Dựng lại video từ bộ ảnh mới | `UNVERIFIED` (chưa chạy) |
+| App đang chạy đúng SHA đã khai | `UNVERIFIED`: app không công bố version/SHA, manifest ghi `operator_supplied`, `release_verified: false` |
+
+---
+
 ## 3. Giới hạn hiện tại
 
 - **Không TTS (Text-to-Speech):** Video chỉ hỗ trợ phụ đề mềm (`subtitles.srt` + track `mov_text`), chưa có thuyết minh âm thanh.
