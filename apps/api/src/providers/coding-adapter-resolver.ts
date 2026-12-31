@@ -2,7 +2,7 @@ import type { CodingPatchInput, CodingPatchProposal } from "@aidevteam/contracts
 import type { Pool } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { ManagerError } from "../manager/errors";
-import type { CodingProposeOptions } from "./claude-coding-adapter";
+import { loadRunAgentConfig, type CodingProposeOptions } from "./claude-coding-adapter";
 
 /** What a provider-specific coding adapter must offer the resolver. `ClaudeCodingAdapter` satisfies it. */
 export interface CodingAdapter {
@@ -144,15 +144,7 @@ export class CodingAdapterResolver {
     return adapter;
   }
 
-  private async runBinding(orgId: string, runId: string): Promise<RunBinding> {
-    const r = await this.pool.query<{ provider_account_id: string | null; model: string | null }>(
-      `SELECT a.provider_account_id, a.model
-         FROM agent_runs r
-         JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
-         JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
-        WHERE r.id = $1 AND r.org_id = $2`,
-      [runId, orgId],
-    );
-    return { providerAccountId: r.rows[0]?.provider_account_id ?? null, model: r.rows[0]?.model ?? null };
+  private runBinding(orgId: string, runId: string): Promise<RunBinding> {
+    return loadRunAgentConfig(this.pool, orgId, runId);
   }
 }

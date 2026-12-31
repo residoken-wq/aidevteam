@@ -16,7 +16,11 @@ import { testConfig } from "../helpers";
  */
 const FAKE_DEFAULT_KEY = "sk-ant-test-fake-0000";
 const FAKE_ACCOUNT_KEY = "sk-ant-test-fake-acct-0001";
+const FAKE_ACCOUNT_KEY_2 = ["sk", "-ant-test-fake-", "acct-0002"].join("");
+const FAKE_ASSIST_KEY = ["sk", "-ant-test-fake-", "assist-0003"].join("");
 const ACCOUNT_KEY_ENV = "AIDEV_SECRET_ANTHROPIC_SDK1_TEST_ACCT";
+const ACCOUNT_KEY_2_ENV = "AIDEV_SECRET_ANTHROPIC_SDK1_TEST_ACCT_2";
+const ACCOUNT_KEY_ASSIST_ENV = "AIDEV_SECRET_ANTHROPIC_SDK1_ASSIST";
 const WORKER_TOKEN_A = "wkr_FAKE_sdk1_worker_token_org_a_0001";
 const WORKER_TOKEN_B = "wkr_FAKE_sdk1_worker_token_org_b_0002";
 const MODEL = "claude-opus-5-5";
@@ -114,6 +118,8 @@ let sdkWorkerA = "";
 let sdkWorkerB = "";
 let remoteWorkerA = "";
 let agentAccountA = "";
+let accountAId = "";
+let accountA2Id = "";
 let instanceA = "";
 let instanceB = "";
 let taskNumber = 1000;
@@ -253,17 +259,24 @@ beforeAll(async () => {
   sdkWorkerA = await mkWorker(orgA, "w-sdk-a", "sdk_agent");
   sdkWorkerB = await mkWorker(orgB, "w-sdk-b", "sdk_agent");
   remoteWorkerA = await mkWorker(orgA, "w-remote-a", "remote_coding");
-  const accountA = (
+  accountAId = (
     await pool.query<{ id: string }>(
       `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
        VALUES ($1, 'anthropic-sdk1', 'Anthropic giả', 'anthropic', $2, 'approved') RETURNING id`,
       [orgA, `env:${ACCOUNT_KEY_ENV}`],
     )
   ).rows[0]!.id;
+  accountA2Id = (
+    await pool.query<{ id: string }>(
+      `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status)
+       VALUES ($1, 'anthropic-sdk1-2', 'Anthropic giả 2', 'anthropic', $2, 'approved') RETURNING id`,
+      [orgA, `env:${ACCOUNT_KEY_2_ENV}`],
+    )
+  ).rows[0]!.id;
   agentAccountA = (
     await pool.query<{ id: string }>(
       "INSERT INTO agents (org_id, slug, name, provider_account_id) VALUES ($1, 'agent-sdk1', 'Agent giả', $2) RETURNING id",
-      [orgA, accountA],
+      [orgA, accountAId],
     )
   ).rows[0]!.id;
   await pool.query(
@@ -272,13 +285,18 @@ beforeAll(async () => {
     [orgB, sha(WORKER_TOKEN_B)],
   );
 
-  app = await createApp({ config: sdkConfig(), pool, githubClient: noGithub, llmProxySecretResolverDeps: { env: { [ACCOUNT_KEY_ENV]: FAKE_ACCOUNT_KEY } } });
+  app = await createApp({
+    config: sdkConfig(),
+    pool,
+    githubClient: noGithub,
+    llmProxySecretResolverDeps: { env: { [ACCOUNT_KEY_ENV]: FAKE_ACCOUNT_KEY, [ACCOUNT_KEY_2_ENV]: FAKE_ACCOUNT_KEY_2 } },
+  });
   await app.init();
   noKeyApp = await createApp({
     config: sdkConfig({ claudeManager: { enabled: true, apiKey: null, monthlyBudgetUsd: 100 } }),
     pool,
     githubClient: noGithub,
-    llmProxySecretResolverDeps: { env: {} },
+    llmProxySecretResolverDeps: { env: { [ACCOUNT_KEY_ENV]: FAKE_ACCOUNT_KEY, [ACCOUNT_KEY_ASSIST_ENV]: FAKE_ASSIST_KEY } },
   });
   await noKeyApp.init();
   disabledApp = await createApp({
@@ -668,5 +686,97 @@ describe("LLM proxy (SDK-1): model, max_tokens and budget", () => {
     } finally {
       await pool.query("UPDATE orgs SET sdk_agent_run_budget_usd_micros = 1000000 WHERE id = $1", [orgA]);
     }
+  });
+
+  describe("P2-05C: recorded provider account version at claim", () => {
+    it("keeps using the recorded provider account after agent edit, respects NULL version (no COALESCE), falls back for legacy runs, and uses new account for new runs", async () => {
+      // Dedicated agent starting with accountAId
+      const mutableAgentId = (
+        await pool.query<{ id: string }>(
+          "INSERT INTO agents (org_id, slug, name, provider_account_id) VALUES ($1, 'agent-sdk-p205c', 'Agent SDK P2-05C', $2) RETURNING id",
+          [orgA, accountAId],
+        )
+      ).rows[0]!.id;
+
+      // 1. Claim run1 with accountAId, then change agent to accountA2Id
+      const run1 = await startRun(mutableAgentId);
+      await pool.query("UPDATE agents SET provider_account_id = $2, updated_at = now() WHERE id = $1", [
+        mutableAgentId,
+        accountA2Id,
+      ]);
+      await proxy(run1.runToken).expect(200);
+      expect(received).toHaveLength(1);
+      expect(received[0]!.headers["x-api-key"]).toBe(FAKE_ACCOUNT_KEY);
+      expect((await usageRows(run1.runId))[0]!.provider_account_id).toBe(accountAId);
+      await finishRun(run1.runId, run1.claimToken);
+
+      // 2. Claim run2 while agent is at v2 (accountA2Id), then edit agent to NULL
+      // Wait: first test NULL version -> agent bound later (COALESCE regression check)
+      received = [];
+      await pool.query("UPDATE agents SET provider_account_id = NULL, updated_at = now() WHERE id = $1", [mutableAgentId]);
+      const runNull = await startRun(mutableAgentId);
+      await pool.query("UPDATE agents SET provider_account_id = $2, updated_at = now() WHERE id = $1", [
+        mutableAgentId,
+        accountA2Id,
+      ]);
+      await proxy(runNull.runToken).expect(200);
+      expect(received).toHaveLength(1);
+      expect(received[0]!.headers["x-api-key"]).toBe(FAKE_DEFAULT_KEY);
+      expect((await usageRows(runNull.runId))[0]!.provider_account_id).toBeNull();
+      await finishRun(runNull.runId, runNull.claimToken);
+
+      // 3. New run claimed after agent edit to accountA2Id uses FAKE_ACCOUNT_KEY_2
+      received = [];
+      const runNew = await startRun(mutableAgentId);
+      await proxy(runNew.runToken).expect(200);
+      expect(received).toHaveLength(1);
+      expect(received[0]!.headers["x-api-key"]).toBe(FAKE_ACCOUNT_KEY_2);
+      expect((await usageRows(runNew.runId))[0]!.provider_account_id).toBe(accountA2Id);
+      await finishRun(runNew.runId, runNew.claimToken);
+
+      // 4. Legacy run (agent_config_version_id IS NULL) reads live agent row (accountA2Id)
+      received = [];
+      const legacyRun = await startRun(mutableAgentId);
+      await pool.query("UPDATE agent_runs SET agent_config_version_id = NULL WHERE id = $1", [legacyRun.runId]);
+      await proxy(legacyRun.runToken).expect(200);
+      expect(received).toHaveLength(1);
+      expect(received[0]!.headers["x-api-key"]).toBe(FAKE_ACCOUNT_KEY_2);
+      expect((await usageRows(legacyRun.runId))[0]!.provider_account_id).toBe(accountA2Id);
+      await finishRun(legacyRun.runId, legacyRun.claimToken);
+    });
+
+    it("rejects immediately when the recorded provider account is switched to assisted after claim", async () => {
+      const assistAcct = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status, usage_mode)
+           VALUES ($1, 'anthropic-sdk-assist', 'Anthropic Assist', 'anthropic', $2, 'approved', 'api') RETURNING id`,
+          [orgA, `env:${ACCOUNT_KEY_ASSIST_ENV}`],
+        )
+      ).rows[0]!.id;
+      const assistAgent = (
+        await pool.query<{ id: string }>(
+          "INSERT INTO agents (org_id, slug, name, provider_account_id) VALUES ($1, 'agent-sdk-assist', 'Agent Assist', $2) RETURNING id",
+          [orgA, assistAcct],
+        )
+      ).rows[0]!.id;
+
+      const run = await startRun(assistAgent);
+      // Point agent to accountAId (api, valid key), and verify recorded assistAcct works while api, then fails once assisted
+      await pool.query("UPDATE agents SET provider_account_id = $2, updated_at = now() WHERE id = $1", [
+        assistAgent,
+        accountAId,
+      ]);
+      await proxy(run.runToken, messageBody(), "?beta=true", noKeyApp).expect(200);
+      expect(received).toHaveLength(1);
+      expect(received[0]!.headers["x-api-key"]).toBe(FAKE_ASSIST_KEY);
+
+      received = [];
+      await pool.query("UPDATE provider_accounts SET usage_mode = 'assisted' WHERE id = $1", [assistAcct]);
+
+      const refused = await proxy(run.runToken, messageBody(), "?beta=true", noKeyApp).expect(403);
+      expect(refused.body.error.message).toBe("provider_key_unavailable");
+      expect(received).toHaveLength(0);
+      await finishRun(run.runId, run.claimToken);
+    });
   });
 });
