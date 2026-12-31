@@ -1072,6 +1072,15 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
       expect(calls[0]!.messages[0]!.content).not.toContain("NOT_MERGED_MARKER");
     });
 
+    it("rejects when none of the manifest's PRs is merged in the synced data", async () => {
+      await registerManifest(pool, { version: "5.1.0", sha: "a".repeat(40), pullRequests: [103, 999] });
+      await expectRejected(
+        { releaseVersion: "5.1.0", targetSha: "a".repeat(40) },
+        422,
+        "release_manifest_prs_not_synced",
+      );
+    });
+
     it("does not cap a release at 100 pull requests", async () => {
       const numbers = Array.from({ length: 120 }, (_, i) => 2001 + i);
       await pool.query(

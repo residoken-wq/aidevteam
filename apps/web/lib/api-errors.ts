@@ -125,6 +125,8 @@ const SPECIFIC_422: Record<string, string> = {
   release_manifest_mismatch: "Phiên bản hoặc target SHA không khớp với release manifest đã chọn.",
   release_manifest_no_pull_requests:
     "Release manifest này không có danh sách pull request hợp lệ nên không thể sinh bản nháp.",
+  release_manifest_prs_not_synced:
+    "Chưa có pull request đã merge nào của release này trong dữ liệu đồng bộ. Hãy kiểm tra repository đã liên kết với dự án và đồng bộ GitHub rồi thử lại.",
   invalid_pr_url: "URL Pull Request không hợp lệ. Vui lòng nhập đúng định dạng https://github.com/<owner>/<repo>/pull/<số>.",
   project_repo_not_linked: "Dự án chưa liên kết repository GitHub nào nên không thể xác minh PR. Hãy liên kết repository trong mục GitHub của dự án rồi thử lại.",
   pr_repo_mismatch: "Pull Request không thuộc repository đã liên kết với dự án này. Hãy kiểm tra lại URL PR hoặc liên kết đúng repository trong mục GitHub của dự án.",

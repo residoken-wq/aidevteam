@@ -259,6 +259,10 @@ export class DocsDraftService {
     // template headings. Rejections here happen before any budget reservation or provider call.
     const manifest = await this.resolveReleaseManifest(orgId, projectId, actor, input);
     const mergedPrs = await this.loadMergedPullRequests(orgId, projectId, manifest.pullRequests);
+    if (mergedPrs.length === 0) {
+      // Nothing to write about: a paid call here could only produce invented content.
+      return this.rejectManifest(orgId, actor, "release_manifest_prs_not_synced");
+    }
     const foundPrNumbers = new Set(mergedPrs.map((pr) => pr.number));
     const missingPullRequestCount = manifest.pullRequests.filter(
       (n) => !foundPrNumbers.has(n),

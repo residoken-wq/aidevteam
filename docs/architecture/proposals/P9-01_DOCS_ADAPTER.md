@@ -38,7 +38,7 @@
 | Dữ liệu PR đã merge | Tiêu đề và mô tả PR đã được GitHub sync hiện có (`apps/api/src/github/sync/`) lưu trong DB theo `org_id` và project gắn repo | Lọc theo `org_id` từ session; không nhận dữ liệu chéo org |
 | Mẫu tài liệu & cấu trúc | `docs/templates/RELEASE_FAQ_TEMPLATE.md`, `docs/templates/USER_DOC_CHANGE_TEMPLATE.md`, và danh sách tiêu đề mục của `docs/guides/USER_GUIDE.md` | Chỉ đưa khung mẫu và mục lục để đối chiếu, không nạp toàn bộ repo |
 
-**Gắn với release manifest (DOC-BIND-1):** chỉ sinh bản nháp khi có manifest đã đăng ký của đúng org + project và khớp cả phiên bản lẫn `target_sha`; chỉ dùng các PR trong `pull_requests` của manifest, không lấy "PR mới nhất" thay thế. Không đạt thì từ chối (`release_manifest_required`, `release_manifest_mismatch`, `release_manifest_no_pull_requests`, `release_manifest_not_found`) trước khi giữ chỗ ngân sách. PR có trong manifest nhưng thiếu trong DB làm `contentTruncated = true`, số lượng ghi trong audit.
+**Gắn với release manifest (DOC-BIND-1):** chỉ sinh bản nháp khi có manifest đã đăng ký của đúng org + project và khớp cả phiên bản lẫn `target_sha`; chỉ dùng các PR trong `pull_requests` của manifest, không lấy "PR mới nhất" thay thế. Không đạt thì từ chối (`release_manifest_required`, `release_manifest_mismatch`, `release_manifest_no_pull_requests`, `release_manifest_not_found`, và `release_manifest_prs_not_synced` khi không PR nào có trong DB) trước khi giữ chỗ ngân sách. PR có trong manifest nhưng thiếu trong DB làm `contentTruncated = true`, số lượng ghi trong audit.
 
 ### 2.2 Phòng thủ trước dữ liệu không tin cậy (Prompt Injection)
 Nội dung PR (tiêu đề, mô tả) được coi là **dữ liệu không tin cậy**:
