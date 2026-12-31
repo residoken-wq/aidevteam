@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { canonicalContractSha256, type CodingPatchInput, type TaskContract } from "@aidevteam/contracts";
 import { createPool, migrateUp, seed, type Pool } from "@aidevteam/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { runBranchName } from "../../src/runs/coding-runner";
@@ -270,6 +270,8 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
     const prsBefore = prPayloads.length;
     let release: () => void = () => undefined;
     onPropose = async () => {
+      // Milestones are sent in the background and dropped after the abort: wait for both before cancelling.
+      await vi.waitFor(async () => expect(await storedEvents(runId)).toHaveLength(2), { timeout: 10_000 });
       await pool.query("UPDATE agent_runs SET status = 'CANCELLED', finished_at = now() WHERE id = $1", [runId]);
       // The model call outlives the cancel, as a real one would; only the abort lets the worker drain in time.
       await new Promise<void>((resolve) => {
