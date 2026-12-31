@@ -164,6 +164,14 @@ describe("loadWorkerConfig (AC-7)", () => {
     });
   });
 
+  it("P1-08D: audit sealing defaults to off/5 min and is enabled only for exact 'true'", () => {
+    expect(loadWorkerConfig(validEnv).auditSeal).toEqual({ enabled: false, intervalSeconds: 300 });
+    for (const falsy of ["false", "TRUE", "1", "yes", "", " true"]) {
+      expect(loadWorkerConfig({ ...validEnv, AUDIT_SEAL_ENABLED: falsy }).auditSeal?.enabled).toBe(false);
+    }
+    expect(loadWorkerConfig({ ...validEnv, AUDIT_SEAL_ENABLED: "true" }).auditSeal?.enabled).toBe(true);
+  });
+
   it("fails closed when DATABASE_URL is missing or empty, naming the variable", () => {
     expect(() => loadWorkerConfig({})).toThrow(/DATABASE_URL/);
     expect(() => loadWorkerConfig({ DATABASE_URL: "" })).toThrow(/DATABASE_URL/);

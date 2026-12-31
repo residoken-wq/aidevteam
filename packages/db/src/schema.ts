@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, numeric, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, foreignKey, index, integer, jsonb, numeric, pgTable, primaryKey, smallint, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Typed Drizzle view of the schema created by migrations/*.up.sql.
@@ -16,6 +16,18 @@ const bytea = customType<{ data: Buffer }>({
 const tsvector = customType<{ data: string }>({
   dataType() {
     return "tsvector";
+  },
+});
+
+const int8multirange = customType<{ data: string }>({
+  dataType() {
+    return "int8multirange";
+  },
+});
+
+const xid8 = customType<{ data: string }>({
+  dataType() {
+    return "xid8";
   },
 });
 
@@ -146,6 +158,33 @@ export const auditEvents = pgTable("audit_events", {
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   occurredAt: ts("occurred_at").notNull().defaultNow(),
 });
+
+/** P1-08D: hash chain over append-only tables. Written only by audit-seal.ts; append-only by trigger. */
+export const auditSeals = pgTable(
+  "audit_seals",
+  {
+    seq: bigint("seq", { mode: "bigint" }).primaryKey(),
+    prevDigest: text("prev_digest").unique(),
+    source: text("source", {
+      enum: ["audit_events", "release_approvals", "release_manifests", "hotfix_events"],
+    }).notNull(),
+    covered: int8multirange("covered"),
+    rowIds: uuid("row_ids").array(),
+    rowCount: integer("row_count").notNull(),
+    maxId: bigint("max_id", { mode: "bigint" }),
+    snapXmin: xid8("snap_xmin").notNull(),
+    snapXmax: xid8("snap_xmax").notNull(),
+    sealXid: xid8("seal_xid").notNull(),
+    canonVersion: smallint("canon_version").notNull(),
+    rowsDigest: text("rows_digest").notNull(),
+    sealDigest: text("seal_digest").notNull().unique(),
+    sealedAt: ts("sealed_at").notNull(),
+  },
+  (t) => [
+    check("audit_seals_row_count_check", sql`${t.rowCount} BETWEEN 1 AND 1000`),
+    check("audit_seals_first_has_no_prev", sql`(${t.seq} = 1) = (${t.prevDigest} IS NULL)`),
+  ],
+);
 
 export const releaseApprovals = pgTable(
   "release_approvals",
@@ -2145,6 +2184,7 @@ export const allTables = {
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
+  audit_seals: auditSeals,
   docs_drafts: docsDrafts,
   epics,
   fix_loop_escalations: fixLoopEscalations,

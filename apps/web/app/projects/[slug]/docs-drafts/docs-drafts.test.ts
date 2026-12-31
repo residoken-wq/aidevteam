@@ -183,6 +183,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
     );
     expect(maintainerHtml).toContain('data-testid="docs-draft-generate-form"');
     expect(maintainerHtml).toContain("Sinh bản nháp");
+    expect(maintainerHtml).toContain("release manifest đã đăng ký");
   });
 
   it("shows DRAFT banner and escapes content as plain text on detail view", () => {

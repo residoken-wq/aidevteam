@@ -4,6 +4,7 @@ import {
   createPool,
   purgeExpiredSupportData,
   purgeExpiredWorkerInstances,
+  sealAuditTables,
   type Pool,
 } from "@aidevteam/db";
 import { GithubAppJwtSigner } from "./github/client/app-jwt";
@@ -37,6 +38,7 @@ import { GithubRepoSyncer, GithubRunPublisher } from "./github/repo-sync";
 import { CodingRunner } from "./runs/coding-runner";
 import type { MockRunner } from "./runs/mock-runner";
 import { WorkerProcess } from "./runs/worker-process";
+import { AuditSealLoop } from "./runs/audit-seal-loop";
 import { WorkerInstanceRetentionLoop } from "./runs/worker-instance-retention-loop";
 import { SupportRetentionLoop } from "./support/retention/support-retention-loop";
 import { loadWorkerConfig, readGithubAppPrivateKey, type WorkerConfig } from "./worker-config";
@@ -63,6 +65,7 @@ let approvalVerifyLoop: ApprovalVerifyLoop | null = null;
 let notificationOutboxLoop: NotificationOutboxLoop | null = null;
 let supportRetentionLoop: SupportRetentionLoop | null = null;
 let workerInstanceRetentionLoop: WorkerInstanceRetentionLoop | null = null;
+let auditSealLoop: AuditSealLoop | null = null;
 let emailTransport: EmailTransport | null = null;
 let pool: Pool | null = null;
 
@@ -78,6 +81,7 @@ async function shutdown(signal: string): Promise<void> {
       notificationOutboxLoop ? notificationOutboxLoop.stop() : Promise.resolve(),
       supportRetentionLoop ? supportRetentionLoop.stop() : Promise.resolve(),
       workerInstanceRetentionLoop ? workerInstanceRetentionLoop.stop() : Promise.resolve(),
+      auditSealLoop ? auditSealLoop.stop() : Promise.resolve(),
     ]);
   } finally {
     emailTransport?.close?.();
@@ -275,6 +279,15 @@ async function main(): Promise<void> {
     );
     workerInstanceRetentionLoop.start();
     logger.log(`worker instance retention loop started (days=${retentionDays}, interval=${intervalSeconds}s)`);
+  }
+  if (config.auditSeal?.enabled) {
+    const sealPool = pool;
+    const { intervalSeconds } = config.auditSeal;
+    auditSealLoop = new AuditSealLoop((signal) => sealAuditTables(sealPool, { signal }), {
+      intervalMs: intervalSeconds * 1000,
+    });
+    auditSealLoop.start();
+    logger.log(`audit seal loop started (interval=${intervalSeconds}s)`);
   }
   logger.log(`worker started: instance=${instanceId} label=${config.workerLabel} concurrency=${config.concurrency}`);
 }
