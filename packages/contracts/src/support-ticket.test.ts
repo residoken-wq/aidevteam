@@ -192,6 +192,24 @@ describe("support-ticket contracts (P8-04A)", () => {
       expect(
         SupportEmbedTicketSchema.safeParse({ ...base, org_id: "00000000-0000-4000-8000-000000000003" }).success,
       ).toBe(false);
+      expect(
+        SupportEmbedTicketSchema.safeParse({
+          ...base,
+          sla: {
+            state: "no_severity",
+            severity: null,
+            targets: null,
+            first_response: null,
+            next_update: null,
+            active_due_at: null,
+            remaining_minutes: null,
+            overdue_minutes: null,
+            clock_stopped_at: null,
+            evaluated_at: "2026-12-07T00:00:00.000Z",
+            continuous_24x7: true,
+          },
+        }).success,
+      ).toBe(false);
     });
 
     it("exports support-ticket schemas from barrel", () => {
