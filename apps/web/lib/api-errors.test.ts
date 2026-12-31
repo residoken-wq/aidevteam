@@ -50,6 +50,14 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "docs_draft_already_reviewed" })).toMatch(/đã rà soát/);
   });
 
+  it("maps docs-draft release manifest binding errors", () => {
+    expect(apiErrorMessage(422, { message: "release_manifest_required" })).toMatch(/Chưa có release manifest/);
+    expect(apiErrorMessage(422, { message: "release_manifest_mismatch" })).toMatch(/không khớp.*release manifest/);
+    expect(apiErrorMessage(422, { message: "release_manifest_no_pull_requests" })).toMatch(
+      /không có danh sách pull request/,
+    );
+  });
+
   it("has fixed messages for auth errors and garbage bodies", () => {
     expect(apiErrorMessage(403, null)).toMatch(/không có quyền/);
     expect(apiErrorMessage(404, null)).toBe("Không tìm thấy.");

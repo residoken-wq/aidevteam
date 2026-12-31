@@ -1233,6 +1233,17 @@ dialog {
   margin-bottom: var(--space-4);
 }
 
+/* Role permission preview (P2-04B): full row below the fields of the assign form. */
+.role-preview {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+/* Keeps an expanded member row inside the table instead of stretching the column. */
+.effective-permissions {
+  max-width: 22rem;
+}
+
 .form-inline-compact {
   display: inline-flex;
   flex-wrap: wrap;
