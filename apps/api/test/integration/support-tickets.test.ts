@@ -3,19 +3,21 @@ import {
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
   SupportTicketSeverityDecisionResponseSchema,
+  SupportTicketStatusChangeResponseSchema,
   SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackResponseSchema,
   SupportTicketSuggestionsResponseSchema,
   SupportTicketTaskCreateResponseSchema,
 } from "@aidevteam/contracts";
-import type { INestApplication } from "@nestjs/common";
-import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import { ForbiddenException, type INestApplication } from "@nestjs/common";
+import { createPool, grantRole, migrateUp, purgeExpiredSupportData, seed, type Pool } from "@aidevteam/db";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import request from "supertest";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
+import { SupportTicketsService } from "../../src/support/tickets/support-tickets.service";
 import { testConfig } from "../helpers";
 
 // Fake token assembled at runtime so secret scanners do not flag the fixture.
@@ -1948,5 +1950,350 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(serializedAudit).not.toContain("Canonical long title");
     expect(serializedAudit).not.toContain("secret-marker-1");
     expect(serializedAudit).not.toContain("secret-marker-2");
+  });
+
+  it("changes ticket status across all 5 transitions, enforces 422/409/403/404, concurrency lock, closed_at trigger, redaction, and audit (TICKET-STATUS-1)", async () => {
+    const hsA = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_status_a1" }), FAKE_SECRET_STG),
+    );
+    const existingEnvB = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodBId],
+    );
+    const stgPkB = existingEnvB.rows[0]!.publishable_key_id;
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_status_b1" }), FAKE_SECRET_STG),
+    );
+
+    const newTicket = async (token: string, title: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description: "Status transition test description" })
+          .expect(201)
+      ).body as { id: string; status: string };
+
+    const t1 = await newTicket(hsA.conversation_token, "Status transition ticket 1");
+    const t2 = await newTicket(hsA.conversation_token, "Status transition ticket 2");
+    const tRace = await newTicket(hsA.conversation_token, "Status transition race ticket");
+    const otherOrgTicket = await newTicket(hsB.conversation_token, "Other org status ticket");
+
+    const statusUrl = (pid: string, tid: string) =>
+      `/support/products/${pid}/tickets/${tid}/status`;
+
+    // 401 unauthenticated & 403 CSRF Origin mismatch
+    await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .send({ from: "open", to: "triaged", reason: "Đang kiểm tra ticket" })
+      .expect(401);
+    await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Đang kiểm tra ticket" })
+      .expect(403);
+
+    // 403 viewer_a and pm_a
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .post(statusUrl(prodA1Id, t1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send({ from: "open", to: "triaged", reason: "Không có quyền đổi" })
+        .expect(403);
+    }
+
+    // Second-layer task:write check when caller has support_ticket:read only
+    const ticketsService = app.get(SupportTicketsService);
+    const maintainerUserId = (
+      await pool.query<{ id: string }>("SELECT id FROM users WHERE github_user_id = 900000032")
+    ).rows[0]!.id;
+    await expect(
+      ticketsService.changeTicketStatus(
+        orgAId,
+        {
+          userId: maintainerUserId,
+          githubUserId: 900000032,
+          permissions: new Set(["support_ticket:read"]),
+        },
+        prodA1Id,
+        t1.id,
+        { from: "open", to: "triaged", reason: "Thiếu task:write" },
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    // 404 cross-org, cross-product, unknown ticket, non-uuid
+    await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send({ from: "open", to: "triaged", reason: "Cross org attempt" })
+      .expect(404);
+    await api()
+      .post(statusUrl(prodBId, otherOrgTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Cross org attempt 2" })
+      .expect(404);
+    await api()
+      .post(statusUrl(prodA2Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Wrong product attempt" })
+      .expect(404);
+    await api()
+      .post(statusUrl(prodA1Id, "00000000-0000-4000-8000-000000000000"))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Missing ticket" })
+      .expect(404);
+    await api()
+      .post(statusUrl(prodA1Id, "not-a-uuid"))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Bad uuid" })
+      .expect(404);
+
+    // 422 invalid transitions
+    for (const [from, to] of [
+      ["open", "open"],
+      ["triaged", "triaged"],
+      ["closed", "closed"],
+      ["closed", "triaged"],
+    ] as const) {
+      const errRes = await api()
+        .post(statusUrl(prodA1Id, t1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ from, to, reason: "Chuyển trạng thái không hợp lệ" })
+        .expect(422);
+      expect(errRes.body.message).toBe("invalid_ticket_transition");
+    }
+
+    // 422 short/empty/too-long reason and extra field
+    for (const bad of [
+      { from: "open", to: "triaged", reason: "1234" },
+      { from: "open", to: "triaged", reason: "   " },
+      { from: "open", to: "triaged", reason: "x".repeat(501) },
+      { from: "open", to: "triaged", reason: "Valid reason", extra: true },
+    ]) {
+      await api()
+        .post(statusUrl(prodA1Id, t1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send(bad)
+        .expect(422);
+    }
+
+    // 409 stale `from`: ticket is currently open, client sends from=triaged -> 409 ticket_status_conflict with currentStatus & NO audit
+    const staleRes = await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "triaged", to: "closed", reason: "Trạng thái cũ bị xung đột" })
+      .expect(409);
+    expect(staleRes.body.message).toBe("ticket_status_conflict");
+    expect(staleRes.body.currentStatus).toBe("open");
+
+    const auditCountAfterConflict = Number(
+      (
+        await pool.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM audit_events
+            WHERE org_id = $1 AND action = 'support_ticket.status_changed' AND target_id = $2`,
+          [orgAId, t1.id],
+        )
+      ).rows[0]!.n,
+    );
+    expect(auditCountAfterConflict).toBe(0);
+
+    const dbTicketRow = async (tid: string) =>
+      (
+        await pool.query<{ status: string; closed_at: Date | null }>(
+          "SELECT status, closed_at FROM support_tickets WHERE id = $1",
+          [tid],
+        )
+      ).rows[0]!;
+
+    // Transition 1: open -> triaged (maintainer_a), with secret-like token in reason redacted in audit
+    const r1 = await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({
+        from: "open",
+        to: "triaged",
+        reason: `Phân loại xong; liên hệ test-user-01@example.com token ${FAKE_GITHUB_PAT}`,
+      })
+      .expect(200);
+    const dto1 = SupportTicketStatusChangeResponseSchema.parse(r1.body);
+    expect(dto1.status).toBe("triaged");
+    expect(dto1.closed_at).toBeNull();
+    expect(dto1.reason).not.toContain(FAKE_GITHUB_PAT);
+    expect(dto1.reason).not.toContain("test-user-01@example.com");
+    expect((await dbTicketRow(t1.id)).closed_at).toBeNull();
+
+    // Transition 2: triaged -> open
+    const r2 = await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "triaged", to: "open", reason: "Cần xác minh lại từ đầu" })
+      .expect(200);
+    expect(SupportTicketStatusChangeResponseSchema.parse(r2.body).status).toBe("open");
+    expect((await dbTicketRow(t1.id)).closed_at).toBeNull();
+
+    // Transition 3: open -> closed (closed_at populated by trigger)
+    const r3 = await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đã xử lý trực tiếp cho khách" })
+      .expect(200);
+    const dto3 = SupportTicketStatusChangeResponseSchema.parse(r3.body);
+    expect(dto3.status).toBe("closed");
+    expect(dto3.closed_at).not.toBeNull();
+    expect((await dbTicketRow(t1.id)).closed_at).not.toBeNull();
+
+    // Transition 4: closed -> open (reopen; closed_at cleared by trigger)
+    const r4 = await api()
+      .post(statusUrl(prodA1Id, t1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Khách báo sự cố tái diễn" })
+      .expect(200);
+    const dto4 = SupportTicketStatusChangeResponseSchema.parse(r4.body);
+    expect(dto4.status).toBe("open");
+    expect(dto4.closed_at).toBeNull();
+    expect((await dbTicketRow(t1.id)).closed_at).toBeNull();
+
+    // Transition 5: open -> triaged -> closed on t2
+    await api()
+      .post(statusUrl(prodA1Id, t2.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "triaged", reason: "Đã phân loại ticket 2" })
+      .expect(200);
+    const r5 = await api()
+      .post(statusUrl(prodA1Id, t2.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "triaged", to: "closed", reason: "Đóng ticket 2 sau phân loại" })
+      .expect(200);
+    expect(SupportTicketStatusChangeResponseSchema.parse(r5.body).closed_at).not.toBeNull();
+
+    // Verify no widget messages were auto-sent during status changes
+    const convMsgs = await api()
+      .get("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsA.conversation_token}`)
+      .expect(200);
+    expect(convMsgs.body.items).toEqual([]);
+
+    // Verify audit metadata strictly contains productId, ticketId, from, to, reason (redacted)
+    const t1Audits = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.status_changed' AND target_id = $2
+        ORDER BY occurred_at, id`,
+      [orgAId, t1.id],
+    );
+    expect(t1Audits.rows).toHaveLength(4);
+    expect(Object.keys(t1Audits.rows[0]!.metadata).sort()).toEqual([
+      "from",
+      "productId",
+      "reason",
+      "ticketId",
+      "to",
+    ]);
+    expect(JSON.stringify(t1Audits.rows[0]!.metadata)).not.toContain(FAKE_GITHUB_PAT);
+    expect(JSON.stringify(t1Audits.rows[0]!.metadata)).not.toContain("test-user-01@example.com");
+
+    // Concurrent race: 2 simultaneous open -> closed requests -> exactly 1 x 200 and 1 x 409, and 1 audit row
+    const [raceA, raceB] = await Promise.all([
+      api()
+        .post(statusUrl(prodA1Id, tRace.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ from: "open", to: "closed", reason: "Đóng đồng thời lần 1" }),
+      api()
+        .post(statusUrl(prodA1Id, tRace.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ from: "open", to: "closed", reason: "Đóng đồng thời lần 2" }),
+    ]);
+    expect([raceA.status, raceB.status].sort()).toEqual([200, 409]);
+    const conflictResp = raceA.status === 409 ? raceA : raceB;
+    expect(conflictResp.body.message).toBe("ticket_status_conflict");
+    expect(conflictResp.body.currentStatus).toBe("closed");
+
+    const raceAudits = await pool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM audit_events
+        WHERE org_id = $1 AND action = 'support_ticket.status_changed' AND target_id = $2`,
+      [orgAId, tRace.id],
+    );
+    expect(Number(raceAudits.rows[0]!.n)).toBe(1);
+  });
+
+  it("connects status transitions with support retention: API-closed expired ticket is purged, API-reopened ticket is kept (TICKET-STATUS-1)", async () => {
+    const hsRet = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_status_ret_1" }), FAKE_SECRET_STG),
+    );
+    const createTicket = async (title: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${hsRet.conversation_token}`)
+          .send({ kind: "bug", title, description: "Retention status linkage test" })
+          .expect(201)
+      ).body as { id: string };
+
+    const closedTicket = await createTicket("Retention API closed ticket");
+    const reopenedTicket = await createTicket("Retention API reopened ticket");
+
+    const statusUrl = (tid: string) => `/support/products/${prodA1Id}/tickets/${tid}/status`;
+
+    // Close both via API
+    await api()
+      .post(statusUrl(closedTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng ticket để kiểm tra retention" })
+      .expect(200);
+    await api()
+      .post(statusUrl(reopenedTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng tạm rồi sẽ mở lại" })
+      .expect(200);
+
+    // Reopen second ticket via API -> closed_at becomes NULL
+    await api()
+      .post(statusUrl(reopenedTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại ticket trước hạn xoá" })
+      .expect(200);
+
+    // Backdate closed_at past 90-day retention on the closed ticket (trigger preserves non-null closed_at)
+    await pool.query(
+      "UPDATE support_tickets SET closed_at = now() - interval '91 days' WHERE id = $1",
+      [closedTicket.id],
+    );
+
+    await purgeExpiredSupportData(pool, { retentionDays: 90, source: "cli" });
+
+    const remainingClosed = await pool.query("SELECT 1 FROM support_tickets WHERE id = $1", [
+      closedTicket.id,
+    ]);
+    const remainingReopened = await pool.query("SELECT status, closed_at FROM support_tickets WHERE id = $1", [
+      reopenedTicket.id,
+    ]);
+    expect(remainingClosed.rowCount).toBe(0);
+    expect(remainingReopened.rowCount).toBe(1);
+    expect(remainingReopened.rows[0]!.status).toBe("open");
+    expect(remainingReopened.rows[0]!.closed_at).toBeNull();
   });
 });
