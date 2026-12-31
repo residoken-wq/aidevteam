@@ -8,6 +8,7 @@ import {
   type SupportAdminTicketDetail,
   type SupportProduct,
   type SupportTicketEvidenceLink,
+  type SupportTicketFixVerificationGetResponse,
   type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -64,6 +65,13 @@ import {
   SupportTicketsListView,
   truncateIdentityRef,
 } from "./tickets-views";
+import {
+  dispatchFixVerificationChanged,
+  FIX_VERIFICATION_EVENT,
+  NO_ELIGIBLE_RELEASES_MESSAGE,
+  submitFixVerification,
+  TicketFixVerificationActions,
+} from "./ticket-fix-verification-actions";
 import {
   linkTicketHotfix,
   TICKET_HOTFIX_POLICY_NOTE,
@@ -1845,6 +1853,289 @@ describe("Severity decision UI (P8-09B)", () => {
       );
       expect(html).toContain('data-testid="ticket-hotfix-form"');
       expect(html).toContain(TICKET_HOTFIX_POLICY_NOTE);
+    });
+  });
+
+  describe("Ticket Fix Verification UI (TICKET-FIXED-1)", () => {
+    const sampleEligibleRelease = {
+      product_release_id: "77777777-7777-4777-8777-777777777701",
+      deployment_record_id: "77777777-7777-4777-8777-777777777702",
+      release_version: "1.4.0",
+      target_sha: "a".repeat(40),
+      release_manifest_digest: `sha256:${"b".repeat(64)}`,
+      deployed_at: "2026-12-31T01:00:00.000Z",
+    };
+
+    const sampleFixedRecord = {
+      id: "77777777-7777-4777-8777-777777777703",
+      seq: 3,
+      outcome: "fixed" as const,
+      product_release_id: sampleEligibleRelease.product_release_id,
+      deployment_record_id: sampleEligibleRelease.deployment_record_id,
+      release_version: "1.4.0",
+      target_sha: sampleEligibleRelease.target_sha,
+      release_manifest_digest: sampleEligibleRelease.release_manifest_digest,
+      deployed_at: sampleEligibleRelease.deployed_at,
+      method: "uat" as const,
+      reason: null,
+      verified_by_github_user_id: 900000003,
+      verified_at: "2026-12-31T02:00:00.000Z",
+    };
+
+    it("renders non-bug note when ticket kind is question/feature without form controls", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: { ...sampleTicket, kind: "question" },
+          canVerifyFix: true,
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-fix-verification-section"');
+      expect(html).toContain("<h2>Xác nhận đã sửa</h2>");
+      expect(html).toContain('data-testid="fix-verification-not-a-bug"');
+      expect(html).not.toContain('data-testid="fix-verification-confirm-btn"');
+    });
+
+    it("renders empty-release explanation when no deployed release is eligible and hides write controls when canVerify is false", () => {
+      const noReleaseWrite = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: null,
+            effective: false,
+            invalid_reason: null,
+            eligible_releases: [],
+            requiresHuman: true,
+          },
+          canVerify: true,
+        }),
+      );
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-none"');
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-no-eligible-releases"');
+      expect(noReleaseWrite).toContain(NO_ELIGIBLE_RELEASES_MESSAGE);
+      expect(noReleaseWrite).not.toContain('data-testid="fix-verification-confirm-btn"');
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-reject-btn"');
+      expect(noReleaseWrite).toContain("Chưa sửa xong");
+
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: null,
+            effective: false,
+            invalid_reason: null,
+            eligible_releases: [sampleEligibleRelease],
+            requiresHuman: true,
+          },
+          canVerify: false,
+        }),
+      );
+      expect(readonlyHtml).not.toContain('data-testid="fix-verification-controls"');
+      expect(readonlyHtml).not.toContain('data-testid="fix-verification-confirm-btn"');
+    });
+
+    it("renders eligible release selector, verification method selector, ConfirmDialog-backed confirm button, and all verification outcome states", () => {
+      const eligibleData: SupportTicketFixVerificationGetResponse = {
+        ticket_id: sampleTicket.id,
+        latest: sampleFixedRecord,
+        effective: true,
+        invalid_reason: null,
+        eligible_releases: [sampleEligibleRelease],
+        requiresHuman: true,
+      };
+      const fixedHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          fixVerification: eligibleData,
+          canVerifyFix: true,
+        }),
+      );
+      expect(fixedHtml).toContain("Đã xác nhận sửa xong");
+      expect(fixedHtml).toContain("1.4.0");
+      expect(fixedHtml).toContain("uat");
+      expect(fixedHtml).toContain('data-testid="fix-verification-release-select"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-method-select"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-confirm-btn"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-reject-btn"');
+
+      const withdrawnHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ...eligibleData,
+            effective: false,
+            invalid_reason: "deployment_withdrawn",
+            eligible_releases: [],
+          },
+          canVerify: true,
+        }),
+      );
+      expect(withdrawnHtml).toContain("Xác nhận đã hết hiệu lực");
+      expect(withdrawnHtml).toContain("withdrawn");
+
+      const rejectedHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: {
+              ...sampleFixedRecord,
+              outcome: "not_fixed",
+              product_release_id: null,
+              deployment_record_id: null,
+              release_version: null,
+              target_sha: null,
+              release_manifest_digest: null,
+              deployed_at: null,
+              method: null,
+              reason: "Vẫn lỗi <script>alert(1)</script>",
+            },
+            effective: false,
+            invalid_reason: "not_fixed",
+            eligible_releases: [sampleEligibleRelease],
+            requiresHuman: true,
+          },
+          canVerify: true,
+        }),
+      );
+      expect(rejectedHtml).toContain("Chưa sửa xong");
+      expect(rejectedHtml).not.toContain("<script>");
+      expect(rejectedHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+
+      const unavailableHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: null,
+          initialUnavailable: true,
+          canVerify: false,
+        }),
+      );
+      expect(unavailableHtml).toContain('data-testid="fix-verification-unavailable"');
+    });
+
+    it("uses ConfirmDialog without window.confirm/inline style, posts verification, translates 409/422 errors, and notifies StatusFeedbackPanel", async () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, "./ticket-fix-verification-actions.tsx"),
+        "utf8",
+      );
+      expect(src).toContain("ConfirmDialog");
+      expect(src).toContain(NO_ELIGIBLE_RELEASES_MESSAGE);
+      expect(src).toContain(FIX_VERIFICATION_EVENT);
+      expect(src).not.toContain("dangerouslySetInnerHTML");
+      expect(src).not.toContain("window.confirm");
+      expect(src).not.toMatch(/\bconfirm\s*\(/);
+      expect(src).not.toContain("style={{");
+
+      const panelSrc = fs.readFileSync(
+        path.resolve(__dirname, "./status-feedback-panel.tsx"),
+        "utf8",
+      );
+      expect(panelSrc).toContain("FIX_VERIFICATION_EVENT");
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 201,
+          json: async () => ({
+            ticket_id: sampleTicket.id,
+            verification: sampleFixedRecord,
+            effective: true,
+            invalid_reason: null,
+            requiresHuman: true,
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 422,
+          json: async () => ({ message: "release_not_deployed" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "deployment_withdrawn" }),
+        });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const okRes = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(okRes.ok).toBe(true);
+        expect(mockFetch).toHaveBeenNthCalledWith(
+          1,
+          `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/fix-verification`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              outcome: "fixed",
+              product_release_id: sampleEligibleRelease.product_release_id,
+              method: "uat",
+            }),
+            credentials: "same-origin",
+          },
+        );
+
+        const err422 = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(err422.ok).toBe(false);
+        if (!err422.ok) expect(err422.error).toContain("chưa có bản ghi deploy");
+
+        const err409 = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(err409.ok).toBe(false);
+        if (!err409.ok) expect(err409.error).toContain("withdrawn");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+
+      // dispatchFixVerificationChanged is safe in SSR (no window)
+      expect(() => dispatchFixVerificationChanged(sampleProduct.id, sampleTicket.id)).not.toThrow();
+    });
+
+    it("loads fix-verification on SupportTicketDetailPage for bug tickets and passes canVerifyFix", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ticket_id: sampleTicket.id,
+          latest: null,
+          effective: false,
+          invalid_reason: null,
+          eligible_releases: [sampleEligibleRelease],
+          requiresHuman: true,
+        });
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-fix-verification-section"');
+      expect(html).toContain('data-testid="fix-verification-confirm-btn"');
+      expect(html).toContain("1.4.0");
     });
   });
 });

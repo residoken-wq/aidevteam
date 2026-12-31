@@ -5,6 +5,7 @@ import type {
   SupportProduct,
   SupportTicketEvidenceLink,
   SupportTicketEvidenceLinkListResponse,
+  SupportTicketFixVerificationGetResponse,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
@@ -93,6 +94,21 @@ export default async function SupportTicketDetailPage({
     evidenceFeatureEnabled = false;
   }
 
+  let fixVerification: SupportTicketFixVerificationGetResponse | null = null;
+  let fixVerificationUnavailable = false;
+  if (ticket.kind === "bug") {
+    try {
+      fixVerification = await apiGet<SupportTicketFixVerificationGetResponse>(
+        `/support/products/${encodeURIComponent(product.id)}/tickets/${encodeURIComponent(ticketId)}/fix-verification`,
+      );
+      if (fixVerification === null) {
+        fixVerificationUnavailable = true;
+      }
+    } catch {
+      fixVerificationUnavailable = true;
+    }
+  }
+
   return (
     <SupportTicketDetailView
       product={product}
@@ -111,6 +127,9 @@ export default async function SupportTicketDetailPage({
       evidenceFeatureEnabled={evidenceFeatureEnabled}
       evidenceLinks={evidenceLinks}
       canFetchEvidence={canFetchEvidence}
+      fixVerification={fixVerification}
+      fixVerificationUnavailable={fixVerificationUnavailable}
+      canVerifyFix={canWriteTicket}
       timezone={me?.activeOrg?.timezone}
     />
   );

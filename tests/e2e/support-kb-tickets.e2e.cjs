@@ -783,6 +783,51 @@ async function assertBasicA11y(page, path) {
         assert.equal(hfRes.status, 403, `Expected 403 for viewer/pm on POST hotfix, got ${hfRes.status}`);
       }
     });
+
+    await step("TICKET-FIXED-1: fix verification section shows empty-deploy message, records not_fixed, reloads draft, and denies viewer/pm", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      const fvSection = adminPage.getByTestId("ticket-fix-verification-section");
+      await fvSection.waitFor();
+      const noEligibleMsg = await fvSection.getByTestId("fix-verification-no-eligible-releases").innerText();
+      assert.ok(
+        noEligibleMsg.includes("Chưa có bản ghi deploy cho phiên bản nào của môi trường này."),
+        `Unexpected empty release explanation: ${noEligibleMsg}`,
+      );
+      assert.equal(await fvSection.getByTestId("fix-verification-confirm-btn").count(), 0);
+
+      await fvSection
+        .getByTestId("fix-verification-reason-input")
+        .fill("Kiểm tra giả lập: chưa có bản deploy hợp lệ.");
+      await fvSection.getByTestId("fix-verification-reject-btn").click();
+      await fvSection.getByTestId("fix-verification-saved").waitFor();
+      const badgeText = await fvSection.getByTestId("fix-verification-status-badge").innerText();
+      assert.ok(badgeText.includes("Chưa sửa xong"), `Unexpected badge text: ${badgeText}`);
+
+      const feedbackPanel = adminPage.getByTestId("ticket-status-feedback-panel");
+      const kindAfter = (await feedbackPanel.locator("code").first().innerText()).trim();
+      assert.notEqual(kindAfter, "fixed", "status feedback must remain non-fixed without deployment evidence");
+
+      for (const token of [process.env.VIEWER_TOKEN, process.env.PM_TOKEN]) {
+        const getFv = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/fix-verification`,
+          { headers: { cookie: `${COOKIE}=${token}` } },
+        );
+        assert.equal(getFv.status, 403, `Expected 403 for viewer/pm on GET fix-verification, got ${getFv.status}`);
+        const postFv = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/fix-verification`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE,
+              cookie: `${COOKIE}=${token}`,
+            },
+            body: JSON.stringify({ outcome: "not_fixed" }),
+          },
+        );
+        assert.equal(postFv.status, 403, `Expected 403 for viewer/pm on POST fix-verification, got ${postFv.status}`);
+      }
+    });
   } finally {
     await browser.close();
   }

@@ -5,6 +5,7 @@ import type {
   SupportKbDocument,
   SupportProduct,
   SupportTicketEvidenceLink,
+  SupportTicketFixVerificationGetResponse,
   SupportTicketKind,
   SupportTicketSla,
   SupportTicketSlaState,
@@ -23,6 +24,7 @@ import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
 import { TicketHotfixActions } from "./ticket-hotfix-actions";
+import { TicketFixVerificationActions } from "./ticket-fix-verification-actions";
 import { TicketStatusActions } from "./ticket-status-actions";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
@@ -57,6 +59,10 @@ export interface SupportTicketDetailViewProps {
   evidenceFeatureEnabled?: boolean;
   evidenceLinks?: readonly SupportTicketEvidenceLink[];
   canFetchEvidence?: boolean;
+  /** Post-deploy fix verification state & write permission (TICKET-FIXED-1). */
+  fixVerification?: SupportTicketFixVerificationGetResponse | null;
+  fixVerificationUnavailable?: boolean;
+  canVerifyFix?: boolean;
   timezone?: string | null;
 }
 
@@ -399,6 +405,9 @@ export function SupportTicketDetailView({
   evidenceFeatureEnabled = false,
   evidenceLinks = [],
   canFetchEvidence = false,
+  fixVerification = null,
+  fixVerificationUnavailable = false,
+  canVerifyFix = false,
   timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -720,6 +729,27 @@ export function SupportTicketDetailView({
         canPublish={canPublishStatusFeedback}
         timezone={timezone}
       />
+
+      <section
+        className="section-block card stack-sm"
+        data-testid="ticket-fix-verification-section"
+      >
+        <h2>Xác nhận đã sửa</h2>
+        {ticket.kind !== "bug" ? (
+          <p className="text-sm muted" data-testid="fix-verification-not-a-bug">
+            Chỉ áp dụng xác nhận đã sửa sau deploy cho ticket loại lỗi (bug).
+          </p>
+        ) : (
+          <TicketFixVerificationActions
+            productId={product.id}
+            ticketId={ticket.id}
+            initialData={fixVerification}
+            initialUnavailable={fixVerificationUnavailable}
+            canVerify={canVerifyFix}
+            timezone={timezone}
+          />
+        )}
+      </section>
 
       {canProposeKbEdit ? (
         <ProposeKbEditForm
