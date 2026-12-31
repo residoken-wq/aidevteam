@@ -52,7 +52,8 @@ export function DocsDraftGenerateForm({ slug }: { slug: string }) {
       <h3>Sinh bản nháp</h3>
       <p className="text-sm muted">
         Trợ lý AI chỉ sinh bản nháp ở trạng thái <code>DRAFT</code> từ dữ liệu PR đã đồng bộ trong
-        tổ chức; con người kiểm tra rồi mới rà soát và xuất bản.
+        tổ chức; con người kiểm tra rồi mới rà soát và xuất bản. Phiên bản và target SHA phải khớp
+        với một release manifest đã đăng ký của dự án.
       </p>
       <form
         onSubmit={handleSubmit}
