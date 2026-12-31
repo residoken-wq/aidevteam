@@ -121,6 +121,7 @@ describe("SupportTicketsService fix verification guards & transaction behavior (
             rowCount: 1,
           };
         }
+        if (sql.includes("AS older FROM deployment_records")) return { rows: [{ older: false }], rowCount: 1 };
         if (sql.includes("FROM deployment_records") && sql.includes("kind = 'deployed'")) {
           return {
             rows: [
