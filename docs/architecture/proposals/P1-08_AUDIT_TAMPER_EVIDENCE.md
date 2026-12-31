@@ -238,7 +238,7 @@ Mã task là đề xuất. Các PR chạm migration, deploy hoặc bảo mật c
 | P1-08D | Migration `audit_seals`, job niêm phong, cờ tắt | P1-08C |
 | P1-08E | `admin audit seal verify`, toàn bộ test âm | P1-08D |
 | P1-08F | Xuất neo: file cạnh backup, script kéo về (tên file riêng, không bị `Keep = 14` xoá), dòng neo trong báo cáo release, runbook | P1-08E; N1 cần R-33 được cài |
-| Bật cờ | Staging trước, verify đạt 7 ngày, rồi production qua release thường lệ | P1-08F |
+| Bật cờ | Dự án không có staging (D-2026-12-02-03): thử trên DB dev và bản restore từ backup trước, rồi bật trên production qua release thường lệ và theo dõi `verify` 7 ngày | P1-08F |
 | P1-08G | Tách role DB, sửa `release.sh`, script cấp quyền sau restore | Q3 |
 
 Lùi lại: tắt cờ. Không cần `migrate down`.
