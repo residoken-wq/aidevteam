@@ -15,7 +15,8 @@ import type { Pool, PoolClient } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 
 /**
- * SDK-2a (ADR-013 §2.5, §2.6): shared logic for tool approvals and run events of sdk_agent runs.
+ * SDK-2a (ADR-013 §2.5, §2.6): shared logic for tool approvals and run events of sdk_agent runs, and the milestones of
+ * remote_coding runs (RUN-PROGRESS-1).
  * Every query is filtered by org_id; callers pass the org from the session or the runner credential, never from a body.
  */
 
@@ -29,10 +30,16 @@ export interface HeldRun {
 }
 
 /**
- * The calling instance must hold the run (lease owner + claim token) and the run's worker must be `sdk_agent`.
- * `requireRunning` is false for reads so a runner still learns the final status of an approval after a cancel.
+ * The calling instance must hold the run (lease owner + claim token) and the run's worker must be `sdk_agent`, or
+ * another type the caller allows. `requireRunning` is false for reads so a runner still learns the final status of an
+ * approval after a cancel.
  */
-export async function assertHeldSdkRun(pool: Pool, held: HeldRun, requireRunning: boolean): Promise<void> {
+export async function assertHeldSdkRun(
+  pool: Pool,
+  held: HeldRun,
+  requireRunning: boolean,
+  allowedTypes: readonly string[] = ["sdk_agent"],
+): Promise<void> {
   const r = await pool.query<{ status: string; worker_type: string; lease_owner: string | null; claim_token: string | null }>(
     `SELECT r.status, w.type AS worker_type, r.lease_owner, r.claim_token
        FROM agent_runs r
@@ -42,7 +49,7 @@ export async function assertHeldSdkRun(pool: Pool, held: HeldRun, requireRunning
   );
   const row = r.rows[0];
   if (!row) throw new NotFoundException();
-  if (row.worker_type !== "sdk_agent") throw new ConflictException({ statusCode: 409, message: "run_not_sdk_agent" });
+  if (!allowedTypes.includes(row.worker_type)) throw new ConflictException({ statusCode: 409, message: "run_not_sdk_agent" });
   if (row.lease_owner !== held.instanceId || row.claim_token !== held.claimToken) {
     throw new ConflictException({ statusCode: 409, message: "run_not_held" });
   }
@@ -163,6 +170,10 @@ export function prepareEventPayload(payload: Record<string, unknown>): { payload
   }
 }
 
+/**
+ * The run row is locked (FOR SHARE) and checked again in the statement that inserts, so a cancel, finish or lease loss
+ * committed in between wins and nothing is written after the run is settled.
+ */
 export async function appendRunEvents(
   pool: Pool,
   held: HeldRun,
@@ -176,12 +187,21 @@ export async function appendRunEvents(
     throw new ConflictException({ statusCode: 409, message: "run_events_limit" });
   }
   const prepared = events.map((e) => ({ ...e, ...prepareEventPayload(e.payload) }));
-  const res = await pool.query<{ seq: number; truncated: boolean }>(
-    `INSERT INTO run_events (run_id, org_id, seq, kind, payload_redacted, truncated)
-     SELECT $1, $2, e.seq, e.kind, e.payload, e.truncated
-       FROM unnest($3::int[], $4::text[], $5::jsonb[], $6::bool[]) AS e(seq, kind, payload, truncated)
-     ON CONFLICT (run_id, seq) DO NOTHING
-     RETURNING seq, truncated`,
+  const res = await pool.query<{ held: number; accepted: number; truncated: number }>(
+    `WITH held AS (
+       SELECT id FROM agent_runs
+        WHERE id = $1 AND org_id = $2 AND status = 'RUNNING' AND lease_owner = $7 AND claim_token = $8
+        FOR SHARE
+     ), inserted AS (
+       INSERT INTO run_events (run_id, org_id, seq, kind, payload_redacted, truncated)
+       SELECT held.id, $2, e.seq, e.kind, e.payload, e.truncated
+         FROM held, unnest($3::int[], $4::text[], $5::jsonb[], $6::bool[]) AS e(seq, kind, payload, truncated)
+       ON CONFLICT (run_id, seq) DO NOTHING
+       RETURNING truncated
+     )
+     SELECT (SELECT count(*)::int FROM held) AS held,
+            (SELECT count(*)::int FROM inserted) AS accepted,
+            (SELECT count(*) FILTER (WHERE truncated)::int FROM inserted) AS truncated`,
     [
       held.runId,
       held.orgId,
@@ -189,10 +209,13 @@ export async function appendRunEvents(
       prepared.map((e) => e.kind),
       prepared.map((e) => JSON.stringify(e.payload)),
       prepared.map((e) => e.truncated),
+      held.instanceId,
+      held.claimToken,
     ],
   );
-  const accepted = res.rowCount ?? 0;
-  return { accepted, duplicates: events.length - accepted, truncated: res.rows.filter((r) => r.truncated).length };
+  const row = res.rows[0]!;
+  if (row.held === 0) throw new ConflictException({ statusCode: 409, message: "run_not_running" });
+  return { accepted: row.accepted, duplicates: events.length - row.accepted, truncated: row.truncated };
 }
 
 export async function listRunEvents(pool: Pool, orgId: string, runId: string, after: number, limit: number): Promise<RunEvent[]> {
@@ -220,6 +243,16 @@ export interface ReadableRun {
   taskNumber: number;
   status: string;
   workerType: string;
+}
+
+/** Worker type of a run of `orgId`, or null. */
+export async function loadRunWorkerType(pool: Pool, orgId: string, runId: string): Promise<string | null> {
+  const r = await pool.query<{ type: string }>(
+    `SELECT w.type FROM agent_runs r JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+      WHERE r.id = $1 AND r.org_id = $2`,
+    [runId, orgId],
+  );
+  return r.rows[0]?.type ?? null;
 }
 
 /** Run of the session org (404 otherwise); the caller applies verifyProjectScope on projectId. */

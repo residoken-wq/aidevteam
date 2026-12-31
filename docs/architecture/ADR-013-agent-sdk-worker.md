@@ -125,6 +125,7 @@ Worker gọi `query()` của `@anthropic-ai/claude-agent-sdk` (phiên bản pin 
   - `cost` (luỹ kế từ proxy);
   - `turn`;
   - `finished`.
+- **Mốc tiến trình của `remote_coding` (RUN-PROGRESS-1):** dùng lại loại `turn` với payload `{ milestone }`, không cần migration mới. Control Center chỉ nhận mã trong danh sách cố định (`repo_prepared`, `agent_started`, `patch_ready`, `tests_started`, `tests_finished` kèm `exitCode`, `push_done`), không nhận văn bản tự do, và không phụ thuộc `SDK_AGENT_ENABLED`. Không ghi mốc nào sau khi run kết thúc hoặc bị huỷ; lúc đó trạng thái của run là nguồn đúng. Mốc gửi lỗi thì bỏ qua, không ảnh hưởng run.
 - Bảng `run_events(run_id, org_id, seq, kind, payload_redacted jsonb, created_at)`:
   - append-only, theo trigger chặn UPDATE/DELETE như audit, trừ job xoá quá hạn;
   - `(run_id, seq)` unique để chống gửi trùng;
