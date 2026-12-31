@@ -206,6 +206,15 @@ afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+async function storedEvents(runId: string) {
+  return (
+    await pool.query<{ kind: string; payload_redacted: Record<string, unknown> }>(
+      "SELECT kind, payload_redacted FROM run_events WHERE run_id = $1 ORDER BY seq",
+      [runId],
+    )
+  ).rows;
+}
+
 describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
   it("mirrors, proposes, commits, pushes the run branch and opens a draft PR through the Worker API", async () => {
     const mainBefore = git(origin, "rev-parse", "refs/heads/main");
@@ -241,6 +250,10 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
         "worker_api.pull_request_opened",
       ]),
     );
+    // RUN-PROGRESS-1: stored with SDK_AGENT_ENABLED off; the contract has no test commands.
+    expect(await storedEvents(runId)).toEqual(
+      ["repo_prepared", "agent_started", "patch_ready", "push_done"].map((milestone) => ({ kind: "turn", payload_redacted: { milestone } })),
+    );
   });
 
   it("fails the run without calling Claude when the contract is not approved", async () => {
@@ -275,6 +288,7 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
       await pool.query<{ status: string; output_summary: string | null }>("SELECT status, output_summary FROM agent_runs WHERE id = $1", [runId])
     ).rows[0]!;
     expect(row).toEqual({ status: "CANCELLED", output_summary: null });
+    expect((await storedEvents(runId)).map((e) => e.payload_redacted.milestone)).toEqual(["repo_prepared", "agent_started"]);
     expect(prPayloads).toHaveLength(prsBefore);
     expect(() => git(origin, "rev-parse", "--verify", "--quiet", `refs/heads/${runBranchName(num, title, runId)}`)).toThrow();
   });

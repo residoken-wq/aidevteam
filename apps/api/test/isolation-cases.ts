@@ -178,7 +178,7 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
   "POST /worker-api/v1/runs/{runId}/events": {
     category: "worker_api",
     reason:
-      "SDK-2a Worker API: same checks as the tool-approval route; rows are written with the run's org. Disabled (404) unless SDK_AGENT_ENABLED.",
+      "SDK-2a Worker API: same checks as the tool-approval route; rows are written with the run's org. Disabled (404) for sdk_agent runs unless SDK_AGENT_ENABLED; a remote_coding run accepts milestone codes only (RUN-PROGRESS-1, run-agent.test.ts).",
   },
   "POST /webhooks/github": {
     category: "webhook",

@@ -282,6 +282,7 @@ describe("RemoteRunQueue (D6-4c)", () => {
         pullRequest: async () => {
           throw new Error("not used");
         },
+        appendRunEvents: async () => ({ accepted: 1, duplicates: 0, truncated: 0 }),
       };
 
       const queue = new RemoteRunQueue(client);
@@ -586,6 +587,7 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
     stopIn: Stage,
     cause: "cancel" | "timeout" = "cancel",
     whileRunning?: (worker: WorkerProcess) => Promise<void>,
+    sendMilestone: (signal?: AbortSignal) => Promise<void> = async () => undefined,
   ) {
     // A distinctive delay lets the test fire the runner timeout at an exact stage instead of racing the clock.
     const runnerTimeoutMs = 987_654;
@@ -607,6 +609,7 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
 
     const events: string[] = [];
     const docker: string[] = [];
+    const milestones: Array<{ seq: number; milestone: unknown; exitCode?: unknown; settled: boolean }> = [];
     let completed: { status: string; errorCode: string | null } | null = null;
     let payloadHeldByRunner: boolean | null = null;
     let cancelled = false;
@@ -666,6 +669,18 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
         await enter("pull_request");
         return { prNumber: 7, htmlUrl: "https://github.com/example-org/shop/pull/7" };
       },
+      appendRunEvents: async (
+        _held: unknown,
+        sent: { seq: number; kind: string; payload: Record<string, unknown> }[],
+        signal?: AbortSignal,
+      ) => {
+        for (const e of sent) {
+          expect(e.kind).toBe("turn");
+          milestones.push({ seq: e.seq, ...(e.payload as { milestone: string }), settled: cancelled || completed !== null });
+        }
+        await sendMilestone(signal);
+        return { accepted: sent.length, duplicates: 0, truncated: 0 };
+      },
     };
     const queue = new RemoteRunQueue(client, { instanceId: INSTANCE });
     // The docker CLI stand-in: `run` lasts until the stage is over, and an abort runs the kill hook like spawnExec does.
@@ -724,7 +739,7 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
       const maps = queue as unknown as Record<"claimed" | "cleanupEvidence" | "recordedErrorCodes", Map<string, unknown>>;
       expect([maps.claimed.size, maps.cleanupEvidence.size, maps.recordedErrorCodes.size]).toEqual([0, 0, 0]);
       await worker.stop(1000);
-      return { events, docker, completed, payloadHeldByRunner, aborted: runSignal?.aborted };
+      return { events, docker, milestones, completed, payloadHeldByRunner, aborted: runSignal?.aborted };
     } finally {
       timers.mockRestore();
       await worker.stop(1000);
@@ -768,6 +783,36 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
     expect(events).toEqual(["propose", "tests", "push_token", "push", "pull_request", "complete:SUCCEEDED"]);
   });
 
+  const MILESTONES = [
+    { seq: 1, milestone: "repo_prepared", settled: false },
+    { seq: 2, milestone: "agent_started", settled: false },
+    { seq: 3, milestone: "patch_ready", settled: false },
+    { seq: 4, milestone: "tests_started", settled: false },
+    { seq: 5, milestone: "tests_finished", exitCode: 0, settled: false },
+    { seq: 6, milestone: "push_done", settled: false },
+  ];
+
+  it("RUN-PROGRESS-1: a completed run sends every milestone in order before the result", async () => {
+    const { milestones } = await stopDuring("none");
+    expect(milestones).toEqual(MILESTONES);
+  });
+
+  it.each(["cancel", "timeout"] as const)("RUN-PROGRESS-1: sends no milestone once a %s stopped the run", async (cause) => {
+    const { milestones } = await stopDuring("push", cause);
+    expect(milestones).toEqual(MILESTONES.slice(0, 5));
+  });
+
+  it.each<[string, () => Promise<void>, number]>([
+    ["fails", () => Promise.reject(new WorkerApiError(500, "http_error")), 6],
+    // The first request never ends: the others wait behind it, the run does not.
+    ["hangs", () => new Promise<void>(() => undefined), 1],
+  ])("RUN-PROGRESS-1: an events endpoint that %s neither fails nor delays the run", async (_label, send, sentCount) => {
+    const { events, completed, milestones } = await stopDuring("none", "cancel", undefined, send);
+    expect(events.at(-1)).toBe("complete:SUCCEEDED");
+    expect(completed).toEqual({ status: "SUCCEEDED", errorCode: null });
+    expect(milestones).toHaveLength(sentCount);
+  });
+
   it("aborts in-flight Worker API calls that take the run signal", async () => {
     const controller = new AbortController();
     const client = new WorkerApiClient({
@@ -779,7 +824,11 @@ describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout
         })) as typeof fetch,
     });
     const held = { runId: RUN, instanceId: INSTANCE, claimToken: CLAIM };
-    const calls = [client.proposePatch(held, [], controller.signal), client.repoToken(held, "push", controller.signal)];
+    const calls: Promise<unknown>[] = [
+      client.proposePatch(held, [], controller.signal),
+      client.repoToken(held, "push", controller.signal),
+      client.appendRunEvents(held, [], controller.signal),
+    ];
     controller.abort();
     for (const call of calls) await expect(call).rejects.toMatchObject({ code: "aborted" });
   });
