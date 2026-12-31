@@ -689,6 +689,63 @@ async function assertBasicA11y(page, path) {
         }
       }
     });
+
+    await step("TICKET-STATUS-1: org_admin closes ticket via ConfirmDialog and reopens it; viewer/pm denied", async () => {
+      await adminPage.goto(`${BASE}/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
+      const statusSection = adminPage.getByTestId("ticket-status-section");
+      await statusSection.waitFor();
+
+      await statusSection
+        .getByTestId("ticket-status-reason")
+        .fill("Đóng ticket giả lập sau khi đã kiểm tra.");
+      await statusSection.getByTestId("ticket-status-btn-closed").click();
+
+      const closeDialog = adminPage.getByRole("dialog");
+      await closeDialog.waitFor();
+      const dialogText = await closeDialog.innerText();
+      assert.ok(
+        dialogText.includes(
+          "Ticket đã đóng sẽ bị xoá sau thời hạn lưu trữ nếu job xoá dữ liệu được bật. Có thể mở lại trước đó.",
+        ),
+        `Unexpected close dialog message: ${dialogText}`,
+      );
+      await closeDialog.getByRole("button", { name: "Xác nhận đóng" }).click();
+
+      await adminPage.waitForFunction(() => {
+        const el = globalThis.document.querySelector('[data-testid="ticket-status-badge"]');
+        return Boolean(el && el.textContent && el.textContent.includes("Đã đóng"));
+      });
+
+      await statusSection
+        .getByTestId("ticket-status-reason")
+        .fill("Mở lại ticket giả lập để kiểm tra lại.");
+      await statusSection.getByTestId("ticket-status-btn-open").click();
+
+      await adminPage.waitForFunction(() => {
+        const el = globalThis.document.querySelector('[data-testid="ticket-status-badge"]');
+        return Boolean(el && el.textContent && el.textContent.includes("Mở (open)"));
+      });
+
+      for (const token of [process.env.VIEWER_TOKEN, process.env.PM_TOKEN]) {
+        const statusRes = await fetch(
+          `${BASE}/api/support/products/${encodeURIComponent(createdProductId)}/tickets/${encodeURIComponent(createdTicketId)}/status`,
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE,
+              cookie: `${COOKIE}=${token}`,
+            },
+            body: JSON.stringify({
+              from: "open",
+              to: "closed",
+              reason: "Không đủ quyền đóng ticket",
+            }),
+          },
+        );
+        assert.equal(statusRes.status, 403, `Expected 403 for viewer/pm on POST status, got ${statusRes.status}`);
+      }
+    });
   } finally {
     await browser.close();
   }
