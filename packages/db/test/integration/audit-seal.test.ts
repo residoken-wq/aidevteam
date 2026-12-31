@@ -66,7 +66,7 @@ describe("audit sealing (P1-08D)", { timeout: 120_000 }, () => {
     await sealAt(pool, 0);
     const before = await pool.query("SELECT e.*, e.metadata::text AS m, e.occurred_at::text AS t FROM audit_events e");
     // Later migrations are rolled back first, so this test does not depend on 0065 being the newest one.
-    const versions = (await loadMigrations()).map((m) => m.version);
+    const versions = loadMigrations().map((m) => m.version);
     const fromSeal = versions.slice(versions.indexOf("0065"));
     expect(fromSeal[0]).toBe("0065");
     expect(await migrateDown(pool, fromSeal.length)).toEqual([...fromSeal].reverse());
