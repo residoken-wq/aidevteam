@@ -28,8 +28,12 @@ import type { MockRunner, MockRunnerInput } from "./mock-runner";
 
 /** The part of `ClaudeCodingAdapter` the runner needs; tests pass a fake. */
 export interface CodingPatchProposer {
-  /** `runId` lets the remote worker (D6-4c) ask Control Center for the proposal of that run. */
-  proposePatch(orgId: string, input: CodingPatchInput, runId?: string): Promise<CodingPatchProposal>;
+  /**
+   * `runId` lets the remote worker (D6-4c) ask Control Center for the proposal of that run. `signal` (RUN-CANCEL-1)
+   * is optional to honour: the in-process adapters ignore it, because cutting the provider call off would record its
+   * usage as free; the runner checks the signal again when the proposal arrives.
+   */
+  proposePatch(orgId: string, input: CodingPatchInput, runId?: string, signal?: AbortSignal): Promise<CodingPatchProposal>;
 }
 
 export interface CodingRunContext {
@@ -64,8 +68,12 @@ export interface CodingRunnerOptions {
     repoRoot: string;
     repoPath: string;
     runId: string;
+    signal?: AbortSignal;
   }) => Promise<{ baseRef: string }>;
-  /** D6-3: pushes the run branch and opens a draft PR. Without it the commit stays local ("not pushed"). */
+  /**
+   * D6-3: pushes the run branch and opens a draft PR. Without it the commit stays local ("not pushed").
+   * Implementations must not start the push or the PR request once `signal` is aborted (RUN-CANCEL-1).
+   */
   publish?: (target: {
     orgId: string;
     projectSlug: string;
@@ -77,12 +85,18 @@ export interface CodingRunnerOptions {
     taskTitle: string;
     runId: string;
     summary: string;
+    signal?: AbortSignal;
   }) => Promise<{ prNumber: number; htmlUrl: string }>;
   /**
    * D6-5: runs `contract.testCommands` against the committed worktree in a gVisor sandbox (runner VPS only).
    * Without it, a contract with test commands is never published: the commit stays local.
    */
-  runTests?: (input: { runId: string; workspacePath: string; commands: string[][] }) => Promise<TestRunResult>;
+  runTests?: (input: {
+    runId: string;
+    workspacePath: string;
+    commands: string[][];
+    signal?: AbortSignal;
+  }) => Promise<TestRunResult>;
   /** MO-10: optional hook invoked after removing the per-run worktree directory with path and byte counts. */
   onWorkspaceCleanup?: (evidence: WorkspaceCleanupEvidence) => void;
 }
@@ -166,12 +180,21 @@ export class CodingRunner implements MockRunner {
     try {
       return await this.execute(input);
     } catch (err) {
+      // RUN-CANCEL-1: whatever a stage failed with, the abort is the cause. The worker loop drops this result, so
+      // the run keeps the status Control Center gave it (CANCELLED / INTERRUPTED).
+      if (input.signal?.aborted) return { status: "FAILED", summary: "run_interrupted" };
       return { status: "FAILED", summary: describeFailure(err) };
     }
   }
 
-  private async execute({ runId }: MockRunnerInput): Promise<CodingRunOutput> {
+  /**
+   * RUN-CANCEL-1: `signal` is checked between stages and handed to the slow ones (sync, proposal, tests, publish).
+   * Local git steps are short and always finish, so the worktree and repository stay consistent for the cleanup.
+   */
+  private async execute({ runId, signal }: MockRunnerInput): Promise<CodingRunOutput> {
+    signal?.throwIfAborted();
     const ctx = await this.loadContext(runId);
+    signal?.throwIfAborted();
     if (!ctx) throw new CodingRunFailure("run_not_found");
     const contract = approvedContract(ctx);
     let baseRef = this.options.baseRef;
@@ -182,7 +205,9 @@ export class CodingRunner implements MockRunner {
         repoRoot: this.options.repoRoot,
         repoPath: this.repoCandidatePath(ctx),
         runId,
+        signal,
       });
+      signal?.throwIfAborted();
       if (!BASE_REF_RE.test(synced.baseRef) || synced.baseRef.includes("..")) {
         throw new CodingRunFailure("base_ref_not_found");
       }
@@ -215,6 +240,7 @@ export class CodingRunner implements MockRunner {
         manager,
       });
       workspacePath = workspace.path;
+      signal?.throwIfAborted();
 
       const listed = await safeGit(["ls-files", "-z"], { cwd: workspace.path, homeDir, maxBuffer: 16 * 1024 * 1024 });
       const selection = selectCodingFiles(listed.stdout.split("\0").filter(Boolean), contract);
@@ -222,6 +248,7 @@ export class CodingRunner implements MockRunner {
         throw new CodingRunFailure(selection.code, selection.count > 0 ? `${selection.count} files` : undefined);
       }
       const files = readSelectedFiles(workspace.path, selection.paths);
+      signal?.throwIfAborted();
 
       const proposal = await this.proposer.proposePatch(
         ctx.orgId,
@@ -231,7 +258,9 @@ export class CodingRunner implements MockRunner {
           files,
         },
         runId,
+        signal,
       );
+      signal?.throwIfAborted();
 
       const sent = new Set(selection.paths);
       if (proposal.touchedPaths.length === 0 || proposal.touchedPaths.some((p) => !sent.has(p))) {
@@ -246,6 +275,7 @@ export class CodingRunner implements MockRunner {
         protectedRefs: workspace.protectedRefs,
         manager,
       });
+      signal?.throwIfAborted();
 
       const patchLines = proposal.patch.split("\n").length;
       let counts = `${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s)`;
@@ -256,7 +286,7 @@ export class CodingRunner implements MockRunner {
           testsRequiredButNotRun = true;
           counts += `; ${commands.length} test command(s) not run (no sandbox)`;
         } else {
-          const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands });
+          const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands, signal });
           if (tests.status === "acl_failed") {
             throw new CodingRunFailure("tests_sandbox_acl_failed", describeAclFailure(tests, workspace.path));
           }
@@ -264,6 +294,7 @@ export class CodingRunner implements MockRunner {
           counts += `; ${commands.length} test command(s) passed`;
         }
       }
+      signal?.throwIfAborted();
       if (this.options.publish && !testsRequiredButNotRun) {
         const pr = await this.options.publish({
           orgId: ctx.orgId,
@@ -276,6 +307,7 @@ export class CodingRunner implements MockRunner {
           taskTitle: ctx.title,
           runId,
           summary: proposal.summary,
+          signal,
         });
         return {
           status: "SUCCESS",

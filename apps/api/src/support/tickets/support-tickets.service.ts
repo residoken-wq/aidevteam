@@ -11,6 +11,7 @@ import {
   SUPPORT_DUPLICATE_MAX_TICKETS,
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_EVIDENCE_MAX_BYTES,
+  SUPPORT_TICKET_STATUS_CHANGE_REASON_MAX_CHARS,
   SUPPORT_TICKET_TITLE_MAX_CHARS,
   SupportAdminTicketDetailSchema,
   SupportAdminTicketListQuerySchema,
@@ -23,6 +24,8 @@ import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSeverityDecisionSchema,
+  SupportTicketStatusChangeResponseSchema,
+  SupportTicketStatusChangeSchema,
   SupportTicketStatusFeedbackPublishBodySchema,
   SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackQuerySchema,
@@ -51,6 +54,7 @@ import {
   type SupportTicketSeverityDecision,
   type SupportTicketSeverityDecisionResponse,
   type SupportTicketStatus,
+  type SupportTicketStatusChangeResponse,
   type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -1039,6 +1043,151 @@ export class SupportTicketsService {
       });
     } catch (err) {
       await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Changes support ticket status (open | triaged | closed) with optimistic concurrency check (TICKET-STATUS-1).
+   * Requires support_ticket:read (controller) + task:write (here).
+   * - Validates transition against SUPPORT_TICKET_STATUS_TRANSITIONS (422 invalid_ticket_transition).
+   * - Locks ticket row FOR UPDATE; if current status != from, throws 409 ticket_status_conflict with currentStatus.
+   * - Executes conditional UPDATE ... WHERE org_id = $1 AND id = $2 AND status = $3; closed_at is maintained by DB trigger 0045.
+   * - Writes support_ticket.status_changed audit in the same transaction with redacted reason only.
+   * - Never sends end-user messages, calls AI providers, or touches GitHub.
+   */
+  async changeTicketStatus(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketStatusChangeResponse> {
+    const parsed = SupportTicketStatusChangeSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const transitionIssue = parsed.error.issues.find(
+        (i) => (i as { params?: { problem?: unknown } }).params?.problem === "invalid_ticket_transition",
+      );
+      if (transitionIssue && parsed.error.issues.length === 1) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "invalid_ticket_transition",
+          issues: [
+            {
+              path: "to",
+              message: "invalid_ticket_transition",
+              problem: "invalid_ticket_transition",
+            },
+          ],
+        });
+      }
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        message: "validation_failed",
+        issues: parsed.error.issues.map((i) => {
+          const problem = (i as { params?: { problem?: unknown } }).params?.problem;
+          return {
+            path: i.path.map(String).join("."),
+            message: i.message,
+            ...(typeof problem === "string" ? { problem } : {}),
+          };
+        }),
+      });
+    }
+    const input = parsed.data;
+
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const redactedReason = String(redactDeep(input.reason)).slice(
+      0,
+      SUPPORT_TICKET_STATUS_CHANGE_REASON_MAX_CHARS,
+    );
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      if (row.status !== input.from) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: "ticket_status_conflict",
+          currentStatus: row.status,
+        });
+      }
+
+      const updateRes = await client.query<{ status: SupportTicketStatus; closed_at: Date | null }>(
+        `UPDATE support_tickets
+            SET status = $4
+          WHERE org_id = $1
+            AND id = $2
+            AND status = $3
+          RETURNING status, closed_at`,
+        [orgId, row.id, input.from, input.to],
+      );
+      const updated = updateRes.rows[0];
+      if (!updated) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: "ticket_status_conflict",
+          currentStatus: row.status,
+        });
+      }
+
+      await writeAudit(client, {
+        action: "support_ticket.status_changed",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          productId: product.id,
+          ticketId: row.id,
+          from: input.from,
+          to: input.to,
+          reason: redactedReason,
+        },
+      });
+
+      await client.query("COMMIT");
+
+      return SupportTicketStatusChangeResponseSchema.parse({
+        ticket_id: row.id,
+        from: input.from,
+        to: input.to,
+        status: updated.status,
+        closed_at: updated.closed_at ? updated.closed_at.toISOString() : null,
+        reason: redactedReason,
+        changed_by_github_user_id: actor.githubUserId,
+        changed_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
       throw err;
     } finally {
       client.release();

@@ -1,5 +1,6 @@
 import { redactDeep } from "@aidevteam/contracts";
 import type { Pool, PoolClient } from "@aidevteam/db";
+import { currentRequestId } from "./request-context";
 
 export interface AuditEvent {
   action: string;
@@ -24,7 +25,7 @@ export async function writeAudit(pool: Pool | PoolClient, e: AuditEvent): Promis
       e.action,
       e.targetType ?? null,
       e.targetId ?? null,
-      e.requestId ?? null,
+      e.requestId ?? currentRequestId() ?? null,
       JSON.stringify(redactDeep(e.metadata ?? {})),
     ],
   );

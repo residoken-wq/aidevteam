@@ -6,10 +6,13 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  HIGH_RISK_NOT_ASSESSED,
+  buildGoNoGoInput,
   computeNewMigrations,
   defaultGetReleaseShSha256,
   defaultListChangedDeployScripts,
   defaultListMigrationsAtSha,
+  loadGoNoGoEvaluator,
   loadReleaseManifestContracts,
   runReleaseDossier,
 } from "./release-dossier.mjs";
@@ -58,10 +61,11 @@ function makeBufferStream() {
   };
 }
 
-function makeCheckRun({ id, name, status = "completed", conclusion = "success", slug = "github-actions", runId = "1001" }) {
+function makeCheckRun({ id, name, status = "completed", conclusion = "success", slug = "github-actions", runId = "1001", headSha = TARGET_SHA }) {
   return {
     id,
     name,
+    ...(headSha === null ? {} : { head_sha: headSha }),
     status,
     conclusion,
     details_url: `https://github.com/${REPO}/actions/runs/${runId}/job/${id}`,
@@ -710,7 +714,7 @@ describe("release-dossier 3-step operator commands (OPS-23)", () => {
     assert.deepEqual(defaultListChangedDeployScripts(prevCommit, tempRepo), ["deploy.sh"]);
   });
 
-  it("7. legacy output without the 4 new arguments remains byte-for-byte unchanged", async () => {
+  it("7. sections 1-8 without the 4 new arguments remain byte-for-byte unchanged", async () => {
     const parent = makeScratchDir("ops23-legacy-");
     const outDir = path.join(parent, "rel-0.3.0");
     const stdout = makeBufferStream();
@@ -814,6 +818,151 @@ ${digest}
 \`\`\`
 `;
 
-    assert.equal(mdText, expectedLegacyMd);
+    // P10-05B only appends section 9.
+    assert.equal(mdText.slice(0, expectedLegacyMd.length), expectedLegacyMd);
+    assert.match(mdText.slice(expectedLegacyMd.length), /^\n## 9\. Go\/No-Go/);
+    // Exact bytes produced by the script before P10-05B for this input.
+    assert.equal(crypto.createHash("sha256").update(jsonRaw).digest("hex"), "f0f68bbee4fd843644c62753afa5ee12ae449cb97e0b7db48819c1cd320ee130");
+  });
+});
+
+describe("release-dossier go/no-go (P10-05B)", () => {
+  const ALWAYS_MISSING = [
+    "backup_plan_missing",
+    "high_risk_not_acknowledged",
+    "manifest_not_registered",
+    "train_missing",
+  ];
+
+  async function runDossier({ headShas = {}, prevImages = false, currMigrations = ["0001_init"], extraArgs = [] } = {}) {
+    const outDir = path.join(makeScratchDir("p1005b-"), "rel");
+    const stdout = makeBufferStream();
+    const stderr = makeBufferStream();
+    const checkRuns = [
+      makeCheckRun({ id: 1001, name: "ci", runId: "7001", headSha: headShas.ci }),
+      makeCheckRun({ id: 2001, name: "build (api)", runId: "7002", headSha: headShas.api }),
+      makeCheckRun({ id: 2002, name: "build (web)", runId: "7002", headSha: headShas.web }),
+    ];
+    const targetGh = makeMockGh({ checkRuns });
+    const ghApiGet = async (endpoint, options) => {
+      if (prevImages && endpoint.startsWith(`repos/${REPO}/commits/${PREV_SHA}/check-runs`)) {
+        const prevRuns = checkRuns.slice(1).map((cr) => ({ ...cr, head_sha: PREV_SHA }));
+        return { total_count: prevRuns.length, check_runs: prevRuns };
+      }
+      return targetGh(endpoint, options);
+    };
+    const code = await runReleaseDossier({
+      argv: ["--repo", REPO, "--version", "0.3.0", "--sha", TARGET_SHA, "--prev-sha", PREV_SHA, "--out", outDir, ...extraArgs],
+      repoRoot: ROOT,
+      ghApiGet,
+      listMigrationsAtSha: (sha) => (sha === PREV_SHA ? ["0001_init"] : currMigrations),
+      getReleaseShSha256: () => "e".repeat(64),
+      listChangedDeployScripts: () => [],
+      stdout: stdout.stream,
+      stderr: stderr.stream,
+    });
+    assert.equal(code, 0, stderr.read());
+    return { stdout: stdout.read(), md: fs.readFileSync(path.join(outDir, "RELEASE_MANIFEST.md"), "utf8") };
+  }
+
+  const reasonsOf = async ({ extraArgs = [], ...options }) =>
+    JSON.parse((await runDossier({ ...options, extraArgs: [...extraArgs, "--json"] })).stdout).go_no_go.reasons;
+
+  it("1. the best possible draft is still NO_GO; section 9 lists every reason, says it is advisory and that approvals are missing", async () => {
+    const { md, stdout } = await runDossier({ prevImages: true });
+    const section = md.slice(md.indexOf("## 9. "));
+    assert.match(section, /\*\*`NO_GO`\*\*/);
+    assert.match(section, /chỉ là gợi ý/);
+    assert.match(section, /Owner là người quyết định/);
+    assert.match(section, /Approval UAT và production: \*\*chưa có\*\*/);
+    const listed = [...section.matchAll(/^\| `([^`]+)` \| .+ \|$/gm)].map((m) => m[1]);
+    assert.deepEqual(listed, ALWAYS_MISSING);
+    assert.equal(/\b(PASS|VERIFIED|APPROVED)\b/.test(section), false);
+
+    assert.match(stdout, /^go_no_go=NO_GO \(advisory, a human decides\)$/m);
+    assert.deepEqual([...stdout.matchAll(/^go_no_go_reason=(.+)$/gm)].map((m) => m[1]), ALWAYS_MISSING);
+  });
+
+  it("2. --json carries the evaluator result unchanged plus the missing items", async () => {
+    const out = JSON.parse((await runDossier({ prevImages: true, extraArgs: ["--json"] })).stdout);
+    const { missing, ...rest } = out.go_no_go;
+    assert.deepEqual(rest, {
+      verdict: "NO_GO",
+      reasons: ALWAYS_MISSING,
+      exceptions_applied: [],
+      requiresHuman: true,
+      advisory: true,
+      not_evaluated: ["approval_uat", "approval_production"],
+    });
+    assert.deepEqual(missing.map((m) => m.reason), ALWAYS_MISSING);
+    assert.ok(missing.every((m) => m.note.length > 0));
+  });
+
+  it("3. unreadable or unassessed facts add their own reason", async () => {
+    assert.deepEqual(await reasonsOf({}), [...ALWAYS_MISSING, "rollback_plan_missing"].sort());
+    assert.deepEqual(
+      await reasonsOf({ prevImages: true, currMigrations: ["0001_init", "0002_next"] }),
+      [...ALWAYS_MISSING, "migrations_unknown"].sort(),
+    );
+    // A migration that disappeared is a change too, even though nothing is new.
+    assert.ok((await reasonsOf({ prevImages: true, currMigrations: [] })).includes("migrations_unknown"));
+  });
+
+  it("4. CI runs without a reported SHA, or for another SHA, are never assumed good", async () => {
+    const other = "3".repeat(40);
+    assert.ok((await reasonsOf({ headShas: { ci: null } })).includes("ci_missing:ci"));
+    assert.ok((await reasonsOf({ headShas: { ci: other } })).includes("ci_sha_mismatch:ci"));
+    assert.ok((await reasonsOf({ headShas: { web: null } })).includes("ci_missing:build-image"));
+    assert.ok((await reasonsOf({ headShas: { web: other } })).includes("ci_sha_mismatch:build-image"));
+  });
+
+  it("5. --window does not count as an opened train", async () => {
+    const reasons = await reasonsOf({
+      prevImages: true,
+      extraArgs: [
+        "--window", "2026-12-30 09:00", "--expected-flags", "none", "--prev-version", "0.2.0", "--github-user-id", "900000001",
+      ],
+    });
+    assert.ok(reasons.includes("train_missing"));
+  });
+
+  it("6. passes everything the script cannot read as null/false and matches the evaluator schema", async () => {
+    const { parseReleaseManifest, computeReleaseManifestDigest } = await loadReleaseManifestContracts(ROOT);
+    const { manifest } = parseReleaseManifest({
+      manifest_version: 1,
+      project_slug: "test-repo",
+      release_version: "0.3.0",
+      kind: "release_train",
+      target_sha: TARGET_SHA,
+      images: [{ name: "api", ref: API_REF }],
+      pipeline_runs: [{ workflow: "ci", run_id: "7001" }],
+      pull_requests: [],
+      migrations: [],
+      rollback_plan: "Fake rollback plan for a test.",
+      policy_version: "1.0.4",
+    });
+    const input = buildGoNoGoInput({
+      manifest,
+      manifestDigest: computeReleaseManifestDigest(manifest),
+      ciRunId: "7001",
+      ciCheckRun: { head_sha: TARGET_SHA, conclusion: "success" },
+      buildRunId: "7002",
+      buildCheckRuns: [{ head_sha: TARGET_SHA, conclusion: "success" }],
+      prevMigrations: [],
+      currMigrations: [],
+      prevImages: null,
+    });
+    assert.equal(input.registered_digest, null);
+    assert.equal(input.train, null);
+    assert.deepEqual(input.exceptions, []);
+    assert.deepEqual(input.evidence, {
+      rollback_plan_present: false,
+      backup_plan_present: false,
+      migrations_additive: true,
+      high_risk_triggers: [HIGH_RISK_NOT_ASSESSED],
+      high_risk_acknowledged: false,
+    });
+    const evaluateGoNoGo = await loadGoNoGoEvaluator(ROOT);
+    assert.equal(evaluateGoNoGo(input).reasons.includes("input_invalid"), false);
   });
 });

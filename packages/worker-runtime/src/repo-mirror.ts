@@ -62,6 +62,8 @@ export interface SyncRepoMirrorOptions {
   /** Short-lived installation token with read access to this repository only. */
   token: string;
   timeoutMs?: number;
+  /** RUN-CANCEL-1: stops a running fetch. `pushRunBranch` ignores it: a started push ends in a known remote state. */
+  signal?: AbortSignal;
   /** Tests only: fetch from a local `file://` URL instead of GitHub. */
   testRemoteUrl?: string;
   /** Tests only: observe git calls. */
@@ -100,7 +102,13 @@ export async function syncRepoMirror(options: SyncRepoMirrorOptions): Promise<vo
           remoteUrlFor(options),
           "+refs/heads/*:refs/remotes/origin/*",
         ],
-        { cwd: repoReal, homeDir, timeout: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS, maxBuffer: FETCH_MAX_BUFFER },
+        {
+          cwd: repoReal,
+          homeDir,
+          timeout: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
+          maxBuffer: FETCH_MAX_BUFFER,
+          signal: options.signal,
+        },
       ).catch(() => {
         throw new RepoMirrorError("fetch_failed");
       });

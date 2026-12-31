@@ -63,6 +63,11 @@ import {
   SupportTicketsListView,
   truncateIdentityRef,
 } from "./tickets-views";
+import {
+  changeTicketStatus,
+  TICKET_STATUS_CLOSE_CONFIRM_MESSAGE,
+  TicketStatusActions,
+} from "./ticket-status-actions";
 
 function makeMe(role: "org_admin" | "maintainer" | "viewer" | "project_member"): Me {
   const idMap = {
@@ -1373,6 +1378,123 @@ describe("Severity decision UI (P8-09B)", () => {
             credentials: "same-origin",
           },
         );
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  });
+
+  describe("Ticket status transition UI (TICKET-STATUS-1)", () => {
+    beforeEach(() => {
+      mockApiGet.mockReset();
+    });
+
+    it("renders 'Trạng thái' section with status badge only when caller lacks task:write", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          canChangeStatus: false,
+        }),
+      );
+
+      expect(html).toContain('data-testid="ticket-status-section"');
+      expect(html).toContain("<h2>Trạng thái</h2>");
+      expect(html).toContain("Mở (open)");
+      expect(html).not.toContain('data-testid="ticket-status-form"');
+      expect(html).not.toContain('data-testid="ticket-status-reason"');
+    });
+
+    it("shows allowed transitions per current status (open, triaged, closed) for caller with task:write", () => {
+      const openHtml = renderToStaticMarkup(
+        createElement(TicketStatusActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          currentStatus: "open",
+        }),
+      );
+      expect(openHtml).toContain('data-testid="ticket-status-form"');
+      expect(openHtml).toContain('data-testid="ticket-status-reason"');
+      expect(openHtml).toContain('data-testid="ticket-status-btn-triaged"');
+      expect(openHtml).toContain('data-testid="ticket-status-btn-closed"');
+      expect(openHtml).not.toContain('data-testid="ticket-status-btn-open"');
+
+      const triagedHtml = renderToStaticMarkup(
+        createElement(TicketStatusActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          currentStatus: "triaged",
+        }),
+      );
+      expect(triagedHtml).toContain('data-testid="ticket-status-btn-open"');
+      expect(triagedHtml).toContain('data-testid="ticket-status-btn-closed"');
+      expect(triagedHtml).not.toContain('data-testid="ticket-status-btn-triaged"');
+
+      const closedHtml = renderToStaticMarkup(
+        createElement(TicketStatusActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          currentStatus: "closed",
+        }),
+      );
+      expect(closedHtml).toContain('data-testid="ticket-status-btn-open"');
+      expect(closedHtml).not.toContain('data-testid="ticket-status-btn-triaged"');
+      expect(closedHtml).not.toContain('data-testid="ticket-status-btn-closed"');
+    });
+
+    it("uses ConfirmDialog with exact retention warning message when closing and has no window.confirm or inline style", () => {
+      const statusSrc = fs.readFileSync(
+        path.resolve(__dirname, "./ticket-status-actions.tsx"),
+        "utf8",
+      );
+      expect(statusSrc).toContain("ConfirmDialog");
+      expect(statusSrc).toContain(
+        "Ticket đã đóng sẽ bị xoá sau thời hạn lưu trữ nếu job xoá dữ liệu được bật. Có thể mở lại trước đó.",
+      );
+      expect(TICKET_STATUS_CLOSE_CONFIRM_MESSAGE).toBe(
+        "Ticket đã đóng sẽ bị xoá sau thời hạn lưu trữ nếu job xoá dữ liệu được bật. Có thể mở lại trước đó.",
+      );
+      expect(statusSrc).not.toContain("dangerouslySetInnerHTML");
+      expect(statusSrc).not.toContain("window.confirm");
+      expect(statusSrc).not.toMatch(/\bconfirm\s*\(/);
+      expect(statusSrc).not.toContain("style={{");
+    });
+
+    it("passes canChangeStatus from task:write on SupportTicketDetailPage and translates 409 conflict to Vietnamese reload hint", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-status-form"');
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: async () => ({ message: "ticket_status_conflict", currentStatus: "closed" }),
+      });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const res = await changeTicketStatus(sampleProduct.id, sampleTicket.id, {
+          from: "open",
+          to: "triaged",
+          reason: "Thử chuyển trạng thái",
+        });
+        expect(res.ok).toBe(false);
+        if (!res.ok) {
+          expect(res.status).toBe(409);
+          expect(res.error).toContain("tải lại trang");
+        }
       } finally {
         globalThis.fetch = originalFetch;
       }
