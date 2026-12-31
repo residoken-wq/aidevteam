@@ -833,7 +833,7 @@ for scenario in "1|deployment=refused reasons=superseded" "3|deployment=error db
   T33_ENV="$TMP/rel33.env"; write_valid_env "$T33_ENV"
   T33_LOG="$TMP/t33.log"; T33_CNT="$TMP/t33.cnt"; : > "$T33_LOG"; rm -f "$T33_CNT"
   out="$(FAKE_RECORD_RC="${scenario%%|*}" FAKE_RECORD_OUT="${scenario#*|}" FAKE_MIGRATE_COUNT_FILE="$T33_CNT" run_release "$T33_LOG" "$TMP/t33.mark" --release-env "$T33_ENV" --approval-ref "$APPROVAL")"; rc=$?
-  ev="$(ls -1d "$TMP"/deploy/evidence/*/ | sort -V | tail -n 1)"
+  ev="$(sed -n "s/^Evidence saved: //p" <<<"$out")"
   retry="$(grep -F "release deployment record" "$T33_LOG")"
   if [ "$rc" -ne 0 ] \
     || ! grep -qF "WARNING: DEPLOYMENT RECORD NOT WRITTEN (exit=${scenario%%|*})" <<<"$out" \
