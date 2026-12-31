@@ -83,7 +83,19 @@ Ràng buộc: approval khớp `target_sha` + `release_manifest_digest` + `pipeli
 | — | `CANCELLED` | Terminal; chỉ chuyển được trước `PRODUCTION_DEPLOY` |
 
 ## 5. Support ticket (Phase 8 — ngoài 0.1)
-`NEW → TRIAGED → IN_PROGRESS → WAITING_CUSTOMER → RESOLVED → CLOSED`. Tên theo policy: `SOURCE_MISSING`.
+
+Trạng thái thực tế trong `support_tickets.status` (migration `0041_support_tickets`, trigger tự quản `closed_at` ở `0045_support_tickets_closed_at`): `open | triaged | closed`.
+
+Bảng chuyển hợp lệ (`SUPPORT_TICKET_STATUS_TRANSITIONS` trong `packages/contracts/src/support-ticket-status.ts`, endpoint `POST /support/products/:id/tickets/:ticketId/status`):
+- `open → triaged`
+- `open → closed`
+- `triaged → closed`
+- `triaged → open`
+- `closed → open` (mở lại — trigger tự xoá `closed_at`)
+
+Mọi chuyển trạng thái khác (kể cả tự chuyển sang chính nó hoặc `closed → triaged`) trả `422 invalid_ticket_transition`.
+
+> **Lưu ý lịch sử:** Sơ đồ đề xuất ban đầu (`NEW → TRIAGED → IN_PROGRESS → WAITING_CUSTOMER → RESOLVED → CLOSED`) **chưa từng được triển khai** trong code hoặc migration.
 
 ## Owner cần kiểm tra
 - [ ] Duyệt máy trạng thái Task và Agent run (cần cho P3, P4 trong 0.1).
