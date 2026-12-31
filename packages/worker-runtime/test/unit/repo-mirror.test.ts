@@ -117,6 +117,31 @@ describe("syncRepoMirror (D6-2)", { timeout: 60_000 }, () => {
     expect((err as Error).message).toBe("repo mirror fetch_failed");
     expect(calls.flat()).not.toContain("protocol.file.allow=always");
   });
+
+  it("RUN-CANCEL-1: passes the abort signal to the fetch only, and an aborted sync leaves no credentials and a usable mirror", async () => {
+    const controller = new AbortController();
+    let credFile = "";
+    const aborted = await sync({
+      signal: controller.signal,
+      runGit: (argv, options) => {
+        const isFetch = argv.includes("fetch");
+        expect(options.signal).toBe(isFetch ? controller.signal : undefined);
+        if (isFetch) {
+          credFile = /--file='([^']+)'/.exec(argv.find((a) => a.startsWith("credential.helper=store"))!)![1]!;
+          expect(fs.existsSync(credFile)).toBe(true);
+          controller.abort();
+        }
+        return safeGit(argv, options);
+      },
+    }).catch((e: unknown) => e);
+    expect((aborted as Error).message).toBe("repo mirror fetch_failed");
+    expect(credFile).not.toBe("");
+    expect(fs.existsSync(credFile)).toBe(false);
+
+    await sync();
+    expect(git(mirror, "rev-parse", "refs/remotes/origin/main")).toBe(git(source, "rev-parse", "HEAD"));
+  });
+
   describe("pushRunBranch (D6-3)", () => {
     const BRANCH = "ai/t1-change-000000000001";
     const push = (over: Partial<Parameters<typeof pushRunBranch>[0]> = {}) =>
