@@ -3,11 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type TaskContract } from "@aidevteam/contracts";
-import { describe, expect, it } from "vitest";
+import { type CodingPatchProposal, type TaskContract } from "@aidevteam/contracts";
+import { runTestCommands, type SandboxExec } from "@aidevteam/worker-runtime";
+import { describe, expect, it, vi } from "vitest";
 import { loadRemoteWorkerConfig, readWorkerToken, sdkProxyBaseUrl } from "../../src/remote-worker-config";
 import { createRemoteCodingRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
 import { createConfiguredSdkRunner, loadSdkQuery } from "../../src/runs/remote/sdk-loader";
+import { WorkerProcess } from "../../src/runs/worker-process";
 import { parseControlCenterUrl, WorkerApiClient, WorkerApiError } from "../../src/runs/remote/worker-api-client";
 
 /** D-6 slice D6-4c: Worker API client, remote queue and remote worker config. Fake values only. */
@@ -553,5 +555,232 @@ describe("remote worker config (D6-4c)", () => {
       expect(err!.message).not.toContain("/run/secrets");
       expect(err!.message).not.toContain("not a token");
     }
+  });
+});
+
+describe("RUN-CANCEL-1: cancelling or timing out a remote_coding run", { timeout: 60_000 }, () => {
+  const approvedTask: TaskContract = {
+    version: 1,
+    objective: "Đổi hằng số a thành 2",
+    acceptanceCriteria: [{ id: "AC-1", text: "a bằng 2" }],
+    allowedPaths: ["src/**"],
+    forbiddenPaths: [],
+    testCommands: [["pnpm", "test"]],
+    outOfScope: [],
+    notes: null,
+  };
+  const PATCH = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1 +1 @@", "-export const a = 1;", "+export const a = 2;", ""].join("\n");
+  const proposal: CodingPatchProposal = { summary: "set a to 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] };
+  const never = (signal?: AbortSignal) =>
+    new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new WorkerApiError(0, "aborted")), { once: true });
+    });
+
+  type Stage = "propose" | "tests" | "push_token" | "push" | "pull_request" | "none";
+
+  /**
+   * Real worker loop, queue, runner and git against a fake Worker API. At `stopIn` the heartbeat reports the run lost
+   * (cause "cancel") or the worker's own runner timeout fires (cause "timeout").
+   */
+  async function stopDuring(
+    stopIn: Stage,
+    cause: "cancel" | "timeout" = "cancel",
+    whileRunning?: (worker: WorkerProcess) => Promise<void>,
+  ) {
+    // A distinctive delay lets the test fire the runner timeout at an exact stage instead of racing the clock.
+    const runnerTimeoutMs = 987_654;
+    let fireRunnerTimeout: () => void = () => undefined;
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+      if (ms === runnerTimeoutMs) fireRunnerTimeout = fn;
+      return (realSetTimeout as (...a: unknown[]) => NodeJS.Timeout)(fn, ms, ...args);
+    }) as typeof setTimeout);
+    const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "run-cancel-")));
+    const origin = path.join(tmp, "origin");
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: origin, encoding: "utf8" }).trim();
+    fs.mkdirSync(path.join(origin, "src"), { recursive: true });
+    fs.writeFileSync(path.join(origin, "src", "a.ts"), "export const a = 1;\n");
+    git("init", "-q", "-b", "main");
+    git("config", "core.autocrlf", "false");
+    git("add", ".");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init");
+
+    const events: string[] = [];
+    const docker: string[] = [];
+    let completed: { status: string; errorCode: string | null } | null = null;
+    let payloadHeldByRunner: boolean | null = null;
+    let cancelled = false;
+    let claims = 0;
+    let runSignal: AbortSignal | undefined;
+    const stopNow = () => {
+      if (cause === "cancel") cancelled = true;
+      else fireRunnerTimeout();
+    };
+    // Marks the stage; the target stage then waits until the runner has been told to stop.
+    const enter = async (stage: Stage) => {
+      events.push(stage);
+      if (stage !== stopIn) return;
+      stopNow();
+      while (!runSignal?.aborted) await new Promise((r) => setTimeout(r, 5));
+      payloadHeldByRunner = queue.context(RUN) !== null;
+    };
+    const repo = { token: ["gh", "s_"].join("") + "y".repeat(24), fullName: "example-org/shop", defaultBranch: "main" };
+    const client = {
+      register: async () => ({ instanceId: INSTANCE, leaseMs: 120000, heartbeatMs: 40000 }),
+      stop: async () => undefined,
+      claim: async () =>
+        claims++ > 0
+          ? null
+          : {
+              runId: RUN,
+              claimToken: CLAIM,
+              attempt: 1,
+              leaseExpiresAt: null,
+              orgSlug: "acme",
+              projectSlug: "shop",
+              taskNumber: 7,
+              title: "Task",
+              description: null,
+              contract: approvedTask,
+            },
+      heartbeat: async () => (cancelled ? { renewed: [], lost: [RUN] } : { renewed: [RUN], lost: [] }),
+      complete: async (_id: string, body: { status: string; errorCode: string | null }) => {
+        completed = { status: body.status, errorCode: body.errorCode };
+        events.push(`complete:${body.status}`);
+        return true;
+      },
+      repoToken: async (_held: unknown, purpose: "fetch" | "push") => {
+        if (purpose === "push") await enter("push_token");
+        return repo;
+      },
+      proposePatch: async (_held: unknown, _files: unknown, signal?: AbortSignal) => {
+        if (stopIn === "propose") {
+          events.push("propose");
+          stopNow();
+          return never(signal);
+        }
+        await enter("propose");
+        return proposal;
+      },
+      pullRequest: async () => {
+        await enter("pull_request");
+        return { prNumber: 7, htmlUrl: "https://github.com/example-org/shop/pull/7" };
+      },
+    };
+    const queue = new RemoteRunQueue(client, { instanceId: INSTANCE });
+    // The docker CLI stand-in: `run` lasts until the stage is over, and an abort runs the kill hook like spawnExec does.
+    const exec: SandboxExec = async (argv, options) => {
+      docker.push(argv.slice(1).join(" ").replace(/^run .*/, "run"));
+      if (argv[1] === "run") {
+        await enter("tests");
+        if (options.signal?.aborted) await options.onTimeout();
+      }
+      return { exitCode: 0, timedOut: false, output: "" };
+    };
+    const coding = createRemoteCodingRunner(queue, client, {
+      repoRoot: path.join(tmp, "repos"),
+      worktreeRoot: path.join(tmp, "worktrees"),
+      publish: true,
+      testRemoteUrl: pathToFileURL(origin).href,
+      push: async (o) => {
+        expect(o.signal).toBeUndefined();
+        await enter("push");
+      },
+      runTests: async (input) => {
+        expect(input.signal).toBe(runSignal);
+        return runTestCommands({
+          config: { image: `ghcr.io/example-org/runner@sha256:${"a".repeat(64)}`, network: "none", timeoutMs: 60_000, memory: "2g", cpus: "2", pidsLimit: 256 },
+          runId: input.runId,
+          workspacePath: "/srv/w",
+          commands: input.commands,
+          signal: input.signal,
+          exec,
+          env: {},
+        });
+      },
+    });
+    const worker = new WorkerProcess(
+      null,
+      { workerLabel: "remote:test", concurrency: 1, heartbeatMs: 20, leaseMs: 120_000, runnerTimeoutMs },
+      {
+        runQueue: queue,
+        runner: {
+          run: (input) => {
+            runSignal = input.signal;
+            return coding.run(input);
+          },
+        },
+      },
+    );
+    try {
+      await worker.start();
+      const deadline = Date.now() + 30_000;
+      while ((claims === 0 || worker.getActiveJobCount() === 0) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+      await whileRunning?.(worker);
+      while (worker.getActiveJobCount() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 1));
+      expect(worker.getActiveJobCount()).toBe(0);
+      // The slot is free only once the runner has cleaned up, and nothing about the run stays in memory.
+      expect(fs.existsSync(path.join(tmp, "worktrees", RUN))).toBe(false);
+      const maps = queue as unknown as Record<"claimed" | "cleanupEvidence" | "recordedErrorCodes", Map<string, unknown>>;
+      expect([maps.claimed.size, maps.cleanupEvidence.size, maps.recordedErrorCodes.size]).toEqual([0, 0, 0]);
+      await worker.stop(1000);
+      return { events, docker, completed, payloadHeldByRunner, aborted: runSignal?.aborted };
+    } finally {
+      timers.mockRestore();
+      await worker.stop(1000);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  it.each<[Stage, string[]]>([
+    ["propose", ["propose"]],
+    ["tests", ["propose", "tests"]],
+    ["push_token", ["propose", "tests", "push_token"]],
+    // A push already running is left to finish (the remote ends in a known state), but no PR is requested.
+    ["push", ["propose", "tests", "push_token", "push"]],
+    // A PR request already sent is not cut off: Control Center decides it under a row lock.
+    ["pull_request", ["propose", "tests", "push_token", "push", "pull_request"]],
+  ])("a cancel during %s stops there and never reports a result for the run", async (stage, expected) => {
+    const { events, completed, payloadHeldByRunner } = await stopDuring(stage);
+    expect(events).toEqual(expected);
+    expect(completed).toBeNull();
+    // The heartbeat already reported the run lost, but the payload stays until the runner is done with it.
+    if (stage !== "propose") expect(payloadHeldByRunner).toBe(true);
+  });
+
+  it.each<[Stage, string[]]>([
+    ["propose", ["propose"]],
+    ["tests", ["propose", "tests"]],
+    ["push_token", ["propose", "tests", "push_token"]],
+    ["push", ["propose", "tests", "push_token", "push"]],
+  ])("a runner timeout during %s stops the runner there, and the run still ends FAILED/timeout", async (stage, expected) => {
+    const { events, completed, docker } = await stopDuring(stage, "timeout");
+    expect(events.filter((e) => !e.startsWith("complete"))).toEqual(expected);
+    expect(events.filter((e) => e.startsWith("complete"))).toEqual(["complete:FAILED"]);
+    expect(completed).toEqual({ status: "FAILED", errorCode: "timeout" });
+    const container = "aidevteam-test-222222222222-1";
+    if (stage === "tests") expect(docker).toEqual(["run", `kill ${container}`, `rm --force ${container}`]);
+  });
+
+  it("shutdown drains a run that was not cancelled: the signal stays quiet and the run completes", async () => {
+    const { events, aborted } = await stopDuring("none", "cancel", (worker) => worker.stop(30_000));
+    expect(aborted).toBe(false);
+    expect(events).toEqual(["propose", "tests", "push_token", "push", "pull_request", "complete:SUCCEEDED"]);
+  });
+
+  it("aborts in-flight Worker API calls that take the run signal", async () => {
+    const controller = new AbortController();
+    const client = new WorkerApiClient({
+      baseUrl: "https://cc.example.com",
+      token: TOKEN,
+      fetchFn: ((_url: URL | string, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        })) as typeof fetch,
+    });
+    const held = { runId: RUN, instanceId: INSTANCE, claimToken: CLAIM };
+    const calls = [client.proposePatch(held, [], controller.signal), client.repoToken(held, "push", controller.signal)];
+    controller.abort();
+    for (const call of calls) await expect(call).rejects.toMatchObject({ code: "aborted" });
   });
 });

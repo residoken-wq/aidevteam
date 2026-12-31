@@ -8,6 +8,8 @@ export interface SafeGitOptions {
   timeout?: number;
   maxBuffer?: number;
   homeDir?: string;
+  /** RUN-CANCEL-1: terminates the process the same way as the timeout; nothing is started if already aborted. */
+  signal?: AbortSignal;
 }
 
 export interface SafeGitResult {
@@ -69,6 +71,8 @@ export function execAllowlisted(
   argv: string[],
   options: SafeGitOptions = {},
 ): Promise<SafeGitResult> {
+  const { signal } = options;
+  if (signal?.aborted) return Promise.reject(new Error("aborted before start"));
   const timeout = options.timeout ?? DEFAULT_TIMEOUT_MS;
   const maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
 
@@ -81,7 +85,13 @@ export function execAllowlisted(
   const env = buildSafeGitEnv(homeDir);
 
   return new Promise<SafeGitResult>((resolve, reject) => {
-    execFile(
+    const onAbort = () => {
+      // Like execFile's own timeout: SIGTERM lets git remove its lock files, and the callback runs after the exit.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.kill("SIGTERM");
+    };
+    const child = execFile(
       binary,
       argv,
       {
@@ -93,6 +103,7 @@ export function execAllowlisted(
         env,
       },
       (error, stdout, stderr) => {
+        signal?.removeEventListener("abort", onAbort);
         if (createdTempHome) {
           try {
             fs.rmSync(createdTempHome, { recursive: true, force: true });
@@ -115,6 +126,7 @@ export function execAllowlisted(
         resolve({ stdout: outStr, stderr: errStr });
       },
     );
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

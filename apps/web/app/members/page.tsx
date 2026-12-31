@@ -1,12 +1,26 @@
-import type { Member } from "@aidevteam/contracts";
+import { ROLE_KEYS, type Member, type RoleKey } from "@aidevteam/contracts";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
+import { buildRolePreview, type RolePreview } from "../../lib/role-preview";
 import { roleLabel } from "../../lib/roles";
 import { EmptyState, TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { AssignRoleForm, MemberRowActions } from "./forms";
+import { RolePreviewPanel } from "./role-preview-panel";
 
 export const dynamic = "force-dynamic";
+
+const ROLE_PREVIEWS = Object.fromEntries(ROLE_KEYS.map((r) => [r, buildRolePreview([r])])) as Record<RoleKey, RolePreview>;
+
+function EffectivePermissions({ roles }: { roles: string[] }) {
+  const preview = buildRolePreview(roles);
+  return (
+    <details className="effective-permissions">
+      <summary>{`Xem ${preview.count} quyền`}</summary>
+      <RolePreviewPanel preview={preview} showDenied={false} />
+    </details>
+  );
+}
 
 export default async function MembersPage() {
   const me = await apiGet<Me>("/auth/me");
@@ -18,7 +32,7 @@ export default async function MembersPage() {
       breadcrumbs={[...homeCrumb(me), { label: "Thành viên" }]}
       title={`Thành viên${me?.activeOrg ? ` — ${me.activeOrg.slug}` : ""}`}
       subtitle="Quản lý vai trò thành viên trong tổ chức."
-      createForm={members !== null && canWrite ? <AssignRoleForm /> : undefined}
+      createForm={members !== null && canWrite ? <AssignRoleForm previews={ROLE_PREVIEWS} /> : undefined}
     >
       {members === null ? (
         <p role="status">Bạn chưa có quyền xem thành viên trong tổ chức này.</p>
@@ -43,6 +57,7 @@ export default async function MembersPage() {
                       <th>Login</th>
                       <th>Vai trò</th>
                       {canWrite ? <th>Thao tác</th> : null}
+                      <th>Quyền hiệu lực</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -56,6 +71,7 @@ export default async function MembersPage() {
                             <MemberRowActions githubUserId={m.githubUserId} roles={m.roles} />
                           </td>
                         ) : null}
+                        <td data-label="Quyền hiệu lực"><EffectivePermissions roles={m.roles} /></td>
                       </tr>
                     ))}
                   </tbody>

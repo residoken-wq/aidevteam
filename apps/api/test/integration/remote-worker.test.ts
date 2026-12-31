@@ -60,6 +60,7 @@ let workerId = "";
 let userId = "";
 let taskNumber = 300;
 const proposeCalls: CodingPatchInput[] = [];
+let onPropose: (() => Promise<void>) | null = null;
 const prPayloads: Array<{ head: string; base: string; draft: true; title: string }> = [];
 
 const deps: WorkerRunDeps = {
@@ -76,6 +77,7 @@ const deps: WorkerRunDeps = {
   proposer: {
     proposePatch: async (_orgId, input) => {
       proposeCalls.push(input);
+      await onPropose?.();
       return { summary: "Đặt a = 2", patch: PATCH, touchedPaths: ["src/a.ts"], notes: [] };
     },
   },
@@ -106,7 +108,7 @@ async function queueRun(approved: boolean): Promise<{ runId: string; num: number
 }
 
 /** Runs the real worker loop against the API until the run leaves QUEUED/RUNNING. */
-async function runRemoteWorker(runId: string): Promise<{ status: string; output_summary: string | null }> {
+async function runRemoteWorker(runId: string, heartbeatMs?: number): Promise<{ status: string; output_summary: string | null }> {
   const client = new WorkerApiClient({ baseUrl, token: TOKEN });
   const registered = await client.register("e2e", 1);
   const queue = new RemoteRunQueue(client, { instanceId: registered.instanceId });
@@ -118,7 +120,7 @@ async function runRemoteWorker(runId: string): Promise<{ status: string; output_
   });
   const worker = new WorkerProcess(
     null,
-    { workerLabel: "remote:e2e", concurrency: 1, heartbeatMs: registered.heartbeatMs, leaseMs: registered.leaseMs, runnerTimeoutMs: 300_000 },
+    { workerLabel: "remote:e2e", concurrency: 1, heartbeatMs: heartbeatMs ?? registered.heartbeatMs, leaseMs: registered.leaseMs, runnerTimeoutMs: 300_000 },
     { runQueue: queue, runner },
   );
   await worker.start();
@@ -248,5 +250,32 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
     expect(row.status).toBe("FAILED");
     expect(row.output_summary).toContain("contract_not_approved");
     expect(proposeCalls).toEqual([]);
+  });
+
+  it("RUN-CANCEL-1: a run cancelled during the proposal stays CANCELLED and pushes nothing", async () => {
+    const { runId, num, title } = await queueRun(true);
+    const prsBefore = prPayloads.length;
+    let release: () => void = () => undefined;
+    onPropose = async () => {
+      await pool.query("UPDATE agent_runs SET status = 'CANCELLED', finished_at = now() WHERE id = $1", [runId]);
+      // The model call outlives the cancel, as a real one would; only the abort lets the worker drain in time.
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    try {
+      expect((await runRemoteWorker(runId, 100)).status).toBe("CANCELLED");
+      // stop() drained within 10 s, so the runner already cleaned up although the proposal never returned.
+      expect(fs.existsSync(path.join(tmp, "worktrees", runId))).toBe(false);
+    } finally {
+      onPropose = null;
+      release();
+    }
+    const row = (
+      await pool.query<{ status: string; output_summary: string | null }>("SELECT status, output_summary FROM agent_runs WHERE id = $1", [runId])
+    ).rows[0]!;
+    expect(row).toEqual({ status: "CANCELLED", output_summary: null });
+    expect(prPayloads).toHaveLength(prsBefore);
+    expect(() => git(origin, "rev-parse", "--verify", "--quiet", `refs/heads/${runBranchName(num, title, runId)}`)).toThrow();
   });
 });

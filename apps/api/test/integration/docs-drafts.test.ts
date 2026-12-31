@@ -1,6 +1,17 @@
 import type { INestApplication } from "@nestjs/common";
-import { DOCS_DRAFT_MODEL, DOCS_DRAFT_STATUS_BANNER } from "@aidevteam/contracts";
-import { createPool, grantRole, migrateUp, seed, type Pool } from "@aidevteam/db";
+import {
+  DOCS_DRAFT_MODEL,
+  DOCS_DRAFT_STATUS_BANNER,
+  EFFECTIVE_POLICY_VERSION,
+} from "@aidevteam/contracts";
+import {
+  createPool,
+  createReleaseManifest,
+  grantRole,
+  migrateUp,
+  seed,
+  type Pool,
+} from "@aidevteam/db";
 import { createHash, randomBytes } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -50,6 +61,41 @@ async function sessionFor(pool: Pool, githubUserId: number): Promise<string> {
   return token;
 }
 
+/** Registers a real, schema-valid release manifest and returns its digest. */
+async function registerManifest(
+  pool: Pool,
+  opts: {
+    orgSlug?: string;
+    projectSlug?: string;
+    version: string;
+    sha: string;
+    pullRequests: number[];
+    actor?: number;
+  },
+): Promise<string> {
+  const projectSlug = opts.projectSlug ?? "docs-proj-a";
+  const created = await createReleaseManifest(
+    pool,
+    opts.orgSlug ?? "org-test-a",
+    projectSlug,
+    {
+      manifest_version: 1,
+      project_slug: projectSlug,
+      release_version: opts.version,
+      kind: "release_train",
+      target_sha: opts.sha,
+      images: [{ name: "api", ref: `ghcr.io/example-org/api@sha256:${"1".repeat(64)}` }],
+      pipeline_runs: [{ workflow: "CI", run_id: "1001" }],
+      pull_requests: opts.pullRequests,
+      migrations: [],
+      rollback_plan: "Redeploy the previous fake release.",
+      policy_version: EFFECTIVE_POLICY_VERSION,
+    },
+    opts.actor ?? 900000071,
+  );
+  return created.digest;
+}
+
 describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
   let pool: Pool;
   let orgAId = "";
@@ -57,6 +103,7 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
   let projAId = "";
   let projBId = "";
   let adminAUserId = "";
+  let manifestADigest = "";
   const tokens: Record<string, string> = {};
 
   const fakeApiKey = ["sk", "-ant-", "test-", "DOCS1234567890"].join("");
@@ -143,6 +190,25 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
         "c".repeat(40),
       ],
     );
+    // Merged after 101 but belongs to no manifest: must never reach a prompt.
+    await pool.query(
+      `INSERT INTO github_pull_requests (
+         repo_id, number, gh_id, title, state, merged, draft,
+         head_ref, head_sha, base_ref, base_sha, author_login, gh_updated_at
+       ) VALUES
+       (7001, 102, 900102, 'feat: OUTSIDE_RELEASE_MARKER', 'closed', true, false,
+        'feat/later', $1, 'main', $2, 'test-user-01', now()),
+       (7001, 103, 900103, 'feat: NOT_MERGED_MARKER', 'open', false, false,
+        'feat/open', $1, 'main', $2, 'test-user-01', now())`,
+      ["b".repeat(40), "c".repeat(40)],
+    );
+
+    manifestADigest = await registerManifest(pool, {
+      version: "1.0.0",
+      sha: "a".repeat(40),
+      pullRequests: [101],
+    });
+    await registerManifest(pool, { version: "1.2.0", sha: "d".repeat(40), pullRequests: [101] });
   });
 
   beforeEach(async () => {
@@ -793,5 +859,252 @@ describe("Docs Drafts Integration Tests (P9-01B)", { timeout: 60_000 }, () => {
         });
       },
     );
+  });
+
+  describe("release manifest binding (DOC-BIND-1)", () => {
+    let calls: ClaudeMessageCreateParams[] = [];
+    const client: ClaudeClientInterface = {
+      async createMessage(params) {
+        calls.push(params);
+        return {
+          id: "msg_bind_01",
+          model: DOCS_DRAFT_MODEL,
+          content: [{ type: "text", text: validModelOutputJson() }],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 100, output_tokens: 50 },
+        };
+      },
+    };
+
+    beforeEach(async () => {
+      calls = [];
+      await pool.query(
+        `INSERT INTO org_budgets (org_id, provider, monthly_budget_usd_micros, timezone)
+         VALUES ($1, 'anthropic', 50000000, 'Asia/Ho_Chi_Minh')`,
+        [orgAId],
+      );
+      await pool.query(
+        `INSERT INTO provider_accounts (org_id, slug, name, provider, secret_ref, license_status, usage_mode)
+         VALUES ($1, 'pa-api-bind', 'PA API Bind', 'anthropic', 'env:AIDEV_SECRET_ANTHROPIC_DOCS_A', 'approved', 'api')`,
+        [orgAId],
+      );
+    });
+
+    const generate = (app: INestApplication, body: Record<string, unknown>) =>
+      request(app.getHttpServer())
+        .post("/projects/docs-proj-a/docs-drafts")
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send(body);
+
+    /** The request must be rejected before any money is reserved or spent, and audited once. */
+    async function expectRejected(
+      body: Record<string, unknown>,
+      status: number,
+      message: string,
+    ): Promise<void> {
+      await pool.query("DROP TRIGGER IF EXISTS audit_events_no_truncate ON audit_events");
+      await pool.query("TRUNCATE TABLE audit_events");
+      await pool.query(`CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
+        FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation()`);
+
+      await withApp({ client, pricingTable: TEST_PRICING_TABLE }, async (app) => {
+        const res = await generate(app, body);
+        expect(res.status).toBe(status);
+        expect(res.body.message).toBe(message);
+        if (status === 422) expect(res.body.reason).toBe(message);
+      });
+
+      expect(calls).toHaveLength(0);
+      expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(0);
+      expect((await pool.query("SELECT 1 FROM docs_drafts")).rowCount).toBe(0);
+      const audit = await pool.query<{ metadata: Record<string, unknown> }>(
+        "SELECT metadata FROM audit_events WHERE action = 'docs_draft.rejected'",
+      );
+      expect(audit.rows.map((r) => r.metadata)).toEqual([{ reason: message }]);
+    }
+
+    it("rejects a manifestDigest whose release_version differs from the request", async () => {
+      await expectRejected(
+        { releaseVersion: "1.0.1", targetSha: "a".repeat(40), manifestDigest: manifestADigest },
+        422,
+        "release_manifest_mismatch",
+      );
+    });
+
+    it("rejects a manifestDigest whose target_sha differs from the request", async () => {
+      await expectRejected(
+        { releaseVersion: "1.0.0", targetSha: "e".repeat(40), manifestDigest: manifestADigest },
+        422,
+        "release_manifest_mismatch",
+      );
+    });
+
+    it("keeps 404 for an unknown manifestDigest", async () => {
+      await expectRejected(
+        {
+          releaseVersion: "1.0.0",
+          targetSha: "a".repeat(40),
+          manifestDigest: `sha256:${"9".repeat(64)}`,
+        },
+        404,
+        "release_manifest_not_found",
+      );
+    });
+
+    it("rejects when no manifest matches version + SHA instead of using the latest merged PRs", async () => {
+      // Version registered with another SHA, and SHA registered with another version.
+      for (const body of [
+        { releaseVersion: "9.9.9", targetSha: "9".repeat(40) },
+        { releaseVersion: "1.0.0", targetSha: "d".repeat(40) },
+        { releaseVersion: "1.2.0", targetSha: "a".repeat(40) },
+      ]) {
+        await expectRejected(body, 422, "release_manifest_required");
+      }
+    });
+
+    it("never uses a manifest of another org or another project of the same org", async () => {
+      await pool.query(
+        "INSERT INTO projects (org_id, slug, name) VALUES ($1, 'docs-proj-a2', 'Docs Proj A2')",
+        [orgAId],
+      );
+      const sha = "f".repeat(40);
+      const siblingDigest = await registerManifest(pool, {
+        projectSlug: "docs-proj-a2",
+        version: "3.0.0",
+        sha,
+        pullRequests: [101],
+      });
+      const otherOrgDigest = await registerManifest(pool, {
+        orgSlug: "org-test-b",
+        projectSlug: "docs-proj-b",
+        version: "3.0.0",
+        sha,
+        pullRequests: [101],
+        actor: 900000075,
+      });
+
+      await expectRejected(
+        { releaseVersion: "3.0.0", targetSha: sha },
+        422,
+        "release_manifest_required",
+      );
+      for (const manifestDigest of [siblingDigest, otherOrgDigest]) {
+        await expectRejected(
+          { releaseVersion: "3.0.0", targetSha: sha, manifestDigest },
+          404,
+          "release_manifest_not_found",
+        );
+      }
+    });
+
+    it("rejects a manifest without a valid pull request list", async () => {
+      const badManifests: Array<[string, string]> = [
+        ["4.0.0", "{}"],
+        ["4.0.1", '{"pull_requests":[]}'],
+        ["4.0.2", '{"pull_requests":"101"}'],
+        ["4.0.3", '{"pull_requests":[101,"102"]}'],
+        ["4.0.4", "not json"],
+        ["4.0.5", "null"],
+      ];
+      for (const [i, [version, json]] of badManifests.entries()) {
+        const digest = `sha256:${String(i + 1).repeat(64)}`;
+        // Raw insert on purpose: the CLI refuses most of these, the service must still fail closed.
+        await pool.query(
+          `INSERT INTO release_manifests (
+             org_id, project_id, release_version, target_sha, kind, digest, canonical_json, created_by_github_user_id
+           ) VALUES ($1, $2, $3, $4, 'release_train', $5, $6, 900000071)`,
+          [orgAId, projAId, version, "a".repeat(40), digest, json],
+        );
+        const body = { releaseVersion: version, targetSha: "a".repeat(40) };
+        await expectRejected(body, 422, "release_manifest_no_pull_requests");
+        await expectRejected(
+          { ...body, manifestDigest: digest },
+          422,
+          "release_manifest_no_pull_requests",
+        );
+      }
+    });
+
+    it("sends only the manifest's PRs and records the resolved digest, with or without manifestDigest", async () => {
+      await withApp({ client, pricingTable: TEST_PRICING_TABLE }, async (app) => {
+        const body = { releaseVersion: "1.0.0", targetSha: "a".repeat(40) };
+        for (const b of [body, { ...body, manifestDigest: manifestADigest }]) {
+          const res = await generate(app, b).expect(201);
+          expect(res.body.releaseVersion).toBe("1.0.0");
+          expect(res.body.targetSha).toBe("a".repeat(40));
+          expect(res.body.contentTruncated).toBe(false);
+
+          const audit = await pool.query<{ metadata: Record<string, unknown> }>(
+            "SELECT metadata FROM audit_events WHERE action = 'docs_draft.generated' AND target_id = $1",
+            [res.body.id],
+          );
+          expect(audit.rows[0]!.metadata.manifestDigest).toBe(manifestADigest);
+          expect(audit.rows[0]!.metadata.missingPullRequestCount).toBe(0);
+        }
+      });
+      expect(calls).toHaveLength(2);
+      for (const c of calls) {
+        const prompt = c.messages[0]!.content;
+        expect(prompt).toContain('"number":101');
+        expect(prompt).not.toContain("OUTSIDE_RELEASE_MARKER");
+      }
+    });
+
+    it("flags the draft as incomplete when manifest PRs are missing from the synced data", async () => {
+      // 103 is synced but not merged; 999 was never synced.
+      await registerManifest(pool, {
+        version: "5.0.0",
+        sha: "a".repeat(40),
+        pullRequests: [101, 103, 999],
+      });
+      await withApp({ client, pricingTable: TEST_PRICING_TABLE }, async (app) => {
+        const res = await generate(app, {
+          releaseVersion: "5.0.0",
+          targetSha: "a".repeat(40),
+        }).expect(201);
+        expect(res.body.contentTruncated).toBe(true);
+        const audit = await pool.query<{ metadata: Record<string, unknown> }>(
+          "SELECT metadata FROM audit_events WHERE action = 'docs_draft.generated'",
+        );
+        expect(audit.rows[0]!.metadata.missingPullRequestCount).toBe(2);
+      });
+      expect(calls[0]!.messages[0]!.content).not.toContain("NOT_MERGED_MARKER");
+    });
+
+    it("rejects when none of the manifest's PRs is merged in the synced data", async () => {
+      await registerManifest(pool, { version: "5.1.0", sha: "a".repeat(40), pullRequests: [103, 999] });
+      await expectRejected(
+        { releaseVersion: "5.1.0", targetSha: "a".repeat(40) },
+        422,
+        "release_manifest_prs_not_synced",
+      );
+    });
+
+    it("does not cap a release at 100 pull requests", async () => {
+      const numbers = Array.from({ length: 120 }, (_, i) => 2001 + i);
+      await pool.query(
+        `INSERT INTO github_pull_requests (
+           repo_id, number, gh_id, title, state, merged, draft,
+           head_ref, head_sha, base_ref, base_sha, author_login, gh_updated_at
+         ) SELECT 7001, n, 990000 + n, 'feat: bulk', 'closed', true, false,
+                  'feat/bulk', $2, 'main', $2, 'test-user-01', now()
+             FROM unnest($1::int[]) AS n`,
+        [numbers, "b".repeat(40)],
+      );
+      await registerManifest(pool, {
+        version: "6.0.0",
+        sha: "a".repeat(40),
+        pullRequests: numbers,
+      });
+      await withApp({ client, pricingTable: TEST_PRICING_TABLE }, async (app) => {
+        const res = await generate(app, {
+          releaseVersion: "6.0.0",
+          targetSha: "a".repeat(40),
+        }).expect(201);
+        expect(res.body.contentTruncated).toBe(false);
+      });
+      expect(calls[0]!.messages[0]!.content.match(/"number":2\d{3}/g)).toHaveLength(120);
+    });
   });
 });

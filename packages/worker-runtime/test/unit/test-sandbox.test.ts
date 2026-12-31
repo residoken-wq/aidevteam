@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import {
   buildTestDockerArgs,
   listWorkspaceDirectories,
   runTestCommands,
+  spawnExec,
   testContainerName,
   validateTestSandboxConfig,
   type ExecResult,
@@ -269,4 +271,166 @@ describe("test sandbox (D6-5)", () => {
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
+});
+
+describe("RUN-CANCEL-1: aborting the test sandbox", () => {
+  const NAME = "aidevteam-test-000000000001-1";
+  const SLEEP = [process.execPath, "-e", "setInterval(() => {}, 1000)"];
+  const base = { config, runId: RUN_ID, workspacePath: "/srv/w", env: {} };
+
+  /** `docker run` is a real long-running process (the docker CLI stand-in); every other docker call is recorded. */
+  function sleepingDocker(events: string[], started: () => void, killExitCode = 0): SandboxExec {
+    return async (argv, options) => {
+      if (argv[1] === "run") {
+        const running = spawnExec(SLEEP, options);
+        started();
+        const res = await running;
+        events.push("cli closed");
+        return res;
+      }
+      events.push(argv.join(" "));
+      expect(options.signal).toBeUndefined();
+      return { exitCode: killExitCode, timedOut: false, output: "" };
+    };
+  }
+
+  it("kills this run's container by name, then the docker CLI, then force-removes the same container", async () => {
+    // Exit code 1: the container did not exist yet when the kill was sent; the removal afterwards covers that race.
+    for (const killExitCode of [0, 1]) {
+      const controller = new AbortController();
+      const events: string[] = [];
+      const res = await runTestCommands({
+        ...base,
+        commands: [["pnpm", "test"], ["pnpm", "e2e"]],
+        exec: sleepingDocker(events, () => setTimeout(() => controller.abort(), 50), killExitCode),
+        signal: controller.signal,
+      });
+      expect(res.status).toBe("aborted");
+      expect(events).toEqual([`docker kill ${NAME}`, "cli closed", `docker rm --force ${NAME}`]);
+      expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    }
+  }, 20_000);
+
+  it("starts nothing when the signal is already aborted", async () => {
+    const calls: string[][] = [];
+    const res = await runTestCommands({
+      ...base,
+      config: { ...config, usernsUidBase: 100_000 },
+      workerUid: 998,
+      listDirectories: (ws) => [ws],
+      commands: [["pnpm", "test"]],
+      exec: fakeExec([], calls),
+      signal: AbortSignal.abort(),
+    });
+    expect(res).toEqual({ status: "aborted", results: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it("does not start a container after an abort during ACL setup or between two commands", async () => {
+    const duringAcl = new AbortController();
+    const aclCalls: string[][] = [];
+    const acl = await runTestCommands({
+      ...base,
+      config: { ...config, usernsUidBase: 100_000 },
+      workerUid: 998,
+      listDirectories: (ws) => [ws],
+      commands: [["pnpm", "test"]],
+      exec: async (argv, options) => {
+        aclCalls.push(argv);
+        expect(options.signal).toBe(duringAcl.signal);
+        duringAcl.abort();
+        return { exitCode: null, timedOut: false, output: "" };
+      },
+      signal: duringAcl.signal,
+    });
+    expect(acl.status).toBe("aborted");
+    expect(aclCalls.map((c) => c[0])).toEqual(["setfacl"]);
+
+    const between = new AbortController();
+    const calls: string[][] = [];
+    const res = await runTestCommands({
+      ...base,
+      commands: [["pnpm", "lint"], ["pnpm", "test"]],
+      exec: async (argv) => {
+        calls.push(argv);
+        between.abort();
+        return { exitCode: 0, timedOut: false, output: "" };
+      },
+      signal: between.signal,
+    });
+    expect(res.status).toBe("aborted");
+    expect(calls.filter((c) => c[1] === "run")).toHaveLength(1);
+  });
+
+  it("reports an abort even if stopping the container fails", async () => {
+    const controller = new AbortController();
+    const res = await runTestCommands({
+      ...base,
+      commands: [["pnpm", "test"]],
+      exec: async (argv) => {
+        if (argv[1] !== "run") throw new Error("docker daemon unreachable");
+        controller.abort();
+        throw new Error("docker CLI failed");
+      },
+      signal: controller.signal,
+    });
+    expect(res.status).toBe("aborted");
+  });
+
+  it("leaves the timeout path unchanged when a signal is passed but never aborted", async () => {
+    const controller = new AbortController();
+    const calls: string[][] = [];
+    const res = await runTestCommands({
+      ...base,
+      commands: [["pnpm", "test"]],
+      exec: fakeExec([{ exitCode: null, timedOut: true, output: "" }], calls),
+      signal: controller.signal,
+    });
+    expect(res.status).toBe("timeout");
+    expect(calls.map((c) => c[1])).toEqual(["run", "kill"]);
+    expect(calls[1]).toEqual(["docker", "kill", NAME]);
+  });
+
+  it("spawnExec runs the kill hook once for timeout or abort and removes its abort listener on every exit", async () => {
+    let hooks = 0;
+    const onTimeout = async () => {
+      hooks += 1;
+    };
+    const env = { PATH: process.env.PATH ?? "" };
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const timedOut = await spawnExec(SLEEP, { env, timeoutMs: 100, onTimeout, signal });
+    expect(timedOut.timedOut).toBe(true);
+    expect(hooks).toBe(1);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+
+    const ok = await spawnExec([process.execPath, "-e", "0"], { env, timeoutMs: 20_000, onTimeout, signal });
+    expect(ok).toMatchObject({ exitCode: 0, timedOut: false });
+    await expect(spawnExec(["/nonexistent/fake-docker"], { env, timeoutMs: 20_000, onTimeout, signal })).rejects.toThrow();
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+
+    // The timer fires while the abort's kill hook is still running: no second kill, and it is not a timeout.
+    let release: (() => void) | undefined;
+    const slowHook = () =>
+      new Promise<void>((resolve) => {
+        hooks += 1;
+        release = resolve;
+      });
+    const running = spawnExec(SLEEP, { env, timeoutMs: 200, onTimeout: slowHook, signal });
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 400));
+    release!();
+    expect((await running).timedOut).toBe(false);
+    expect(hooks).toBe(2);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+
+    // Already aborted: the process is never spawned, so the hook has nothing to kill.
+    expect(await spawnExec(SLEEP, { env, timeoutMs: 20_000, onTimeout, signal })).toEqual({
+      exitCode: null,
+      timedOut: false,
+      output: "",
+    });
+    expect(hooks).toBe(2);
+  }, 30_000);
 });

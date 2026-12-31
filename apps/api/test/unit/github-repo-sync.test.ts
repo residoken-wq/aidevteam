@@ -175,4 +175,24 @@ describe("GithubRunPublisher (D6-3)", () => {
     const prFail = setupPub({ prError: new Error("422") });
     await expect(prFail.publisher.publish(pubTarget)).rejects.toThrow(new RepoSyncError("publish_pr_failed"));
   });
+
+  it("RUN-CANCEL-1: never pushes, and never opens a PR, once an abort was observed", async () => {
+    const before = setupPub();
+    await expect(before.publisher.publish({ ...pubTarget, signal: AbortSignal.abort() })).rejects.toThrow(/abort/i);
+    expect(before.pushes).toHaveLength(0);
+    expect(before.prs).toHaveLength(0);
+
+    // The abort lands while the push is running: the push finishes, but no PR is opened.
+    const s = setupPub();
+    const controller = new AbortController();
+    const originalPush = s.pushes.push.bind(s.pushes);
+    s.pushes.push = (...items) => {
+      controller.abort();
+      return originalPush(...items);
+    };
+    await expect(s.publisher.publish({ ...pubTarget, signal: controller.signal })).rejects.toThrow(/abort/i);
+    expect(s.pushes).toHaveLength(1);
+    expect(s.pushes[0]!.signal).toBeUndefined();
+    expect(s.prs).toHaveLength(0);
+  });
 });
