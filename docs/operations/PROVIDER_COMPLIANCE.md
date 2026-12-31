@@ -34,3 +34,12 @@
 - [ ] Ai ở PACE xác nhận `provider_terms` cho Anthropic, Google Antigravity, GitHub; hạn chót?
 - [ ] Văn bản duyệt nội bộ cho Anthropic (`internal_data_approval`) — có hay chưa?
 - [ ] SDK-1: rà điều khoản Anthropic hiện hành cho việc proxy request của agent bằng key của org; ghi quyết định vào `DECISION_LOG.md` trước khi bật `sdk_agent` cho org khác org mặc định (ADR-013 §2.8).
+
+## P8-03B: Gợi ý trả lời ticket CSKH từ KB đã duyệt (`SUPPORT_ANSWER_ENABLED=false`)
+
+> Ghi ngày 31/12/2026 khi triển khai P8-03B (D-2026-12-21-09). Tài liệu ghi nhận phạm vi dữ liệu gửi ra ngoài và điều kiện bật; không đưa ra kết luận pháp lý.
+
+- **Model & điểm gọi:** `POST /support/products/:id/tickets/:ticketId/answer-suggestion` gọi Claude API (`claude-haiku-5-5`, không tool, `purpose = 'support_answer'`), dùng key Anthropic `usage_mode='api'` đã duyệt của chính org đó và ngân sách 3 tầng (`reserveProviderBudget`).
+- **Dữ liệu gửi tới Anthropic:** Chỉ gửi `locale`, câu hỏi nhân viên nhập (`query`) đã qua `redact()` và tối đa 5 đoạn trích từ tài liệu KB nội bộ ở trạng thái `approved` (đều nằm trong khối `<untrusted_task_data>`). **Không gửi** mô tả ticket, evidence, lịch sử hội thoại, `end_user_ref` hay `tenant_hash`. Không thêm bên xử lý dữ liệu hay embedding ngoài PostgreSQL.
+- **Lưu giữ & hiển thị:** Không lưu câu hỏi và câu trả lời vào DB hay log; audit `support_ticket.answer_suggested` chỉ ghi ID, model, `usageId`, `doc_key` và `revision`. Kết quả chỉ là gợi ý tham khảo (`requiresHuman: true`), hệ thống không tự gửi cho khách hàng.
+- **Điều kiện bật trên staging/production:** Phải cấu hình ngân sách (`org_budgets` + tài khoản Anthropic `approved` / `usage_mode='api'`) và có chấp thuận của Owner trước khi đặt `SUPPORT_ANSWER_ENABLED=true`.

@@ -18,6 +18,7 @@ import { formatDateTime } from "../../../../lib/datetime";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { AnswerSuggestionPanel } from "./answer-suggestion-panel";
 import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
 import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
@@ -63,6 +64,9 @@ export interface SupportTicketDetailViewProps {
   fixVerification?: SupportTicketFixVerificationGetResponse | null;
   fixVerificationUnavailable?: boolean;
   canVerifyFix?: boolean;
+  /** Feature flag & permission for AI KB answer suggestion (P8-03B). */
+  supportAnswerEnabled?: boolean;
+  canSuggestAnswer?: boolean;
   timezone?: string | null;
 }
 
@@ -408,6 +412,8 @@ export function SupportTicketDetailView({
   fixVerification = null,
   fixVerificationUnavailable = false,
   canVerifyFix = false,
+  supportAnswerEnabled = false,
+  canSuggestAnswer = false,
   timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -728,6 +734,14 @@ export function SupportTicketDetailView({
         initialUnavailable={statusFeedbackUnavailable}
         canPublish={canPublishStatusFeedback}
         timezone={timezone}
+      />
+
+      <AnswerSuggestionPanel
+        productId={product.id}
+        ticketId={ticket.id}
+        initialQuery={ticket.title}
+        enabled={supportAnswerEnabled}
+        canSuggest={canSuggestAnswer}
       />
 
       <section

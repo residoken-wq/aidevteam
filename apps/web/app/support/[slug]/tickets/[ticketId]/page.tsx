@@ -130,6 +130,8 @@ export default async function SupportTicketDetailPage({
       fixVerification={fixVerification}
       fixVerificationUnavailable={fixVerificationUnavailable}
       canVerifyFix={canWriteTicket}
+      supportAnswerEnabled={suggestions?.support_answer_enabled === true}
+      canSuggestAnswer={canWriteTicket}
       timezone={me?.activeOrg?.timezone}
     />
   );
