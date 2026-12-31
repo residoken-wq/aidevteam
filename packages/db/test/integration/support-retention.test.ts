@@ -146,6 +146,11 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
        VALUES ($1, $2, 'SEV3', 'SEV4', true, 'Lý do giả đủ dài', $3, 900000301)`,
       [a.orgId, oldTicket, a.userId],
     );
+    await pool.query(
+      `INSERT INTO support_ticket_fix_verifications (org_id, ticket_id, project_id, outcome, reason, created_by_user_id)
+       VALUES ($1, $2, $3, 'not_fixed', 'Chưa sửa xong trước khi đóng', $4)`,
+      [a.orgId, oldTicket, a.projId, a.userId],
+    );
 
     const convOldWithRecentTicket = await conversation(a, OLD);
     const recentTicket = await ticket(a, convOldWithRecentTicket, RECENT, "Ticket mới");
@@ -181,9 +186,9 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
 
     expect(r.dryRun).toBe(true);
     expect(r.cutoff).toBe("2026-09-13T00:00:00.000Z");
-    expect(r.byOrg[f.a.orgId]).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, messages: 2, conversations: 1 });
-    expect(r.byOrg[f.b.orgId]).toEqual({ tickets: 0, ticketTaskLinks: 0, ticketHotfixLinks: 0, severityDecisions: 0, messages: 1, conversations: 1 });
-    expect(r.total).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, messages: 3, conversations: 2 });
+    expect(r.byOrg[f.a.orgId]).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, fixVerifications: 1, messages: 2, conversations: 1 });
+    expect(r.byOrg[f.b.orgId]).toEqual({ tickets: 0, ticketTaskLinks: 0, ticketHotfixLinks: 0, severityDecisions: 0, fixVerifications: 0, messages: 1, conversations: 1 });
+    expect(r.total).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, fixVerifications: 1, messages: 3, conversations: 2 });
     const after = await Promise.all(
       ["support_tickets", "support_messages", "support_conversations", "support_ticket_task_links", "support_ticket_hotfix_links", "audit_events"].map(count),
     );
@@ -196,7 +201,7 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     const r = await purgeExpiredSupportData(pool, { retentionDays: 90, now: NOW, source: "worker", batchSize: 1 });
 
     // Same totals as the dry run (batch size 1 exercises the batching loops).
-    expect(r.total).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, messages: 3, conversations: 2 });
+    expect(r.total).toEqual({ tickets: 1, ticketTaskLinks: 1, ticketHotfixLinks: 1, severityDecisions: 1, fixVerifications: 1, messages: 3, conversations: 2 });
 
     // Only the old CLOSED ticket goes; open and triaged tickets stay however old (D-2026-12-12-11).
     const tickets = (await pool.query<{ id: string }>("SELECT id FROM support_tickets")).rows.map((x) => x.id);
@@ -204,6 +209,7 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
     expect(await count("support_ticket_task_links")).toBe(0);
     expect(await count("support_ticket_hotfix_links")).toBe(0);
     expect(await count("support_ticket_severity_decisions")).toBe(0);
+    expect(await count("support_ticket_fix_verifications")).toBe(0);
     // The engineering task and hotfix stay.
     expect((await pool.query("SELECT 1 FROM tasks WHERE id = $1", [f.taskId])).rowCount).toBe(1);
     expect((await pool.query("SELECT 1 FROM hotfixes WHERE id = $1", [f.hotfixId])).rowCount).toBe(1);
@@ -233,7 +239,7 @@ describe("support data retention (D-3)", { timeout: 30_000 }, () => {
 
     // A second run finds nothing and writes no audit.
     const again = await purgeExpiredSupportData(pool, { retentionDays: 90, now: NOW, source: "worker" });
-    expect(again.total).toEqual({ tickets: 0, ticketTaskLinks: 0, ticketHotfixLinks: 0, severityDecisions: 0, messages: 0, conversations: 0 });
+    expect(again.total).toEqual({ tickets: 0, ticketTaskLinks: 0, ticketHotfixLinks: 0, severityDecisions: 0, fixVerifications: 0, messages: 0, conversations: 0 });
     expect(await count("audit_events WHERE action = 'support.retention_purged'")).toBe(2);
   });
 

@@ -1676,6 +1676,7 @@ export const supportProductReleases = pgTable(
       foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId, supportProductEnvironments.productId],
     }),
     unique("support_product_releases_env_version_unique").on(t.productEnvId, t.releaseVersion),
+    unique("support_product_releases_id_org_project_unique").on(t.id, t.orgId, t.projectId),
     index("support_product_releases_env_deployed_idx").on(t.orgId, t.productEnvId, t.deployedAt, t.id),
   ],
 );
@@ -1939,6 +1940,7 @@ export const supportTickets = pgTable(
     ),
     unique("support_tickets_id_org_unique").on(t.id, t.orgId),
     unique("support_tickets_id_org_product_unique").on(t.id, t.orgId, t.productId),
+    unique("support_tickets_id_org_project_unique").on(t.id, t.orgId, t.projectId),
   ],
 );
 
@@ -2124,6 +2126,54 @@ export const supportTicketSeverityDecisions = pgTable(
       t.ticketId,
       t.createdAt,
       t.id,
+    ),
+  ],
+);
+
+export const supportTicketFixVerifications = pgTable(
+  "support_ticket_fix_verifications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity().unique(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    projectId: uuid("project_id").notNull(),
+    outcome: text("outcome", { enum: ["fixed", "not_fixed"] }).notNull(),
+    productReleaseId: uuid("product_release_id"),
+    deploymentRecordId: uuid("deployment_record_id"),
+    method: text("method", { enum: ["uat", "smoke", "user_confirmed"] }),
+    reason: text("reason"),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_ticket_fix_verifications_ticket_same_org_project_fk",
+      columns: [t.ticketId, t.orgId, t.projectId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.projectId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_ticket_fix_verifications_release_same_org_project_fk",
+      columns: [t.productReleaseId, t.orgId, t.projectId],
+      foreignColumns: [
+        supportProductReleases.id,
+        supportProductReleases.orgId,
+        supportProductReleases.projectId,
+      ],
+    }),
+    foreignKey({
+      name: "support_ticket_fix_verifications_deployment_same_org_project_fk",
+      columns: [t.deploymentRecordId, t.orgId, t.projectId],
+      foreignColumns: [deploymentRecords.id, deploymentRecords.orgId, deploymentRecords.projectId],
+    }),
+    index("support_ticket_fix_verifications_org_ticket_seq_idx").on(
+      t.orgId,
+      t.ticketId,
+      t.seq.desc(),
     ),
   ],
 );
@@ -2332,6 +2382,7 @@ export const deploymentRecords = pgTable(
       columns: [t.approvalReceiptId, t.projectId, t.orgId],
       foreignColumns: [releaseApprovals.id, releaseApprovals.projectId, releaseApprovals.orgId],
     }),
+    unique("deployment_records_id_org_project_unique").on(t.id, t.orgId, t.projectId),
     index("deployment_records_org_project_seq_idx").on(t.orgId, t.projectId, t.seq.desc()),
   ],
 );
@@ -2393,6 +2444,7 @@ export const allTables = {
   support_tenants: supportTenants,
   support_ticket_duplicate_links: supportTicketDuplicateLinks,
   support_ticket_evidence_links: supportTicketEvidenceLinks,
+  support_ticket_fix_verifications: supportTicketFixVerifications,
   support_ticket_hotfix_links: supportTicketHotfixLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
