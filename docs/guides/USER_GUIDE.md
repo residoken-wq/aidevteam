@@ -296,6 +296,13 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 - **Nội dung do AI soạn phải có người kiểm tra:** bản nháp do AI sinh từ dữ liệu PR đã đồng bộ chỉ mang tính tham khảo.
   Con người bắt buộc phải đọc, đối chiếu thực tế (đặc biệt khi dữ liệu PR bị cắt ngắn theo giới hạn ký tự) trước khi
   rà soát và xuất bản.
+- **Không tự duyệt tài liệu của mình:** tác giả không được rà soát hay xuất bản. Tác giả là người bấm **Sinh bản
+  nháp** (dù AI soạn nội dung) và mọi người đã sửa nội dung. Người rà soát và người xuất bản có thể là cùng một người.
+- **Rà soát gắn với đúng nội dung đã đọc:** trang chi tiết hiện **Digest nội dung**. Nội dung đổi sau khi rà soát thì
+  lượt rà soát mất hiệu lực và phải làm lại.
+- **Chưa xuất bản được ở phiên bản này:** hệ thống chỉ cho xuất bản tài liệu của bản phát hành đã deploy, nhưng hiện
+  chưa có bản ghi nào chứng minh việc deploy. Nút **Xuất bản** bị khoá và ghi rõ lý do cho tới khi Owner chọn nguồn
+  bằng chứng.
 - **PUBLISHED chỉ đánh dấu trong Control Center:** chuyển sang `PUBLISHED` chỉ cập nhật trạng thái bản ghi trong cơ sở
   dữ liệu; hệ thống **không** tự ghi file lên repository, **không** mở PR và **không** gửi nội dung ra bất kỳ dịch vụ
   bên ngoài nào.
@@ -306,8 +313,8 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 |---|---|---|---|
 | Xem danh sách & chi tiết bản nháp | Mọi trạng thái | `docs_draft:read` (`org_admin`, `maintainer`, `viewer`; `project_member` không xem được) | Tab **Tài liệu phát hành**, lọc **Tất cả** / **Bản nháp (DRAFT)** / **Đã rà soát (REVIEWED)** / **Đã xuất bản (PUBLISHED)**, link **Xem chi tiết** |
 | Sinh bản nháp mới từ dữ liệu PR | Tạo mới ở `DRAFT` | `docs_draft:generate` (`org_admin`, `maintainer`) | Khối **Sinh bản nháp**: nhập **Phiên bản phát hành (X.Y.Z)**, **Target SHA (40 ký tự hex)** rồi bấm **Sinh bản nháp**. Hai giá trị phải khớp một release manifest đã đăng ký của dự án; bản nháp chỉ lấy các PR có trong manifest đó |
-| Con người kiểm tra & rà soát | `DRAFT` → `REVIEWED` | `docs_draft:review` (`org_admin`, `maintainer`) | Nút **Đánh dấu đã rà soát** |
-| Đánh dấu đã xuất bản | `REVIEWED` → `PUBLISHED` | `docs_draft:publish` (chỉ `org_admin`; `maintainer` không thấy nút này) | Nút **Xuất bản** |
+| Con người kiểm tra & rà soát | `DRAFT` → `REVIEWED` | `docs_draft:review` (`org_admin`, `maintainer`), không phải tác giả | Nút **Đánh dấu đã rà soát** |
+| Đánh dấu đã xuất bản | `REVIEWED` → `PUBLISHED` | `docs_draft:publish` (chỉ `org_admin`; `maintainer` không thấy nút này), không phải tác giả, và bản phát hành đã deploy | Nút **Xuất bản** |
 
 **Chi tiết các trạng thái và nội dung:**
 
@@ -317,7 +324,8 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 - **Đã rà soát (REVIEWED):** sau khi người có quyền `docs_draft:review` đối chiếu 3 phần (**1. Ghi chú phát hành**,
   **2. Câu hỏi thường gặp (FAQ)**, **3. Bảng đối chiếu thay đổi tài liệu người dùng**) và bấm **Đánh dấu đã rà soát**.
 - **Đã xuất bản (PUBLISHED):** sau khi `org_admin` bấm **Xuất bản**; trang hiện banner *"Đã đánh dấu xuất bản trong
-  Control Center. Thao tác này chỉ cập nhật trạng thái bản ghi, không tự ghi file lên repo hay gọi GitHub."*
+  Control Center. Thao tác này chỉ cập nhật trạng thái bản ghi, không tự ghi file lên repo hay gọi GitHub."* Bản đã
+  xuất bản không sửa được; tài liệu khác của cùng bản phát hành nhận số phiên bản tiếp theo.
 - Nếu dữ liệu PR vượt giới hạn ký tự hoặc có PR chưa đồng bộ, trang chi tiết hiện cảnh báo *"Model không nhận đủ dữ liệu
   PR của release (vượt giới hạn ký tự hoặc PR chưa được đồng bộ); hãy đối chiếu bản nháp với danh sách PR trong release
   manifest."*
@@ -339,6 +347,11 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
 | *"Chưa có release manifest nào được đăng ký cho phiên bản và target SHA này trong dự án…"* | Phiên bản/SHA nhập sai hoặc manifest của bản phát hành chưa được đăng ký | Kiểm tra lại hai giá trị, hoặc nhờ người vận hành đăng ký manifest bằng CLI (`release manifest create`) |
 | *"Phiên bản hoặc target SHA không khớp với release manifest đã chọn."* / *"Release manifest này không có danh sách pull request hợp lệ nên không thể sinh bản nháp."* | Yêu cầu gửi digest của bản phát hành khác, hoặc manifest có danh sách PR rỗng/không hợp lệ | Dùng đúng phiên bản và SHA của manifest; nhờ người vận hành đăng ký manifest có đủ danh sách PR |
 | *"Chưa có pull request đã merge nào của release này trong dữ liệu đồng bộ…"* | Dự án liên kết sai repository hoặc GitHub chưa đồng bộ | Kiểm tra repository đã liên kết và lần đồng bộ GitHub gần nhất rồi thử lại |
+| *"Bạn là tác giả của tài liệu này nên không được tự rà soát…"* / *"…không được tự xuất bản…"* | Bạn đã sinh hoặc sửa tài liệu này | Nhờ người khác có quyền rà soát, hoặc `org_admin` khác xuất bản |
+| *"Nội dung tài liệu đã thay đổi so với bản bạn đang xem…"* | Có người sửa nội dung trong lúc bạn đọc | Tải lại trang, đọc lại rồi rà soát |
+| *"Lượt rà soát không gắn với nội dung hiện tại…"* | Bản ghi được rà soát trước khi có digest, hoặc nội dung đã đổi | Nhờ một người không phải tác giả rà soát lại |
+| *"Không tìm thấy release manifest khớp phiên bản và target SHA của tài liệu…"* | Manifest của bản phát hành chưa được đăng ký | Nhờ người vận hành đăng ký manifest bằng CLI (`release manifest create`) |
+| *"Chưa thể xuất bản: hệ thống chưa có bằng chứng bản phát hành này đã được triển khai lên production."* | Chưa có bản ghi nào chứng minh việc deploy | Chờ Owner chọn nguồn bằng chứng; lượt duyệt production không thay thế được |
 | *"Bản nháp này đã được đánh dấu đã rà soát trước đó."* / *"Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản."* / *"Bản nháp này đã được xuất bản trước đó."* | Trạng thái bản nháp đã thay đổi trước khi bạn bấm nút hoặc chưa qua bước `REVIEWED` | Tải lại trang để cập nhật trạng thái hiện tại trước khi thao tác |
 
 ---
