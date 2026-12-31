@@ -138,32 +138,43 @@ interface AdminTicketRow extends TicketRow {
   response_timestamps: readonly string[];
 }
 
-const ADMIN_TICKET_FROM_SQL = `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
-              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
-              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
-              t.status, t.created_at, t.closed_at,
-              now() AS db_now,
-              sev.selected_severity AS decided_severity,
-              COALESCE(resp.response_timestamps, '[]'::jsonb) AS response_timestamps
-         FROM support_tickets t
-         JOIN support_product_environments e
-           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
-         LEFT JOIN LATERAL (
-           SELECT d.selected_severity
-             FROM support_ticket_severity_decisions d
-            WHERE d.org_id = $1
-              AND d.ticket_id = t.id
-            ORDER BY d.created_at DESC, d.id DESC
-            LIMIT 1
-         ) sev ON true
-         LEFT JOIN LATERAL (
-           SELECT jsonb_agg(ae.occurred_at ORDER BY ae.occurred_at ASC, ae.id ASC) AS response_timestamps
-             FROM audit_events ae
-            WHERE ae.org_id = $1
-              AND ae.action = 'support_ticket.status_published'
-              AND ae.target_type = 'support_ticket'
-              AND ae.target_id = t.id::text
-         ) resp ON true`;
+/**
+ * `pageSql` is the WHERE/ORDER/LIMIT part on `support_tickets t`; $1 is always org_id. Published responses of the whole
+ * page are read in one pass over the org's audit events since its oldest ticket: audit_events has no target_id index, so
+ * a lookup per ticket would scan them again for every row.
+ */
+const adminTicketSql = (pageSql: string): string => `
+  WITH page AS MATERIALIZED (
+    SELECT t.id, t.org_id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+           t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+           t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+           t.status, t.created_at, t.closed_at
+      FROM support_tickets t
+      JOIN support_product_environments e
+        ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+      ${pageSql}
+  ), resp AS MATERIALIZED (
+    SELECT ae.target_id, jsonb_agg(ae.occurred_at ORDER BY ae.occurred_at ASC, ae.id ASC) AS response_timestamps
+      FROM audit_events ae
+     WHERE ae.org_id = $1
+       AND ae.occurred_at >= (SELECT min(created_at) FROM page)
+       AND ae.action = 'support_ticket.status_published'
+       AND ae.target_type = 'support_ticket'
+       AND ae.target_id IN (SELECT id::text FROM page)
+     GROUP BY ae.target_id
+  )
+  SELECT page.*, now() AS db_now, sev.selected_severity AS decided_severity,
+         COALESCE(resp.response_timestamps, '[]'::jsonb) AS response_timestamps
+    FROM page
+    LEFT JOIN resp ON resp.target_id = page.id::text
+    LEFT JOIN LATERAL (
+      SELECT d.selected_severity
+        FROM support_ticket_severity_decisions d
+       WHERE d.org_id = $1 AND d.ticket_id = page.id
+       ORDER BY d.created_at DESC, d.id DESC
+       LIMIT 1
+    ) sev ON true
+   ORDER BY page.created_at DESC, page.id DESC`;
 
 export type CreateEmbedTicketResult =
   | { kind: "rate_limited"; retryAfterSeconds: number }
@@ -526,12 +537,11 @@ export class SupportTicketsService {
     const verifiedProductId = await this.requireProductId(orgId, productId);
 
     const r = await this.pool.query<AdminTicketRow>(
-      `${ADMIN_TICKET_FROM_SQL}
-        WHERE t.org_id = $1
+      adminTicketSql(`WHERE t.org_id = $1
           AND t.product_id = $2
           AND ($3::text IS NULL OR t.status = $3)
         ORDER BY t.created_at DESC, t.id DESC
-        LIMIT $4 OFFSET $5`,
+        LIMIT $4 OFFSET $5`),
       [orgId, verifiedProductId, q.status ?? null, q.limit, q.offset],
     );
 
@@ -571,10 +581,7 @@ export class SupportTicketsService {
     }
 
     const r = await this.pool.query<AdminTicketRow>(
-      `${ADMIN_TICKET_FROM_SQL}
-        WHERE t.org_id = $1
-          AND t.product_id = $2
-          AND t.id = $3`,
+      adminTicketSql("WHERE t.org_id = $1 AND t.product_id = $2 AND t.id = $3"),
       [orgId, verifiedProductId, ticketId],
     );
     const row = r.rows[0];
