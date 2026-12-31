@@ -1,6 +1,9 @@
 # Vòng tự động khép kín cho agy2 (GitHub + Antigravity)
 
-> **Trạng thái: `PROPOSED`, chờ Owner quyết định** · 31/12/2026 · Mã: AGY2-LOOP
+> **Trạng thái: `ACCEPTED` có thay đổi (D-2026-12-31-02)** · 31/12/2026 · Mã: AGY2-LOOP
+>
+> **Owner chọn khác đề xuất:** dùng tài khoản cộng tác viên có sẵn (không qua fork), chạy bằng tài khoản Windows quản trị, không giới hạn số task mỗi ngày, mỗi task tối đa 120 phút. Các mục §3 đến §7 dưới đây giữ nguyên bản đề xuất; chỗ nào khác thì theo dòng này. Bù lại, `main` có thêm ruleset `main-owner-only` (D-2026-12-31-03).
+>
 > Phạm vi: máy phát triển chạy agy2. **Không** áp dụng cho server hay cho worker trong sản phẩm (D-2026-11-30-14 giữ nguyên).
 > Chưa có phần nào được cài đặt hay chạy thử.
 
