@@ -2272,12 +2272,9 @@ export class SupportTicketsService {
         throw new NotFoundException();
       }
 
-      const [{ latest, effective, invalidReason }, eligibleReleases] = await Promise.all([
-        this.loadFixVerificationState(client, orgId, row),
-        row.kind === "bug"
-          ? this.loadEligibleReleasesForTicket(client, orgId, row)
-          : Promise.resolve([]),
-      ]);
+      const { latest, effective, invalidReason } = await this.loadFixVerificationState(client, orgId, row);
+      const eligibleReleases =
+        row.kind === "bug" ? await this.loadEligibleReleasesForTicket(client, orgId, row) : [];
 
       await writeAudit(client, {
         action: "support_ticket.read",
