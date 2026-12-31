@@ -1,15 +1,34 @@
 import { execFileSync } from "node:child_process";
-import { getEventListeners } from "node:events";
+import { EventEmitter, getEventListeners } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { canonicalContractSha256, type TaskContract, type WorkerApiClaimedRun } from "@aidevteam/contracts";
-import type { SdkAgentSandboxConfig, SdkQueryOptions } from "@aidevteam/worker-runtime";
-import { afterEach, describe, expect, it } from "vitest";
+import { Logger } from "@nestjs/common";
+import type { SdkAgentSandboxConfig, SdkAgentSpawnChild, SdkQueryOptions } from "@aidevteam/worker-runtime";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRemoteSdkAgentRunner, RemoteRunQueue } from "../../src/runs/remote/remote-worker";
 import { SdkAgentRunner, type SdkQueryFn, type SdkQueryHandle } from "../../src/runs/remote/sdk-agent-runner";
 import { WorkerProcess } from "../../src/runs/worker-process";
+
+// The sandbox accepts POSIX worktree paths only; with this flag the real code gets a stand-in, so it also runs on Windows.
+const posixPaths = vi.hoisted(() => ({ on: false, aclSignals: [] as unknown[] }));
+vi.mock("@aidevteam/worker-runtime", async (importActual) => {
+  const actual = await importActual<typeof import("@aidevteam/worker-runtime")>();
+  return {
+    ...actual,
+    createSdkAgentContainerSpawner: (o: Parameters<typeof actual.createSdkAgentContainerSpawner>[0]) =>
+      actual.createSdkAgentContainerSpawner(posixPaths.on ? { ...o, workspacePath: "/srv/w" } : o),
+    prepareSdkAgentWorktreeAccess: (o: Parameters<typeof actual.prepareSdkAgentWorktreeAccess>[0]) => {
+      posixPaths.aclSignals.push(o.signal);
+      return actual.prepareSdkAgentWorktreeAccess(
+        posixPaths.on ? { ...o, workspacePath: "/srv/w", workerUid: 998, listDirectories: (ws) => [ws] } : o,
+      );
+    },
+  };
+});
 
 const INSTANCE = "11111111-1111-4111-8111-111111111111";
 const RUN_ID = "22222222-2222-4222-8222-222222222222";
@@ -25,6 +44,8 @@ function makeTempDir(prefix: string): string {
 }
 
 afterEach(() => {
+  posixPaths.on = false;
+  posixPaths.aclSignals = [];
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -103,6 +124,101 @@ function makeFakeQuery(
     getInterruptedCount: () => interruptedCount,
     getCapturedOptions: () => captured,
   };
+}
+
+type EarlyStage = "before" | "context" | "sync" | "acl" | "relay";
+const SDK_CONTAINER = "aidevteam-sdk-222222222222-1";
+
+/** RUN-CANCEL-2: aborts the run while it is in `abortIn`; the query starts a container through a fake docker CLI. */
+async function runWithAbort(abortIn: EarlyStage | "query", rmExitCode = 0) {
+  posixPaths.on = true;
+  const root = createSampleOrigin();
+  const repoRoot = path.join(root, "repos");
+  const repoPath = path.join(repoRoot, "alpha", "beta");
+  fs.mkdirSync(path.dirname(repoPath), { recursive: true });
+  fs.cpSync(path.join(root, "origin"), repoPath, { recursive: true });
+  const worktreeRoot = path.join(root, "worktrees");
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stages: string[] = [];
+  const docker: string[] = [];
+  let syncSignal: AbortSignal | undefined;
+  const enter = (stage: EarlyStage | "query") => {
+    if (stages.at(-1) !== stage) stages.push(stage);
+    if (stage === abortIn) controller.abort();
+  };
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    killed: false,
+    exitCode: null,
+    signalCode: null,
+    kill() {
+      setImmediate(() => child.emit("exit", 137, null));
+      return true;
+    },
+  });
+  const { sdkQuery } = makeFakeQuery(async function* ({ options }) {
+    yield { type: "system", subtype: "init", tools: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"] };
+    options.spawnClaudeCodeProcess!({
+      command: options.pathToClaudeCodeExecutable!,
+      args: [],
+      env: options.env,
+      signal: options.abortController!.signal,
+    });
+    enter("query");
+    yield { type: "result", subtype: "success", is_error: false, num_turns: 1, total_cost_usd: 0, result: "ok" };
+  });
+  const runner = new SdkAgentRunner(sdkQuery, {
+    repoRoot,
+    worktreeRoot,
+    baseRef: "main",
+    proxyBaseUrl: "https://cc.example.com/llm-proxy",
+    sandbox: { ...baseSandbox, network: "none", relay: { socketDir: "/run/user/1200/sdk-relay", port: 8788 }, usernsUidBase: 100_000 },
+    spawnChild: () => child as unknown as ReturnType<SdkAgentSpawnChild>,
+    sandboxExec: async (argv) => {
+      if (argv[0] === "setfacl") {
+        enter("acl");
+        return { exitCode: 0, timedOut: false, output: "" };
+      }
+      docker.push(argv.slice(1).join(" "));
+      return { exitCode: argv[1] === "rm" ? rmExitCode : 0, timedOut: false, output: "" };
+    },
+    startRelayForwarder: async () => {
+      enter("relay");
+      return { hostSocketDir: "/run/user/1200/sdk-relay/r", containerSocketDir: "/run/sdk-relay", close: async () => undefined } as never;
+    },
+    loadContext: async () => {
+      enter("context");
+      return {
+        orgId: "alpha",
+        orgSlug: "alpha",
+        projectSlug: "beta",
+        taskNumber: 5,
+        title: "Abort",
+        description: null,
+        contract: baseContract,
+        contractApprovedSha256: canonicalContractSha256(baseContract),
+        runToken: "t".repeat(43),
+      };
+    },
+    syncRepo: async (target) => {
+      syncSignal = target.signal;
+      enter("sync");
+      return { baseRef: "main" };
+    },
+    requestApproval: async () => {
+      throw new Error("not used");
+    },
+    waitApproval: async () => {
+      throw new Error("not used");
+    },
+    appendEvents: async () => undefined,
+  });
+  if (abortIn === "before") controller.abort();
+  const out = await runner.run({ runId: RUN_ID, attempt: 1, signal });
+  return { out, stages, docker, signal, syncSignal, worktreeRoot };
 }
 
 describe("SdkAgentRunner (SDK-2b)", () => {
@@ -583,6 +699,41 @@ describe("SdkAgentRunner (SDK-2b)", () => {
     expect(signals.every((s) => s === signal)).toBe(true);
     expect(getEventListeners(signal, "abort")).toHaveLength(0);
     expect(fs.existsSync(path.join(worktreeRoot, RUN_ID))).toBe(false);
+  });
+
+  it.each<[EarlyStage | "query", string[]]>([
+    ["before", []],
+    ["context", ["context"]],
+    ["sync", ["context", "sync"]],
+    ["acl", ["context", "sync", "acl"]],
+    ["relay", ["context", "sync", "acl", "relay"]],
+    ["query", ["context", "sync", "acl", "relay", "query"]],
+  ])("RUN-CANCEL-2: an abort during %s never reaches the query or a later step", async (abortIn, expected) => {
+    const t = await runWithAbort(abortIn);
+    expect(t.stages).toEqual(expected);
+    expect(t.out).toEqual({ status: "FAILED", summary: "run_interrupted" });
+    if (expected.includes("sync")) expect(t.syncSignal).toBe(t.signal);
+    if (expected.includes("acl")) expect(posixPaths.aclSignals).toEqual([t.signal]);
+    expect(getEventListeners(t.signal, "abort")).toHaveLength(0);
+    expect(fs.existsSync(path.join(t.worktreeRoot, RUN_ID))).toBe(false);
+    if (abortIn === "query") {
+      expect(t.docker).toEqual([`kill ${SDK_CONTAINER}`, `rm --force ${SDK_CONTAINER}`]);
+    } else {
+      expect(t.docker).toEqual([]);
+    }
+  });
+
+  it("RUN-CANCEL-2: a failed container removal is logged and does not change the run result", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    try {
+      const t = await runWithAbort("query", 1);
+      expect(t.out).toEqual({ status: "FAILED", summary: "run_interrupted" });
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        `sdk_agent container ${SDK_CONTAINER} of run ${RUN_ID} was not removed: docker rm exit 1`,
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("refuses to start query() if CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 is missing", async () => {
