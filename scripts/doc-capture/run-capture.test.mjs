@@ -23,6 +23,10 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
 
+const FAKE_VERSION = "9.9.1";
+const FAKE_SHA = "a".repeat(40);
+const RELEASE_ARGS = ["--release-version", FAKE_VERSION, "--release-sha", FAKE_SHA];
+
 const tempDirs = [];
 
 function makeScratchDir(prefix = "p903b-") {
@@ -67,15 +71,16 @@ describe("doc-capture runner (P9-03B)", () => {
       ".tmp-out",
       "--session-cookie-from-env",
       "ADMIN_TOKEN",
+      ...RELEASE_ARGS,
     ]);
     assert.equal(parsed.plan, "docs/operations/capture-plans/seed_demo_v1.json");
     assert.equal(parsed.baseUrl, "http://localhost:3910");
     assert.equal(parsed.out, ".tmp-out");
     assert.equal(parsed.sessionCookieFromEnv, "ADMIN_TOKEN");
 
-    assert.throws(() => parseArgs(["--plan", "a.json", "--base-url", "http://localhost:3910"]), ArgumentError);
+    assert.throws(() => parseArgs(["--plan", "a.json", "--base-url", "http://localhost:3910", ...RELEASE_ARGS]), ArgumentError);
     assert.throws(
-      () => parseArgs(["--plan", "a.json", "--base-url", "http://localhost:3910", "--out", "o", "--password", "x"]),
+      () => parseArgs(["--plan", "a.json", "--base-url", "http://localhost:3910", "--out", "o", ...RELEASE_ARGS, "--password", "x"]),
       ArgumentError,
     );
     assert.throws(
@@ -87,6 +92,7 @@ describe("doc-capture runner (P9-03B)", () => {
           "http://localhost:3910",
           "--out",
           "o",
+          ...RELEASE_ARGS,
           "--session-cookie-from-env",
           "bad-name",
         ]),
@@ -193,7 +199,7 @@ describe("doc-capture runner (P9-03B)", () => {
 
     const stderr1 = makeBufferStream();
     const codeUrl = await runCapture(
-      ["--plan", badPlanPath, "--base-url", "https://evil.example.com", "--out", path.join(scratch, "new-out")],
+      ["--plan", badPlanPath, "--base-url", "https://evil.example.com", "--out", path.join(scratch, "new-out"), ...RELEASE_ARGS],
       { repoRoot: ROOT, stderr: stderr1.stream, loadPlaywright: mockPlaywright },
     );
     assert.equal(codeUrl, 2);
@@ -201,7 +207,7 @@ describe("doc-capture runner (P9-03B)", () => {
 
     const stderr2 = makeBufferStream();
     const codeOut = await runCapture(
-      ["--plan", badPlanPath, "--base-url", "http://127.0.0.1:3910", "--out", outDir],
+      ["--plan", badPlanPath, "--base-url", "http://127.0.0.1:3910", "--out", outDir, ...RELEASE_ARGS],
       { repoRoot: ROOT, stderr: stderr2.stream, loadPlaywright: mockPlaywright },
     );
     assert.equal(codeOut, 1);
@@ -209,7 +215,7 @@ describe("doc-capture runner (P9-03B)", () => {
 
     const stderr3 = makeBufferStream();
     const codeSafety = await runCapture(
-      ["--plan", badPlanPath, "--base-url", "http://127.0.0.1:3910", "--out", path.join(scratch, "empty-out")],
+      ["--plan", badPlanPath, "--base-url", "http://127.0.0.1:3910", "--out", path.join(scratch, "empty-out"), ...RELEASE_ARGS],
       { repoRoot: ROOT, stderr: stderr3.stream, loadPlaywright: mockPlaywright },
     );
     assert.equal(codeSafety, 3);
@@ -266,7 +272,7 @@ describe("doc-capture runner (P9-03B)", () => {
     const failOut = path.join(scratch, "fail-out");
     const failStderr = makeBufferStream();
     const failCode = await runCapture(
-      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", failOut],
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", failOut, ...RELEASE_ARGS],
       { repoRoot: ROOT, stderr: failStderr.stream, loadPlaywright: makeMockPlaywright(0) },
     );
     assert.equal(failCode, 4);
@@ -286,6 +292,7 @@ describe("doc-capture runner (P9-03B)", () => {
         "http://localhost:3910",
         "--out",
         okOut,
+        ...RELEASE_ARGS,
         "--session-cookie-from-env",
         "TEST_CAP_TOKEN",
       ],
@@ -300,7 +307,14 @@ describe("doc-capture runner (P9-03B)", () => {
     assert.equal(okCode, 0);
     const manifest = JSON.parse(fs.readFileSync(path.join(okOut, "manifest.json"), "utf8"));
     assert.equal(manifest.requiresHuman, true);
-    assert.equal(manifest.release_version, "0.1.0");
+    // The plan says 0.1.0; the captured release is what the operator passed (P9-07C).
+    assert.equal(manifest.release_version, FAKE_VERSION);
+    assert.equal(manifest.release_sha, FAKE_SHA);
+    assert.equal(manifest.release_source, "operator_supplied");
+    assert.equal(manifest.release_verified, false);
+    assert.equal(manifest.plan_declared_release_version, "0.1.0");
+    assert.ok(manifest.files.every((f) => f.release_version === FAKE_VERSION && f.release_sha === FAKE_SHA));
+    assert.match(okStderr.read(), /plan declares release_version 0\.1\.0; recording captured release 9\.9\.1/);
     assert.match(manifest.plan_digest, /^sha256:[0-9a-f]{64}$/);
     assert.equal(manifest.files.length, 2);
     assert.equal(manifest.files[0].step_id, "dash");
@@ -393,7 +407,7 @@ describe("doc-capture runner (P9-03B)", () => {
     const out404 = path.join(scratch, "out-404");
     const stderr404 = makeBufferStream();
     const code404 = await runCapture(
-      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", out404],
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", out404, ...RELEASE_ARGS],
       {
         repoRoot: ROOT,
         stderr: stderr404.stream,
@@ -408,7 +422,7 @@ describe("doc-capture runner (P9-03B)", () => {
     // null response -> exit 4
     const outNull = path.join(scratch, "out-null");
     const codeNull = await runCapture(
-      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outNull],
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outNull, ...RELEASE_ARGS],
       {
         repoRoot: ROOT,
         stderr: makeBufferStream().stream,
@@ -421,7 +435,7 @@ describe("doc-capture runner (P9-03B)", () => {
     const outLogin = path.join(scratch, "out-login");
     const stderrLogin = makeBufferStream();
     const codeLogin = await runCapture(
-      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outLogin],
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outLogin, ...RELEASE_ARGS],
       {
         repoRoot: ROOT,
         stderr: stderrLogin.stream,
@@ -437,7 +451,7 @@ describe("doc-capture runner (P9-03B)", () => {
     // same-origin non-login redirect -> exit 0 + warning in manifest
     const outWarn = path.join(scratch, "out-warn");
     const codeWarn = await runCapture(
-      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outWarn],
+      ["--plan", planPath, "--base-url", "http://localhost:3910", "--out", outWarn, ...RELEASE_ARGS],
       {
         repoRoot: ROOT,
         stdout: makeBufferStream().stream,
@@ -463,6 +477,7 @@ describe("doc-capture runner (P9-03B)", () => {
       "http://localhost:3910",
       "--out",
       "o",
+      ...RELEASE_ARGS,
       "--var",
       "taskNumber=42",
       "--var",
@@ -474,19 +489,19 @@ describe("doc-capture runner (P9-03B)", () => {
     });
 
     assert.throws(
-      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber=../1"]),
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", ...RELEASE_ARGS, "--var", "taskNumber=../1"]),
       ArgumentError,
     );
     assert.throws(
-      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber=a/b"]),
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", ...RELEASE_ARGS, "--var", "taskNumber=a/b"]),
       ArgumentError,
     );
     assert.throws(
-      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "taskNumber="]),
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", ...RELEASE_ARGS, "--var", "taskNumber="]),
       ArgumentError,
     );
     assert.throws(
-      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", "--var", "noequals"]),
+      () => parseArgs(["--plan", "p.json", "--base-url", "http://localhost:3910", "--out", "o", ...RELEASE_ARGS, "--var", "noequals"]),
       ArgumentError,
     );
 
@@ -604,7 +619,7 @@ describe("doc-capture runner (P9-03B)", () => {
     const stdout = makeBufferStream();
     const stderr = makeBufferStream();
     const code = await runCapture(
-      ["--plan", planPath, "--base-url", "http://127.0.0.1:3910", "--out", outDir],
+      ["--plan", planPath, "--base-url", "http://127.0.0.1:3910", "--out", outDir, ...RELEASE_ARGS],
       {
         repoRoot: ROOT,
         env: { NODE_PATH: globalModulesDir },
@@ -615,5 +630,33 @@ describe("doc-capture runner (P9-03B)", () => {
     assert.equal(code, 0, stderr.read());
     assert.equal(fs.existsSync(path.join(outDir, "dash.png")), true);
     assert.equal(fs.existsSync(path.join(outDir, "manifest.json")), true);
+  });
+
+  it("12. requires an explicit, well-formed --release-version and --release-sha (exit 2, no browser)", async () => {
+    const base = ["--plan", "docs/operations/capture-plans/seed_demo_v1.json", "--base-url", "http://localhost:3910"];
+    const cases = [
+      [[], /--release-version X\.Y\.Z is required/],
+      [["--release-version", FAKE_VERSION], /--release-sha <40hex> is required/],
+      [["--release-sha", FAKE_SHA], /--release-version X\.Y\.Z is required/],
+      [["--release-version", "v9.9.1", "--release-sha", FAKE_SHA], /Invalid --release-version/],
+      [["--release-version", "9.9", "--release-sha", FAKE_SHA], /Invalid --release-version/],
+      [["--release-version", "9.9.1-rc.1", "--release-sha", FAKE_SHA], /Invalid --release-version/],
+      [["--release-version", FAKE_VERSION, "--release-sha", "aaaaaaa"], /Invalid --release-sha/],
+      [["--release-version", FAKE_VERSION, "--release-sha", "A".repeat(40)], /Invalid --release-sha/],
+      [[...RELEASE_ARGS, "--release-sha", FAKE_SHA], /Duplicate --release-sha/],
+      [[...RELEASE_ARGS, "--release-version", FAKE_VERSION], /Duplicate --release-version/],
+    ];
+    for (const [extra, pattern] of cases) {
+      const stderr = makeBufferStream();
+      const code = await runCapture([...base, "--out", ".tmp-test-p903b/never-created", ...extra], {
+        repoRoot: ROOT,
+        cwd: ROOT,
+        stderr: stderr.stream,
+        loadPlaywright: async () => assert.fail("browser must not be loaded"),
+      });
+      assert.equal(code, 2, extra.join(" "));
+      assert.match(stderr.read(), pattern);
+    }
+    assert.equal(fs.existsSync(path.join(ROOT, ".tmp-test-p903b/never-created")), false);
   });
 });

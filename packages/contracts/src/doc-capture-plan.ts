@@ -185,6 +185,7 @@ export const DocCaptureReleaseVersionSchema = rejectNullBytes(
 export const DocCapturePlanSchema = z
   .object({
     plan_id: SlugSchema,
+    /** Version the plan was written for. NOT the captured release: that comes from the runner's --release-version (P9-07C). */
     release_version: DocCaptureReleaseVersionSchema,
     dataset: z.literal(DOC_CAPTURE_DATASET),
     viewport: DocCaptureViewportSchema,

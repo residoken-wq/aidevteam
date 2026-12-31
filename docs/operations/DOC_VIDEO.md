@@ -32,6 +32,8 @@
 node scripts/doc-video/build-video.mjs \
   --plan <duong-dan/plan.json> \
   --out <thu-muc-dau-ra> \
+  --release-version <X.Y.Z> \
+  --release-sha <40-hex> \
   [--ffmpeg <path-toi-ffmpeg>] \
   [--force]
 ```
@@ -40,8 +42,30 @@ node scripts/doc-video/build-video.mjs \
 |---|---|---|---|
 | `--plan <file.json>` | Có | — | File JSON mô tả danh sách cảnh. Đường dẫn ảnh trong plan phải nằm tương đối trong thư mục chứa file plan. |
 | `--out <dir>` | Có | — | Thư mục đầu ra chứa `subtitles.srt`, `video.mp4`, `manifest.json`. Mặc định từ chối ghi đè nếu thư mục đã có dữ liệu. |
+| `--release-version <X.Y.Z>` | Có | — | Release mà video này mô tả. Phải trùng với release trong manifest ảnh (`P9-07C`). |
+| `--release-sha <40-hex>` | Có | — | SHA đầy đủ của release, chữ thường. Phải trùng với manifest ảnh. |
 | `--ffmpeg <path>` | Không | `ffmpeg` | Đường dẫn tới binary `ffmpeg`. |
 | `--force` | Không | `false` | Cho phép ghi đè nếu `--out` đã tồn tại và không rỗng. |
+
+Ghép từ thư mục ảnh do `run-capture.mjs` tạo ra (cách dùng thường ngày):
+
+```bash
+node scripts/doc-video/assemble-from-capture.mjs \
+  --plan scripts/doc-video/plans/getting-started.json \
+  --capture-dir <thu-muc-anh> \
+  --out <thu-muc-dau-ra> \
+  --release-version <X.Y.Z> \
+  --release-sha <40-hex>
+```
+
+**Đối chiếu release (`P9-07C`).** Thư mục ảnh phải có `manifest.json` của `run-capture.mjs` (với `build-video.mjs`, đó là thư mục chứa file plan). Script dừng với exit `2`, không gọi `ffmpeg` và không tạo `--out`, khi:
+
+- không có manifest, hoặc manifest/ảnh thiếu `release_version` hay `release_sha`;
+- manifest hoặc **bất kỳ** ảnh nào trong manifest thuộc release khác giá trị yêu cầu, kể cả ảnh không dùng trong video;
+- ảnh trong plan không có trong manifest, hoặc `sha256` không khớp (ảnh bị thay sau khi chụp);
+- manifest không ghi `release_source: "operator_supplied"` và `release_verified: false`.
+
+Ảnh chụp trước `P9-07C` không có `release_sha` nên bị từ chối; phải chụp lại.
 
 ### 2.3 Định dạng file plan JSON
 
@@ -62,7 +86,7 @@ node scripts/doc-video/build-video.mjs \
 
 - `subtitles.srt`: tệp phụ đề UTF-8 (thời gian `HH:MM:SS,mmm --> HH:MM:SS,mmm`, escape ký tự điều khiển, dòng trống, `&`, `<`, `>`).
 - `video.mp4`: video H.264 (`yuv420p`, `30 fps`, `+faststart`) kèm track phụ đề mềm `mov_text`.
-- `manifest.json`: chứa `plan.sha256`, `ffmpeg.version`, danh sách `inputs[].sha256`, `outputs.subtitles.sha256`, `outputs.video.sha256`, và `total_duration_s`.
+- `manifest.json`: chứa `release_version`, `release_sha`, `release_source`, `release_verified` (luôn `false`: giá trị do người chạy khai, chưa đối chiếu với app), `capture_manifest.sha256`, `plan.sha256`, `ffmpeg.version`, danh sách `inputs[].sha256`, `outputs.subtitles.sha256`, `outputs.video.sha256`, và `total_duration_s`.
 
 ---
 

@@ -9,8 +9,13 @@
  *   node scripts/doc-video/build-video.mjs \
  *     --plan <plan.json> \
  *     --out <dir> \
+ *     --release-version <X.Y.Z> \
+ *     --release-sha <40hex> \
  *     [--ffmpeg <path>] \
  *     [--force]
+ *
+ * The plan directory must hold the capture `manifest.json` written by run-capture.mjs. Images whose version/SHA are
+ * missing, mixed or different from the requested release are refused (P9-07C).
  */
 import { spawn as nodeSpawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -18,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateReleaseInput, verifyCaptureRelease } from "../lib/capture-release.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -54,6 +60,8 @@ export function parseArgs(argv) {
     plan: null,
     out: null,
     ffmpeg: DEFAULT_FFMPEG_BIN,
+    releaseVersion: null,
+    releaseSha: null,
     force: false,
   };
   let seenFfmpeg = false;
@@ -64,7 +72,13 @@ export function parseArgs(argv) {
       args.force = true;
       continue;
     }
-    if (flag === "--plan" || flag === "--out" || flag === "--ffmpeg") {
+    if (
+      flag === "--plan" ||
+      flag === "--out" ||
+      flag === "--release-version" ||
+      flag === "--release-sha" ||
+      flag === "--ffmpeg"
+    ) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) {
         throw new ArgumentError(`Missing value for ${flag}`);
@@ -76,6 +90,12 @@ export function parseArgs(argv) {
       } else if (flag === "--out") {
         if (args.out !== null) throw new ArgumentError("Duplicate --out flag");
         args.out = value;
+      } else if (flag === "--release-version") {
+        if (args.releaseVersion !== null) throw new ArgumentError("Duplicate --release-version flag");
+        args.releaseVersion = value;
+      } else if (flag === "--release-sha") {
+        if (args.releaseSha !== null) throw new ArgumentError("Duplicate --release-sha flag");
+        args.releaseSha = value;
       } else if (flag === "--ffmpeg") {
         if (seenFfmpeg) throw new ArgumentError("Duplicate --ffmpeg flag");
         if (value.trim().length === 0 || hasNullByte(value) || /[\r\n]/.test(value)) {
@@ -91,6 +111,11 @@ export function parseArgs(argv) {
 
   if (!args.plan) throw new ArgumentError("--plan <file.json> is required");
   if (!args.out) throw new ArgumentError("--out <dir> is required");
+  try {
+    validateReleaseInput(args.releaseVersion, args.releaseSha);
+  } catch (err) {
+    throw new ArgumentError(err.message, { cause: err });
+  }
 
   return args;
 }
@@ -556,6 +581,18 @@ export async function buildVideo(argv, deps = {}) {
     return 2;
   }
 
+  let release;
+  try {
+    release = verifyCaptureRelease({
+      imageDir: plan.plan_dir,
+      images: plan.scenes.map((scene) => ({ image: scene.image, sha256: sha256File(scene.resolved_image) })),
+      requested: { version: args.releaseVersion, sha: args.releaseSha },
+    });
+  } catch (err) {
+    stderr.write(`Release binding error: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 2;
+  }
+
   let outDir;
   try {
     outDir = validateOutTarget(args.out, { force: args.force, cwd });
@@ -639,6 +676,7 @@ export async function buildVideo(argv, deps = {}) {
       file: path.basename(plan.plan_path),
       sha256: sha256File(plan.plan_path),
     },
+    ...release,
     ffmpeg: {
       executable: args.ffmpeg,
       version: ffmpegVersion,
