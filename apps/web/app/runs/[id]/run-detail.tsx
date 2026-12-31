@@ -1,6 +1,7 @@
 import type { Run, RunPatchProposal } from "@aidevteam/contracts";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ASSISTED_RUN_REFRESH_MS, RUN_REFRESH_MS } from "../../../lib/auto-refresh";
 import { getRunErrorMeta, getRunStatusMeta, runStatusBadgeClass } from "../../../lib/run-status";
 import { CancelRunButton } from "./cancel-button";
 import { PatchActions } from "./patch-actions";
@@ -49,7 +50,9 @@ export function RunDetail({
           <>
             <p className="muted">{statusMeta.hint}</p>
             <div className="cluster-sm">
-              <RefreshRunButton />
+              <RefreshRunButton
+                intervalMs={run.executionMode === "assisted" ? ASSISTED_RUN_REFRESH_MS : RUN_REFRESH_MS}
+              />
               <Link href={taskHref} className="btn btn-ghost btn-sm">
                 Về task
               </Link>
