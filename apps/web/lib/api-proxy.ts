@@ -21,7 +21,6 @@ const FORWARDED_REQUEST_HEADERS = new Set([
   "x-csrf-token",
   "x-forwarded-for",
   "x-real-ip",
-  "x-request-id",
 ]);
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
@@ -189,6 +188,9 @@ export async function proxyToApi(
 
   const retryAfter = upstreamRes.headers.get("retry-after");
   if (retryAfter !== null) responseHeaders.set("retry-after", retryAfter);
+
+  const requestId = upstreamRes.headers.get("x-request-id");
+  if (requestId !== null) responseHeaders.set("x-request-id", requestId);
 
   const setCookies =
     typeof upstreamRes.headers.getSetCookie === "function"

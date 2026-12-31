@@ -24,7 +24,7 @@ Mọi object đều dùng `.strict()` (từ chối field lạ) và chặn ký t�
 | Trường | Kiểu / Ràng buộc | Mô tả |
 |---|---|---|
 | `plan_id` | `SlugSchema` (`^[a-z0-9][a-z0-9-]{1,62}$`) | Định danh kế hoạch chụp |
-| `release_version` | Semver (`MAJOR.MINOR.PATCH[-pre][+build]`, ≤ 128 ký tự) | Phiên bản phát hành tương ứng |
+| `release_version` | Semver (`MAJOR.MINOR.PATCH[-pre][+build]`, ≤ 128 ký tự) | Phiên bản mà kế hoạch được viết cho. **Không** phải release của ảnh: release của ảnh lấy từ `--release-version` / `--release-sha` lúc chụp (§6, `P9-07C`) |
 | `dataset` | Literal `"seed_demo_v1"` | Chỉ cho phép dataset giả cố định |
 | `viewport` | `{ width: int(320..3840), height: int(320..2160) }` | Kích thước khung hình trình duyệt |
 | `steps` | Mảng `1..100` phần tử (`DocCaptureStepSchema`) | Danh sách bước tuần tự |
@@ -121,7 +121,9 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
 
 1. **Chạy trọn gói (dựng DB test + seed giả + API + Web + tạo dữ liệu động + runner):**
    ```bash
-   DOC_CAPTURE_OUT=artifacts/doc-capture/seed-demo-v1 bash tests/e2e/run-local.sh
+   DOC_CAPTURE_OUT=artifacts/doc-capture/seed-demo-v1 \
+   DOC_CAPTURE_RELEASE_VERSION=<X.Y.Z> DOC_CAPTURE_RELEASE_SHA=<40-hex> \
+     bash tests/e2e/run-local.sh
    ```
    (Mặc định dùng `docs/operations/capture-plans/seed_demo_v1.json`; trước khi chạy runner, [`scripts/doc-capture/seed-demo-vars.mjs`](../../scripts/doc-capture/seed-demo-vars.mjs) tạo task, mock run, support product, ticket, provider account và gán project member giả qua API local rồi truyền vào runner bằng `--var` (route `/support/[slug]` nhận **slug dự án** `example-project`, P9-03E); `run-local.sh` tạo thêm release manifest giả bằng admin CLI từ [`demo-release-manifest.json`](../../scripts/doc-capture/demo-release-manifest.json); có thể ghi đè kế hoạch bằng `DOC_CAPTURE_PLAN=...`.)
 
@@ -131,6 +133,8 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
      --plan docs/operations/capture-plans/seed_demo_v1.json \
      --base-url http://localhost:3910 \
      --out artifacts/doc-capture/seed-demo-v1 \
+     --release-version <X.Y.Z> \
+     --release-sha <40-hex> \
      --session-cookie-from-env ADMIN_TOKEN \
      --var taskNumber=1 \
      --var runId=<run-uuid> \
@@ -143,8 +147,13 @@ Runner [`scripts/doc-capture/run-capture.mjs`](../../scripts/doc-capture/run-cap
    pnpm test:scripts
    ```
 
+**Gắn ảnh với release (`P9-07C`):**
+- `--release-version` (đúng `X.Y.Z`) và `--release-sha` (đủ 40 ký tự hex thường) là bắt buộc; thiếu hoặc sai định dạng thì exit `2`, không mở trình duyệt. `run-local.sh` kiểm hai biến `DOC_CAPTURE_RELEASE_*` trước khi tạo DB và build.
+- `manifest.json` ghi `release_version` và `release_sha` ở cấp gốc và trên từng ảnh. `release_version` trong plan chỉ được ghi riêng ở `plan_declared_release_version`; nếu khác giá trị truyền vào, runner in một dòng `Note`.
+- App **không** công bố version hay SHA đang chạy (`/health/*` cố ý không trả version), nên runner không đối chiếu được. Manifest luôn ghi `release_source: "operator_supplied"` và `release_verified: false`. Người chụp phải tự checkout và build đúng SHA trước khi chạy.
+
 **Lưu ý an toàn:**
 - Runner từ chối `--base-url` khác `http://localhost` / `http://127.0.0.1` (exit `2`), từ chối `--var` chứa ký tự ngoài `[A-Za-z0-9-]` (exit `2`), dừng trước khi mở trình duyệt nếu `evaluateCapturePlanSafety` không đạt hoặc còn biến `{{...}}` chưa thay (exit `3`).
 - Fail closed sau `page.goto(...)`: nếu response là `null` hoặc `status >= 400`, hoặc bị redirect về `/login*` (`session không hợp lệ`), bước sẽ fail (exit `4`, xoá ảnh nếu có); redirect cùng origin sang route khác không phải `/login` sẽ ghi cảnh báo trong `manifest.json` (`warnings`).
 - Fail closed nếu route nhạy cảm có `mask_count === 0` (xoá PNG chưa che, exit `4`).
-- Đầu ra gồm các file PNG và `manifest.json` (`plan_digest`, `release_version`, danh sách file + `sha256` + `route` + `mask_count`, `warnings` nếu có, `requiresHuman: true`). Thư mục `artifacts/doc-capture/` được loại trừ trong `.gitignore`, **không** commit ảnh chụp vào repo.
+- Đầu ra gồm các file PNG và `manifest.json` (`plan_digest`, `release_version`, `release_sha`, `release_source`, `release_verified`, danh sách file + `sha256` + `route` + `mask_count`, `warnings` nếu có, `requiresHuman: true`). Thư mục `artifacts/doc-capture/` được loại trừ trong `.gitignore`, **không** commit ảnh chụp vào repo.

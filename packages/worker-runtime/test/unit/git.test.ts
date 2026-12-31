@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -82,4 +83,20 @@ describe("git execution & env allowlist (AC-3)", () => {
       }),
     ).rejects.toThrow();
   });
+
+  it("RUN-CANCEL-1: an abort signal stops the process, never starts one when already aborted, and leaves no listener", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    await execAllowlisted(process.execPath, ["-e", "0"], { signal });
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+
+    const startedAt = Date.now();
+    const running = execAllowlisted(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { signal });
+    setTimeout(() => controller.abort(), 100);
+    await expect(running).rejects.toThrow();
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+
+    await expect(safeGit(["--version"], { signal })).rejects.toThrow(/abort/i);
+  }, 20_000);
 });

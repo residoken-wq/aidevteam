@@ -49,6 +49,32 @@ describe("Auth proxy route handler (/auth/[...path])", () => {
     expect(init?.redirect).toBe("manual");
   });
 
+  it("forwards upstream X-Request-Id response header to browser and drops client X-Request-Id", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ githubUserId: 900000001 }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "x-request-id": "srv-auth-req-123",
+        },
+      }),
+    );
+
+    const req = new NextRequest("https://cc.example.com/auth/me", {
+      headers: {
+        cookie: "__Host-cc_session=sess-val-01",
+        "x-request-id": "client-spoof-auth-id",
+      },
+    });
+    const res = await GET(req, { params: Promise.resolve({ path: ["me"] }) });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-request-id")).toBe("srv-auth-req-123");
+    const [, init] = fetchSpy.mock.calls[0]!;
+    expect(new Headers(init?.headers).get("x-request-id")).toBeNull();
+  });
+
   it("returns 502 JSON with security headers when upstream API is down, without leaking internal URL", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
       new Error("connect ECONNREFUSED 127.0.0.1:3001"),

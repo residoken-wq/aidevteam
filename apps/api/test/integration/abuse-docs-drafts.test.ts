@@ -260,6 +260,15 @@ describe("P10-02G abuse: docs drafts endpoints", { timeout: 60_000 }, () => {
       [orgAId, projA2Id, "a".repeat(40), manifestA2Digest, orgBId, projB1Id, manifestBDigest],
     );
 
+    // Generation needs a registered manifest of A1 itself for every version used below.
+    await pool.query(
+      `INSERT INTO release_manifests (org_id, project_id, release_version, target_sha, kind, digest, canonical_json, created_by_github_user_id)
+       VALUES
+       ($1, $2, '2.0.0', $3, 'release_train', $4, '{"pull_requests":[10]}', 900000301),
+       ($1, $2, '2.0.1', $3, 'release_train', $5, '{"pull_requests":[10]}', 900000301)`,
+      [orgAId, projA1Id, "a".repeat(40), `sha256:${"c".repeat(64)}`, `sha256:${"d".repeat(64)}`],
+    );
+
     app = await createApp({
       pool,
       config: testConfig({
