@@ -7,8 +7,8 @@ import type { GeminiModelConfig } from "../../src/model-config";
 import {
   buildCodingAdapterRegistry,
   CodingAdapterResolver,
-  type CodingAdapter,
 } from "../../src/providers/coding-adapter-resolver";
+import { buildAdapterMetadata, type ProviderAdapter } from "../../src/providers/provider-adapter";
 import type { GeminiClientInterface, GeminiGenerateRequest } from "../../src/providers/gemini-client";
 import { GeminiCodingAdapter, type GeminiBudgetFns } from "../../src/providers/gemini-coding-adapter";
 
@@ -142,7 +142,19 @@ describe("GEM-1 GeminiCodingAdapter (database)", { timeout: 60_000 }, () => {
     fail: vi.fn(async () => {}),
   });
 
-  const anthropicNeverCalled: CodingAdapter = {
+  const anthropicNeverCalled: ProviderAdapter = {
+    metadata: buildAdapterMetadata({
+      id: "fake-anthropic",
+      provider: "anthropic",
+      capabilities: ["propose_patch"],
+      auth: { kind: "org_api_key", secretSource: "secret_ref" },
+      license: {
+        provider: "anthropic",
+        termsUrl: "UNVERIFIED",
+        approvedBy: "UNVERIFIED",
+        accountBinding: "org_api_key",
+      },
+    }),
     async proposePatch() {
       throw new Error("anthropic adapter must not be called for a google account");
     },
