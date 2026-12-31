@@ -2,6 +2,7 @@ import {
   DOCS_DRAFT_STATES,
   DOCS_DRAFT_STATUS_BANNER,
   type DocsDraft,
+  type DocsDraftPerson,
   type DocsDraftState,
 } from "@aidevteam/contracts";
 import Link from "next/link";
@@ -21,6 +22,10 @@ const STATE_BADGE: Record<DocsDraftState, string> = {
   REVIEWED: "badge badge-info",
   PUBLISHED: "badge badge-success",
 };
+
+function personName(p: DocsDraftPerson): string {
+  return p.githubLogin ?? `GitHub ID ${p.githubUserId}`;
+}
 
 function buildListHref(slug: string, state?: DocsDraftState | ""): string {
   const base = `/projects/${encodeURIComponent(slug)}/docs-drafts`;
@@ -158,6 +163,7 @@ export function DocsDraftsListView({
 export interface DocsDraftDetailViewProps {
   slug: string;
   draft: DocsDraft;
+  viewerGithubUserId: number | null;
   canReview: boolean;
   canPublish: boolean;
   timezone?: string | null;
@@ -170,6 +176,7 @@ export interface DocsDraftDetailViewProps {
 export function DocsDraftDetailView({
   slug,
   draft,
+  viewerGithubUserId,
   canReview,
   canPublish,
   timezone,
@@ -199,6 +206,13 @@ export function DocsDraftDetailView({
         </div>
       ) : null}
 
+      {draft.state !== "DRAFT" && !draft.publication && !draft.review?.current ? (
+        <div role="status" className="banner-warning" data-testid="docs-draft-review-stale-banner">
+          Chưa có lượt rà soát nào gắn với digest nội dung hiện tại (bản ghi cũ hoặc nội dung đã đổi).
+          Cần một người không phải tác giả rà soát lại trước khi xuất bản.
+        </div>
+      ) : null}
+
       {draft.state === "PUBLISHED" ? (
         <div role="status" className="banner-info" data-testid="docs-draft-published-banner">
           Đã đánh dấu xuất bản trong Control Center. Thao tác này chỉ cập nhật trạng thái bản ghi,
@@ -218,8 +232,8 @@ export function DocsDraftDetailView({
           <h2>Bản nháp release {draft.releaseVersion}</h2>
           <DocsDraftTransitionActions
             slug={slug}
-            draftId={draft.id}
-            state={draft.state}
+            draft={draft}
+            viewerGithubUserId={viewerGithubUserId}
             canReview={canReview}
             canPublish={canPublish}
           />
@@ -242,6 +256,46 @@ export function DocsDraftDetailView({
           <dt>Cập nhật lúc</dt>
           <dd>
             <time dateTime={draft.updatedAt}>{formatDateTime(draft.updatedAt, timezone)}</time>
+          </dd>
+          <dt>Tác giả</dt>
+          <dd data-testid="docs-draft-authors">{draft.authors.map(personName).join(", ")}</dd>
+          <dt>Digest nội dung</dt>
+          <dd>
+            {draft.contentDigest ? (
+              <code data-testid="docs-draft-content-digest">{draft.contentDigest}</code>
+            ) : (
+              "Chưa có (không tìm thấy release manifest khớp)"
+            )}
+          </dd>
+          <dt>Digest release manifest</dt>
+          <dd>{draft.releaseManifestDigest ? <code>{draft.releaseManifestDigest}</code> : "Chưa có"}</dd>
+          <dt>Người rà soát</dt>
+          <dd data-testid="docs-draft-reviewer">
+            {draft.review ? (
+              <>
+                {personName(draft.review.reviewer)} ·{" "}
+                <time dateTime={draft.review.reviewedAt}>
+                  {formatDateTime(draft.review.reviewedAt, timezone)}
+                </time>
+                {draft.review.current ? null : " · không còn khớp nội dung hiện tại"}
+              </>
+            ) : (
+              "Chưa có"
+            )}
+          </dd>
+          <dt>Người xuất bản</dt>
+          <dd data-testid="docs-draft-publisher">
+            {draft.publication ? (
+              <>
+                {personName(draft.publication.publisher)} ·{" "}
+                <time dateTime={draft.publication.publishedAt}>
+                  {formatDateTime(draft.publication.publishedAt, timezone)}
+                </time>{" "}
+                · phiên bản tài liệu {draft.publication.version}
+              </>
+            ) : (
+              "Chưa có"
+            )}
           </dd>
         </dl>
       </section>

@@ -17,7 +17,8 @@ VPS 192.168.250.40                                      Máy 1 (Windows)        
 - **Bản rõ không rời VPS.** Máy 1 và Google Drive chỉ chứa file `.age`.
 - **Private key `age` chỉ do Owner giữ offline** (password manager và một bản dự phòng). Key không nằm trên VPS, trong Drive hay trong repo. Cả hai script đều tự từ chối chạy nếu phát hiện private key ở sai chỗ.
 - **Phạm vi của user SSH `aidevteam-offsite`:** user này không có sudo, chỉ đọc được thư mục bản mã hoá. Nếu lộ SSH key, người khác chỉ lấy được bản mã hoá.
-- **Số bản giữ lại:** 14 bản ở mỗi nơi (VPS và Drive).
+- **Số bản giữ lại:** 14 bản dump ở mỗi nơi (VPS và Drive).
+- **Neo niêm phong audit (P1-08F):** `backup.sh` ghi thêm `aidevteam-<UTC>.anchor.jsonl` khi có lô niêm phong. File này đi cùng đường: mã hoá thành `.anchor.jsonl.age`, kéo về sau các bản dump, và **không** bị xoá theo số bản giữ lại. Neo lỗi làm script báo lỗi (VPS exit 2, máy 1 exit 1) nhưng không giữ lại bản dump nào. Cách dùng: `AUDIT_SEAL.md` §3.
 
 | Thành phần | File trong repo | Test |
 |---|---|---|
@@ -46,6 +47,8 @@ sudo cp /tmp/aidevteam-src/deploy/backup-offsite-encrypt.sh /opt/aidevteam/ && s
 sudo apt-get install -y age && age --version
 ```
 Kết quả mong đợi: `age --version` in ra số phiên bản. Sau đó chạy `age --help` để xác nhận có hai cờ `-R` và `-o`.
+
+Khi script này đổi (ví dụ P1-08F thêm file neo), chạy lại B2: bước chuẩn bị release không cài `backup-offsite-encrypt.sh`. `backup.sh` thì được release so sánh và cài như các script khác.
 
 ### B3. Tạo public key, nhóm và user chỉ đọc trên VPS
 ```text
@@ -114,7 +117,7 @@ echo '45 19 * * * root /opt/aidevteam/backup-offsite-encrypt.sh >> /var/log/aide
 5. Ghi kết quả (ngày, `schema_version`) vào `ENVIRONMENT_INVENTORY.md`. Khi đó R-33 mới chuyển sang `Giảm`.
 
 ## 3. Kiểm tra hằng ngày
-- **VPS:** `tail -5 /var/log/aidevteam-backup.log` có cả dòng `backup ok` và `offsite done encrypted=1`.
+- **VPS:** `tail -5 /var/log/aidevteam-backup.log` có cả dòng `backup ok` và `offsite done encrypted=1 … anchors=1` (`anchors=0` khi niêm phong audit chưa bật).
 - **Máy 1:** `Get-Content $env:USERPROFILE\aidevteam-offsite.log -Tail 3` có dòng `copied file=…`.
 - **Google Drive:** file `.age` mới nhất trên web Drive có ngày hôm nay.
 

@@ -50,6 +50,20 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(409, { message: "docs_draft_already_reviewed" })).toMatch(/đã rà soát/);
   });
 
+  it("maps docs-draft review and publish refusals (P9-05C)", () => {
+    expect(apiErrorMessage(403, { message: "docs_draft_self_review" })).toMatch(/tác giả.*tự rà soát/);
+    expect(apiErrorMessage(403, { message: "docs_draft_self_publish" })).toMatch(/tác giả.*tự xuất bản/);
+    expect(apiErrorMessage(409, { message: "docs_draft_digest_mismatch" })).toMatch(/tải lại trang/);
+    expect(apiErrorMessage(409, { message: "docs_draft_manifest_missing" })).toMatch(/release manifest/);
+    expect(apiErrorMessage(409, { message: "docs_draft_review_stale" })).toMatch(/rà soát lại/);
+    expect(
+      apiErrorMessage(409, { message: "docs_publish_blocked", blocked: ["version_not_deployed"] }),
+    ).toMatch(/chưa có bằng chứng.*triển khai/);
+    expect(
+      apiErrorMessage(409, { message: "docs_publish_blocked", blocked: ["reviewer_not_eligible"] }),
+    ).toMatch(/chưa đủ điều kiện/);
+  });
+
   it("maps docs-draft release manifest binding errors", () => {
     expect(apiErrorMessage(422, { message: "release_manifest_required" })).toMatch(/Chưa có release manifest/);
     expect(apiErrorMessage(422, { message: "release_manifest_mismatch" })).toMatch(/không khớp.*release manifest/);

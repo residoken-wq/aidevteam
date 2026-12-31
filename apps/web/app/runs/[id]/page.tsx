@@ -31,7 +31,9 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
 
   const canCancel = canCancelRun(run.status, can(me, "dispatch:execute"));
 
-  // SDK-2a: the agent panel exists only for sdk_agent runs.
+  // SDK-2a: agent timeline of sdk_agent runs. RUN-PROGRESS-1: milestones of remote_coding runs; hidden for finished runs
+  // that have none (they ran before milestones existed).
+  const live = run.status === "QUEUED" || run.status === "RUNNING";
   let agent = null;
   if (eventsRes?.workerType === "sdk_agent") {
     const approvalsRes = await apiGet<RunToolApprovalsResponse>(`/runs/${id}/tool-approvals`).catch(() => null);
@@ -41,7 +43,19 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
         initialEvents={eventsRes.items}
         initialApprovals={approvalsRes?.items ?? []}
         canDecide={can(me, TOOL_APPROVAL_DECIDE_PERMISSION)}
-        live={run.status === "QUEUED" || run.status === "RUNNING"}
+        live={live}
+        timezone={me?.activeOrg?.timezone}
+      />
+    );
+  } else if (eventsRes?.workerType === "remote_coding" && (live || eventsRes.items.length > 0)) {
+    agent = (
+      <AgentPanel
+        runId={run.id}
+        variant="progress"
+        initialEvents={eventsRes.items}
+        initialApprovals={[]}
+        canDecide={false}
+        live={live}
         timezone={me?.activeOrg?.timezone}
       />
     );

@@ -75,7 +75,7 @@
   ```
 - [ ] **Lập bản nháp báo cáo sau release & approval record** (chạy trên máy điều phối sau khi nhận log sạch, chỉ GET GitHub API, `CLAUDE.md` §11, `docs/operations/RELEASE_AUTOMATION.md` §3 — lưu ý hạn chế digest JSON ghi tại `docs/releases/0.4/POST_RELEASE_REPORT.md` §7 mục 3):
   ```bash
-  pnpm release:report --repo residoken-wq/aidevteam --manifest-pr <N> --manifest <path> --deploy-log <file> --smoke-log <file> --approver-ids <ids> --out <dir> [--json]
+  pnpm release:report --repo residoken-wq/aidevteam --manifest-pr <N> --manifest <path> --deploy-log <file> --smoke-log <file> --approver-ids <ids> --out <dir> [--audit-anchor <file>] [--json]
   ```
 - [ ] **Theo dõi APM / độ trễ từng endpoint HTTP tự động**: **`CHƯA CÓ CÔNG CỤ`** (ngoài số liệu run tại `GET /metrics/runs?window=24h` và log container thủ công).
 
