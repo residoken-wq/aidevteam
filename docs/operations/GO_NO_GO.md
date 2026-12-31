@@ -90,11 +90,29 @@ Chỉ hai mã trong `WAIVABLE_REASONS` (`migrations_unknown`, `backup_plan_missi
 3. `decided_by_github_user_id` là số nguyên dương.
 4. `id` không nằm trong `NON_WAIVABLE_REASONS` (và không bắt đầu bằng `ci_`). Nếu `id` đặt trùng tên một mã trong `WAIVABLE_REASONS` (ví dụ `migrations_unknown`), ngoại lệ đó chỉ miễn đúng mã tương ứng.
 
-## 5. Câu hỏi cần Owner chốt
+## 5. Chạy trong `pnpm release:dossier` (`P10-05B`)
+
+`scripts/release-dossier.mjs` gọi `evaluateGoNoGo` khi soạn nháp và in kết quả ở §9 của hồ sơ. Chỉ những gì script đọc được mới được coi là có; phần còn lại truyền `null`/`false`:
+
+| Trường đầu vào | Giá trị script truyền | Lý do luôn hoặc có thể xuất hiện |
+|---|---|---|
+| `manifest`, `manifest_digest_claimed` | Manifest và digest vừa tạo. Hai giá trị cùng nguồn nên `digest_mismatch` không phát hiện được sửa đổi về sau | — |
+| `registered_digest` | `null` (nằm trong DB production) | `manifest_not_registered` (luôn có) |
+| `ci` | Run `ci` và `build-image` từ GitHub API, `head_sha` do GitHub trả về. Thiếu `head_sha` thì bỏ run đó | `ci_missing:*`, `ci_sha_mismatch:*` |
+| `evidence.rollback_plan_present` | `true` chỉ khi đọc được image api và web của bản trước | `rollback_plan_missing` |
+| `evidence.backup_plan_present` | `false` (chưa có bằng chứng backup) | `backup_plan_missing` (luôn có) |
+| `evidence.migrations_additive` | `true` khi danh sách migration không đổi so với bản trước, ngược lại `null` | `migrations_unknown` |
+| `evidence.high_risk_*` | Schema không có giá trị "chưa biết", nên truyền trigger `not_assessed_by_release_dossier` và `acknowledged: false` | `high_risk_not_acknowledged` (luôn có) |
+| `exceptions` | `[]` (ngoại lệ do người quyết định) | — |
+| `train` | `null`, kể cả khi có `--window` (khung dự kiến, không phải train đã mở) | `train_missing` (luôn có) |
+
+`evaluateGoNoGo` không có đầu vào approval. Hồ sơ ghi riêng rằng approval UAT/production chưa có; approval production do `admin release gate` kiểm lúc deploy.
+
+## 6. Câu hỏi cần Owner chốt
 
 1. **Q1 — Điều kiện bổ sung trong bảng kiểm:** Ngoài các kiểm tra hiện có (`manifest` digest + đăng ký, `ci`, `build-image`, rollback/backup, migration, high-risk, release train), Owner có muốn bổ sung điều kiện nào khác trước khi comment `/approve-*` không (ví dụ: trạng thái job `e2e` trên PR cuối cùng, kết quả kiểm tra `ruleset:evidence` / `branch_protection`, hoặc kiểm tra cờ tính năng trong `app.env`)?
 2. **Q2 — Thẩm quyền ghi ngoại lệ (`decided_by_github_user_id`):** Ai được phép ký ngoại lệ trong `exceptions`: chỉ mình Owner (`owner_decision.github_owner_user_id`), hay bao gồm cả `owner_absence.alternate_approver` / `org_admin` trong allowlist?
 
-## 6. Tham chiếu
+## 7. Tham chiếu
 
 - Mẫu tổng hợp đánh giá RC cho pilot: [`docs/operations/RC_EVALUATION.md`](RC_EVALUATION.md).

@@ -8,13 +8,19 @@
  *     --plan <plan.json> \
  *     --capture-dir <dir> \
  *     --out <dir> \
+ *     --release-version <X.Y.Z> \
+ *     --release-sha <40hex> \
  *     [--ffmpeg <path>] \
  *     [--force]
+ *
+ * The capture `manifest.json` is staged with the images; build-video.mjs refuses them unless every image belongs to
+ * the requested version/SHA (P9-07C).
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CAPTURE_MANIFEST_FILE, validateReleaseInput } from "../lib/capture-release.mjs";
 import {
   ArgumentError,
   DEFAULT_FFMPEG_BIN,
@@ -50,6 +56,8 @@ export function parseAssembleArgs(argv) {
     captureDir: null,
     out: null,
     ffmpeg: DEFAULT_FFMPEG_BIN,
+    releaseVersion: null,
+    releaseSha: null,
     force: false,
   };
   let seenFfmpeg = false;
@@ -60,7 +68,14 @@ export function parseAssembleArgs(argv) {
       args.force = true;
       continue;
     }
-    if (flag === "--plan" || flag === "--capture-dir" || flag === "--out" || flag === "--ffmpeg") {
+    if (
+      flag === "--plan" ||
+      flag === "--capture-dir" ||
+      flag === "--out" ||
+      flag === "--release-version" ||
+      flag === "--release-sha" ||
+      flag === "--ffmpeg"
+    ) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) {
         throw new ArgumentError(`Missing value for ${flag}`);
@@ -75,6 +90,12 @@ export function parseAssembleArgs(argv) {
       } else if (flag === "--out") {
         if (args.out !== null) throw new ArgumentError("Duplicate --out flag");
         args.out = value;
+      } else if (flag === "--release-version") {
+        if (args.releaseVersion !== null) throw new ArgumentError("Duplicate --release-version flag");
+        args.releaseVersion = value;
+      } else if (flag === "--release-sha") {
+        if (args.releaseSha !== null) throw new ArgumentError("Duplicate --release-sha flag");
+        args.releaseSha = value;
       } else if (flag === "--ffmpeg") {
         if (seenFfmpeg) throw new ArgumentError("Duplicate --ffmpeg flag");
         if (value.trim().length === 0 || hasNullByte(value) || /[\r\n]/.test(value)) {
@@ -91,6 +112,11 @@ export function parseAssembleArgs(argv) {
   if (!args.plan) throw new ArgumentError("--plan <file.json> is required");
   if (!args.captureDir) throw new ArgumentError("--capture-dir <dir> is required");
   if (!args.out) throw new ArgumentError("--out <dir> is required");
+  try {
+    validateReleaseInput(args.releaseVersion, args.releaseSha);
+  } catch (err) {
+    throw new ArgumentError(err.message, { cause: err });
+  }
 
   return args;
 }
@@ -257,6 +283,12 @@ export async function assembleFromCapture(argv, deps = {}) {
       fs.copyFileSync(scene.resolved_image, destPath);
     }
 
+    // Without a capture manifest nothing is staged and build-video.mjs refuses the images.
+    const captureManifestPath = path.join(path.resolve(cwd, args.captureDir), CAPTURE_MANIFEST_FILE);
+    if (fs.existsSync(captureManifestPath)) {
+      fs.copyFileSync(captureManifestPath, path.join(tempWorkDir, CAPTURE_MANIFEST_FILE));
+    }
+
     const tempPlanPath = path.join(tempWorkDir, path.basename(args.plan));
     const stagedPlan = {
       ...(plan.plan_id ? { plan_id: plan.plan_id } : {}),
@@ -273,6 +305,10 @@ export async function assembleFromCapture(argv, deps = {}) {
       tempPlanPath,
       "--out",
       resolvedOut,
+      "--release-version",
+      args.releaseVersion,
+      "--release-sha",
+      args.releaseSha,
       "--ffmpeg",
       args.ffmpeg,
       ...(args.force ? ["--force"] : []),

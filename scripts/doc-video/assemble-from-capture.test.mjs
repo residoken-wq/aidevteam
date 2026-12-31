@@ -7,11 +7,29 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { assembleFromCapture, parseAssembleArgs } from "./assemble-from-capture.mjs";
 import { ArgumentError, sha256File } from "./build-video.mjs";
+import { runCapture } from "../doc-capture/run-capture.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
 const ASSEMBLE_SCRIPT = path.join(__dirname, "assemble-from-capture.mjs");
 const GETTING_STARTED_PLAN = path.join(__dirname, "plans", "getting-started.json");
+
+const FAKE_VERSION = "9.9.1";
+const FAKE_SHA = "a".repeat(40);
+const RELEASE_ARGS = ["--release-version", FAKE_VERSION, "--release-sha", FAKE_SHA];
+
+/** Same shape as the manifest.json written by run-capture.mjs. */
+function writeCaptureManifest(dir, images, override = (m) => m) {
+  const release = { release_version: FAKE_VERSION, release_sha: FAKE_SHA };
+  const manifest = {
+    plan_id: "fake-capture-plan",
+    ...release,
+    release_source: "operator_supplied",
+    release_verified: false,
+    files: images.map((image) => ({ file: image, sha256: sha256File(path.join(dir, image)), ...release })),
+  };
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(override(manifest)), "utf8");
+}
 
 const tempDirs = [];
 
@@ -139,6 +157,7 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
       "/tmp/cap",
       "--out",
       "/tmp/out",
+      ...RELEASE_ARGS,
       "--force",
     ]);
     assert.equal(parsed.plan, "scripts/doc-video/plans/getting-started.json");
@@ -147,11 +166,11 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
     assert.equal(parsed.force, true);
 
     assert.throws(
-      () => parseAssembleArgs(["--plan", "a.json", "--out", "o"]),
+      () => parseAssembleArgs(["--plan", "a.json", "--out", "o", ...RELEASE_ARGS]),
       ArgumentError,
     );
     assert.throws(
-      () => parseAssembleArgs(["--plan", "a.json", "--capture-dir", "c", "--out", "o", "--unknown", "x"]),
+      () => parseAssembleArgs(["--plan", "a.json", "--capture-dir", "c", "--out", "o", ...RELEASE_ARGS, "--unknown", "x"]),
       ArgumentError,
     );
   });
@@ -169,6 +188,8 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
         makeSyntheticPng(64, 48, [(idx * 30) % 255, 80, 160]),
       );
     });
+
+    writeCaptureManifest(captureDir, plan.scenes.map((scene) => scene.image));
 
     const fakeScript = writeFakeFfmpegScript(scratch);
     let stagedPlanDirSeen = null;
@@ -198,6 +219,7 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
         captureDir,
         "--out",
         outDir,
+        ...RELEASE_ARGS,
         "--ffmpeg",
         "/fake/bin/ffmpeg",
       ],
@@ -222,6 +244,10 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
 
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"));
     assert.equal(manifest.plan_id, "getting-started");
+    assert.equal(manifest.release_version, FAKE_VERSION);
+    assert.equal(manifest.release_sha, FAKE_SHA);
+    assert.equal(manifest.release_verified, false);
+    assert.equal(manifest.capture_manifest.sha256, sha256File(path.join(captureDir, "manifest.json")));
     assert.equal(manifest.inputs.length, plan.scenes.length);
     assert.equal(manifest.inputs[0].image, "home.png");
     assert.equal(manifest.inputs[0].sha256, sha256File(path.join(captureDir, "home.png")));
@@ -250,14 +276,14 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
     };
 
     const codeTraversal = await assembleFromCapture(
-      ["--plan", traversalPlan, "--capture-dir", captureDir, "--out", path.join(scratch, "out1")],
+      ["--plan", traversalPlan, "--capture-dir", captureDir, "--out", path.join(scratch, "out1"), ...RELEASE_ARGS],
       { cwd: ROOT, stderr: makeBufferStream().stream, spawn: noSpawn },
     );
     assert.equal(codeTraversal, 2);
     assert.equal(spawned, false);
 
     const codeMissingCapture = await assembleFromCapture(
-      ["--plan", GETTING_STARTED_PLAN, "--capture-dir", path.join(scratch, "missing"), "--out", path.join(scratch, "out2")],
+      ["--plan", GETTING_STARTED_PLAN, "--capture-dir", path.join(scratch, "missing"), "--out", path.join(scratch, "out2"), ...RELEASE_ARGS],
       { cwd: ROOT, stderr: makeBufferStream().stream, spawn: noSpawn },
     );
     assert.equal(codeMissingCapture, 2);
@@ -274,7 +300,7 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
     fs.writeFileSync(path.join(nonEmptyOut, "keep.txt"), "stay", "utf8");
 
     const codeOverwrite = await assembleFromCapture(
-      ["--plan", okPlan, "--capture-dir", captureDir, "--out", nonEmptyOut],
+      ["--plan", okPlan, "--capture-dir", captureDir, "--out", nonEmptyOut, ...RELEASE_ARGS],
       { cwd: ROOT, stderr: makeBufferStream().stream, spawn: noSpawn },
     );
     assert.equal(codeOverwrite, 1);
@@ -288,5 +314,97 @@ describe("doc-video assemble-from-capture (P9-03C)", () => {
     });
     assert.equal(res.status, 2);
     assert.match(res.stderr, /Argument error/i);
+  });
+
+  it("6. requires the release flags and refuses a capture of another or unknown release (P9-07C)", async () => {
+    assert.throws(
+      () => parseAssembleArgs(["--plan", "a.json", "--capture-dir", "c", "--out", "o"]),
+      /--release-version X\.Y\.Z is required/,
+    );
+
+    const scratch = makeScratchDir();
+    fs.writeFileSync(path.join(scratch, "home.png"), makeSyntheticPng(32, 32, [10, 20, 30]));
+    const planPath = path.join(scratch, "plan.json");
+    fs.writeFileSync(planPath, JSON.stringify({ scenes: [{ image: "home.png", duration_s: 1, caption: "OK" }] }), "utf8");
+
+    const run = async () => {
+      const stderr = makeBufferStream();
+      const outDir = path.join(scratch, "video-out");
+      const code = await assembleFromCapture(
+        ["--plan", planPath, "--capture-dir", scratch, "--out", outDir, ...RELEASE_ARGS],
+        { cwd: ROOT, stderr: stderr.stream, spawn: () => assert.fail("ffmpeg must not run") },
+      );
+      assert.equal(fs.existsSync(outDir), false);
+      return { code, stderr: stderr.read() };
+    };
+
+    const missing = await run();
+    assert.equal(missing.code, 2);
+    assert.match(missing.stderr, /Capture manifest not found/);
+
+    writeCaptureManifest(scratch, ["home.png"], (m) => ({ ...m, release_sha: "b".repeat(40) }));
+    const different = await run();
+    assert.equal(different.code, 2);
+    assert.match(different.stderr, /Release binding error: Capture manifest was captured for/);
+  });
+
+  it("7. accepts the manifest run-capture.mjs really writes, and refuses it for another version (P9-07C)", async () => {
+    const scratch = makeScratchDir();
+    const captureDir = path.join(scratch, "capture");
+    const capturePlan = path.join(scratch, "capture-plan.json");
+    fs.writeFileSync(
+      capturePlan,
+      JSON.stringify({
+        plan_id: "fake-capture-plan",
+        release_version: "0.1.0",
+        dataset: "seed_demo_v1",
+        viewport: { width: 1280, height: 800 },
+        steps: [{ id: "home", route: "/", action: "visit", capture: "screenshot", masks: [] }],
+      }),
+      "utf8",
+    );
+    const page = {
+      url: () => "http://localhost:3910/",
+      goto: async () => ({ status: () => 200 }),
+      waitForLoadState: async () => {},
+      screenshot: async ({ path: out }) => fs.writeFileSync(out, makeSyntheticPng(32, 32, [1, 2, 3])),
+    };
+    const context = { addCookies: async () => {}, newPage: async () => page };
+    const browser = { newContext: async () => context, close: async () => {} };
+    const captureCode = await runCapture(
+      ["--plan", capturePlan, "--base-url", "http://localhost:3910", "--out", captureDir, ...RELEASE_ARGS],
+      {
+        repoRoot: ROOT,
+        stdout: makeBufferStream().stream,
+        stderr: makeBufferStream().stream,
+        loadPlaywright: async () => ({ chromium: { launch: async () => browser } }),
+      },
+    );
+    assert.equal(captureCode, 0);
+
+    const videoPlan = path.join(scratch, "video-plan.json");
+    fs.writeFileSync(videoPlan, JSON.stringify({ scenes: [{ image: "home.png", duration_s: 1, caption: "OK" }] }), "utf8");
+    const fakeScript = writeFakeFfmpegScript(scratch);
+    const run = async (out, release) => {
+      const stderr = makeBufferStream();
+      const code = await assembleFromCapture(
+        ["--plan", videoPlan, "--capture-dir", captureDir, "--out", path.join(scratch, out), ...release],
+        {
+          cwd: ROOT,
+          stdout: makeBufferStream().stream,
+          stderr: stderr.stream,
+          spawn: (_cmd, args, opts) => nodeSpawn(process.execPath, [fakeScript, ...args], opts),
+        },
+      );
+      return { code, stderr: stderr.read() };
+    };
+
+    const ok = await run("ok", RELEASE_ARGS);
+    assert.equal(ok.code, 0, ok.stderr);
+
+    // The plan's own release_version must not be accepted as the captured release.
+    const planVersion = await run("bad", ["--release-version", "0.1.0", "--release-sha", FAKE_SHA]);
+    assert.equal(planVersion.code, 2);
+    assert.match(planVersion.stderr, /captured for 9\.9\.1@a+, requested 0\.1\.0/);
   });
 });

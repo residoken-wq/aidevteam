@@ -236,3 +236,19 @@
 
 - **Không gắn `Strict-Transport-Security` (HSTS) ở API:** TLS kết thúc tại reverse proxy (Nginx Proxy Manager / NPM), trong khi API lắng nghe HTTP nội bộ. HSTS chỉ được phép phát ra từ tầng reverse proxy trên kết nối HTTPS công khai.
 - **Khi reverse proxy gắn trùng header:** NPM có thể vẫn gắn các header bảo mật ở tầng proxy (ví dụ để bảo vệ cả các trang lỗi `502`/`504` do proxy tự trả hoặc rewrite lỗi). Giá trị cấu hình ở proxy cho các route `/api/*` **phải giống hệt** các giá trị trên của API (hoặc dùng cấu hình proxy thay thế đồng nhất, tránh trả hai giá trị mâu thuẫn nhau khiến trình duyệt áp dụng chính sách sai lệch hoặc bị suy yếu).
+
+## 5. Truy vết request bằng X-Request-Id (OBS-1)
+
+Mọi response từ `apps/api` (kể cả `4xx`/`5xx`, `413`, `415`, webhook, `/llm-proxy` và khi đi qua proxy `/api/*`, `/auth/*` của web) luôn trả header `X-Request-Id` là `UUID` do server sinh. Header `X-Request-Id` từ trình duyệt/client bị bỏ qua ở cả tầng proxy web lẫn API.
+
+1. **Lấy `X-Request-Id` từ trình duyệt:** mở **DevTools → Network** → chọn request cần tra cứu → mục **Response Headers** → sao chép giá trị `X-Request-Id`.
+2. **Tìm trong log container `api`:**
+   ```bash
+   sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml logs --tail=200 api | grep -F "<request-id>"
+   ```
+   Các dòng log phát sinh trong request có tiền tố `[req:<request-id>]` và kết thúc bằng một dòng `METHOD ROUTE STATUS MSms` (`aborted` nếu client ngắt sớm; không log route `/health/*`, query string hay secret).
+3. **Tìm trong bảng `audit_events` (truy vấn chỉ đọc):**
+   ```bash
+   psql -w -X -c "SELECT id, org_id, actor_github_user_id, action, target_type, target_id, occurred_at FROM audit_events WHERE request_id = '<request-id>' ORDER BY id ASC;"
+   ```
+   *(Lưu ý: `GET /audit/*` vẫn không trả cột `request_id` ra API; một số luồng riêng như `auth/*` hoặc `github.webhook_*` có thể ghi `request_id` riêng của luồng đó.)*
