@@ -239,6 +239,10 @@ import {
   SupportTicketSeverityDecisionResponseSchema,
 } from "./support-ticket-severity-decision";
 import {
+  SupportTicketStatusChangeResponseSchema,
+  SupportTicketStatusChangeSchema,
+} from "./support-ticket-status";
+import {
   SupportTicketStatusFeedbackPublishBodySchema,
   SupportTicketStatusFeedbackPublishResponseSchema,
   SupportTicketStatusFeedbackQuerySchema,
@@ -2684,6 +2688,21 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/status",
+    summary: "Change support ticket status (open/triaged/closed) with optimistic concurrency check and reason (org_admin or maintainer with task:write, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketStatusChangeSchema,
+    responses: {
+      200: SupportTicketStatusChangeResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
       422: ErrorResponseSchema,
     },
   },

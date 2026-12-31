@@ -41,6 +41,7 @@
  *   node dist/admin-cli.js provider usage-mode set    <org_slug> <account_slug> <api|assisted> <github_user_id>
  *   node dist/admin-cli.js passkey list    <github_user_id>
  *   node dist/admin-cli.js passkey revoke  <github_user_id> <credential_id|all> <actor_github_user_id>
+ *   node dist/admin-cli.js audit seal verify [--anchor <file>] [--max-lag-minutes N] [--restored-after-seq N]   (read-only, P1-08E)
  */
 import type { Pool } from "pg";
 import { parseSupportRetentionArgs, purgeExpiredSupportData } from "./support-retention";
@@ -102,6 +103,7 @@ import {
   validateSetOrgBudgetArgs,
 } from "./admin";
 import { parseGithubUserId } from "./allowlist";
+import { runAuditSealVerify } from "./audit-seal-verify";
 import { createPool } from "./client";
 import { runOrgOnboardCheck } from "./org-onboard-check";
 import { loadReleasePolicy } from "./policy-loader";
@@ -250,6 +252,14 @@ async function main(): Promise<number> {
     } finally {
       await pool.end();
     }
+  }
+
+  if (area === "audit") {
+    // Exit 0 ok / 1 mismatch / 2 usage / 3 could not verify. Database errors are 3 here, not the generic 1.
+    return await runAuditSealVerify([cmd ?? "", ...rest], {
+      openPool: requirePool,
+      write: (text) => process.stdout.write(text),
+    });
   }
 
   if (area === "release" && cmd === "eligibility") {
@@ -785,7 +795,7 @@ async function main(): Promise<number> {
       );
     } else {
       throw new Error(
-        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | run-events retention run (--dry-run | --yes-delete-data) [--days N] | worker-instances retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug]",
+        "usage: admin-cli.js org create <slug> <name> | role grant|revoke <github_user_id> <org_slug> <role> | role list <org_slug> | platform grant <github_user_id> [note] | platform revoke <github_user_id> | platform list | repo link|unlink <org_slug> <project_slug> <owner/name> | repo list <org_slug> | release manifest create <org_slug> <project_slug> <file.json> <github_user_id> | release manifest show <org_slug> <project_slug> <digest> | release manifest list <org_slug> <project_slug> | release train open <org_slug> <project_slug> <github_user_id> | release train attach <org_slug> <project_slug> <train_date> <manifest_digest> <github_user_id> | release train list <org_slug> <project_slug> | release hotfix open|attach-manifest|advance|show|list ... | release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id> | release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> | support retention run (--dry-run | --yes-delete-data) [--days N] | run-events retention run (--dry-run | --yes-delete-data) [--days N] | worker-instances retention run (--dry-run | --yes-delete-data) [--days N] | budget org set <org_slug> <provider> <usd> <github_user_id> [--timezone <tz>] | budget org list [org_slug] | audit seal verify [--anchor <file>] [--max-lag-minutes N] [--restored-after-seq N]",
       );
     }
     return 0;

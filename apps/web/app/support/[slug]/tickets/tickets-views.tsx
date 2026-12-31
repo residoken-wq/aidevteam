@@ -19,6 +19,7 @@ import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
+import { TicketStatusActions } from "./ticket-status-actions";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
 export interface SupportTicketsListViewProps {
@@ -35,6 +36,8 @@ export interface SupportTicketDetailViewProps {
   suggestionsUnavailable?: boolean;
   statusFeedback?: SupportTicketStatusFeedbackResponse | null;
   statusFeedbackUnavailable?: boolean;
+  /** Caller may change ticket status (support_ticket:read + task:write, TICKET-STATUS-1). */
+  canChangeStatus?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
   /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
@@ -291,6 +294,7 @@ export function SupportTicketDetailView({
   suggestionsUnavailable = false,
   statusFeedback = null,
   statusFeedbackUnavailable = false,
+  canChangeStatus = false,
   canDecideSeverity = false,
   canManageDuplicates = false,
   canProposeKbEdit = false,
@@ -363,6 +367,23 @@ export function SupportTicketDetailView({
           <dt>Ngày tạo</dt>
           <dd>{formatUtcAndVn(ticket.created_at, timezone)}</dd>
         </dl>
+      </section>
+
+      <section className="section-block card stack-sm" data-testid="ticket-status-section">
+        <h2>Trạng thái</h2>
+        <p>
+          Trạng thái hiện tại:{" "}
+          <span className={TICKET_STATUS_BADGE[ticket.status]} data-testid="ticket-status-badge">
+            {TICKET_STATUS_LABELS[ticket.status]}
+          </span>
+        </p>
+        {canChangeStatus ? (
+          <TicketStatusActions
+            productId={product.id}
+            ticketId={ticket.id}
+            currentStatus={ticket.status}
+          />
+        ) : null}
       </section>
 
       <section className="section-block card stack-sm">

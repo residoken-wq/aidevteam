@@ -1169,6 +1169,17 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       reason: "Cross-org isolation regression probe.",
     }),
   },
+  "POST /support/products/{id}/tickets/{ticketId}/status": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/status`,
+    body: () => ({
+      from: "open",
+      to: "triaged",
+      reason: "Cross-org isolation regression probe.",
+    }),
+  },
   "PUT /support/products/{id}/tickets/{ticketId}/duplicate-of": {
     mode: "direct_param",
     expectedStatus: 404,
