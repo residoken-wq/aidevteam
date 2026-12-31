@@ -2,6 +2,7 @@ import {
   applyHumanSeverityOverride,
   buildSupportSuggestionBundle,
   canonicalStatusFeedbackDraftSha256,
+  computeTicketSla,
   DEFAULT_SUPPORT_SLA_TARGETS,
   draftStatusFeedback,
   isHotfixEligibleSeverity,
@@ -130,6 +131,40 @@ interface TicketRow {
   created_at: Date;
 }
 
+interface AdminTicketRow extends TicketRow {
+  closed_at: Date | null;
+  db_now: Date;
+  decided_severity: SupportSeverity | null;
+  response_timestamps: readonly string[];
+}
+
+const ADMIN_TICKET_FROM_SQL = `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
+              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
+              t.status, t.created_at, t.closed_at,
+              now() AS db_now,
+              sev.selected_severity AS decided_severity,
+              COALESCE(resp.response_timestamps, '[]'::jsonb) AS response_timestamps
+         FROM support_tickets t
+         JOIN support_product_environments e
+           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+         LEFT JOIN LATERAL (
+           SELECT d.selected_severity
+             FROM support_ticket_severity_decisions d
+            WHERE d.org_id = $1
+              AND d.ticket_id = t.id
+            ORDER BY d.created_at DESC, d.id DESC
+            LIMIT 1
+         ) sev ON true
+         LEFT JOIN LATERAL (
+           SELECT jsonb_agg(ae.occurred_at ORDER BY ae.occurred_at ASC, ae.id ASC) AS response_timestamps
+             FROM audit_events ae
+            WHERE ae.org_id = $1
+              AND ae.action = 'support_ticket.status_published'
+              AND ae.target_type = 'support_ticket'
+              AND ae.target_id = t.id::text
+         ) resp ON true`;
+
 export type CreateEmbedTicketResult =
   | { kind: "rate_limited"; retryAfterSeconds: number }
   | { kind: "ok"; body: SupportEmbedTicket };
@@ -154,7 +189,7 @@ const toEmbedTicketDto = (r: TicketRow): SupportEmbedTicket => ({
   created_at: r.created_at.toISOString(),
 });
 
-const toAdminTicketDto = (r: TicketRow): SupportAdminTicket => ({
+const toAdminTicketDto = (r: AdminTicketRow): SupportAdminTicket => ({
   id: r.id,
   product_id: r.product_id,
   product_env_id: r.product_env_id,
@@ -172,6 +207,14 @@ const toAdminTicketDto = (r: TicketRow): SupportAdminTicket => ({
   consent_at: r.consent_at ? r.consent_at.toISOString() : null,
   status: r.status,
   created_at: r.created_at.toISOString(),
+  sla: computeTicketSla({
+    severity: r.decided_severity,
+    status: r.status,
+    createdAt: r.created_at.toISOString(),
+    closedAt: r.closed_at ? r.closed_at.toISOString() : null,
+    responses: (r.response_timestamps ?? []).map((ts) => new Date(ts).toISOString()),
+    now: r.db_now.toISOString(),
+  }),
 });
 
 function resolveSupportTaskBridgeRole(roles: readonly string[]): SupportTaskBridgeRole {
@@ -482,14 +525,8 @@ export class SupportTicketsService {
     const q = parseOr422(SupportAdminTicketListQuerySchema, rawQuery);
     const verifiedProductId = await this.requireProductId(orgId, productId);
 
-    const r = await this.pool.query<TicketRow>(
-      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
-              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
-              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
-              t.status, t.created_at
-         FROM support_tickets t
-         JOIN support_product_environments e
-           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+    const r = await this.pool.query<AdminTicketRow>(
+      `${ADMIN_TICKET_FROM_SQL}
         WHERE t.org_id = $1
           AND t.product_id = $2
           AND ($3::text IS NULL OR t.status = $3)
@@ -533,14 +570,8 @@ export class SupportTicketsService {
       throw new NotFoundException();
     }
 
-    const r = await this.pool.query<TicketRow>(
-      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
-              t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
-              t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
-              t.status, t.created_at
-         FROM support_tickets t
-         JOIN support_product_environments e
-           ON e.id = t.product_env_id AND e.org_id = t.org_id AND e.product_id = t.product_id
+    const r = await this.pool.query<AdminTicketRow>(
+      `${ADMIN_TICKET_FROM_SQL}
         WHERE t.org_id = $1
           AND t.product_id = $2
           AND t.id = $3`,
