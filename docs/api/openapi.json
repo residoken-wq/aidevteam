@@ -15067,6 +15067,212 @@
                           },
                           "updatedAt": {
                             "type": "string"
+                          },
+                          "releaseManifestDigest": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^sha256:[0-9a-f]{64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "contentDigest": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^sha256:[0-9a-f]{64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "authors": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "review": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "contentDigest": {
+                                    "type": "string",
+                                    "pattern": "^sha256:[0-9a-f]{64}$"
+                                  },
+                                  "reviewer": {
+                                    "type": "object",
+                                    "properties": {
+                                      "githubUserId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "githubLogin": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "githubUserId",
+                                      "githubLogin"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reviewedAt": {
+                                    "type": "string"
+                                  },
+                                  "current": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "contentDigest",
+                                  "reviewer",
+                                  "reviewedAt",
+                                  "current"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "publication": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "version": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "contentDigest": {
+                                    "type": "string",
+                                    "pattern": "^sha256:[0-9a-f]{64}$"
+                                  },
+                                  "releaseManifestDigest": {
+                                    "type": "string",
+                                    "pattern": "^sha256:[0-9a-f]{64}$"
+                                  },
+                                  "targetSha": {
+                                    "type": "string"
+                                  },
+                                  "reviewer": {
+                                    "type": "object",
+                                    "properties": {
+                                      "githubUserId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "githubLogin": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "githubUserId",
+                                      "githubLogin"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "reviewedAt": {
+                                    "type": "string"
+                                  },
+                                  "publisher": {
+                                    "type": "object",
+                                    "properties": {
+                                      "githubUserId": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "githubLogin": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "githubUserId",
+                                      "githubLogin"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "publishedAt": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "version",
+                                  "contentDigest",
+                                  "releaseManifestDigest",
+                                  "targetSha",
+                                  "reviewer",
+                                  "reviewedAt",
+                                  "publisher",
+                                  "publishedAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "publishBlocked": {
+                            "anyOf": [
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "review_missing",
+                                    "review_for_stale_digest",
+                                    "self_review_only",
+                                    "changes_requested_latest",
+                                    "version_not_deployed",
+                                    "target_sha_mismatch",
+                                    "reviewer_not_eligible",
+                                    "self_review_exception_invalid"
+                                  ]
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -15083,7 +15289,13 @@
                           "contentTruncated",
                           "createdBy",
                           "createdAt",
-                          "updatedAt"
+                          "updatedAt",
+                          "releaseManifestDigest",
+                          "contentDigest",
+                          "authors",
+                          "review",
+                          "publication",
+                          "publishBlocked"
                         ],
                         "additionalProperties": false
                       }
@@ -15457,6 +15669,212 @@
                     },
                     "updatedAt": {
                       "type": "string"
+                    },
+                    "releaseManifestDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contentDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "authors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "githubUserId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "githubLogin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "githubUserId",
+                          "githubLogin"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "review": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "current": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "contentDigest",
+                            "reviewer",
+                            "reviewedAt",
+                            "current"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publication": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "releaseManifestDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "targetSha": {
+                              "type": "string"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "publisher": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "publishedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "contentDigest",
+                            "releaseManifestDigest",
+                            "targetSha",
+                            "reviewer",
+                            "reviewedAt",
+                            "publisher",
+                            "publishedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishBlocked": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "review_missing",
+                              "review_for_stale_digest",
+                              "self_review_only",
+                              "changes_requested_latest",
+                              "version_not_deployed",
+                              "target_sha_mismatch",
+                              "reviewer_not_eligible",
+                              "self_review_exception_invalid"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -15473,7 +15891,13 @@
                     "contentTruncated",
                     "createdBy",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "releaseManifestDigest",
+                    "contentDigest",
+                    "authors",
+                    "review",
+                    "publication",
+                    "publishBlocked"
                   ],
                   "additionalProperties": false
                 }
@@ -15840,6 +16264,212 @@
                     },
                     "updatedAt": {
                       "type": "string"
+                    },
+                    "releaseManifestDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contentDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "authors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "githubUserId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "githubLogin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "githubUserId",
+                          "githubLogin"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "review": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "current": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "contentDigest",
+                            "reviewer",
+                            "reviewedAt",
+                            "current"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publication": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "releaseManifestDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "targetSha": {
+                              "type": "string"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "publisher": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "publishedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "contentDigest",
+                            "releaseManifestDigest",
+                            "targetSha",
+                            "reviewer",
+                            "reviewedAt",
+                            "publisher",
+                            "publishedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishBlocked": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "review_missing",
+                              "review_for_stale_digest",
+                              "self_review_only",
+                              "changes_requested_latest",
+                              "version_not_deployed",
+                              "target_sha_mismatch",
+                              "reviewer_not_eligible",
+                              "self_review_exception_invalid"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -15856,7 +16486,13 @@
                     "contentTruncated",
                     "createdBy",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "releaseManifestDigest",
+                    "contentDigest",
+                    "authors",
+                    "review",
+                    "publication",
+                    "publishBlocked"
                   ],
                   "additionalProperties": false
                 }
@@ -15917,7 +16553,7 @@
     },
     "/projects/{slug}/docs-drafts/{id}/publish": {
       "post": {
-        "summary": "Transition a release documentation draft from REVIEWED to PUBLISHED",
+        "summary": "Publish a reviewed release document of a deployed release as an immutable version (never by an author)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -16167,6 +16803,212 @@
                     },
                     "updatedAt": {
                       "type": "string"
+                    },
+                    "releaseManifestDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contentDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "authors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "githubUserId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "githubLogin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "githubUserId",
+                          "githubLogin"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "review": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "current": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "contentDigest",
+                            "reviewer",
+                            "reviewedAt",
+                            "current"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publication": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "releaseManifestDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "targetSha": {
+                              "type": "string"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "publisher": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "publishedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "contentDigest",
+                            "releaseManifestDigest",
+                            "targetSha",
+                            "reviewer",
+                            "reviewedAt",
+                            "publisher",
+                            "publishedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishBlocked": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "review_missing",
+                              "review_for_stale_digest",
+                              "self_review_only",
+                              "changes_requested_latest",
+                              "version_not_deployed",
+                              "target_sha_mismatch",
+                              "reviewer_not_eligible",
+                              "self_review_exception_invalid"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -16183,7 +17025,13 @@
                     "contentTruncated",
                     "createdBy",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "releaseManifestDigest",
+                    "contentDigest",
+                    "authors",
+                    "review",
+                    "publication",
+                    "publishBlocked"
                   ],
                   "additionalProperties": false
                 }
@@ -16254,7 +17102,7 @@
     },
     "/projects/{slug}/docs-drafts/{id}/review": {
       "post": {
-        "summary": "Transition a release documentation draft from DRAFT to REVIEWED",
+        "summary": "Review a release documentation draft at an exact content digest (never by one of its authors)",
         "responses": {
           "200": {
             "description": "Successful response",
@@ -16504,6 +17352,212 @@
                     },
                     "updatedAt": {
                       "type": "string"
+                    },
+                    "releaseManifestDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contentDigest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^sha256:[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "authors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "githubUserId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "githubLogin": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "githubUserId",
+                          "githubLogin"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "review": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "current": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "contentDigest",
+                            "reviewer",
+                            "reviewedAt",
+                            "current"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publication": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "contentDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "releaseManifestDigest": {
+                              "type": "string",
+                              "pattern": "^sha256:[0-9a-f]{64}$"
+                            },
+                            "targetSha": {
+                              "type": "string"
+                            },
+                            "reviewer": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reviewedAt": {
+                              "type": "string"
+                            },
+                            "publisher": {
+                              "type": "object",
+                              "properties": {
+                                "githubUserId": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "githubLogin": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "githubUserId",
+                                "githubLogin"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "publishedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "contentDigest",
+                            "releaseManifestDigest",
+                            "targetSha",
+                            "reviewer",
+                            "reviewedAt",
+                            "publisher",
+                            "publishedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishBlocked": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "review_missing",
+                              "review_for_stale_digest",
+                              "self_review_only",
+                              "changes_requested_latest",
+                              "version_not_deployed",
+                              "target_sha_mismatch",
+                              "reviewer_not_eligible",
+                              "self_review_exception_invalid"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -16520,7 +17574,13 @@
                     "contentTruncated",
                     "createdBy",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "releaseManifestDigest",
+                    "contentDigest",
+                    "authors",
+                    "review",
+                    "publication",
+                    "publishBlocked"
                   ],
                   "additionalProperties": false
                 }
@@ -16566,6 +17626,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Unprocessable entity (validation failure)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "x-permission": "docs_draft:review",
@@ -16586,7 +17656,27 @@
               "type": "string"
             }
           }
-        ]
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contentDigest": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "contentDigest"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/projects/{slug}/epics": {
@@ -29079,6 +30169,277 @@
                           },
                           "created_at": {
                             "type": "string"
+                          },
+                          "sla": {
+                            "type": "object",
+                            "properties": {
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "no_severity",
+                                  "on_track",
+                                  "due_soon",
+                                  "overdue",
+                                  "stopped"
+                                ]
+                              },
+                              "severity": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "SEV1",
+                                      "SEV2",
+                                      "SEV3",
+                                      "SEV4"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "targets": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "first_response_minutes": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "update_interval_minutes": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": [
+                                      "first_response_minutes",
+                                      "update_interval_minutes"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "first_response": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "due_at": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "target_minutes": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "pending",
+                                          "met",
+                                          "breached"
+                                        ]
+                                      },
+                                      "responded_at": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 64
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "remaining_minutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "overdue_minutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "due_at",
+                                      "target_minutes",
+                                      "status",
+                                      "responded_at",
+                                      "remaining_minutes",
+                                      "overdue_minutes"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "next_update": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "due_at": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "target_minutes": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "pending",
+                                          "breached"
+                                        ]
+                                      },
+                                      "last_response_at": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 64
+                                      },
+                                      "remaining_minutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "overdue_minutes": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "exclusiveMinimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "due_at",
+                                      "target_minutes",
+                                      "status",
+                                      "last_response_at",
+                                      "remaining_minutes",
+                                      "overdue_minutes"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "active_due_at": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "remaining_minutes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "overdue_minutes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "clock_stopped_at": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "evaluated_at": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "continuous_24x7": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "state",
+                              "severity",
+                              "targets",
+                              "first_response",
+                              "next_update",
+                              "active_due_at",
+                              "remaining_minutes",
+                              "overdue_minutes",
+                              "clock_stopped_at",
+                              "evaluated_at",
+                              "continuous_24x7"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -29098,7 +30459,8 @@
                           "evidence_consent",
                           "consent_at",
                           "status",
-                          "created_at"
+                          "created_at",
+                          "sla"
                         ],
                         "additionalProperties": false
                       }
@@ -29326,6 +30688,277 @@
                     "created_at": {
                       "type": "string"
                     },
+                    "sla": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "no_severity",
+                            "on_track",
+                            "due_soon",
+                            "overdue",
+                            "stopped"
+                          ]
+                        },
+                        "severity": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "SEV1",
+                                "SEV2",
+                                "SEV3",
+                                "SEV4"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "targets": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "first_response_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "update_interval_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "first_response_minutes",
+                                "update_interval_minutes"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "first_response": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "due_at": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "target_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "pending",
+                                    "met",
+                                    "breached"
+                                  ]
+                                },
+                                "responded_at": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 64
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "remaining_minutes": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "overdue_minutes": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "due_at",
+                                "target_minutes",
+                                "status",
+                                "responded_at",
+                                "remaining_minutes",
+                                "overdue_minutes"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "next_update": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "due_at": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "target_minutes": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "pending",
+                                    "breached"
+                                  ]
+                                },
+                                "last_response_at": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "remaining_minutes": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "overdue_minutes": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "due_at",
+                                "target_minutes",
+                                "status",
+                                "last_response_at",
+                                "remaining_minutes",
+                                "overdue_minutes"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "active_due_at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "remaining_minutes": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "overdue_minutes": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "clock_stopped_at": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "evaluated_at": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "continuous_24x7": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "severity",
+                        "targets",
+                        "first_response",
+                        "next_update",
+                        "active_due_at",
+                        "remaining_minutes",
+                        "overdue_minutes",
+                        "clock_stopped_at",
+                        "evaluated_at",
+                        "continuous_24x7"
+                      ],
+                      "additionalProperties": false
+                    },
                     "duplicateOf": {
                       "anyOf": [
                         {
@@ -29396,6 +31029,7 @@
                     "consent_at",
                     "status",
                     "created_at",
+                    "sla",
                     "duplicateOf",
                     "duplicates"
                   ],
@@ -33638,7 +35272,7 @@
     },
     "/worker-api/v1/runs/{runId}/events": {
       "post": {
-        "summary": "Append a batch of redacted run events; a resent seq is ignored, payloads over 8 KB are cut (SDK-2a)",
+        "summary": "Append a batch of redacted run events; a resent seq is ignored, payloads over 8 KB are cut (SDK-2a). sdk_agent runs: 404 unless SDK_AGENT_ENABLED; remote_coding runs: milestone codes only (RUN-PROGRESS-1)",
         "responses": {
           "200": {
             "description": "Successful response",

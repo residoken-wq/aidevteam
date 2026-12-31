@@ -69,6 +69,9 @@ const sampleProject: Project = {
 const SAMPLE_ORG_ID = "22222222-2222-4222-8222-222222222222";
 const SAMPLE_PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 
+const DIGEST = `sha256:${"d".repeat(64)}`;
+const AUTHOR_ID = 900000011;
+
 function makeDraft(overrides: Partial<DocsDraft> = {}): DocsDraft {
   return {
     id: "33333333-3333-4333-8333-333333333333",
@@ -112,9 +115,66 @@ function makeDraft(overrides: Partial<DocsDraft> = {}): DocsDraft {
     createdBy: "55555555-5555-4555-8555-555555555555",
     createdAt: "2026-12-29T02:00:00.000Z",
     updatedAt: "2026-12-29T02:00:00.000Z",
+    releaseManifestDigest: `sha256:${"b".repeat(64)}`,
+    contentDigest: DIGEST,
+    authors: [{ githubUserId: AUTHOR_ID, githubLogin: "test-author" }],
+    review: null,
+    publication: null,
+    publishBlocked: ["review_missing"],
     ...overrides,
   };
 }
+
+function makeReviewed(overrides: Partial<DocsDraft> = {}): DocsDraft {
+  return makeDraft({
+    state: "REVIEWED",
+    review: {
+      contentDigest: DIGEST,
+      reviewer: { githubUserId: 900000012, githubLogin: "test-reviewer" },
+      reviewedAt: "2026-12-30T02:00:00.000Z",
+      current: true,
+    },
+    publishBlocked: [],
+    ...overrides,
+  });
+}
+
+function makePublished(): DocsDraft {
+  const reviewed = makeReviewed();
+  return {
+    ...reviewed,
+    state: "PUBLISHED",
+    publishBlocked: null,
+    publication: {
+      version: 2,
+      contentDigest: DIGEST,
+      releaseManifestDigest: reviewed.releaseManifestDigest!,
+      targetSha: reviewed.targetSha,
+      reviewer: reviewed.review!.reviewer,
+      reviewedAt: reviewed.review!.reviewedAt,
+      publisher: { githubUserId: 900000013, githubLogin: null },
+      publishedAt: "2026-12-31T02:00:00.000Z",
+    },
+  };
+}
+
+function detailHtml(
+  draft: DocsDraft,
+  o: { viewer?: number; canReview?: boolean; canPublish?: boolean } = {},
+): string {
+  return renderToStaticMarkup(
+    createElement(DocsDraftDetailView, {
+      slug: "proj-a",
+      draft,
+      viewerGithubUserId: o.viewer ?? 900000001,
+      canReview: o.canReview ?? true,
+      canPublish: o.canPublish ?? true,
+    }),
+  );
+}
+
+const buttonTag = (html: string, testId: string) =>
+  html.match(new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`))?.[0] ?? "";
 
 describe("Project Docs Drafts UI (P9-01C)", () => {
   beforeEach(() => {
@@ -192,6 +252,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft,
+        viewerGithubUserId: 900000001,
         canReview: true,
         canPublish: false,
       }),
@@ -210,14 +271,15 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
 
   it("controls review and publish button visibility strictly by permission and state", () => {
     const draftItem = makeDraft({ state: "DRAFT" });
-    const reviewedItem = makeDraft({ state: "REVIEWED" });
-    const publishedItem = makeDraft({ state: "PUBLISHED" });
+    const reviewedItem = makeReviewed();
+    const publishedItem = makePublished();
 
     // viewer on DRAFT: no transition buttons
     const viewerDraft = renderToStaticMarkup(
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft: draftItem,
+        viewerGithubUserId: 900000001,
         canReview: false,
         canPublish: false,
       }),
@@ -230,6 +292,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft: draftItem,
+        viewerGithubUserId: 900000001,
         canReview: true,
         canPublish: false,
       }),
@@ -243,6 +306,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft: reviewedItem,
+        viewerGithubUserId: 900000001,
         canReview: true,
         canPublish: false,
       }),
@@ -256,6 +320,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft: reviewedItem,
+        viewerGithubUserId: 900000001,
         canReview: true,
         canPublish: true,
       }),
@@ -269,6 +334,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
       createElement(DocsDraftDetailView, {
         slug: "proj-a",
         draft: publishedItem,
+        viewerGithubUserId: 900000001,
         canReview: true,
         canPublish: true,
       }),
@@ -277,6 +343,57 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
     expect(adminPublished).not.toContain('data-testid="docs-draft-unapproved-banner"');
     expect(adminPublished).not.toContain('data-testid="docs-draft-review-btn"');
     expect(adminPublished).not.toContain('data-testid="docs-draft-publish-btn"');
+  });
+
+  it("shows digest, authors, reviewer and publisher (P9-05C)", () => {
+    const html = detailHtml(makePublished());
+    expect(html).toContain(DIGEST);
+    expect(html).toContain("test-author");
+    expect(html).toContain("test-reviewer");
+    expect(html).toContain("GitHub ID 900000013");
+    expect(html).toContain("phiên bản tài liệu 2");
+  });
+
+  it("disables review and publish for an author and says why (P9-05C)", () => {
+    const review = detailHtml(makeDraft(), { viewer: AUTHOR_ID });
+    expect(buttonTag(review, "docs-draft-review-btn")).toMatch(/disabled=""/);
+    expect(review).toContain("không được tự rà soát");
+    const publish = detailHtml(makeReviewed(), { viewer: AUTHOR_ID });
+    expect(buttonTag(publish, "docs-draft-publish-btn")).toMatch(/disabled=""/);
+    expect(publish).toContain("không được tự xuất bản");
+
+    // Somebody else gets working buttons and no reasons.
+    for (const [draft, id] of [
+      [makeDraft(), "docs-draft-review-btn"],
+      [makeReviewed(), "docs-draft-publish-btn"],
+    ] as const) {
+      const html = detailHtml(draft);
+      expect(buttonTag(html, id)).not.toBe("");
+      expect(buttonTag(html, id)).not.toMatch(/disabled/);
+      expect(html).not.toContain('data-testid="docs-draft-action-reasons"');
+    }
+  });
+
+  it("disables publishing while the deployment is not proven (P9-05C)", () => {
+    const html = detailHtml(makeReviewed({ publishBlocked: ["version_not_deployed"] }));
+    expect(buttonTag(html, "docs-draft-publish-btn")).toMatch(/disabled=""/);
+    expect(html).toContain("chưa có bằng chứng bản phát hành này đã được triển khai");
+  });
+
+  it("asks for a new review on legacy or changed rows, and explains a missing manifest (P9-05C)", () => {
+    for (const draft of [
+      makeDraft({ state: "REVIEWED" }),
+      makeDraft({ state: "PUBLISHED" }),
+      makeReviewed({ review: { ...makeReviewed().review!, current: false } }),
+    ]) {
+      const html = detailHtml(draft);
+      expect(html).toContain('data-testid="docs-draft-review-stale-banner"');
+      expect(html).toContain('data-testid="docs-draft-review-btn"');
+      expect(html).not.toContain('data-testid="docs-draft-publish-btn"');
+    }
+    const unbound = detailHtml(makeDraft({ contentDigest: null, releaseManifestDigest: null, publishBlocked: null }));
+    expect(buttonTag(unbound, "docs-draft-review-btn")).toMatch(/disabled=""/);
+    expect(unbound).toContain("Chưa có release manifest nào khớp");
   });
 
   it("denies project_member on list and detail pages and passes role permissions on page render", async () => {
@@ -289,7 +406,7 @@ describe("Project Docs Drafts UI (P9-01C)", () => {
     );
     expect(forbiddenHtml).toContain('data-testid="docs-drafts-forbidden"');
 
-    const draft = makeDraft({ state: "REVIEWED" });
+    const draft = makeReviewed();
     mockApiGet
       .mockResolvedValueOnce(makeMe("org_admin"))
       .mockResolvedValueOnce(sampleProject)

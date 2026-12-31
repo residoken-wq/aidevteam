@@ -1,5 +1,6 @@
 import {
   SupportAdminTicketDetailSchema,
+  SupportAdminTicketListResponseSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
   SupportTicketSeverityDecisionResponseSchema,
@@ -2295,5 +2296,228 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(remainingReopened.rowCount).toBe(1);
     expect(remainingReopened.rows[0]!.status).toBe("open");
     expect(remainingReopened.rows[0]!.closed_at).toBeNull();
+  });
+
+  it("computes ticket SLA from human SEV + published status feedback, ignores widget system messages, enforces org isolation, and omits SLA from widget (TICKET-SLA-1)", async () => {
+    const hsSla = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_sla_a1" }), FAKE_SECRET_STG),
+    );
+    const hsSla2 = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_sla_a2" }), FAKE_SECRET_STG),
+    );
+
+    const createEmbedTicket = async (token: string, title: string, description: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description })
+          .expect(201)
+      ).body as Record<string, unknown> & { id: string; conversation_id: string };
+
+    // 1. Ticket with bug + severe keywords, but NO human SEV decision yet -> no_severity (never uses suggested SEV)
+    const tNoSev = await createEmbedTicket(
+      hsSla.conversation_token,
+      "SLA test: lỗi 500 hệ thống sập",
+      "Mất dữ liệu trên production không có workaround",
+    );
+    expect(tNoSev).not.toHaveProperty("sla");
+
+    // Widget list must also omit internal SLA
+    const embedList = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsSla.conversation_token}`)
+      .expect(200);
+    for (const item of embedList.body.items as Array<Record<string, unknown>>) {
+      expect(item).not.toHaveProperty("sla");
+    }
+
+    const noSevDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(noSevDetail.sla.state).toBe("no_severity");
+    expect(noSevDetail.sla.severity).toBeNull();
+    expect(noSevDetail.sla.first_response).toBeNull();
+    expect(noSevDetail.sla.next_update).toBeNull();
+
+    // 2. Widget auto-reply (support_messages.role = 'system') must NOT count as a human SLA response
+    const autoReplyRes = await api()
+      .post("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsSla.conversation_token}`)
+      .send({ body: "Khi nào có phản hồi vậy?" })
+      .expect(201);
+    expect(autoReplyRes.body.system_message.role).toBe("system");
+
+    // Human decides SEV4 first, then overrides to SEV1 -> latest SEV1 must be used
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV4", reason: "Đánh giá ban đầu trước khi nâng mức" })
+      .expect(201);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV1", reason: "Xác nhận sự cố nghiêm trọng mức SEV1" })
+      .expect(201);
+
+    const afterWidgetMsg = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterWidgetMsg.sla.severity).toBe("SEV1");
+    expect(afterWidgetMsg.sla.targets).toEqual({
+      first_response_minutes: 15,
+      update_interval_minutes: 30,
+    });
+    expect(afterWidgetMsg.sla.state).toBe("on_track");
+    expect(afterWidgetMsg.sla.first_response?.status).toBe("pending");
+    expect(afterWidgetMsg.sla.first_response?.responded_at).toBeNull();
+    expect(afterWidgetMsg.sla.next_update).toBeNull();
+
+    // 3. Human publishes status feedback -> counts as first response, activates next_update
+    const draft = (
+      await api()
+        .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/status-feedback?locale=vi`)
+        .set("Cookie", as("maintainer_a"))
+        .expect(200)
+    ).body as { messageKind: string; draftSha256: string };
+
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/status-feedback/publish`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({
+        locale: "vi",
+        messageKind: draft.messageKind,
+        expectedDraftSha256: draft.draftSha256,
+      })
+      .expect(201);
+
+    const afterPublish = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterPublish.sla.first_response?.status).toBe("met");
+    expect(afterPublish.sla.first_response?.responded_at).not.toBeNull();
+    expect(afterPublish.sla.next_update).not.toBeNull();
+    expect(afterPublish.sla.next_update?.target_minutes).toBe(30);
+    expect(afterPublish.sla.next_update?.status).toBe("pending");
+    expect(afterPublish.sla.state).toBe("on_track");
+
+    // 4. Overdue ticket, closed/reopened clock handling, and cross-org audit isolation
+    const tOverdue = await createEmbedTicket(
+      hsSla2.conversation_token,
+      "SLA overdue ticket",
+      "Created 20 minutes ago with SEV1",
+    );
+    await pool.query(
+      "UPDATE support_tickets SET created_at = now() - interval '20 minutes' WHERE id = $1",
+      [tOverdue.id],
+    );
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV1", reason: "Xác nhận SEV1 cho ticket quá hạn" })
+      .expect(201);
+
+    // Inject a cross-org audit row with orgBId targeting tOverdue.id — must NEVER affect orgA SLA
+    await pool.query(
+      `INSERT INTO audit_events (org_id, action, target_type, target_id, metadata)
+       VALUES ($1, 'support_ticket.status_published', 'support_ticket', $2, '{}'::jsonb)`,
+      [orgBId, tOverdue.id],
+    );
+
+    const overdueDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tOverdue.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(overdueDetail.sla.state).toBe("overdue");
+    expect(overdueDetail.sla.first_response?.status).toBe("breached");
+    expect(overdueDetail.sla.first_response?.responded_at).toBeNull();
+    expect(overdueDetail.sla.next_update).toBeNull();
+
+    // Closed ticket stops clock; reopened resumes overdue
+    const tClosedMet = await createEmbedTicket(
+      hsSla2.conversation_token,
+      "SLA closed within limit",
+      "Closed before first response deadline",
+    );
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tClosedMet.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV2", reason: "Xác nhận SEV2 cho ticket đóng sớm" })
+      .expect(201);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tClosedMet.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đã xử lý ngay cho khách" })
+      .expect(200);
+
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng ticket quá hạn" })
+      .expect(200);
+
+    const stoppedList = SupportAdminTicketListResponseSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets?limit=50`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    const byId = new Map(stoppedList.items.map((item) => [item.id, item]));
+    expect(byId.get(tNoSev.id)?.sla.state).toBe("on_track");
+    expect(byId.get(tNoSev.id)?.sla.first_response?.status).toBe("met");
+    expect(byId.get(tOverdue.id)?.sla.state).toBe("stopped");
+    expect(byId.get(tOverdue.id)?.sla.first_response?.status).toBe("breached");
+    expect(byId.get(tOverdue.id)?.sla.first_response?.responded_at).toBeNull();
+    expect(byId.get(tClosedMet.id)?.sla.state).toBe("stopped");
+    expect(byId.get(tClosedMet.id)?.sla.first_response?.status).toBe("met");
+
+    // Reopen tOverdue -> clock resumes as overdue
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại ticket để kiểm tra SLA" })
+      .expect(200);
+
+    const reopenedDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tOverdue.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(reopenedDetail.sla.state).toBe("overdue");
+    expect(reopenedDetail.sla.clock_stopped_at).toBeNull();
   });
 });

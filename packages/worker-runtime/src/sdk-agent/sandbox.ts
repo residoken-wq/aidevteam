@@ -11,6 +11,7 @@ import {
   MAX_OUTPUT_BYTES,
   NETWORK_RE,
   RUN_ID_RE,
+  runDockerCleanup,
   spawnExec,
   TestSandboxConfigError,
   validateSandboxResourceLimits,
@@ -38,6 +39,8 @@ export const SDK_AGENT_CONTAINER_CONFIG_DIR = "/tmp/sdk-config";
 export const SDK_AGENT_CONTAINER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 const EXECUTABLE_PATH_RE = /^\/[A-Za-z0-9._/-]{1,300}$/;
+/** Longest wait for a killed docker CLI to exit before its container is force-removed anyway. */
+const CLI_EXIT_WAIT_MS = 5_000;
 const CONTAINER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$/;
 
 export interface SdkAgentRelayConfig {
@@ -273,6 +276,7 @@ export async function prepareSdkAgentWorktreeAccess(options: {
   env?: Record<string, string | undefined>;
   workerUid?: number;
   listDirectories?: (workspacePath: string) => string[];
+  signal?: AbortSignal;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   validateSdkAgentSandboxConfig(options.config);
   validateWorkspacePath(options.workspacePath);
@@ -292,6 +296,7 @@ export async function prepareSdkAgentWorktreeAccess(options: {
     env: options.env ?? process.env,
     setfaclPath: options.config.setfaclPath,
     listDirectories: options.listDirectories,
+    signal: options.signal,
   });
 }
 
@@ -306,12 +311,15 @@ export interface CreateSdkAgentContainerSpawnerOptions {
   hostEnv?: Record<string, string | undefined>;
   abortSignal?: AbortSignal;
   onStderr?: (redactedChunk: string) => void;
+  /** RUN-CANCEL-2: a stopped container could not be removed. `reason` never contains docker's output. */
+  onCleanupFailure?: (containerName: string, reason: string) => void;
   spawnChild?: SdkAgentSpawnChild;
   exec?: SandboxExec;
 }
 
 export interface SdkAgentContainerSpawner {
   spawnClaudeCodeProcess: SdkSpawnClaudeCodeProcess;
+  /** Stops every container still running and waits until all stopped ones are force-removed. Never rejects. */
   killActiveContainers: () => Promise<void>;
   getSpawnedContainerNames: () => string[];
 }
@@ -338,16 +346,31 @@ export function createSdkAgentContainerSpawner(
   const dockerEnvBase = buildDockerEnv(options.hostEnv ?? process.env);
   const exec = options.exec ?? spawnExec;
   const spawnChild = options.spawnChild ?? defaultSpawnChild;
-  const activeContainers = new Set<string>();
+  /** Running containers with their stop function, and the removals of the stopped ones. */
+  const activeContainers = new Map<string, () => void>();
+  const removals = new Map<string, Promise<void>>();
   const spawnedNames: string[] = [];
   let seq = 0;
 
-  const killContainer = async (containerName: string): Promise<void> => {
-    await exec([docker, "kill", containerName], {
-      env: dockerEnvBase,
-      timeoutMs: 30_000,
-      onTimeout: async () => undefined,
-    }).catch(() => undefined);
+  /**
+   * RUN-CANCEL-2, same order as the test sandbox: `docker kill` may find nothing while `docker run` is still creating
+   * the container, so once the CLI has exited (it sends no further request) the same name is force-removed.
+   */
+  const removeContainer = async (containerName: string, cliExited: Promise<void>): Promise<void> => {
+    await runDockerCleanup(exec, docker, dockerEnvBase, ["kill", containerName]);
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLI_EXIT_WAIT_MS);
+    });
+    await Promise.race([cliExited, waited]);
+    clearTimeout(timer);
+    const failure = await runDockerCleanup(exec, docker, dockerEnvBase, ["rm", "--force", containerName]);
+    if (failure === null) return;
+    try {
+      options.onCleanupFailure?.(containerName, failure);
+    } catch {
+      // Reporting must never mask the run outcome.
+    }
   };
 
   const spawnClaudeCodeProcess: SdkSpawnClaudeCodeProcess = (spawnOpts: SdkSpawnOptions): SdkSpawnedProcess => {
@@ -355,6 +378,10 @@ export function createSdkAgentContainerSpawner(
       throw new TestSandboxConfigError(
         `refusing unexpected sdk agent command "${spawnOpts.command}"; expected "${executablePath}"`,
       );
+    }
+
+    if (spawnOpts.signal.aborted || options.abortSignal?.aborted) {
+      throw new Error("run aborted before the sdk agent container started");
     }
 
     seq += 1;
@@ -375,20 +402,21 @@ export function createSdkAgentContainerSpawner(
       windowsHide: true,
     });
 
-    activeContainers.add(containerName);
     spawnedNames.push(containerName);
 
     const emitter = new EventEmitter();
     let killed = false;
     let closed = false;
     let stderrBytes = 0;
-    let killIssued = false;
+    let cliExited: () => void = () => undefined;
+    const cliExit = new Promise<void>((resolve) => {
+      cliExited = resolve;
+    });
 
     const terminateContainer = (signal: NodeJS.Signals = "SIGKILL"): boolean => {
       killed = true;
-      if (!killIssued && !closed) {
-        killIssued = true;
-        void killContainer(containerName);
+      if (!closed && !removals.has(containerName)) {
+        removals.set(containerName, removeContainer(containerName, cliExit));
       }
       try {
         return child.kill(signal);
@@ -397,6 +425,8 @@ export function createSdkAgentContainerSpawner(
       }
     };
 
+    activeContainers.set(containerName, () => terminateContainer());
+
     const timeoutTimer = setTimeout(() => {
       terminateContainer("SIGKILL");
     }, options.config.timeoutMs);
@@ -404,18 +434,8 @@ export function createSdkAgentContainerSpawner(
     const onSignalAbort = () => {
       terminateContainer("SIGKILL");
     };
-    if (spawnOpts.signal.aborted) {
-      onSignalAbort();
-    } else {
-      spawnOpts.signal.addEventListener("abort", onSignalAbort, { once: true });
-    }
-    if (options.abortSignal) {
-      if (options.abortSignal.aborted) {
-        onSignalAbort();
-      } else {
-        options.abortSignal.addEventListener("abort", onSignalAbort, { once: true });
-      }
-    }
+    spawnOpts.signal.addEventListener("abort", onSignalAbort, { once: true });
+    options.abortSignal?.addEventListener("abort", onSignalAbort, { once: true });
 
     child.stderr.on("data", (chunk: Buffer | string) => {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
@@ -429,11 +449,14 @@ export function createSdkAgentContainerSpawner(
     });
 
     child.on("error", (err) => {
+      // The CLI could not be started: no "exit" event follows.
+      cliExited();
       emitter.emit("error", err);
     });
 
     child.on("exit", (code, sig) => {
       closed = true;
+      cliExited();
       activeContainers.delete(containerName);
       clearTimeout(timeoutTimer);
       spawnOpts.signal.removeEventListener("abort", onSignalAbort);
@@ -480,8 +503,8 @@ export function createSdkAgentContainerSpawner(
   return {
     spawnClaudeCodeProcess,
     killActiveContainers: async () => {
-      const names = [...activeContainers];
-      await Promise.all(names.map((n) => killContainer(n)));
+      for (const stop of activeContainers.values()) stop();
+      await Promise.all(removals.values());
     },
     getSpawnedContainerNames: () => [...spawnedNames],
   };

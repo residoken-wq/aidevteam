@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AUDIT_SEAL_LOCK_KEY, sealAuditTables } from "../../src/audit-seal";
 import { AUDIT_SEAL_SOURCES, canonSpec, computeRowsDigest, KNOWN_CANON_VERSIONS } from "../../src/audit-seal-canon";
-import { migrateDown, migrateUp } from "../../src/migrate";
+import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
 import {
   addApproval,
   addEvent,
@@ -65,11 +65,15 @@ describe("audit sealing (P1-08D)", { timeout: 120_000 }, () => {
     await addFullEvent(pool, f);
     await sealAt(pool, 0);
     const before = await pool.query("SELECT e.*, e.metadata::text AS m, e.occurred_at::text AS t FROM audit_events e");
-    expect(await migrateDown(pool, 1)).toEqual(["0065"]);
+    // Later migrations are rolled back first, so this test does not depend on 0065 being the newest one.
+    const versions = loadMigrations().map((m) => m.version);
+    const fromSeal = versions.slice(versions.indexOf("0065"));
+    expect(fromSeal[0]).toBe("0065");
+    expect(await migrateDown(pool, fromSeal.length)).toEqual([...fromSeal].reverse());
     expect(await tableNames(pool)).not.toContain("audit_seals");
     const after = await pool.query("SELECT e.*, e.metadata::text AS m, e.occurred_at::text AS t FROM audit_events e");
     expect(after.rows).toEqual(before.rows);
-    expect(await migrateUp(pool)).toEqual(["0065"]);
+    expect(await migrateUp(pool)).toEqual(fromSeal);
     expect(await sealAt(pool, 1)).toMatchObject({ seals: 1, rows: 1 });
   });
 

@@ -356,6 +356,10 @@ async function assertBasicA11y(page, path) {
       assert.match(await ticketRow.innerText(), /Lỗi \(bug\)/);
       assert.match(await ticketRow.innerText(), /1\.0\.0/);
 
+      const listSlaBadge = adminPage.getByTestId(`ticket-sla-badge-${createdTicketId}`);
+      await listSlaBadge.waitFor();
+      assert.match(await listSlaBadge.innerText(), /Chưa có SEV nên chưa tính SLA/);
+
       const listHtml = await adminPage.content();
       assert.equal(listHtml.includes(FULL_TENANT_HASH), false, "list HTML must not expose full tenant_hash");
       assert.equal(listHtml.includes(FULL_END_USER_REF), false, "list HTML must not expose full end_user_ref");
@@ -365,6 +369,9 @@ async function assertBasicA11y(page, path) {
       await assertBasicA11y(adminPage, `/support/${PROJECT_SLUG}/tickets/${createdTicketId}`);
 
       await adminPage.getByTestId("ticket-pii-note").waitFor();
+      const detailSlaBadge = adminPage.getByTestId("ticket-sla-badge");
+      await detailSlaBadge.waitFor();
+      assert.match(await detailSlaBadge.innerText(), /Chưa có SEV nên chưa tính SLA/);
       assert.equal((await adminPage.getByTestId("ticket-tenant-short").innerText()).trim(), "a1b2c3d4…");
       assert.equal((await adminPage.getByTestId("ticket-end-user-short").innerText()).trim(), "usr_e2e_…");
 
