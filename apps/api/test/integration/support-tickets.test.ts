@@ -1968,7 +1968,22 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
       [prodBId],
     );
-    const stgPkB = existingEnvB.rows[0]!.publishable_key_id;
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
     const hsB = await handshake(
       stgPkB,
       signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_status_b1" }), FAKE_SECRET_STG),
@@ -2536,7 +2551,22 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
       [prodBId],
     );
-    const stgPkB = existingEnvB.rows[0]!.publishable_key_id;
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
     const hsB = await handshake(
       stgPkB,
       signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_hotfix_b1" }), FAKE_SECRET_STG),
@@ -2961,7 +2991,22 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
       [prodBId],
     );
-    const stgPkB = existingEnvB.rows[0]!.publishable_key_id;
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
     const hsB = await handshake(
       stgPkB,
       signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_fix_b1" }), FAKE_SECRET_STG),
