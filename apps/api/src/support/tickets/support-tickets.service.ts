@@ -867,6 +867,7 @@ export class SupportTicketsService {
       bundle,
       linked_task: linkedTask,
       severity_decision: severityDecision,
+      support_answer_enabled: Boolean(this.config.supportAnswer?.enabled),
       requiresHuman: true,
     });
   }

@@ -10,7 +10,7 @@ export interface ReserveBudgetParams {
   orgId: string;
   provider: string;
   model: string;
-  purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review" | "sdk_agent" | "docs_draft";
+  purpose: "manager_plan" | "manager_review" | "coding_patch" | "pr_review" | "sdk_agent" | "docs_draft" | "support_answer";
   reserveUsdMicros: number;
   monthlyBudgetUsd: number;
   defaultBudgetOrg?: string | null;

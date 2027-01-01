@@ -258,6 +258,10 @@ import {
   SupportTicketStatusFeedbackQuerySchema,
   SupportTicketStatusFeedbackResponseSchema,
 } from "./support-status-feedback";
+import {
+  SupportAnswerSuggestRequestSchema,
+  SupportAnswerSuggestResponseSchema,
+} from "./support-answer";
 import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
 import {
   SupportTicketTaskCreateResponseSchema,
@@ -2700,6 +2704,23 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
       422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/answer-suggestion",
+    summary: "Generate an AI KB answer suggestion for a support ticket using approved KB excerpts only (org_admin or maintainer with task:write, disabled by default, audited)",
+    permission: "support_ticket:read",
+    request: SupportAnswerSuggestRequestSchema,
+    responses: {
+      200: SupportAnswerSuggestResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+      503: ErrorResponseSchema,
     },
   },
   {

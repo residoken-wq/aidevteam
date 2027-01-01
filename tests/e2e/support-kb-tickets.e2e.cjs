@@ -384,6 +384,11 @@ async function assertBasicA11y(page, path) {
       const detailHtml = await adminPage.content();
       assert.equal(detailHtml.includes(FULL_TENANT_HASH), false, "detail HTML must not expose full tenant_hash");
       assert.equal(detailHtml.includes(FULL_END_USER_REF), false, "detail HTML must not expose full end_user_ref");
+      assert.equal(
+        await adminPage.getByTestId("support-answer-section").count(),
+        0,
+        "support answer suggestion block must be hidden when SUPPORT_ANSWER_ENABLED is off",
+      );
       assert.equal(xssAlerted, false, "No XSS alert should have fired on tickets pages");
     });
 

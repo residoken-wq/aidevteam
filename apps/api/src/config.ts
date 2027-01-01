@@ -1025,6 +1025,11 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  SUPPORT_ANSWER_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  SUPPORT_ANSWER_MAX_TOKENS: boundedIntEnvSchema("SUPPORT_ANSWER_MAX_TOKENS", 1024, 128, 4096),
   DOCS_DRAFT_ENABLED: z
     .string()
     .optional()
@@ -1309,6 +1314,10 @@ export interface AppConfig {
   supportEvidenceConnectors?: {
     enabled: boolean;
   };
+  supportAnswer?: {
+    enabled: boolean;
+    maxTokens: number;
+  };
   docsDraft?: {
     enabled: boolean;
     maxTokens: number;
@@ -1418,6 +1427,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     },
     supportEvidenceConnectors: {
       enabled: e.SUPPORT_EVIDENCE_CONNECTORS_ENABLED ?? false,
+    },
+    supportAnswer: {
+      enabled: e.SUPPORT_ANSWER_ENABLED ?? false,
+      maxTokens: e.SUPPORT_ANSWER_MAX_TOKENS,
     },
     docsDraft: {
       enabled: e.DOCS_DRAFT_ENABLED ?? false,

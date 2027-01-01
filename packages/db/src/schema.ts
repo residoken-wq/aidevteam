@@ -895,7 +895,7 @@ export const providerUsage = pgTable(
     }),
     // GEM-2 (migration 0061): Gemini usage is recorded and budgeted next to Anthropic.
     check("provider_usage_provider_check", sql`${t.provider} IN ('anthropic', 'google')`),
-    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft')`),
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft', 'support_answer')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
     index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
     index("provider_usage_provider_account_created_at_idx")

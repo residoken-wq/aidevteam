@@ -41,6 +41,10 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(403, { message: "docs_draft_disabled", reason: "flag_disabled" })).toMatch(
       /DOCS_DRAFT_ENABLED=false/,
     );
+    expect(apiErrorMessage(403, { message: "support_answer_disabled", reason: "flag_disabled" })).toMatch(
+      /SUPPORT_ANSWER_ENABLED=false/,
+    );
+    expect(apiErrorMessage(409, { message: "kb_source_changed" })).toMatch(/lưu trữ hoặc thay đổi/);
     expect(apiErrorMessage(503, { message: "model_pricing_missing", reason: "model_pricing_missing" })).toMatch(
       /đơn giá/,
     );

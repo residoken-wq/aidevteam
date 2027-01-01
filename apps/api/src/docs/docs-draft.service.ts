@@ -59,7 +59,7 @@ import {
   reserveProviderBudget,
 } from "../providers/budget";
 import {
-  resolveCodingProviderKey,
+  resolveOrgAnthropicKey,
   type ProviderSecretResolverDeps,
   type ResolvedProviderKey,
 } from "../providers/provider-secret-resolver";
@@ -927,132 +927,33 @@ export class DocsDraftService {
     actor: DocsDraftActor,
     requestedAccountId: string | null,
   ): Promise<ResolvedProviderKey> {
-    const resolverDeps: ProviderSecretResolverDeps | undefined =
-      this.secretResolverDeps?.kekStore ||
-      this.secretResolverDeps?.kekConfig ||
-      this.secretResolverDeps?.env ||
-      !this.config.providerSecretKek
-        ? this.secretResolverDeps
-        : { ...this.secretResolverDeps, kekConfig: this.config.providerSecretKek };
-
-    if (requestedAccountId !== null) {
-      const acctRes = await this.pool.query<{
-        id: string;
-        provider: string;
-        usage_mode: string;
-        license_status: string;
-        archived_at: Date | null;
-      }>(
-        `SELECT id, provider, usage_mode, license_status, archived_at
-           FROM provider_accounts
-          WHERE id = $1 AND org_id = $2`,
-        [requestedAccountId, orgId],
-      );
-      const acct = acctRes.rows[0];
-      if (!acct || acct.provider !== "anthropic" || acct.archived_at !== null || acct.license_status !== "approved") {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
-      if (acct.usage_mode !== "api") {
-        await this.auditRejected(orgId, actor, "provider_usage_mode_assisted");
-        throw new ForbiddenException({
-          statusCode: 403,
-          message: "provider_usage_mode_assisted",
-          reason: "provider_usage_mode_assisted",
-        });
-      }
-      try {
-        return await resolveCodingProviderKey(
-          this.pool,
-          {
-            orgId,
-            providerAccountId: acct.id,
-            defaultApiKey: null,
-            defaultBudgetOrg: null,
-          },
-          resolverDeps,
-        );
-      } catch {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
-    }
-
-    // No explicit providerAccountId: look up org's own Anthropic accounts first (never cross-org).
-    const orgAccts = await this.pool.query<{
-      id: string;
-      usage_mode: string;
-      license_status: string;
-      secret_ref: string | null;
-    }>(
-      `SELECT id, usage_mode, license_status, secret_ref
-         FROM provider_accounts
-        WHERE org_id = $1 AND provider = 'anthropic' AND archived_at IS NULL
-        ORDER BY (usage_mode = 'api') DESC, created_at ASC`,
-      [orgId],
+    const result = await resolveOrgAnthropicKey(
+      this.pool,
+      {
+        orgId,
+        requestedAccountId,
+        defaultApiKey: this.config.claudeManager.apiKey,
+        defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
+        kekConfig: this.config.providerSecretKek,
+      },
+      this.secretResolverDeps,
     );
-
-    const usableApiAcct = orgAccts.rows.find(
-      (a) => a.usage_mode === "api" && a.license_status === "approved" && a.secret_ref !== null,
-    );
-    if (usableApiAcct) {
-      try {
-        return await resolveCodingProviderKey(
-          this.pool,
-          {
-            orgId,
-            providerAccountId: usableApiAcct.id,
-            defaultApiKey: null,
-            defaultBudgetOrg: null,
-          },
-          resolverDeps,
-        );
-      } catch {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
+    if (result.ok) {
+      return result.resolved;
     }
-
-    if (orgAccts.rows.some((a) => a.usage_mode !== "api")) {
-      await this.auditRejected(orgId, actor, "provider_usage_mode_assisted");
+    await this.auditRejected(orgId, actor, result.reason);
+    if (result.reason === "provider_usage_mode_assisted") {
       throw new ForbiddenException({
         statusCode: 403,
         message: "provider_usage_mode_assisted",
         reason: "provider_usage_mode_assisted",
       });
     }
-
-    try {
-      return await resolveCodingProviderKey(
-        this.pool,
-        {
-          orgId,
-          providerAccountId: null,
-          defaultApiKey: this.config.claudeManager.apiKey,
-          defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
-        },
-        resolverDeps,
-      );
-    } catch {
-      await this.auditRejected(orgId, actor, "provider_key_unavailable");
-      throw new UnprocessableEntityException({
-        statusCode: 422,
-        message: "provider_key_unavailable",
-        reason: "provider_key_unavailable",
-      });
-    }
+    throw new UnprocessableEntityException({
+      statusCode: 422,
+      message: "provider_key_unavailable",
+      reason: "provider_key_unavailable",
+    });
   }
 
   /**

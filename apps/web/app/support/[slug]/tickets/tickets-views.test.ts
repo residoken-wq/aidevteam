@@ -9,6 +9,7 @@ import {
   type SupportProduct,
   type SupportTicketEvidenceLink,
   type SupportTicketFixVerificationGetResponse,
+  type SupportAnswerSuggestResponse,
   type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -35,6 +36,12 @@ vi.mock("../../../../lib/server-api", async (importOriginal) => {
 });
 
 import SupportTicketDetailPage from "./[ticketId]/page";
+import {
+  AnswerSuggestionPanel,
+  copySupportAnswerText,
+  formatSupportAnswerError,
+  requestSupportAnswerSuggestion,
+} from "./answer-suggestion-panel";
 import {
   DUPLICATE_POLICY_NOTE,
   DuplicateSuggestionsSection,
@@ -2136,6 +2143,207 @@ describe("Severity decision UI (P8-09B)", () => {
       expect(html).toContain('data-testid="ticket-fix-verification-section"');
       expect(html).toContain('data-testid="fix-verification-confirm-btn"');
       expect(html).toContain("1.4.0");
+    });
+  });
+
+  describe("AnswerSuggestionPanel (P8-03B)", () => {
+    it("is hidden when supportAnswerEnabled is false or canSuggestAnswer is false", () => {
+      const disabledHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          supportAnswerEnabled: false,
+          canSuggestAnswer: true,
+        }),
+      );
+      expect(disabledHtml).not.toContain('data-testid="support-answer-section"');
+
+      const noPermHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          supportAnswerEnabled: true,
+          canSuggestAnswer: false,
+        }),
+      );
+      expect(noPermHtml).not.toContain('data-testid="support-answer-section"');
+    });
+
+    it("renders form prefilled with ticket title, warning disclaimer, and no Send button when enabled and permitted", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: plainTicket,
+          supportAnswerEnabled: true,
+          canSuggestAnswer: true,
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-section"');
+      expect(html).toContain("Gợi ý trả lời từ tài liệu");
+      expect(html).toContain("Gợi ý do AI soạn, cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.");
+      expect(html).toContain(plainTicket.title);
+      expect(html).toContain("Soạn gợi ý");
+      expect(html).not.toContain(">Gửi<");
+      expect(html).not.toContain(">Send<");
+    });
+
+    it("renders suggested answer as plain text (escapes HTML/script), citations with sha256, and copy button", () => {
+      const suggested: SupportAnswerSuggestResponse = {
+        status: "suggested",
+        answer: 'Vào **Cài đặt** <script>alert("xss")</script> để đặt lại.',
+        citations: [
+          {
+            doc_key: "kb-reset",
+            revision: 3,
+            title: "Hướng dẫn đặt lại <b>mật khẩu</b>",
+            content_sha256: "a".repeat(64),
+          },
+        ],
+        requiresHuman: true,
+      };
+      const html = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialResult: suggested,
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-result"');
+      expect(html).toContain('data-testid="support-answer-text"');
+      expect(html).toContain('data-testid="support-answer-copy"');
+      expect(html).toContain("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;");
+      expect(html).toContain("&lt;b&gt;mật khẩu&lt;/b&gt;");
+      expect(html).not.toContain("<script>");
+      expect(html).not.toContain("<b>mật khẩu</b>");
+      expect(html).toContain("kb-reset");
+      expect(html).toContain("rev 3");
+      expect(html).toContain("a".repeat(64));
+      expect(html).not.toContain("dangerouslySetInnerHTML");
+
+      const panelSrc = fs.readFileSync(path.resolve(__dirname, "answer-suggestion-panel.tsx"), "utf-8");
+      expect(panelSrc).not.toContain("dangerouslySetInnerHTML");
+    });
+
+    it("renders no_source, budget-exceeded, and unconfigured states clearly", () => {
+      const noSourceHtml = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialResult: { status: "no_source" },
+        }),
+      );
+      expect(noSourceHtml).toContain('data-testid="support-answer-no-source"');
+
+      const budgetMsg = formatSupportAnswerError(429, { message: "org_budget_exceeded" });
+      expect(budgetMsg).toMatch(/vượt hạn mức/);
+      const budgetHtml = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialError: budgetMsg,
+        }),
+      );
+      expect(budgetHtml).toContain('data-testid="support-answer-error"');
+      expect(budgetHtml).toContain("vượt hạn mức");
+
+      expect(formatSupportAnswerError(422, { message: "org_budget_not_configured" })).toMatch(
+        /chưa được cấu hình ngân sách/,
+      );
+      expect(formatSupportAnswerError(422, { message: "provider_key_unavailable" })).toMatch(
+        /Chưa cấu hình.*Anthropic/,
+      );
+      expect(formatSupportAnswerError(403, { message: "support_answer_disabled", reason: "flag_disabled" })).toMatch(
+        /SUPPORT_ANSWER_ENABLED=false/,
+      );
+      expect(formatSupportAnswerError(409, { message: "kb_source_changed" })).toMatch(/lưu trữ hoặc thay đổi/);
+    });
+
+    it("calls POST .../answer-suggestion and copies plain answer text", async () => {
+      const okPayload: SupportAnswerSuggestResponse = {
+        status: "suggested",
+        answer: "Kiểm tra mục Cài đặt.",
+        citations: [
+          {
+            doc_key: "kb-settings",
+            revision: 1,
+            title: "Cài đặt",
+            content_sha256: "b".repeat(64),
+          },
+        ],
+        requiresHuman: true,
+      };
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => okPayload,
+      });
+
+      const res = await requestSupportAnswerSuggestion(
+        sampleProduct.id,
+        sampleTicket.id,
+        { query: "Cài đặt ở đâu?", locale: "vi" },
+        mockFetch as unknown as typeof fetch,
+      );
+      expect(res).toEqual({ ok: true, data: okPayload });
+      expect(mockFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/answer-suggestion`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ query: "Cài đặt ở đâu?", locale: "vi" }),
+        },
+      );
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ message: "org_budget_exceeded" }),
+      });
+      const errRes = await requestSupportAnswerSuggestion(
+        sampleProduct.id,
+        sampleTicket.id,
+        { query: "test", locale: "en" },
+        errFetch as unknown as typeof fetch,
+      );
+      expect(errRes.ok).toBe(false);
+      if (!errRes.ok) expect(errRes.error).toMatch(/vượt hạn mức/);
+
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      expect(await copySupportAnswerText("Plain answer", { writeText })).toBe(true);
+      expect(writeText).toHaveBeenCalledWith("Plain answer");
+      expect(await copySupportAnswerText("Plain answer", undefined)).toBe(false);
+    });
+
+    it("reads support_answer_enabled from suggestions on SupportTicketDetailPage", async () => {
+      const enabledSuggestions: SupportTicketSuggestionsResponse = {
+        ...suggestionsFor(plainTicket),
+        support_answer_enabled: true,
+      };
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(plainTicket)
+        .mockResolvedValueOnce(enabledSuggestions)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: plainTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-section"');
     });
   });
 });
