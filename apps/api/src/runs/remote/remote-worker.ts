@@ -3,6 +3,7 @@ import {
   redact,
   type CodingPatchInput,
   type CodingPatchProposal,
+  RUN_MILESTONE_EVENT_KIND,
   type RunEventKind,
   type RunStatus,
   type WorkerApiClaimedRun,
@@ -47,6 +48,8 @@ type WorkerApiPort = Pick<
   WorkerApiClient,
   "register" | "heartbeat" | "stop" | "claim" | "complete" | "repoToken" | "proposePatch" | "pullRequest"
 >;
+
+type CodingWorkerApiPort = WorkerApiPort & Pick<WorkerApiClient, "appendRunEvents">;
 
 type SdkWorkerApiPort = WorkerApiPort &
   Pick<WorkerApiClient, "createToolApproval" | "waitToolApproval" | "appendRunEvents">;
@@ -319,8 +322,33 @@ function buildRemotePublish(
     } catch {
       throw new RemoteRunError("publish_push_failed");
     }
+    target.onPushed?.();
     target.signal?.throwIfAborted();
     return client.pullRequest(held, { branch: target.branch, headSha: target.headSha, summary: target.summary.slice(0, 2000) });
+  };
+}
+
+/**
+ * RUN-PROGRESS-1: sends milestones one at a time in the background. A failed one is dropped, never retried. Nothing is
+ * sent after an abort or after `complete()` (the run is then no longer held); Control Center also refuses it.
+ */
+function buildMilestoneSender(
+  queue: RemoteRunQueue,
+  client: CodingWorkerApiPort,
+): NonNullable<CodingRunnerOptions["milestones"]> {
+  return (runId, signal) => {
+    let seq = 0;
+    let sending = Promise.resolve();
+    return (payload) => {
+      seq += 1;
+      const event = { seq, kind: RUN_MILESTONE_EVENT_KIND, payload } as const;
+      sending = sending
+        .then(async () => {
+          if (signal?.aborted) return;
+          await client.appendRunEvents(queue.held(runId), [event], signal);
+        })
+        .catch(() => undefined);
+    };
   };
 }
 
@@ -330,7 +358,7 @@ function buildRemotePublish(
  */
 export function createRemoteCodingRunner(
   queue: RemoteRunQueue,
-  client: WorkerApiPort,
+  client: CodingWorkerApiPort,
   options: RemoteCodingRunnerOptions,
 ): CodingRunner {
   const proposer: CodingPatchProposer = {
@@ -354,6 +382,7 @@ export function createRemoteCodingRunner(
     loadContext: async (runId) => queue.context(runId),
     runTests: options.runTests,
     onWorkspaceCleanup: (evidence) => queue.recordCleanupEvidence(evidence),
+    milestones: buildMilestoneSender(queue, client),
     syncRepo: buildRemoteSyncRepo(queue, client, options),
     publish: buildRemotePublish(queue, client, options),
   });
