@@ -101,6 +101,7 @@ jobs:
           bash tests/deploy/test_smoke.sh
           bash tests/deploy/test_release.sh
           bash tests/deploy/test_release_prepare.sh
+          bash tests/deploy/test_release_prepare_gate.sh
           bash tests/deploy/test_release_run.sh
           bash tests/deploy/test_runner.sh
           bash tests/deploy/test_remote_worker.sh
