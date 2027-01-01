@@ -23,7 +23,7 @@ export function RunDetail({
   run: Run;
   canCancel: boolean;
   patchProposals?: RunPatchProposal[];
-  /** SDK-2a: live agent panel (timeline + approval queue), only for sdk_agent runs. */
+  /** SDK-2a: live panel: timeline + approval queue for sdk_agent runs, milestones for remote_coding runs. */
   agent?: ReactNode;
   /** MO-16C: assisted run brief + PR link panel. */
   assisted?: ReactNode;

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import type { INestApplication } from "@nestjs/common";
 import { canonicalContractSha256, type CodingPatchInput, type TaskContract } from "@aidevteam/contracts";
 import { createPool, migrateUp, seed, type Pool } from "@aidevteam/db";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import { runBranchName } from "../../src/runs/coding-runner";
@@ -206,6 +206,15 @@ afterAll(async () => {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+async function storedEvents(runId: string) {
+  return (
+    await pool.query<{ kind: string; payload_redacted: Record<string, unknown> }>(
+      "SELECT kind, payload_redacted FROM run_events WHERE run_id = $1 ORDER BY seq",
+      [runId],
+    )
+  ).rows;
+}
+
 describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
   it("mirrors, proposes, commits, pushes the run branch and opens a draft PR through the Worker API", async () => {
     const mainBefore = git(origin, "rev-parse", "refs/heads/main");
@@ -241,6 +250,10 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
         "worker_api.pull_request_opened",
       ]),
     );
+    // RUN-PROGRESS-1: stored with SDK_AGENT_ENABLED off; the contract has no test commands.
+    expect(await storedEvents(runId)).toEqual(
+      ["repo_prepared", "agent_started", "patch_ready", "push_done"].map((milestone) => ({ kind: "turn", payload_redacted: { milestone } })),
+    );
   });
 
   it("fails the run without calling Claude when the contract is not approved", async () => {
@@ -257,6 +270,8 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
     const prsBefore = prPayloads.length;
     let release: () => void = () => undefined;
     onPropose = async () => {
+      // Milestones are sent in the background and dropped after the abort: wait for both before cancelling.
+      await vi.waitFor(async () => expect(await storedEvents(runId)).toHaveLength(2), { timeout: 10_000 });
       await pool.query("UPDATE agent_runs SET status = 'CANCELLED', finished_at = now() WHERE id = $1", [runId]);
       // The model call outlives the cancel, as a real one would; only the abort lets the worker drain in time.
       await new Promise<void>((resolve) => {
@@ -275,6 +290,7 @@ describe("remote worker end to end (D6-4c)", { timeout: 120_000 }, () => {
       await pool.query<{ status: string; output_summary: string | null }>("SELECT status, output_summary FROM agent_runs WHERE id = $1", [runId])
     ).rows[0]!;
     expect(row).toEqual({ status: "CANCELLED", output_summary: null });
+    expect((await storedEvents(runId)).map((e) => e.payload_redacted.milestone)).toEqual(["repo_prepared", "agent_started"]);
     expect(prPayloads).toHaveLength(prsBefore);
     expect(() => git(origin, "rev-parse", "--verify", "--quiet", `refs/heads/${runBranchName(num, title, runId)}`)).toThrow();
   });

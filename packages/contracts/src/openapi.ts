@@ -2287,7 +2287,7 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "POST",
     path: "/worker-api/v1/runs/{runId}/events",
-    summary: "Append a batch of redacted run events; a resent seq is ignored, payloads over 8 KB are cut (SDK-2a)",
+    summary: "Append a batch of redacted run events; a resent seq is ignored, payloads over 8 KB are cut (SDK-2a). sdk_agent runs: 404 unless SDK_AGENT_ENABLED; remote_coding runs: milestone codes only (RUN-PROGRESS-1)",
     permission: "public",
     headers: [{ name: "Authorization", in: "header", required: true, schema: { type: "string" } }],
     request: WorkerApiRunEventsRequestSchema,
