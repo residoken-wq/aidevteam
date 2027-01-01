@@ -55,6 +55,17 @@ reset_vps
 out="$(FAKE_MIG='0047|fake_first' run_prepare)"; rc=$?
 expect "migration already applied stops" 1 "$rc" "$out" "STOP A6 database is at 0047|fake_first"
 
+# 4b. PostgreSQL older than 14 (migration 0065 needs multiranges), or an unreadable version
+for bad in 130018 "" "16.4"; do
+  reset_vps
+  out="$(FAKE_PG_NUM="${bad:- }" run_prepare)"; rc=$?
+  expect "server_version_num '$bad' stops" 1 "$rc" "$out" "STOP A6" "server_version_num"
+  [ ! -e "$STATE/$VERSION.state" ] && pass "no state written for '$bad'" || fail "state written for '$bad'"
+done
+reset_vps
+out="$(FAKE_PG_NUM=140000 run_prepare)"; rc=$?
+expect "PostgreSQL 14.0 accepted" 0 "$rc" "$out" "OK   A6"
+
 # 5. changed deploy script
 reset_vps
 echo "# changed on VPS" >> "$OPT/deploy.sh"

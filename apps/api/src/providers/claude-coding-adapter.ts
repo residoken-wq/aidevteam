@@ -55,6 +55,32 @@ export interface CodingProposeOptions {
   model?: string | null;
 }
 
+/**
+ * Reads a run's `provider_account_id` and `model`. When `agent_config_version_id` is recorded
+ * (captured at claim), both values come strictly from `agent_config_versions` (including NULL)
+ * rather than falling back to the mutable `agents` row.
+ */
+export async function loadRunAgentConfig(
+  pool: Pool,
+  orgId: string,
+  runId: string,
+): Promise<{ providerAccountId: string | null; model: string | null }> {
+  const r = await pool.query<{ provider_account_id: string | null; model: string | null }>(
+    `SELECT CASE WHEN r.agent_config_version_id IS NOT NULL THEN v.provider_account_id ELSE a.provider_account_id END AS provider_account_id,
+            CASE WHEN r.agent_config_version_id IS NOT NULL THEN v.model ELSE a.model END AS model
+       FROM agent_runs r
+       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
+       LEFT JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
+       LEFT JOIN agent_config_versions v ON v.id = r.agent_config_version_id AND v.org_id = r.org_id
+      WHERE r.id = $1 AND r.org_id = $2`,
+    [runId, orgId],
+  );
+  return {
+    providerAccountId: r.rows[0]?.provider_account_id ?? null,
+    model: r.rows[0]?.model ?? null,
+  };
+}
+
 export interface ClaudeCodingAdapterOptions {
   client?: ClaudeClientInterface;
   clientFactory?: (apiKey: string) => ClaudeClientInterface;
@@ -145,16 +171,9 @@ export class ClaudeCodingAdapter implements ProviderAdapter {
       idempotencyKey = optionsOrRunId.idempotencyKey ?? null;
       agentModel = optionsOrRunId.model ?? null;
     } else if (typeof optionsOrRunId === "string" && /^[0-9a-f-]{36}$/i.test(optionsOrRunId)) {
-      const acctRes = await this.pool.query<{ provider_account_id: string | null; model: string | null }>(
-        `SELECT a.provider_account_id, a.model
-           FROM agent_runs r
-           JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
-           JOIN agents a ON a.id = t.agent_id AND a.org_id = t.org_id
-          WHERE r.id = $1 AND r.org_id = $2`,
-        [optionsOrRunId, orgId],
-      );
-      providerAccountId = acctRes.rows[0]?.provider_account_id ?? null;
-      agentModel = acctRes.rows[0]?.model ?? null;
+      const runConfig = await loadRunAgentConfig(this.pool, orgId, optionsOrRunId);
+      providerAccountId = runConfig.providerAccountId;
+      agentModel = runConfig.model;
     }
 
     // AGT-1: the agent's model, else the configured default. A model outside the allowlist fails the run;
