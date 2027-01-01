@@ -103,6 +103,7 @@ function makeGateInput(overrides: Partial<EvaluateDeployGateInput> = {}): Evalua
       ],
     },
     receipts: [makeReceipt()],
+    receiptChecks: { deployedReceiptIds: [], allowlistedApproverIds: [OWNER_ID, OTHER_USER_ID] },
     train: {
       trainDate: TRAIN_DATE,
       trainWindow: "09:00",
