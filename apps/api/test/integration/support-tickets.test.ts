@@ -3649,4 +3649,328 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       }
     }
   });
+
+  it("requires a newer deployment_records.seq to re-confirm fixed after a ticket is reopened (TICKET-REOPEN-1)", async () => {
+    const hsReopen = await handshake(
+      prdPkA1,
+      signIdentityToken(validClaims({ env: "production", sub: "usr_reopen_prd_a1" }), FAKE_SECRET_PRD),
+    );
+
+    const createBug = async (title: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${hsReopen.conversation_token}`)
+          .send({ kind: "bug", title, description: `${title} description` })
+          .expect(201)
+      ).body as { id: string };
+
+    const projA1Id = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-erp'", [orgAId])
+    ).rows[0]!.id;
+    const prdEnvA1Id = (
+      await pool.query<{ id: string }>(
+        "SELECT id FROM support_product_environments WHERE product_id = $1 AND environment = 'production'",
+        [prodA1Id],
+      )
+    ).rows[0]!.id;
+
+    const API_IMG = `ghcr.io/example/api@sha256:${"4".repeat(64)}`;
+    const WEB_IMG = `ghcr.io/example/web@sha256:${"5".repeat(64)}`;
+    let commentSeq = 60000;
+
+    const seedReleaseAndDeploy = async (version: string, hexPair: string, deployedAt: string) => {
+      const sha = hexPair.repeat(20);
+      const digest = `sha256:${hexPair.repeat(32)}`;
+      const relId = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO support_product_releases
+             (org_id, project_id, product_id, product_env_id, release_version, target_sha, release_manifest_digest, deployed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+           RETURNING id`,
+          [orgAId, projA1Id, prodA1Id, prdEnvA1Id, version, sha, digest, deployedAt],
+        )
+      ).rows[0]!.id;
+      const mRes = await pool.query<{ id: string }>(
+        `INSERT INTO release_manifests
+           (org_id, project_id, release_version, target_sha, digest, kind, canonical_json, created_by_github_user_id)
+         VALUES ($1, $2, $3, $4, $5, 'release_train', '{}', 900000001)
+         RETURNING id`,
+        [orgAId, projA1Id, version, sha, digest],
+      );
+      const cId = ++commentSeq;
+      const aRes = await pool.query<{ id: string }>(
+        `INSERT INTO release_approvals
+           (org_id, project_id, manifest_id, environment, release_manifest_digest, target_sha, pipeline_run_id,
+            decision, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at)
+         VALUES ($1, $2, $3, 'production', $4, $5, $6, 'approved', 900000001, $7, $8, $9, now())
+         RETURNING id`,
+        [
+          orgAId,
+          projA1Id,
+          mRes.rows[0]!.id,
+          digest,
+          sha,
+          `run-reopen-${cId}`,
+          cId,
+          cId + 1000,
+          `https://github.com/org/repo/pull/2#issuecomment-${cId}`,
+        ],
+      );
+      const depRow = (
+        await pool.query<{ id: string; seq: string }>(
+          `INSERT INTO deployment_records
+             (org_id, project_id, kind, release_manifest_digest, target_sha, api_image, web_image, pipeline_run_id,
+              approval_receipt_id, gate_check_id, health_outcome, smoke_outcome, public_smoke_outcome, deployed_at)
+           VALUES ($1, $2, 'deployed', $3, $4, $5, $6, $7, $8, $9, 'passed', 'passed', 'passed', $10::timestamptz)
+           RETURNING id, seq::text AS seq`,
+          [
+            orgAId,
+            projA1Id,
+            digest,
+            sha,
+            API_IMG,
+            WEB_IMG,
+            `run-reopen-${cId}`,
+            aRes.rows[0]!.id,
+            cId + 2000,
+            deployedAt,
+          ],
+        )
+      ).rows[0]!;
+      return { relId, depId: depRow.id, depSeq: Number(depRow.seq) };
+    };
+
+    const fvUrl = (tid: string) => `/support/products/${prodA1Id}/tickets/${tid}/fix-verification`;
+    const statusUrl = (tid: string) => `/support/products/${prodA1Id}/tickets/${tid}/status`;
+    const draftUrl = (tid: string) => `/support/products/${prodA1Id}/tickets/${tid}/status-feedback`;
+
+    const d1 = await seedReleaseAndDeploy("20.0.1", "f1", "2026-12-30T01:00:00.000Z");
+
+    const tMain = await createBug("Reopen rule main ticket");
+    const tNeverReopened = await createBug("Never reopened ticket");
+    const tReopenBeforeFix = await createBug("Reopened before first fixed");
+    const tNotFixedBeforeClose = await createBug("Manual not_fixed before close then reopen");
+
+    // Control 1: Never reopened -> fixed -> not_fixed -> fixed with same release STILL allowed
+    await api()
+      .post(fvUrl(tNeverReopened.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(201);
+    await api()
+      .post(fvUrl(tNeverReopened.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "not_fixed", reason: "Vẫn còn lỗi nhỏ" })
+      .expect(201);
+    await api()
+      .post(fvUrl(tNeverReopened.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "smoke" })
+      .expect(201);
+
+    // Control 2: Reopened BEFORE any fixed verification -> first fixed on d1 allowed
+    await api()
+      .post(statusUrl(tReopenBeforeFix.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng nhầm trước khi sửa" })
+      .expect(200);
+    await api()
+      .post(statusUrl(tReopenBeforeFix.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại để xử lý" })
+      .expect(200);
+    await api()
+      .post(fvUrl(tReopenBeforeFix.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(201);
+
+    // Control 3: fixed(d1) -> manual not_fixed -> closed -> reopen -> fixed(d1) must be rejected 409
+    await api()
+      .post(fvUrl(tNotFixedBeforeClose.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(201);
+    await api()
+      .post(fvUrl(tNotFixedBeforeClose.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "not_fixed", reason: "Phát hiện còn lỗi" })
+      .expect(201);
+    await api()
+      .post(statusUrl(tNotFixedBeforeClose.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng tạm ticket" })
+      .expect(200);
+    await api()
+      .post(statusUrl(tNotFixedBeforeClose.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại sau khi đóng" })
+      .expect(200);
+    const rejManualBeforeClose = await api()
+      .post(fvUrl(tNotFixedBeforeClose.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(409);
+    expect(rejManualBeforeClose.body.message).toBe("newer_deployment_required");
+
+    // Main flow: fixed(d1) -> closed -> reopen -> fixed(d1) rejected 409 with zero DB/audit mutations
+    await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(201);
+    await api()
+      .post(statusUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đã phát hành bản sửa" })
+      .expect(200);
+    await api()
+      .post(statusUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Khách báo lỗi tái diễn" })
+      .expect(200);
+
+    const beforeRejectFvCount = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM support_ticket_fix_verifications WHERE ticket_id = $1",
+          [tMain.id],
+        )
+      ).rows[0]!.n,
+    );
+    const beforeRejectAuditCount = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM audit_events WHERE org_id = $1 AND target_id = $2",
+          [orgAId, tMain.id],
+        )
+      ).rows[0]!.n,
+    );
+
+    const rejSameDep = await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "smoke" })
+      .expect(409);
+    expect(rejSameDep.body.message).toBe("newer_deployment_required");
+
+    const afterRejectFvCount = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM support_ticket_fix_verifications WHERE ticket_id = $1",
+          [tMain.id],
+        )
+      ).rows[0]!.n,
+    );
+    const afterRejectAuditCount = Number(
+      (
+        await pool.query<{ n: string }>(
+          "SELECT count(*)::text AS n FROM audit_events WHERE org_id = $1 AND target_id = $2",
+          [orgAId, tMain.id],
+        )
+      ).rows[0]!.n,
+    );
+    expect(afterRejectFvCount).toBe(beforeRejectFvCount);
+    expect(afterRejectAuditCount).toBe(beforeRejectAuditCount);
+
+    // not_fixed after reopen is NOT blocked
+    await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ outcome: "not_fixed", reason: "Đang chờ bản vá mới" })
+      .expect(201);
+
+    // Same old d1 is STILL rejected after not_fixed
+    const rejStillOld = await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(409);
+    expect(rejStillOld.body.message).toBe("newer_deployment_required");
+
+    // Deploy newer release d2 -> fixed(d2) succeeds and unlocks status feedback; old d1 still rejected
+    const d2 = await seedReleaseAndDeploy("20.0.2", "f2", "2026-12-30T03:00:00.000Z");
+    expect(d2.depSeq).toBeGreaterThan(d1.depSeq);
+
+    const rejOldWhileNewerLive = await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d1.relId, method: "uat" })
+      .expect(409);
+    expect(rejOldWhileNewerLive.body.message).toBe("newer_deployment_required");
+
+    const okNewer = SupportTicketFixVerificationCreateResponseSchema.parse(
+      (
+        await api()
+          .post(fvUrl(tMain.id))
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({ outcome: "fixed", product_release_id: d2.relId, method: "uat" })
+          .expect(201)
+      ).body,
+    );
+    expect(okNewer.effective).toBe(true);
+    expect(okNewer.verification.deployment_record_id).toBe(d2.depId);
+
+    const draftUnlocked = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(tMain.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(draftUnlocked.messageKind).toBe("fixed");
+
+    // Second reopen cycle: closed -> open -> d2 now also rejected with 409 newer_deployment_required
+    await api()
+      .post(statusUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng sau bản 20.0.2" })
+      .expect(200);
+    await api()
+      .post(statusUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại lần hai" })
+      .expect(200);
+    const rejSecondReopen = await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d2.relId, method: "uat" })
+      .expect(409);
+    expect(rejSecondReopen.body.message).toBe("newer_deployment_required");
+
+    // Newer release d3 by seq, but withdrawn -> rejected with 409 deployment_withdrawn as before
+    const d3 = await seedReleaseAndDeploy("20.0.3", "f3", "2026-12-30T05:00:00.000Z");
+    expect(d3.depSeq).toBeGreaterThan(d2.depSeq);
+    await pool.query(
+      `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)
+       VALUES ($1, $2, 'withdrawn', 'rollback', 900000001)`,
+      [orgAId, projA1Id],
+    );
+    const rejWithdrawnNewer = await api()
+      .post(fvUrl(tMain.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: d3.relId, method: "uat" })
+      .expect(409);
+    expect(rejWithdrawnNewer.body.message).toBe("deployment_withdrawn");
+  });
 });

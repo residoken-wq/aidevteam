@@ -2070,6 +2070,11 @@ describe("Severity decision UI (P8-09B)", () => {
           ok: false,
           status: 409,
           json: async () => ({ message: "deployment_withdrawn" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "newer_deployment_required" }),
         });
       globalThis.fetch = mockFetch as unknown as typeof fetch;
       try {
@@ -2109,6 +2114,14 @@ describe("Severity decision UI (P8-09B)", () => {
         });
         expect(err409.ok).toBe(false);
         if (!err409.ok) expect(err409.error).toContain("withdrawn");
+
+        const errReopen409 = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(errReopen409.ok).toBe(false);
+        if (!errReopen409.ok) expect(errReopen409.error).toMatch(/mở lại.*bản deploy mới hơn/);
       } finally {
         globalThis.fetch = originalFetch;
       }
