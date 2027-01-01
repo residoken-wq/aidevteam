@@ -158,6 +158,8 @@ if [ "$1" != -w ] || [ -z "${PGHOST:-}" ] || [ -z "${PGUSER:-}" ] || [ -z "${PGD
 fi
 sql="${@: -1}"
 case "$sql" in
+  *server_version_num*) echo "${FAKE_PG_NUM:-160004}" ;;
+  *pg_stat_activity*) echo "${FAKE_LONG_TX:-0}" ;;
   *schema_migrations*) echo "${FAKE_MIG:-0046|fake_previous}" ;;
   *agent_runs*) echo "${FAKE_INFLIGHT:-0}" ;;
   *"15 minutes"*) echo "${FAKE_ACTIVE_WORKERS:-1}" ;;

@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AI Dev Team Control Center (P9-02C)
 
-> Ngày: 29/12/2026 · Trạng thái: `DRAFT — chờ người review`.
+> Cập nhật: 01/01/2027 · Trạng thái: `DRAFT — chờ người review`.
 > Phạm vi: các màn hình **đang có trong code** `apps/web/app` tại thời điểm viết. Quyền đối chiếu với
 > [RBAC_MATRIX.md](../governance/RBAC_MATRIX.md) (nguồn sự thật trong code: `packages/contracts/src/rbac.ts`) và
 > danh sách màn hình trong [UX_FLOWS.md](../ux/UX_FLOWS.md). Chỗ chưa kiểm chứng được ghi `UNVERIFIED`.
@@ -152,9 +152,11 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 
 - **Quyền:** xem `run:read` (mọi vai trò); huỷ lượt chạy cần `dispatch:execute`.
 - **Danh sách** (`/runs`): lọc theo trạng thái, dự án, worker; huỷ lượt chạy đang chờ/đang chạy.
-- **Chi tiết** (`/runs/:id`): trạng thái, log dạng văn bản đã che thông tin nhạy cảm, khối **Kết quả & việc tiếp
-  theo**, nút làm mới, nút **Hủy** (khi lượt chạy đang `QUEUED` hoặc `RUNNING` và có quyền `dispatch:execute`). Với
-  lượt chạy chế độ **assisted**, trang hiển thị thêm khối **Thực thi chế độ assisted** (mục 4.12).
+- **Chi tiết** (`/runs/:id`): trạng thái, trường **Cấu hình agent** (`v<N> · <model>`, hoặc `"Không có dữ liệu"` với lượt
+  chạy trước nâng cấp), log dạng văn bản đã che thông tin nhạy cảm, khối **Kết quả & việc tiếp theo**, nút **Tải lại**
+  kèm tự động cập nhật khi lượt chạy đang `QUEUED` hoặc `RUNNING` (mỗi 5 giây, hoặc 15 giây với chế độ assisted khi
+  tab đang mở), nút **Hủy** (khi lượt chạy đang `QUEUED` hoặc `RUNNING` và có quyền `dispatch:execute`). Với lượt chạy
+  chế độ **assisted**, trang hiển thị thêm khối **Thực thi chế độ assisted** (mục 4.12).
 - **Patch agent đề xuất:** khi agent đề xuất sửa mã nguồn, trang hiển thị tóm tắt, danh sách file, cảnh báo nếu có nội
   dung giống secret đã bị che, nút sao chép / tải file `.patch`. Người dùng tự kiểm tra (`git apply --check` rồi
   `git apply`) và tự áp dụng; hệ thống không tự áp dụng patch.
@@ -173,7 +175,10 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 
 - **Quyền:** xem `agent:read` (mọi vai trò); tạo/sửa/lưu trữ `agent:write` (org_admin, maintainer).
 - **Danh sách agent** (`/agents`): tạo agent, gắn provider account (chỉ những tài khoản có giấy phép `Đã duyệt` và chưa
-  lưu trữ), sửa, lưu trữ; nút **Hiện cả mục đã lưu trữ**.
+  lưu trữ), sửa, lưu trữ; nút **Hiện cả mục đã lưu trữ**. Ngay dưới bảng là khối **Lịch sử cấu hình**: chọn agent để
+  xem các phiên bản cấu hình bất biến (`v1`, `v2`, …) và các trường đã thay đổi (tên, chức danh, model, tài khoản
+  provider, số việc tối đa, năng lực, mô tả). Agent có sẵn trước khi nâng cấp được ghi nhận mốc `v1` tại thời điểm
+  chạy migration; thao tác bật/tắt, lưu trữ hoặc đổi cấp trên không tạo phiên bản mới.
 - **Sơ đồ tổ chức agent** (`/agents/chart`): cây quan hệ giữa các agent đang hoạt động.
 
 ### 4.8 Tài khoản provider (`/provider-accounts`)
@@ -211,8 +216,11 @@ Ghi chú tab GitHub: nếu webhook đang tắt, repo mới được cấp quyề
 ### 4.11 Thành viên tổ chức (`/members`)
 
 - **Quyền:** xem `member:read`, gán/gỡ `member:write` (đều chỉ org_admin).
-- **Thao tác:** **Gán vai trò** cho thành viên bằng GitHub User ID; **Gỡ** từng vai trò. Người được gán phải có trong
-  allowlist đăng nhập; nếu chưa có, API từ chối (`user_not_allowlisted`).
+- **Thao tác:** **Gán vai trò** cho thành viên bằng GitHub User ID; **Gỡ** từng vai trò. Khi chọn vai trò trong biểu mẫu
+  **Gán vai trò**, giao diện hiển thị ngay khung xem trước tổng số quyền, các quyền được phép / không được phép và
+  huy hiệu **Quyền cao** (nếu vai trò có `member:write` hoặc `provider_secret:write`); cột **Quyền hiệu lực** trong
+  bảng cho phép mở xem tổng hợp quyền hiện tại của từng thành viên. Người được gán phải có trong allowlist đăng nhập;
+  nếu chưa có, API từ chối (`user_not_allowlisted`).
 
 ### 4.12 Chế độ chạy assisted — tự chạy trên máy cá nhân (`/projects/:slug/tasks/:number`, `/runs/:id`)
 
@@ -298,11 +306,12 @@ liệu người dùng cho từng bản phát hành theo quy trình 3 trạng th�
   rà soát và xuất bản.
 - **Không tự duyệt tài liệu của mình:** tác giả không được rà soát hay xuất bản. Tác giả là người bấm **Sinh bản
   nháp** (dù AI soạn nội dung) và mọi người đã sửa nội dung. Người rà soát và người xuất bản có thể là cùng một người.
-- **Rà soát gắn với đúng nội dung đã đọc:** trang chi tiết hiện **Digest nội dung**. Nội dung đổi sau khi rà soát thì
-  lượt rà soát mất hiệu lực và phải làm lại.
-- **Chưa xuất bản được ở phiên bản này:** hệ thống chỉ cho xuất bản tài liệu của bản phát hành đã deploy, nhưng hiện
-  chưa có bản ghi nào chứng minh việc deploy. Nút **Xuất bản** bị khoá và ghi rõ lý do cho tới khi Owner chọn nguồn
-  bằng chứng.
+- **Rà soát gắn với đúng nội dung đã đọc:** trang chi tiết hiện **Digest nội dung** và **Digest release manifest**. Sửa
+  nội dung sẽ làm lượt rà soát mất hiệu lực và phải rà soát lại.
+- **Xuất bản cần bằng chứng deploy:** nút **Xuất bản** trên bản `REVIEWED` chỉ mở khi dự án có bản ghi deploy
+  (`deployment_records`) khớp phiên bản phát hành và `target_sha` (và chưa bị rút lại `withdrawn`). Bản ghi deploy
+  chỉ tự động tạo khi `release.sh` chạy ở **chế độ gate**; khi quy trình chạy `--manual-approval`, nút **Xuất bản**
+  vẫn bị khoá và nêu rõ lý do.
 - **PUBLISHED chỉ đánh dấu trong Control Center:** chuyển sang `PUBLISHED` chỉ cập nhật trạng thái bản ghi trong cơ sở
   dữ liệu; hệ thống **không** tự ghi file lên repository, **không** mở PR và **không** gửi nội dung ra bất kỳ dịch vụ
   bên ngoài nào.
@@ -389,8 +398,8 @@ AI chỉ **gợi ý**; mức độ nghiêm trọng, phản hồi gửi người 
 | Chi tiết sản phẩm | `/support/:slug` | đọc `support_product:read`; cấu hình `support_product:write` (org_admin) | Môi trường (`allowed_origins`, `publishable_key_id`, trạng thái secret "Đã cấu hình"/"Chưa cấu hình"), release theo môi trường; org_admin tạo/sửa/lưu trữ sản phẩm, thêm/sửa/xoá môi trường, đăng ký release |
 | Tài liệu KB | `/support/:slug/kb` | đọc `support_product:read`; ghi `support_product:write` | Tài liệu mới nhất theo `doc_key`, lọc trạng thái, xem nội dung văn bản thuần, xem trước tra cứu; org_admin tạo bản nháp, **Duyệt**, **Lưu trữ** (có xác nhận) |
 | Đề xuất sửa KB | `/support/:slug/kb/proposals` | xem `support_kb_proposal:read` (org_admin, maintainer); duyệt `support_kb_proposal:review` (org_admin) | Danh sách đề xuất theo trạng thái; **Duyệt đề xuất** / **Từ chối**. Không tự duyệt hay tự từ chối đề xuất của chính mình (nguyên tắc bốn mắt) |
-| Ticket | `/support/:slug/tickets` | `support_ticket:read` (org_admin, maintainer) | Lọc trạng thái, phân trang |
-| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; ghi quyết định mức độ cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, gợi ý xử lý (chỉ đọc), quyết định mức độ nghiêm trọng, bản nháp phản hồi `vi`/`en`, tạo đề xuất sửa KB, bằng chứng ngoài từ Sentry / link PostHog (mục 6.1) |
+| Ticket | `/support/:slug/tickets` | `support_ticket:read` (org_admin, maintainer) | Lọc trạng thái, phân trang, xem cột **SLA** và **Hotfix** |
+| Chi tiết ticket | `/support/:slug/tickets/:ticketId` | `support_ticket:read`; thao tác đổi trạng thái, chốt SEV, gắn hotfix, xác nhận đã sửa, soạn gợi ý trả lời AI cần `task:write`; tạo đề xuất KB cần `support_kb_proposal:create` | Mô tả và evidence đã che PII, đổi trạng thái (`open`/`triaged`/`closed`), khối **SLA**, khối **Hotfix**, gợi ý xử lý, chốt SEV, bản nháp phản hồi `vi`/`en`, khối **Gợi ý trả lời từ tài liệu** (khi bật), khối **Xác nhận đã sửa**, tạo đề xuất sửa KB, bằng chứng ngoài (mục 6.1–6.2) |
 | Widget chat nhúng | `/embed` | Công khai, giới hạn theo `publishable_key_id` + `allowed_origins` | Khung chat CSKH nhúng vào sản phẩm qua `iframe` |
 
 Lưu ý:
@@ -439,6 +448,31 @@ hiển thị banner "chưa bật trên máy chủ" và không có form hay nút 
 - Link được lưu với trạng thái `linked` (`metadata_redacted: { source: "user_pasted" }`) và mở bằng
   `rel="noopener noreferrer"`. Control Center không tự kiểm tra nội dung replay.
 
+### 6.2 Xử lý ticket: trạng thái, SLA, hotfix, xác nhận đã sửa và gợi ý trả lời từ KB
+
+Tất cả các thao tác ghi dưới đây trên `/support/:slug/tickets/:ticketId` yêu cầu quyền `support_ticket:read` + `task:write` (`org_admin` hoặc `maintainer`, có quyền ghi trên dự án của ticket). `viewer` và `project_member` không xem được ticket.
+
+- **Đổi trạng thái, đóng và mở lại ticket (`TICKET-STATUS-1`):**
+  - Chuyển đổi hợp lệ: `Mở (open)` ↔ `Đã phân loại (triaged)` → `Đã đóng (closed)`, và `Đã đóng (closed)` → **Mở lại ticket** (`open`).
+  - Luôn phải nhập **Lý do chuyển trạng thái** (5–500 ký tự, không ghi dữ liệu cá nhân). Bấm **Đóng ticket** hiện hộp thoại **Xác nhận đóng ticket** (ticket đã đóng có thể bị xoá sau thời hạn lưu trữ nếu job retention bật, và có thể mở lại trước đó).
+  - Nếu ticket vừa bị người khác đổi trạng thái trước đó, hệ thống báo xung đột (`409`) kèm nút **Tải lại trang**.
+- **Theo dõi SLA (`TICKET-SLA-1`):**
+  - Hiển thị chỉ đọc trên `/support/:slug/tickets` và khối **SLA** ở chi tiết ticket (không tự gửi thông báo hay tự mở hotfix).
+  - Khi chưa có SEV do **người** chốt, hệ thống hiện `Chưa có SEV nên chưa tính SLA` (không dùng SEV gợi ý).
+  - Sau khi chốt SEV (`SEV1`: phản hồi đầu 15 phút / cập nhật 30 phút; `SEV2`: 60 / 120 phút; `SEV3`: 240 / 1440 phút; `SEV4`: 1440 / 4320 phút), đồng hồ tính liên tục **24/7** và hiển thị theo giờ `Asia/Ho_Chi_Minh`: `Đúng hạn`, `Sắp đến hạn` (còn ≤ 25% thời gian mục tiêu), `Quá hạn`, hoặc `Đã dừng (đã đóng)` khi đóng ticket. Chỉ các lần duyệt gửi qua khối **Bản nháp phản hồi cho người dùng** (**Gửi vào widget**) mới được tính là phản hồi SLA.
+- **Gắn hotfix cho ticket SEV1/SEV2 (`TICKET-HOTFIX-1`):**
+  - Khối **Hotfix** cho phép gắn ticket chưa đóng (thuộc một dự án, có SEV do **người** chốt mới nhất là `SEV1` hoặc `SEV2`) với một hotfix đã được operator mở sẵn trong cùng dự án (không ở trạng thái `CANCELLED`) bằng mã sự cố `INC-YYYYMMDD-NNN`.
+  - Bấm **Gắn hotfix** để liên kết, hoặc **Gỡ liên kết** (có hộp thoại xác nhận). Mỗi ticket gắn tối đa một hotfix; gắn ticket không mở, không đổi trạng thái và không duyệt hotfix.
+- **Xác nhận đã sửa sau deploy (`TICKET-FIXED-1`, `STACK-FIX-1`):**
+  - Chỉ áp dụng cho ticket loại **Lỗi (bug)** tại khối **Xác nhận đã sửa**.
+  - Nếu chưa có bản ghi deploy (`deployment_records` từ chế độ gate) khớp môi trường ticket, hệ thống hiện *"Chưa có bản ghi deploy cho phiên bản nào của môi trường này."* và khoá báo `"đã sửa"`.
+  - Khi có phiên bản đủ điều kiện: chọn **Phiên bản đã deploy** và **Cách kiểm tra** (`UAT (uat)`, `Smoke test (smoke)`, `Người dùng xác nhận (user_confirmed)`), bấm **Xác nhận đã sửa** → xác nhận trong hộp thoại; hoặc ghi nhận **Chưa sửa xong** (tuỳ chọn ghi chú ≤ 500 ký tự).
+  - Xác nhận `"đã sửa"` **chỉ mở khoá** loại thông báo `fixed` trong khối **Bản nháp phản hồi cho người dùng** (không tự gửi tin cho khách, không tự đóng ticket). Xác nhận tự mất hiệu lực nếu ghi nhận **Chưa sửa xong**, **Mở lại ticket**, bản deploy bị rút lại (`withdrawn`), hoặc có bản deploy mới hơn nhưng là phiên bản cũ hơn (`older_release_deployed`).
+- **Gợi ý trả lời từ tài liệu KB bằng AI (`P8-03B`):**
+  - Tính năng **tắt mặc định** (`SUPPORT_ANSWER_ENABLED=false`); khi tắt, khối **Gợi ý trả lời từ tài liệu** không hiển thị trên chi tiết ticket.
+  - Khi được bật (và org có ngân sách `org_budgets` + tài khoản Anthropic `usage_mode='api'` đã duyệt): nhập **Câu hỏi tra cứu**, chọn ngôn ngữ (`Tiếng Việt (vi)` hoặc `English (en)`), bấm **Soạn gợi ý**.
+  - Hệ thống chỉ gửi câu hỏi đã che PII và tối đa 5 đoạn KB `approved` (không gửi mô tả ticket, evidence hay định danh khách). Kết quả trả văn bản thuần kèm **Nguồn tài liệu đã trích dẫn** (`doc_key`, `revision`, `content_sha256`) và nút **Sao chép**, hoặc báo không có nguồn phù hợp. Luôn có cảnh báo *"Gợi ý do AI soạn, cần người kiểm tra trước khi gửi. Hệ thống không tự gửi."*
+
 ---
 
 ## 7. Quản trị nền tảng (`/platform/orgs`)
@@ -470,5 +504,5 @@ FAQ đầy đủ hơn ở trang `/guide` trong ứng dụng. Ghi chú thay đổ
 ## Owner cần kiểm tra
 
 - Mô tả quyền ở mỗi màn hình khớp với RBAC_MATRIX đã ký; mục platform admin vẫn `REQUIRES_OWNER_APPROVAL` theo RBAC_MATRIX.
-- Các điểm `UNVERIFIED`: cấu hình `APPROVAL_REPO`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED` và `DOCS_DRAFT_ENABLED` trên môi trường thật.
-- Tài liệu này mô tả code tại `origin/main` ngày 29/12/2026; cập nhật mỗi release theo USER_DOC_CHANGE_TEMPLATE.
+- Các điểm `UNVERIFIED`: cấu hình `APPROVAL_REPO`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED`, `SUPPORT_ANSWER_ENABLED`, `DOCS_DRAFT_ENABLED` và `AUDIT_SEAL_ENABLED` trên môi trường thật.
+- Tài liệu này mô tả code tới nhánh hiện tại ngày 01/01/2027; cập nhật mỗi release theo USER_DOC_CHANGE_TEMPLATE.

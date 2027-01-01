@@ -448,6 +448,53 @@ describe("Group 3: Malicious inputs across >= 12 routes (4xx controlled, never 5
       assertNoInfoLeak(res);
     }
   });
+
+  it("P10-01C: GET /agents/:id/versions rejects null bytes, invalid pagination, extra query fields, SQLi/traversal with 4xx and no info leak", async () => {
+    await request(app.getHttpServer())
+      .post("/agents")
+      .set("Origin", ABUSE_ORIGIN)
+      .set("Cookie", sessionCookieHeader(adminToken))
+      .send({ slug: "ab-ver-agent", name: "Abuse Version Agent" })
+      .expect(201);
+
+    // Unauthenticated -> 401
+    const unauth = await request(app.getHttpServer()).get("/agents/ab-ver-agent/versions");
+    expect(unauth.status).toBe(401);
+    assertNoInfoLeak(unauth);
+
+    // Malformed :id (null byte, traversal, SQLi, non-existent UUID) -> 404
+    for (const badId of [
+      "foo%00bar",
+      encodeURIComponent("../../etc/passwd"),
+      encodeURIComponent("' OR '1'='1"),
+      "00000000-0000-4000-8000-000000000099",
+    ]) {
+      const r = await request(app.getHttpServer())
+        .get(`/agents/${badId}/versions`)
+        .set("Cookie", sessionCookieHeader(adminToken));
+      expect(r.status, `badId=${badId}`).toBe(404);
+      expect(r.headers["x-content-type-options"]).toBe("nosniff");
+      assertNoInfoLeak(r);
+    }
+
+    // Invalid pagination & unexpected query params -> 422
+    for (const qs of [
+      "limit=0",
+      "limit=-1",
+      "limit=101",
+      "limit=abc",
+      "offset=-1",
+      "offset=100001",
+      "limit=10%00",
+      "org_id=00000000-0000-4000-8000-000000000001",
+    ]) {
+      const r = await request(app.getHttpServer())
+        .get(`/agents/ab-ver-agent/versions?${qs}`)
+        .set("Cookie", sessionCookieHeader(adminToken));
+      expect(r.status, `qs=${qs}`).toBe(422);
+      assertNoInfoLeak(r);
+    }
+  });
 });
 
 describe("Group 4: Size limits, deeply nested JSON, and oversized arrays (no hang, bounded time)", () => {

@@ -108,12 +108,12 @@ Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục ki�
 | A3 | Tạo `/etc/aidevteam/release-<version>.env` từ file bản trước, thay `API_IMAGE`/`WEB_IMAGE`; quyền `root:root 600` |
 | A4 | `docker pull` 2 image |
 | A5 | Tên cờ đang bật trong `app.env` (chỉ in tên) phải đúng `--expected-flags` |
-| A6 | Migration hiện tại phải nhỏ hơn migration đầu tiên của manifest; ghi migration mong đợi sau release |
+| A6 | Migration hiện tại phải nhỏ hơn migration đầu tiên của manifest; ghi migration mong đợi sau release; PostgreSQL phải từ 14 trở lên (`server_version_num` ≥ 140000, migration 0065 cần) |
 | A7 | `release.sh --dry-run --manifest`: có `Manifest OK`, `MANUAL APPROVAL MODE`, tới `[8/8]`, không có `ERROR` |
 | A8 | Đăng ký manifest bằng image api **đang chạy**; digest phải bằng `--manifest-digest` |
 | A9 | Không còn lượt chạy `remote_coding` `QUEUED`/`RUNNING`; đếm worker hoạt động (heartbeat < 15 phút) |
 
-Truy vấn DB (A6, A9, D4, D5) chạy bằng `root` với `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` lấy từ file release-env (cùng thiết lập `backup.sh` dùng) và `psql -w` nên không bao giờ hỏi mật khẩu; script chỉ truyền đường dẫn file mật khẩu, không mở file. Release-env thiếu 3 khoá đầu thì dừng ở A3. Mã nguồn clone vào `/tmp/aidevteam-src-<X.Y>` (thư mục riêng theo release, thuộc user vận hành); nếu thư mục mặc định này do `root` để lại từ lần trước thì script xoá bằng `sudo` (chỉ đúng đường dẫn đó).
+Truy vấn DB (A6, A9, C0, D4, D5) chạy bằng `root` với `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` lấy từ file release-env (cùng thiết lập `backup.sh` dùng) và `psql -w` nên không bao giờ hỏi mật khẩu; script chỉ truyền đường dẫn file mật khẩu, không mở file. Release-env thiếu 3 khoá đầu thì dừng ở A3. Mã nguồn clone vào `/tmp/aidevteam-src-<X.Y>` (thư mục riêng theo release, thuộc user vận hành); nếu thư mục mặc định này do `root` để lại từ lần trước thì script xoá bằng `sudo` (chỉ đúng đường dẫn đó).
 
 Xong, script ghi state `/var/lib/aidevteam/release-state/<version>.state` (root, mode 600, không chứa secret) và in đúng dòng cần comment ở bước 2.
 
@@ -132,6 +132,7 @@ Claude đối chiếu qua GitHub API (tác giả ID `228839459`, digest, comment
 ```
 
 - Kiểm tra lại SHA-256 `manifest.json` và `release.sh` so với bước 1; khác thì dừng.
+- C0: dừng khi có giao dịch DB mở quá 5 giây (ví dụ một `pg_dump`), vì migration sẽ chờ nó và chặn mọi thao tác ghi phía sau. Chưa có gì thay đổi; chờ xong rồi chạy lại bước 3. Nếu user DB không phải superuser, kiểm tra này chỉ thấy phiên của chính user đó.
 - Gọi `release.sh --manual-approval --skip-public-smoke --manifest …`. Ở bước 3/8, `release.sh` in tên cờ đang bật và hỏi `yes`: gõ `yes` chỉ khi đúng danh sách cờ của bước 1.
 - `release.sh` lỗi: tự chạy `collect-evidence.sh` (chỉ đọc) rồi dừng. **Không** tự rollback.
 - Thành công: in `summary.txt` của thư mục bằng chứng, rồi kiểm tra D1 (4 service `running`, image đúng, `policy_loaded` đọc từ toàn bộ log container `api` hiện tại kể từ `.State.StartedAt` bằng `docker compose logs --since`, không giới hạn số dòng cuối, `worker started`), D2 (health `200` + 5 header bảo mật), D3 (gateway `404` khi tắt; Worker API `401` khi bật `WORKER_API_ENABLED`, `404` khi tắt), D5 (migration đúng mong đợi), D4 (worker từ xa gửi heartbeat trong 3 phút, chỉ khi có worker từ xa).
