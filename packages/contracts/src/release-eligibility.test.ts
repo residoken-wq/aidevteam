@@ -355,4 +355,44 @@ describe("evaluateApprovalEligibility (P6-09)", () => {
       expect(res.receiptId).toBe(RECEIPT_ID_2);
     }
   });
+
+  describe("receiptChecks (GATE-FIX-1)", () => {
+    const minutesAfter = (n: number) => new Date(DECIDED_AT.getTime() + n * 60_000);
+    const older = makeReceipt({ id: "00000000-0000-4000-8000-00000000f001", decided_at: minutesAfter(1) });
+    const used = makeReceipt({ id: "00000000-0000-4000-8000-00000000f002", decided_at: minutesAfter(2) });
+    const newer = makeReceipt({ id: "00000000-0000-4000-8000-00000000f003", decided_at: minutesAfter(3) });
+    const check = (receipts: ApprovalReceiptRow[], deployed: string[], allowlisted = [APPROVER_ID]) =>
+      evaluateApprovalEligibility(
+        makeInput({
+          receipts,
+          receiptChecks: { deployedReceiptIds: deployed, allowlistedApproverIds: allowlisted },
+        }),
+      );
+
+    it("refuses a used receipt but accepts a newer unused one", () => {
+      expect(check([used], [used.id])).toEqual({ eligible: false, reasons: ["receipt_already_deployed"] });
+      expect(check([used, newer], [used.id])).toMatchObject({ eligible: true, receiptId: newer.id });
+      expect(check([used, newer], [used.id, newer.id])).toEqual({
+        eligible: false,
+        reasons: ["receipt_already_deployed"],
+      });
+    });
+
+    it("does not fall back to an approval given before or at the same time as the used one", () => {
+      const sameTime = makeReceipt({ id: "00000000-0000-4000-8000-00000000f004", decided_at: used.decided_at });
+      expect(check([older, used], [used.id])).toEqual({ eligible: false, reasons: ["receipt_already_deployed"] });
+      expect(check([sameTime, used], [used.id])).toEqual({ eligible: false, reasons: ["receipt_already_deployed"] });
+      // Another manifest's deployment says nothing about this one.
+      const otherUsed = { ...used, release_manifest_digest: OTHER_DIGEST };
+      expect(check([older, otherUsed], [otherUsed.id])).toMatchObject({ eligible: true, receiptId: older.id });
+    });
+
+    it("refuses an approver who is in the policy but not in the allowlist", () => {
+      expect(check([used], [], [])).toEqual({ eligible: false, reasons: ["approver_not_in_allowlist"] });
+      expect(check([used], [used.id], [])).toEqual({
+        eligible: false,
+        reasons: ["approver_not_in_allowlist", "receipt_already_deployed"],
+      });
+    });
+  });
 });

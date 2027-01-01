@@ -66,13 +66,29 @@ Biên nhận trong `release_approvals` là bất biến (trigger `forbid_mutatio
    - `release_manifest_digest === deployRequest.manifestDigest` → `manifest_changed`;
    - `pipeline_run_id === deployRequest.pipelineRunId` (luôn kiểm tra theo CLAUDE.md §9) → `pipeline_run_changed`;
    - `now < decided_at + ttl_minutes` (`now === expiresAt` coi là hết hạn) → `approval_expired`;
-   - `approver_github_user_id` nằm trong `policy.approval_channel.allowed_approver_user_ids` → `approver_not_in_policy`.
+   - `approver_github_user_id` nằm trong `policy.approval_channel.allowed_approver_user_ids` → `approver_not_in_policy`;
+   - hai điều kiện tra từ DB ở mục "Biên nhận đã dùng và người duyệt bị gỡ" bên dưới (`receipt_already_deployed`, `approver_not_in_allowlist`).
    Nếu không biên nhận nào thoả toàn bộ điều kiện, trả về hợp các lý do (đã sắp xếp ổn định) của riêng biên nhận gần nhất.
 5. **CLI kiểm tra (`packages/db`):**
    - Lệnh: `admin release eligibility <org_slug> <project_slug> <environment> <manifest_digest> <target_sha> <pipeline_run_id>`.
    - Đọc policy từ `APPROVAL_POLICY_FILE` bằng `loadReleasePolicy` dùng chung (`packages/db/src/policy-loader.ts`); đọc biên nhận bằng truy vấn tham số hoá theo `org_id`, `project_id` và `digest`/`manifest_id`.
    - In đúng một dòng `eligible=true receipt=<uuid> approver=<id> expires_at=<iso>` (exit `0`) hoặc `eligible=false reasons=a,b` (exit `1`, hoặc exit `3` khi policy lỗi); exit `2` khi tham số sai.
    - Ghi sự kiện audit `release.eligibility_checked` (không ghi dữ liệu người dùng ngoài ID số).
+
+### Biên nhận đã dùng và người duyệt bị gỡ (GATE-FIX-1)
+
+Owner quyết định ngày 01/01/2027. Áp dụng giống nhau cho `release gate` và `release eligibility` (cùng hàm `loadReceiptChecks` trong `packages/db/src/admin.ts`), để lệnh kiểm tra trước không báo đạt khi gate sẽ từ chối:
+
+- **`receipt_already_deployed`:** đã có dòng `deployment_records` loại `deployed` trỏ tới biên nhận này.
+  - Dòng `withdrawn` hoặc lần deploy khác ghi sau đó không trả lại biên nhận. Muốn deploy lại, kể cả sau rollback, Owner phải duyệt lại.
+  - Biên nhận đã dùng cũng vô hiệu mọi biên nhận của cùng manifest có `decided_at` bằng hoặc sớm hơn nó. Nếu không, hai comment duyệt trùng nhau sẽ cho deploy hai lần.
+  - Biên nhận chưa dùng và mới hơn vẫn được chọn, nếu đạt các điều kiện còn lại.
+  - Release đã qua gate nhưng lỗi trước khi ghi bản ghi deploy thì chưa có dòng nào, nên chạy lại vẫn qua. Gate không giữ chỗ biên nhận; chống chạy song song vẫn dựa vào `flock` trong `release.sh`. Bản ghi được viết sau smoke check, nên một bản deploy thành công nhưng ghi lỗi cũng chưa bị coi là đã dùng.
+- **`approver_not_in_allowlist`:** người duyệt không có trong `user_allowlist` tại lúc kiểm tra, dù vẫn có trong policy. `allowlist remove` xoá hẳn dòng, nên thêm lại người đó thì biên nhận còn trong TTL có hiệu lực trở lại.
+- **DB chưa migrate:** `release.sh` chạy gate bằng image mới trước khi migrate. Nếu `to_regclass('deployment_records')` trả `NULL` (DB trước migration 0067) thì chưa thể có bản ghi deploy nào và quy tắc đầu không chặn. Mọi lỗi DB khác làm lệnh thất bại, không in `gate=pass`.
+- **Không áp dụng ở hai nơi khác dùng chung `evaluateApprovalEligibility`:**
+  - Bước hotfix `PRODUCTION_DEPLOY`: gate đòi hotfix còn ở `AWAITING_SEPARATE_OWNER_APPROVAL`, nên bước này diễn ra sau gate và có thể sau khi đã ghi bản ghi deploy.
+  - Hàng đợi ở Approval Center: chỉ để xem, nên vẫn có thể hiện "còn hiệu lực" cho biên nhận mà gate sẽ từ chối.
 
 ## Gate lúc deploy (P6-08)
 
@@ -87,10 +103,10 @@ Tại thời điểm deploy trên VPS, cổng kiểm tra runtime buộc yêu c�
      - `policy_version_mismatch`: `manifestMatchesEffectivePolicy(manifest, policy)` trả `false`.
      - Với `kind = "release_train"`: gọi `planReleaseTrain(policy, now)` (trả lý do của planner nếu không hợp lệ); `train` rỗng hoặc khác ngày train hôm nay → `train_missing`; `train.state !== "manifest_attached"` hoặc `train.manifestId !== manifestId` → `train_manifest_mismatch`.
      - Với `kind = "emergency_hotfix"`: `hotfix` rỗng, `hotfix.state !== "AWAITING_SEPARATE_OWNER_APPROVAL"` hoặc `hotfix.manifestId !== manifestId` → `hotfix_not_ready`.
-     - Gọi `evaluateApprovalEligibility(..., environment: "production", ...)` với `deployRequest` lấy từ request; nếu không eligible thì thêm `approval:<lý do P6-09>`.
+     - Gọi `evaluateApprovalEligibility(..., environment: "production", ...)` với `deployRequest` lấy từ request; nếu không eligible thì thêm `approval:<lý do P6-09>`, gồm `approval:receipt_already_deployed` và `approval:approver_not_in_allowlist`. Đầu vào `receiptChecks` là bắt buộc ở gate.
 2. **CLI (`packages/db`):**
    - Lệnh: `admin release gate <org_slug> <project_slug> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image>`.
-   - Đọc manifest theo `(org_id, project_id, digest)`, kiểm tra canonical JSON như P6-09; đọc `release_approvals`, `release_trains` (theo `planReleaseTrain`) hoặc `hotfixes` gắn manifest đó bằng truy vấn tham số hoá có `org_id`.
+   - Đọc manifest theo `(org_id, project_id, digest)`, kiểm tra canonical JSON như P6-09; đọc `release_approvals`, `release_trains` (theo `planReleaseTrain`) hoặc `hotfixes` gắn manifest đó, và `deployment_records` (nếu bảng đã có) bằng truy vấn tham số hoá có `org_id`; đọc `user_allowlist` (bảng chung toàn hệ thống, không có `org_id`) theo ID người duyệt.
    - In đúng một dòng `gate=pass receipt=<uuid> expires_at=<iso>` (exit `0`) hoặc `gate=refused reasons=a,b` (exit `1`, hoặc exit `3` khi policy lỗi); exit `2` khi tham số sai hoặc không thấy manifest.
    - Ghi audit `release.deploy_gate_checked` (digest, `target_sha`, `pipeline_run_id`, image ref, kết quả, lý do; không ghi dữ liệu người dùng ngoài ID số).
 3. **Tích hợp vào `deploy/release.sh`:**

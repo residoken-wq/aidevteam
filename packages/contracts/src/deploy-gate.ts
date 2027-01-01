@@ -1,5 +1,6 @@
 import {
   evaluateApprovalEligibility,
+  type ApprovalReceiptChecks,
   type ApprovalReceiptRow,
 } from "./release-eligibility";
 import {
@@ -46,6 +47,7 @@ export interface EvaluateDeployGateInput {
   storedDigest: string;
   request: DeployGateRequest;
   receipts: readonly ApprovalReceiptRow[];
+  receiptChecks: ApprovalReceiptChecks;
   train: DeployGateTrainState | null;
   hotfix: DeployGateHotfixState | null;
   manifestId: string;
@@ -124,6 +126,7 @@ export function evaluateDeployGate(
     storedDigest,
     request,
     receipts,
+    receiptChecks,
     train,
     hotfix,
     manifestId,
@@ -227,6 +230,7 @@ export function evaluateDeployGate(
       pipelineRunId: request.pipelineRunId,
     },
     receipts,
+    receiptChecks,
     now,
   });
 
