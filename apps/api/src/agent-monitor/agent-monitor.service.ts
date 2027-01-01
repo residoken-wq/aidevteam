@@ -55,6 +55,8 @@ export class AgentMonitorService {
     const now = nowRes.rows[0]!.now;
 
     const [instanceRes, activeRunsRes] = await Promise.all([
+      // org_id is NULL for the shared in-process worker, which serves every org; a remote runner
+      // belongs to one org and must not be visible to the others.
       this.pool.query<{ count: number }>(
         `SELECT count(*)::int AS count
            FROM (
@@ -62,9 +64,10 @@ export class AgentMonitorService {
                FROM worker_instances
               WHERE stopped_at IS NULL
                 AND last_heartbeat_at > $1::timestamptz - ($2::bigint * interval '1 millisecond')
+                AND (org_id = $4 OR org_id IS NULL)
               LIMIT $3
            ) sub`,
-        [now, staleMs, MONITOR_LIVE_INSTANCE_LIMIT],
+        [now, staleMs, MONITOR_LIVE_INSTANCE_LIMIT, orgId],
       ),
       this.pool.query<ActiveRunRow>(
         `SELECT ar.worker_id,
