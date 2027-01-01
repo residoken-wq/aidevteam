@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config";
 import { ManagerError } from "../../src/manager/errors";
 import { DEFAULT_GEMINI_CODING_CONFIG } from "../../src/model-config";
-import type { CodingAdapter } from "../../src/providers/coding-adapter-resolver";
 import { buildGeminiCodingAdapter, createCodingAdapterResolver } from "../../src/providers/coding-adapters";
 import { GeminiCodingAdapter } from "../../src/providers/gemini-coding-adapter";
+import { buildAdapterMetadata, type ProviderAdapter } from "../../src/providers/provider-adapter";
 import { loadWorkerConfig } from "../../src/worker-config";
 
 /** GEM-2: GEMINI_CODING_ENABLED, GEMINI_MONTHLY_BUDGET_USD, GEMINI_PRICING_JSON and the adapter wiring. */
@@ -90,7 +90,21 @@ describe("GEM-2 Gemini coding config", () => {
 
 describe("GEM-2 adapter wiring", () => {
   const pool = { query: vi.fn() } as unknown as Pool;
-  const anthropic: CodingAdapter = { proposePatch: vi.fn() };
+  const anthropic: ProviderAdapter = {
+    metadata: buildAdapterMetadata({
+      id: "fake-anthropic",
+      provider: "anthropic",
+      capabilities: ["propose_patch"],
+      auth: { kind: "org_api_key", secretSource: "secret_ref" },
+      license: {
+        provider: "anthropic",
+        termsUrl: "UNVERIFIED",
+        approvedBy: "UNVERIFIED",
+        accountBinding: "org_api_key",
+      },
+    }),
+    proposePatch: vi.fn(),
+  };
   const enabled = { enabled: true, monthlyBudgetUsd: 10, pricingTable: {}, priceSources: {} };
 
   it("buildGeminiCodingAdapter: null unless the flag is on and the cap is set", () => {

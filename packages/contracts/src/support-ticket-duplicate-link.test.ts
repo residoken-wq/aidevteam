@@ -83,6 +83,7 @@ describe("support-ticket-duplicate-link contracts (P8-07C)", () => {
         responses: [],
         now: "2026-12-20T10:05:00.000Z",
       }),
+      hotfix: null,
       duplicateOf: { id: validTargetId, title: "Canonical issue" },
       duplicates: [],
     });

@@ -61,6 +61,35 @@ describe("buildStatusFeedbackInputFromTicket (P8-10B)", () => {
     expect(draft.requiresHuman).toBe(true);
   });
 
+  it("attaches release & verification evidence when verifiedEvidence is supplied so draftStatusFeedback allows fixed", () => {
+    const input = buildStatusFeedbackInputFromTicket(
+      {
+        id: "33333333-3333-4333-8333-333333333331",
+        kind: "bug",
+        status: "closed",
+        release_version: "9.9.9-ignored",
+      },
+      "vi",
+      {
+        release: {
+          version: "1.2.4",
+          target_sha: "a".repeat(40),
+          deployed_at: "2026-12-31T01:00:00.000Z",
+        },
+        verification: {
+          verified_by_github_user_id: 900000001,
+          verified_at: "2026-12-31T02:00:00.000Z",
+          method: "uat",
+        },
+      },
+    );
+
+    const draft = draftStatusFeedback(input);
+    expect(draft.messageKind).toBe("fixed");
+    expect(draft.blocked).toEqual([]);
+    expect(draft.claims).toEqual(["fixed_in_release", "verified_after_deploy", "ticket_closed"]);
+  });
+
   it("throws BadRequestException (400) when locale query is invalid", async () => {
     const fakePool = { query: vi.fn() } as unknown as ConstructorParameters<typeof SupportTicketsService>[0];
     const fakeRateLimit = {} as unknown as ConstructorParameters<typeof SupportTicketsService>[2];

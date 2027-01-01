@@ -108,6 +108,7 @@ const sampleTicket: SupportAdminTicket = {
     responses: [],
     now: "2026-12-07T03:05:00.000Z",
   }),
+  hotfix: null,
 };
 
 function makeProposal(overrides: Partial<SupportKbProposalRecord> = {}): SupportKbProposalRecord {

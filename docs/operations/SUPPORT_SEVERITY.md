@@ -70,7 +70,7 @@ Hàm thuần `computeTicketSla({ severity, status, createdAt, closedAt, response
 - **Nguồn "phản hồi":** chỉ tính các lần người vận hành duyệt và gửi phản hồi cho đúng ticket qua luồng publish `status-feedback` (ghi nhận tại `audit_events` với `action = 'support_ticket.status_published'`, `target_type = 'support_ticket'`, `target_id = ticket.id`, cùng `org_id` trong cùng transaction). Tin `support_messages.role = 'system'` do widget tự động trả lời **không** được tính là phản hồi SLA.
 - **Hạn phản hồi đầu tiên:** `createdAt + first_response_minutes`. Đã có phản hồi thì đánh dấu `met` nếu phản hồi đầu `<= hạn`, `breached` nếu quá hạn dù chỉ 1 ms. Đúng bằng hạn (`<=`) chưa bị coi là quá hạn.
 - **Hạn cập nhật định kỳ kế tiếp:** `lần phản hồi gần nhất + update_interval_minutes`; chỉ tính sau khi đã có phản hồi đầu và khi ticket chưa đóng.
-- **Khi ticket đóng (`status === "closed"`):** đồng hồ SLA dừng tại `closedAt` (`state: "stopped"`), không sinh hạn cập nhật kế tiếp. Nếu đóng khi chưa từng phản hồi: `met` nếu `closedAt <= hạn phản hồi đầu`, ngược lại `breached`. Khi mở lại (`closedAt = null`), đồng hồ SLA tính lại theo `now` từ máy chủ DB (`now()`).
+- **Khi ticket đóng (`status === "closed"`):** đồng hồ SLA dừng tại `closedAt` (`state: "stopped"`), không sinh hạn cập nhật kế tiếp; tin gửi sau `closedAt` (ví dụ thông báo đóng) không tính là phản hồi. Nếu đóng khi chưa từng phản hồi: `met` nếu `closedAt <= hạn phản hồi đầu`, ngược lại `breached`. Khi mở lại (`closedAt = null`), đồng hồ SLA tính lại theo `now` từ máy chủ DB (`now()`).
 - **Ngưỡng sắp đến hạn (`due_soon`):** khi hạn đang chạy còn không quá `25%` khoảng thời gian mục tiêu (`remainingMs * 4 <= intervalMs`).
 - **Mốc `now` và múi giờ hiển thị:** API luôn lấy `now` từ giờ DB (`now()`), không lấy từ client; giao diện quản trị hiển thị nhãn tiếng Việt (không chỉ dựa vào màu) kèm giờ `Asia/Ho_Chi_Minh`.
 
@@ -103,6 +103,23 @@ Hàm thuần `computeTicketSla({ severity, status, createdAt, closedAt, response
   - lịch sử append-only nằm ở `audit_events`, action `support_ticket.severity_decided`, metadata chỉ gồm product, ticket, `suggested`, `selected`, `overridden`, không có nội dung lý do hay ticket.
 - `GET …/suggestions` trả thêm `severity_decision` (quyết định mới nhất hoặc `null`). Trang chi tiết ticket hiển thị quyết định này và form chốt SEV cho người có `task:write`.
 - Không tự động mở hotfix, không gửi thông báo: `hotfix_eligible` chỉ là thông tin hiển thị; hotfix vẫn theo [RELEASE_POLICY.md](./RELEASE_POLICY.md) §7 với Owner duyệt riêng.
+
+### 4.2 Liên kết ticket SEV1/SEV2 với hotfix đã mở (TICKET-HOTFIX-1)
+
+- Hotfix do operator mở bằng CLI (`admin release hotfix open`, bảng `hotfixes`); gắn ticket không mở, không đổi trạng thái và không duyệt hotfix.
+- Endpoint:
+  - `POST /support/products/{id}/tickets/{ticketId}/hotfix` body `.strict()` `{ incident_id }` (`^INC-\d{8}-\d{3}$`): khoá ticket `FOR UPDATE`, tìm hotfix theo `org_id` + project của ticket + `incident_id` (không thấy → `404`, không lộ hotfix ở project khác).
+  - `DELETE /support/products/{id}/tickets/{ticketId}/hotfix`: gỡ liên kết khi gắn nhầm; không có liên kết → `404`.
+- Quyền & guard: giống `POST …/severity` và `POST …/status` (`support_ticket:read` + `task:write` cho `org_admin`/`maintainer`, kiểm tra project scope `write` và CSRF Origin; `viewer`/`project_member` nhận `403`).
+- Ràng buộc nghiệp vụ:
+  - Chỉ gắn được khi SEV do **người** chốt mới nhất trong `support_ticket_severity_decisions` là `SEV1` hoặc `SEV2` (nếu chưa chốt hoặc là `SEV3`/`SEV4` → `422 severity_not_hotfix_eligible`, không dùng SEV gợi ý);
+  - Ticket đã đóng (`status = 'closed'`) → `409 ticket_closed`;
+  - Hotfix ở trạng thái `CANCELLED` → `409 hotfix_cancelled`;
+  - Ticket không có project → `422 ticket_has_no_project`;
+  - Gắn lại đúng hotfix cũ → `200` (idempotent, không ghi thêm); đã gắn hotfix khác → `409 ticket_hotfix_already_linked`.
+- Lưu trữ & retention: bảng `support_ticket_hotfix_links` (migration `0068`, `UNIQUE (org_id, ticket_id)` — một ticket gắn tối đa một hotfix, một hotfix có nhiều ticket). `support-retention.ts` xoá link cùng ticket quá hạn trước khi xoá ticket (không xoá bản ghi `hotfixes`).
+- Audit trong cùng transaction: `support_ticket.hotfix_linked` và `support_ticket.hotfix_unlinked`, metadata chỉ gồm các ID (`productId`, `ticketId`, `hotfix_id`) và `incident_id`, không chép nội dung ticket.
+- Danh sách và chi tiết ticket quản trị (`GET …/tickets`, `GET …/tickets/{ticketId}`) trả thêm `hotfix: { incident_id, severity, state } | null` (gộp trong truy vấn trang `adminTicketSql`, không N+1); widget `/support/embed/*` không nhận trường này.
 
 ---
 

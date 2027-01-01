@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ManagerError } from "../../src/manager/errors";
 import { DEFAULT_PRICING_TABLE, type PricingTable } from "../../src/manager/pricing";
 import type { GeminiModelConfig } from "../../src/model-config";
-import { buildCodingAdapterRegistry, type CodingAdapter } from "../../src/providers/coding-adapter-resolver";
+import { buildCodingAdapterRegistry } from "../../src/providers/coding-adapter-resolver";
+import { buildAdapterMetadata, type ProviderAdapter } from "../../src/providers/provider-adapter";
 import type {
   GeminiClientInterface,
   GeminiGenerateRequest,
@@ -317,13 +318,41 @@ describe("GEM-1 GeminiCodingAdapter", () => {
 });
 
 describe("GEM-1 buildCodingAdapterRegistry", () => {
-  const anthropic: CodingAdapter = { proposePatch: async () => validProposal };
+  const anthropic: ProviderAdapter = {
+    metadata: buildAdapterMetadata({
+      id: "fake-anthropic",
+      provider: "anthropic",
+      capabilities: ["propose_patch"],
+      auth: { kind: "org_api_key", secretSource: "secret_ref" },
+      license: {
+        provider: "anthropic",
+        termsUrl: "UNVERIFIED",
+        approvedBy: "UNVERIFIED",
+        accountBinding: "org_api_key",
+      },
+    }),
+    proposePatch: async () => validProposal,
+  };
   it("default registry has only anthropic", () => {
     expect(Object.keys(buildCodingAdapterRegistry({ anthropic }))).toEqual(["anthropic"]);
     expect(Object.keys(buildCodingAdapterRegistry({ anthropic, gemini: null }))).toEqual(["anthropic"]);
   });
   it("registers google only when the Gemini adapter is passed", () => {
-    const gemini: CodingAdapter = { proposePatch: async () => validProposal };
+    const gemini: ProviderAdapter = {
+      metadata: buildAdapterMetadata({
+        id: "fake-google",
+        provider: "google",
+        capabilities: ["propose_patch"],
+        auth: { kind: "org_api_key", secretSource: "secret_ref" },
+        license: {
+          provider: "google",
+          termsUrl: "UNVERIFIED",
+          approvedBy: "UNVERIFIED",
+          accountBinding: "org_api_key",
+        },
+      }),
+      proposePatch: async () => validProposal,
+    };
     const reg = buildCodingAdapterRegistry({ anthropic, gemini });
     expect(reg.google).toBe(gemini);
     expect(reg.anthropic).toBe(anthropic);

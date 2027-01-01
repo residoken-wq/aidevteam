@@ -5,6 +5,7 @@ import type {
   SupportKbDocument,
   SupportProduct,
   SupportTicketEvidenceLink,
+  SupportTicketFixVerificationGetResponse,
   SupportTicketKind,
   SupportTicketSla,
   SupportTicketSlaState,
@@ -17,11 +18,14 @@ import { formatDateTime } from "../../../../lib/datetime";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { AnswerSuggestionPanel } from "./answer-suggestion-panel";
 import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
 import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
+import { TicketHotfixActions } from "./ticket-hotfix-actions";
+import { TicketFixVerificationActions } from "./ticket-fix-verification-actions";
 import { TicketStatusActions } from "./ticket-status-actions";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
@@ -43,6 +47,8 @@ export interface SupportTicketDetailViewProps {
   canChangeStatus?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may link/unlink an existing hotfix (support_ticket:read + task:write, TICKET-HOTFIX-1). */
+  canManageHotfix?: boolean;
   /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
   canManageDuplicates?: boolean;
   /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
@@ -54,6 +60,13 @@ export interface SupportTicketDetailViewProps {
   evidenceFeatureEnabled?: boolean;
   evidenceLinks?: readonly SupportTicketEvidenceLink[];
   canFetchEvidence?: boolean;
+  /** Post-deploy fix verification state & write permission (TICKET-FIXED-1). */
+  fixVerification?: SupportTicketFixVerificationGetResponse | null;
+  fixVerificationUnavailable?: boolean;
+  canVerifyFix?: boolean;
+  /** Feature flag & permission for AI KB answer suggestion (P8-03B). */
+  supportAnswerEnabled?: boolean;
+  canSuggestAnswer?: boolean;
   timezone?: string | null;
 }
 
@@ -291,6 +304,7 @@ export function SupportTicketsListView({
                   <th>Tiêu đề</th>
                   <th>Trạng thái</th>
                   <th>SLA</th>
+                  <th>Hotfix</th>
                   <th>Phiên bản phát hành</th>
                   <th className="col-secondary">Ngày tạo</th>
                 </tr>
@@ -314,6 +328,15 @@ export function SupportTicketsListView({
                     </td>
                     <td data-label="SLA">
                       <TicketSlaBadge sla={ticket.sla} testId={`ticket-sla-badge-${ticket.id}`} />
+                    </td>
+                    <td data-label="Hotfix">
+                      {ticket.hotfix ? (
+                        <span className="badge badge-info" data-testid={`ticket-hotfix-badge-${ticket.id}`}>
+                          {ticket.hotfix.incident_id}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td data-label="Phiên bản phát hành">
                       {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
@@ -378,6 +401,7 @@ export function SupportTicketDetailView({
   statusFeedbackUnavailable = false,
   canChangeStatus = false,
   canDecideSeverity = false,
+  canManageHotfix = false,
   canManageDuplicates = false,
   canProposeKbEdit = false,
   kbDocuments = [],
@@ -385,6 +409,11 @@ export function SupportTicketDetailView({
   evidenceFeatureEnabled = false,
   evidenceLinks = [],
   canFetchEvidence = false,
+  fixVerification = null,
+  fixVerificationUnavailable = false,
+  canVerifyFix = false,
+  supportAnswerEnabled = false,
+  canSuggestAnswer = false,
   timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -524,6 +553,16 @@ export function SupportTicketDetailView({
             </p>
           </>
         ) : null}
+      </section>
+
+      <section className="section-block card stack-sm" data-testid="ticket-hotfix-section">
+        <h2>Hotfix</h2>
+        <TicketHotfixActions
+          productId={product.id}
+          ticketId={ticket.id}
+          hotfix={ticket.hotfix}
+          canManageHotfix={canManageHotfix}
+        />
       </section>
 
       <section className="section-block card stack-sm">
@@ -696,6 +735,35 @@ export function SupportTicketDetailView({
         canPublish={canPublishStatusFeedback}
         timezone={timezone}
       />
+
+      <AnswerSuggestionPanel
+        productId={product.id}
+        ticketId={ticket.id}
+        initialQuery={ticket.title}
+        enabled={supportAnswerEnabled}
+        canSuggest={canSuggestAnswer}
+      />
+
+      <section
+        className="section-block card stack-sm"
+        data-testid="ticket-fix-verification-section"
+      >
+        <h2>Xác nhận đã sửa</h2>
+        {ticket.kind !== "bug" ? (
+          <p className="text-sm muted" data-testid="fix-verification-not-a-bug">
+            Chỉ áp dụng xác nhận đã sửa sau deploy cho ticket loại lỗi (bug).
+          </p>
+        ) : (
+          <TicketFixVerificationActions
+            productId={product.id}
+            ticketId={ticket.id}
+            initialData={fixVerification}
+            initialUnavailable={fixVerificationUnavailable}
+            canVerify={canVerifyFix}
+            timezone={timezone}
+          />
+        )}
+      </section>
 
       {canProposeKbEdit ? (
         <ProposeKbEditForm

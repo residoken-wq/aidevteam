@@ -68,6 +68,7 @@ readonly -a FEATURE_FLAGS=(
   WORKER_INSTANCE_RETENTION_ENABLED
   DOCS_DRAFT_ENABLED
   AUDIT_SEAL_ENABLED
+  SUPPORT_ANSWER_ENABLED
 )
 
 RELEASE_ENV_FILE=""
@@ -91,6 +92,7 @@ TARGET_SHA=""
 PIPELINE_RUN_ID=""
 GATE_MODE=""
 GATE_SUMMARY=""
+RECORD_SUMMARY=""
 SMOKE_API_URL=""
 SMOKE_WEB_URL=""
 PUBLIC_URL=""
@@ -543,6 +545,22 @@ verify_manifest() {
   fi
 }
 
+# Sets RECORD_CMD: write the deployment record with the released image, like the gate step (DEPLOY-REC-1).
+build_record_cmd() {
+  local public_smoke="passed"
+  if [ "$SKIP_PUBLIC_SMOKE" -eq 1 ]; then
+    public_smoke="skipped"
+  elif [ -z "$PUBLIC_URL" ]; then
+    public_smoke="not_configured"
+  fi
+  RECORD_CMD=(
+    docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE"
+    node node_modules/@aidevteam/db/dist/admin-cli.js release deployment record
+    "$GATE_ORG" "$GATE_PROJECT" "$MANIFEST_DIGEST" "$TARGET_SHA" "$PIPELINE_RUN_ID" "$API_IMAGE" "$WEB_IMAGE"
+    "$gate_receipt" --health passed --smoke passed --public-smoke "$public_smoke"
+  )
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --release-env)       [ $# -ge 2 ] || die "--release-env needs a value"; RELEASE_ENV_FILE="$2"; shift 2 ;;
@@ -782,6 +800,15 @@ if [ "$DRY_RUN" -eq 1 ]; then
   run_script "$DEPLOY_CMD" "${deploy_args[@]}" --dry-run
   echo "==> [7/8] Smoke"
   echo "DRY-RUN: skip smoke.sh"
+  echo "==> [7b] Deployment record"
+  if [ "$GATE_MODE" = "gate" ]; then
+    build_record_cmd
+    printf 'DRY-RUN (not executed):'
+    printf ' %q' "${RECORD_CMD[@]}"
+    echo
+  else
+    echo "MANUAL APPROVAL MODE: no gate receipt, a deployment record would not be written"
+  fi
   echo "==> [8/8] Summary"
   echo "gate: $GATE_SUMMARY"
   if [ -n "$MANIFEST_FILE" ]; then
@@ -835,6 +862,36 @@ elif [ -z "$PUBLIC_URL" ]; then
   SMOKE_RESULT="PASS (no public URL configured)"
 fi
 
+# ---------- Step 7b: Deployment record ----------
+# The release is already live and healthy here: nothing in this step may change the exit code or roll back.
+CURRENT_STEP="7b_deployment_record"
+step_echo "==> [7b] Deployment record"
+if [ "$GATE_MODE" = "manual" ]; then
+  RECORD_SUMMARY="not recorded (manual approval mode, no gate receipt)"
+  step_echo "MANUAL APPROVAL MODE: no gate receipt, deployment NOT recorded."
+  step_echo "If an earlier release of this project has a deployment record, withdraw it:"
+  step_echo "  admin-cli.js release deployment withdraw <org_slug> <project_slug> manual_release <github_user_id>"
+else
+  build_record_cmd
+  record_rc=0
+  record_out="$(timeout 120 "${RECORD_CMD[@]}" 2>&1)" || record_rc=$?
+  [ -n "$record_out" ] && step_echo "$record_out"
+  if [ "$record_rc" -eq 0 ] && [[ "$record_out" =~ deployment=(recorded|already_recorded)[[:space:]]+id=([0-9a-f-]{36}) ]]; then
+    RECORD_SUMMARY="${BASH_REMATCH[1]} id=${BASH_REMATCH[2]}"
+    step_echo "After a rollback, withdraw this record: admin-cli.js release deployment withdraw $GATE_ORG $GATE_PROJECT rollback <github_user_id>"
+  else
+    RECORD_SUMMARY="FAILED (exit=$record_rc); the release itself is healthy, retry only the recording"
+    retry_cmd="$(printf ' %q' "${RECORD_CMD[@]}")"
+    step_err "************************************************************************"
+    step_err "WARNING: DEPLOYMENT RECORD NOT WRITTEN (exit=$record_rc)."
+    step_err "The release is live and healthy. DO NOT roll back and DO NOT run the release again for this."
+    step_err "Retry only the recording, as root, before any other release or rollback:"
+    step_err " $retry_cmd"
+    step_err "If the image predates the 'release deployment' command, the retry cannot work: leave it unrecorded."
+    step_err "************************************************************************"
+  fi
+fi
+
 # ---------- Step 8: Summary ----------
 CURRENT_STEP="8_summary"
 step_echo "==> [8/8] Summary"
@@ -860,6 +917,7 @@ backup_sha256: $BACKUP_SHA256
 migrations_run: $MIGRATIONS_RUN
 deploy_log_last: $deploy_log_last
 smoke_result: $SMOKE_RESULT
+deployment_record: $RECORD_SUMMARY
 --- END RELEASE SUMMARY ---
 EOF
 )"

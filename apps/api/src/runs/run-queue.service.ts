@@ -247,13 +247,21 @@ export class RunQueue {
           lease_owner: string | null;
           lease_expires_at: Date | null;
         }>(
-          `UPDATE agent_runs
+          `UPDATE agent_runs r
               SET status = 'RUNNING',
                   started_at = now(),
                   claim_token = gen_random_uuid(),
                   lease_owner = $2,
-                  lease_expires_at = now() + ($3 || ' milliseconds')::interval
-            WHERE id = $1 AND status = 'QUEUED'
+                  lease_expires_at = now() + ($3 || ' milliseconds')::interval,
+                  agent_config_version_id = (
+                    SELECT v.id
+                      FROM tasks t
+                      JOIN agent_config_versions v ON v.org_id = t.org_id AND v.agent_id = t.agent_id
+                     WHERE t.id = r.task_id AND t.org_id = r.org_id
+                     ORDER BY v.version DESC
+                     LIMIT 1
+                  )
+            WHERE r.id = $1 AND r.status = 'QUEUED'
             RETURNING claim_token, lease_owner, lease_expires_at`,
           [job.id, instanceId, String(leaseDurationMs)],
         );
@@ -263,9 +271,19 @@ export class RunQueue {
           lease_owner: string | null;
           lease_expires_at: Date | null;
         }>(
-          `UPDATE agent_runs
-              SET status = 'RUNNING', started_at = now(), claim_token = gen_random_uuid()
-            WHERE id = $1 AND status = 'QUEUED'
+          `UPDATE agent_runs r
+              SET status = 'RUNNING',
+                  started_at = now(),
+                  claim_token = gen_random_uuid(),
+                  agent_config_version_id = (
+                    SELECT v.id
+                      FROM tasks t
+                      JOIN agent_config_versions v ON v.org_id = t.org_id AND v.agent_id = t.agent_id
+                     WHERE t.id = r.task_id AND t.org_id = r.org_id
+                     ORDER BY v.version DESC
+                     LIMIT 1
+                  )
+            WHERE r.id = $1 AND r.status = 'QUEUED'
             RETURNING claim_token, lease_owner, lease_expires_at`,
           [job.id],
         );

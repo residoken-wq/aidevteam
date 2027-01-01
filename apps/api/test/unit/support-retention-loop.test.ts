@@ -5,7 +5,7 @@ import { SupportRetentionLoop } from "../../src/support/retention/support-retent
 const result: SupportRetentionResult = {
   dryRun: false,
   cutoff: "2026-09-13T00:00:00.000Z",
-  total: { tickets: 1, ticketTaskLinks: 0, severityDecisions: 0, messages: 2, conversations: 1 },
+  total: { tickets: 1, ticketTaskLinks: 0, ticketHotfixLinks: 0, severityDecisions: 0, fixVerifications: 0, messages: 2, conversations: 1 },
   byOrg: {},
 };
 
