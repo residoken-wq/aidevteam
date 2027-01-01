@@ -61,6 +61,15 @@ out="$(FAKE_RELEASE_RC=6 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
 expect "release.sh failure stops" 1 "$rc" "$out" "STOP C1 release.sh exit 6"
 grep -q "^collect-evidence.sh" "$CALLS" && pass "evidence collected on failure" || fail "evidence not collected on failure"
 
+# 4b. an open transaction would block the migrations and all writes behind them
+reset_vps
+out="$(FAKE_LONG_TX=1 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "long transaction stops" 1 "$rc" "$out" "STOP C0 1 transaction(s) open" "Nothing was changed"
+grep -q "^release.sh" "$CALLS" && fail "release.sh ran with a long transaction open" || pass "release.sh not run with a long transaction open"
+reset_vps
+out="$(FAKE_LONG_TX=oops FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "unreadable pg_stat_activity stops" 1 "$rc" "$out" "STOP C0 unexpected"
+
 # 5. post-deploy failures are counted, no rollback
 reset_vps
 out="$(FAKE_RUNNING="api notifier web" FAKE_WAPI=404 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?

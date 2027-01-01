@@ -27,6 +27,7 @@ STATE_DIR="${RELEASE_STATE_DIR:-/var/lib/aidevteam/release-state}"
 FILE_OWNER="${RELEASE_FILE_OWNER:-root}"
 SRC_PREFIX="${RELEASE_SRC_PREFIX:-/tmp/aidevteam-src}"
 
+MIN_PG_VERSION_NUM=140000 # migration 0065 uses multiranges (PostgreSQL 14)
 HEX64_RE='^[0-9a-f]{64}$'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 SHA40_RE='^[0-9a-f]{40}$'
@@ -324,6 +325,9 @@ CUR="$(q "SELECT version||'|'||name FROM schema_migrations ORDER BY version DESC
   || stop "A6 psql failed (check PGHOST/PGUSER/PGDATABASE/PGPASSFILE in $RELEASE_ENV)"
 [[ "$CUR" =~ ^[0-9]{4}\|[a-z0-9_]+$ ]] || stop "A6 unexpected schema_migrations output: $CUR"
 cur_num=$((10#${CUR%%|*}))
+PG_NUM="$(q "SHOW server_version_num;")" || stop "A6 psql failed"
+[[ "$PG_NUM" =~ ^[0-9]{5,6}$ ]] || stop "A6 unexpected server_version_num: $PG_NUM"
+[ "$PG_NUM" -ge "$MIN_PG_VERSION_NUM" ] || stop "A6 PostgreSQL server_version_num $PG_NUM is too old: migrations need 14 or later ($MIN_PG_VERSION_NUM)"
 if [ "${#MIG_LIST[@]}" -gt 0 ]; then
   first="${MIG_LIST[0]}"; last="${MIG_LIST[0]}"
   for m in "${MIG_LIST[@]}"; do
