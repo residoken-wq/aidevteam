@@ -29,7 +29,12 @@ import {
   failProviderUsage,
   reserveProviderBudget,
 } from "./budget";
-import type { AdapterLicense, ProviderAdapter } from "./provider-adapter";
+import {
+  buildAdapterMetadata,
+  type AdapterLicense,
+  type AdapterMetadata,
+  type ProviderAdapter,
+} from "./provider-adapter";
 import {
   resolveCodingProviderKey,
   type ProviderSecretResolverDeps,
@@ -86,13 +91,25 @@ export interface ClaudeCodingAdapterOptions {
 }
 
 export class ClaudeCodingAdapter implements ProviderAdapter {
-  readonly id = "anthropic-claude";
-  readonly license: AdapterLicense = {
+  private static readonly METADATA: AdapterMetadata = buildAdapterMetadata({
+    id: "anthropic-claude",
     provider: "anthropic",
-    termsUrl: "https://www.anthropic.com/legal/commercial-terms",
-    approvedBy: "D-2026-11-30-13",
-    accountBinding: "org_api_key",
-  };
+    capabilities: ["propose_patch"],
+    auth: { kind: "org_api_key", secretSource: "secret_ref" },
+    license: {
+      provider: "anthropic",
+      termsUrl: "https://www.anthropic.com/legal/commercial-terms",
+      approvedBy: "D-2026-11-30-13",
+      accountBinding: "org_api_key",
+    },
+  });
+
+  get metadata(): AdapterMetadata {
+    return ClaudeCodingAdapter.METADATA;
+  }
+
+  readonly id = ClaudeCodingAdapter.METADATA.id;
+  readonly license: AdapterLicense = ClaudeCodingAdapter.METADATA.license;
 
   private readonly clientOverride: ClaudeClientInterface | null;
   private readonly clientFactory: ((apiKey: string) => ClaudeClientInterface) | null;

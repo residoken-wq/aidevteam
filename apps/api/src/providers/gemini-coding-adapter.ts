@@ -24,7 +24,12 @@ import {
   reserveProviderBudget,
 } from "./budget";
 import type { CodingProposeOptions } from "./claude-coding-adapter";
-import type { CodingAdapter } from "./coding-adapter-resolver";
+import {
+  buildAdapterMetadata,
+  type AdapterLicense,
+  type AdapterMetadata,
+  type ProviderAdapter,
+} from "./provider-adapter";
 import {
   RealGeminiClient,
   type GeminiClientInterface,
@@ -122,8 +127,28 @@ export const GEMINI_PROPOSAL_RESPONSE_SCHEMA = toGeminiSchema(z.toJSONSchema(Cod
  * GEMINI_MODEL_ALLOWLIST (empty by default), no key, no budget, a blocked/unfinished response, invalid JSON or
  * schema, and a patch that fails `verifyCodingPatch`.
  */
-export class GeminiCodingAdapter implements CodingAdapter {
-  readonly id = "google-gemini";
+export class GeminiCodingAdapter implements ProviderAdapter {
+  // GEM-0 (D-2026-12-26-07) is OWNER IN PROGRESS and ADR-017 api mode awaits GEM-0 (D-2026-12-29-06);
+  // PROVIDER_COMPLIANCE.md records provider_terms as UNVERIFIED without an approved terms URL.
+  private static readonly METADATA: AdapterMetadata = buildAdapterMetadata({
+    id: "google-gemini",
+    provider: "google",
+    capabilities: ["propose_patch"],
+    auth: { kind: "org_api_key", secretSource: "secret_ref" },
+    license: {
+      provider: "google",
+      termsUrl: "UNVERIFIED",
+      approvedBy: "UNVERIFIED",
+      accountBinding: "org_api_key",
+    },
+  });
+
+  get metadata(): AdapterMetadata {
+    return GeminiCodingAdapter.METADATA;
+  }
+
+  readonly id = GeminiCodingAdapter.METADATA.id;
+  readonly license: AdapterLicense = GeminiCodingAdapter.METADATA.license;
 
   private readonly models: GeminiModelConfig;
   private readonly pricingTable: PricingTable;
