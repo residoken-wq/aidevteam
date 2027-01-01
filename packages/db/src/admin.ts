@@ -1,5 +1,6 @@
 import {
   type ApprovalCommandEnvironment,
+  type ApprovalReceiptChecks,
   type ApprovalReceiptRow,
   canonicalizeReleaseManifest,
   computeReleaseManifestDigest,
@@ -918,6 +919,42 @@ export function validateReleaseEligibilityArgs(input: {
 }
 
 /**
+ * Which of these receipts were already used for a completed deployment, and which approvers are still on the
+ * sign-in allowlist (GATE-FIX-1). Shared by `release eligibility` and `release gate`.
+ */
+async function loadReceiptChecks(
+  c: PoolClient,
+  orgId: string,
+  projectId: string,
+  receipts: readonly ApprovalReceiptRow[],
+): Promise<ApprovalReceiptChecks> {
+  const allowed = await c.query<{ github_user_id: string }>(
+    "SELECT github_user_id::text FROM user_allowlist WHERE github_user_id = ANY($1::bigint[])",
+    [receipts.map((r) => r.approver_github_user_id)],
+  );
+
+  // release.sh runs the gate from the new image before it migrates. Before migration 0067 there is no
+  // deployment_records table, so no deployment can have been recorded. Any other error must propagate.
+  const table = await c.query<{ present: boolean }>(
+    "SELECT to_regclass('deployment_records') IS NOT NULL AS present",
+  );
+  const deployed = table.rows[0]!.present
+    ? await c.query<{ approval_receipt_id: string }>(
+        `SELECT DISTINCT approval_receipt_id
+           FROM deployment_records
+          WHERE org_id = $1 AND project_id = $2 AND kind = 'deployed'
+            AND approval_receipt_id = ANY($3::uuid[])`,
+        [orgId, projectId, receipts.map((r) => r.id)],
+      )
+    : { rows: [] };
+
+  return {
+    deployedReceiptIds: deployed.rows.map((r) => r.approval_receipt_id),
+    allowlistedApproverIds: allowed.rows.map((r) => Number(r.github_user_id)),
+  };
+}
+
+/**
  * Evaluate release approval eligibility (read-only on receipts, writes release.eligibility_checked audit).
  * Reads policy from `policyFilePath` (or `APPROVAL_POLICY_FILE` env var) via P6-01 loader.
  */
@@ -1018,6 +1055,7 @@ export async function checkReleaseEligibility(
         projectId,
       },
       receipts,
+      receiptChecks: await loadReceiptChecks(c, orgId, projectId, receipts),
       now,
     });
 
@@ -1279,6 +1317,7 @@ export async function checkReleaseGate(
         ],
       },
       receipts,
+      receiptChecks: await loadReceiptChecks(c, orgId, projectId, receipts),
       train,
       hotfix,
       manifestId: manifestRow.id,

@@ -11,6 +11,10 @@
 #     --expected-flags FLAG1,FLAG2|none --prev-env /etc/aidevteam/release-<prev>.env \
 #     --not-before "YYYY-MM-DD HH:MM" --github-user-id <id> \
 #     [--repo-url URL] [--branch main] [--src DIR] [--org SLUG] [--project SLUG] [--install-changed-scripts]
+#     [--manual-approval] [--skip-public-smoke]
+#
+# Default is gate mode: step 3 deploys only with the receipt the running app wrote for the Owner's comment.
+# --manual-approval (no gate, no deployment record) and --skip-public-smoke are for an explicit Owner decision only.
 #
 # Rules (CLAUDE.md §2, §9):
 #   - Never prints values from app.env: only names of feature flags that are set to `true`.
@@ -43,6 +47,12 @@ ABS_PATH_RE='^/[A-Za-z0-9._/-]+$'
 NOT_BEFORE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'
 PGHOST_RE='^[A-Za-z0-9]([A-Za-z0-9._:-]*[A-Za-z0-9])?$'
 PGIDENT_RE='^[A-Za-z_][A-Za-z0-9_-]{0,62}$'
+RUN_ID_RE='^[0-9]{1,20}$'
+SMOKE_URL_RE='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+PUBLIC_URL_RE='^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+GATE_KEYS_RE='^(GATE_ORG|GATE_PROJECT|MANIFEST_DIGEST|TARGET_SHA|PIPELINE_RUN_ID)='
+# Flags without which the running app cannot turn the Owner's comment into a receipt.
+readonly -a GATE_FLAGS=(GITHUB_WEBHOOK_ENABLED GITHUB_SYNC_ENABLED NOTIFICATION_EMAIL_ENABLED RELEASE_APPROVAL_VERIFY_ENABLED)
 PLACEHOLDER_APPROVAL="https://github.com/example/example/pull/1#issuecomment-1"
 
 readonly -a KNOWN_FLAGS=(
@@ -63,10 +73,10 @@ readonly -a OTHER_SCRIPTS=(deploy.sh compose.yaml smoke.sh backup.sh restore.sh 
 
 ok() { echo "OK   $*"; }
 stop() { echo "STOP $*" >&2; exit 1; }
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 MANIFEST_PATH="" MANIFEST_SHA="" RELEASE_SH_SHA="" MANIFEST_DIGEST="" EXPECTED_FLAGS_ARG=""
-PREV_ENV="" NOT_BEFORE="" GITHUB_USER_ID="" INSTALL_CHANGED=0
+PREV_ENV="" NOT_BEFORE="" GITHUB_USER_ID="" INSTALL_CHANGED=0 APPROVAL_MODE="gate" PUBLIC_SMOKE="required"
 REPO_URL="https://github.com/residoken-wq/aidevteam.git" BRANCH="main" SRC=""
 ORG="conix" PROJECT="aidevteam"
 
@@ -86,6 +96,8 @@ while [ $# -gt 0 ]; do
     --org)              ORG="${2:-}"; shift 2 ;;
     --project)          PROJECT="${2:-}"; shift 2 ;;
     --install-changed-scripts) INSTALL_CHANGED=1; shift ;;
+    --manual-approval)  APPROVAL_MODE="manual"; shift ;;
+    --skip-public-smoke) PUBLIC_SMOKE="skipped"; shift ;;
     -h|--help)          usage ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -183,6 +195,8 @@ print("WEB=" + imgs.get("web", ""))
 print("MIGRATIONS=" + ",".join(m.get("migrations") or []))
 print("KIND=" + str(m.get("kind") or ""))
 print("INCIDENT_ID=" + str(m.get("incident_id") or "").strip())
+ci = [str(r.get("run_id")) for r in (m.get("pipeline_runs") or []) if r.get("workflow") == "ci"]
+print("CI_RUN_ID=" + (ci[0] if len(ci) == 1 else ""))
 PY
 )" || stop "A1b cannot parse manifest.json"
 elif node -e "" >/dev/null 2>&1; then
@@ -196,6 +210,8 @@ console.log("WEB=" + (imgs.web || ""));
 console.log("MIGRATIONS=" + (m.migrations || []).join(","));
 console.log("KIND=" + (m.kind || ""));
 console.log("INCIDENT_ID=" + String(m.incident_id || "").trim());
+const ci = (m.pipeline_runs || []).filter((r) => r.workflow === "ci");
+console.log("CI_RUN_ID=" + (ci.length === 1 ? ci[0].run_id : ""));
 ' "$MANIFEST_FILE")" || stop "A1b cannot parse manifest.json"
 else
   stop "A1b neither python3 nor node found (release.sh --manifest needs one)"
@@ -203,7 +219,7 @@ fi
 field() { printf '%s\n' "$PARSED" | sed -n "s/^$1=//p" | head -n 1; }
 VERSION="$(field VERSION)"; TARGET_SHA="$(field TARGET_SHA)"
 API_IMAGE="$(field API)"; WEB_IMAGE="$(field WEB)"; MIGRATIONS="$(field MIGRATIONS)"
-KIND="$(field KIND)"; INCIDENT_ID="$(field INCIDENT_ID)"
+KIND="$(field KIND)"; INCIDENT_ID="$(field INCIDENT_ID)"; CI_RUN_ID="$(field CI_RUN_ID)"
 [[ "$VERSION" =~ $VERSION_RE ]] || stop "A1b invalid release_version in manifest: $VERSION"
 [[ "$TARGET_SHA" =~ $SHA40_RE ]] || stop "A1b invalid target_sha in manifest"
 [[ "$API_IMAGE" =~ $API_IMAGE_RE ]] || stop "A1b invalid api image in manifest"
@@ -212,6 +228,9 @@ MIG_LIST=()
 if [ -n "$MIGRATIONS" ]; then
   IFS=',' read -r -a MIG_LIST <<< "$MIGRATIONS"
   for m in "${MIG_LIST[@]}"; do [[ "$m" =~ $MIGRATION_RE ]] || stop "A1b invalid migration name in manifest: $m"; done
+fi
+if [ "$APPROVAL_MODE" = gate ]; then
+  [[ "$CI_RUN_ID" =~ $RUN_ID_RE ]] || stop "A1b manifest must list exactly one 'ci' pipeline run (gate mode binds the approval to it)"
 fi
 ok "A1b manifest release_version=$VERSION target_sha=$TARGET_SHA migrations=${MIGRATIONS:-none}"
 
@@ -248,6 +267,11 @@ case "$KIND" in
   release_train)
     printf '%s\n' "$WINDOWS" | grep -qxF "$NB_TIME" \
       || stop "A1c --not-before $NB_TIME is not a release window ($WINDOWS_TEXT); pass the window itself, release-run.sh already allows $TOLERANCE_MIN minutes early"
+    # A train can only be opened on its own day.
+    if [ "$APPROVAL_MODE" = gate ]; then
+      TODAY="$(TZ=Asia/Ho_Chi_Minh date -d "@$(date +%s)" +%Y-%m-%d)"
+      [ "${NOT_BEFORE%% *}" = "$TODAY" ] || stop "A1c gate mode: run step 1 on the release day (${NOT_BEFORE%% *}); today is $TODAY"
+    fi
     ok "A1c --not-before $NB_TIME is a release window ($WINDOWS_TEXT)" ;;
   emergency_hotfix)
     # Policy: SEV1/SEV2 hotfixes do not wait for the train. The kind comes from the checksum-verified manifest.
@@ -299,12 +323,19 @@ if ! sudo test -e "$RELEASE_ENV"; then
   sudo test -f "$PREV_ENV" || stop "A3 previous release-env not found: $PREV_ENV"
   sudo cp -a "$PREV_ENV" "$RELEASE_ENV"
 fi
+# Gate keys are rewritten from this manifest every time: a previous release's keys must never survive the copy.
+sudo sed -i -E "/$GATE_KEYS_RE/d" "$RELEASE_ENV"
 sudo sed -i -e "s#^API_IMAGE=.*#API_IMAGE=$API_IMAGE#" -e "s#^WEB_IMAGE=.*#WEB_IMAGE=$WEB_IMAGE#" "$RELEASE_ENV"
 [ "$(sudo grep -cxF -e "API_IMAGE=$API_IMAGE" -e "WEB_IMAGE=$WEB_IMAGE" "$RELEASE_ENV" || true)" = 2 ] \
   || stop "A3 API_IMAGE/WEB_IMAGE lines in $RELEASE_ENV are wrong"
 perm="$(sudo stat -c '%U:%G %a' "$RELEASE_ENV")"
 [ "$perm" = "$FILE_OWNER:$FILE_OWNER 600" ] || stop "A3 $RELEASE_ENV must be $FILE_OWNER:$FILE_OWNER 600 (got $perm)"
 pg_load "$RELEASE_ENV" || stop "A3 $RELEASE_ENV needs valid PGHOST, PGUSER, PGDATABASE (and PGPASSFILE, as for backup.sh)"
+env_value() { sudo sed -n "s/^$1=//p" "$RELEASE_ENV" | tail -n 1 | tr -d '"'; }
+if [ "$PUBLIC_SMOKE" = required ]; then
+  PUBLIC_URL="$(env_value PUBLIC_URL)"
+  [[ "$PUBLIC_URL" =~ $PUBLIC_URL_RE ]] || stop "A3 $RELEASE_ENV needs PUBLIC_URL=https://<production domain> for the public smoke check"
+fi
 ok "A3 $RELEASE_ENV"
 
 # ---------- A4: pull ----------
@@ -318,6 +349,11 @@ echo "== A5 enabled feature flags (names only)"
 flag_re="^($(IFS='|'; echo "${KNOWN_FLAGS[*]}"))=true\$"
 ON="$(sudo grep -oE "$flag_re" "$ETC_DIR/app.env" 2>/dev/null | cut -d= -f1 | sort -u | tr '\n' ',' | sed 's/,$//' || true)"
 [ "$ON" = "$EXPECTED_FLAGS" ] || stop "A5 enabled flags differ: got '${ON:-none}', expected '${EXPECTED_FLAGS:-none}'"
+if [ "$APPROVAL_MODE" = gate ]; then
+  for f in "${GATE_FLAGS[@]}"; do
+    [[ ",$ON," == *",$f,"* ]] || stop "A5 gate mode needs $f=true in $ETC_DIR/app.env, otherwise the approval comment never becomes a receipt (docs/operations/GATE_ENABLEMENT.md)"
+  done
+fi
 ok "A5 ${ON:-none}"
 
 # ---------- A6: migrations ----------
@@ -342,7 +378,27 @@ else
 fi
 ok "A6 current $CUR, expected after release $EXPECTED_MIGRATION"
 
+if [ "$APPROVAL_MODE" = gate ]; then
+  echo "== A6b approval verification"
+  # SLUG_RE keeps quotes out of ORG and PROJECT.
+  LINKED="$(q "SELECT count(*) FROM project_repositories pr JOIN projects p ON p.id = pr.project_id JOIN orgs o ON o.id = p.org_id WHERE o.slug = '$ORG' AND p.slug = '$PROJECT';")" || stop "A6b psql failed"
+  [[ "$LINKED" =~ ^[1-9][0-9]*$ ]] || stop "A6b project $ORG/$PROJECT is not linked to a GitHub repository: the approval comment would be rejected (docs/operations/GATE_ENABLEMENT.md)"
+  ok "A6b project linked to a repository"
+fi
+
+# ---------- A6c: public smoke, against the release that is running now ----------
+if [ "$PUBLIC_SMOKE" = required ]; then
+  echo "== A6c public smoke check (GET only, current release)"
+  SMOKE_API="$(env_value SMOKE_API_URL)"; SMOKE_API="${SMOKE_API:-http://127.0.0.1:3001}"
+  SMOKE_WEB="$(env_value SMOKE_WEB_URL)"; SMOKE_WEB="${SMOKE_WEB:-http://127.0.0.1:3301}"
+  [[ "$SMOKE_API" =~ $SMOKE_URL_RE && "$SMOKE_WEB" =~ $SMOKE_URL_RE ]] || stop "A6c invalid SMOKE_API_URL or SMOKE_WEB_URL in $RELEASE_ENV"
+  "$DEPLOY_DIR/smoke.sh" --api-url "$SMOKE_API" --web-url "$SMOKE_WEB" --public-url "$PUBLIC_URL" \
+    || stop "A6c smoke check fails before the release: after the deploy it would fail too, and no deployment record would be written. Fix it first (this host may not reach its own public address), or ask the Owner about --skip-public-smoke"
+  ok "A6c public smoke"
+fi
+
 # ---------- A7: dry-run ----------
+# Without an approval the gate refuses, so the dry-run uses manual mode; A8b runs the gate itself.
 echo "== A7 release.sh --dry-run"
 DRYLOG="$(mktemp)"
 if ! sudo "$DEPLOY_DIR/release.sh" --release-env "$RELEASE_ENV" --approval-ref "$PLACEHOLDER_APPROVAL" \
@@ -367,6 +423,54 @@ OUT="$(sudo docker run --rm --network host --env-file "$ETC_DIR/app.env" \
 printf '%s\n' "$OUT" | grep -qF "digest=$MANIFEST_DIGEST target_sha=$TARGET_SHA" \
   || { printf '%s\n' "$OUT" | tail -n 5; stop "A8 registered digest differs from --manifest-digest"; }
 ok "A8 $(printf '%s\n' "$OUT" | grep -F 'digest=' | tail -n 1)"
+
+# ---------- A8b: train + gate keys + gate rehearsal ----------
+if [ "$APPROVAL_MODE" = gate ]; then
+  admin() { # <api image> <args...>
+    local image="$1"; shift
+    sudo docker run --rm --network host --env-file "$ETC_DIR/app.env" "$image" node node_modules/@aidevteam/db/dist/admin-cli.js "$@" 2>&1
+  }
+  echo "== A8b release train and gate"
+  if [ "$KIND" = release_train ]; then
+    NB_DATE="${NOT_BEFORE%% *}"
+    train_line() {
+      admin "$RUNNING_API" release train list "$ORG" "$PROJECT" | grep -E "^train=[^ ]+ date=$NB_DATE .* window=$NB_TIME( |\$)" | head -n 1 || true
+    }
+    LINE="$(train_line)"
+    if [ -z "$LINE" ]; then
+      OUT="$(admin "$RUNNING_API" release train open "$ORG" "$PROJECT" "$GITHUB_USER_ID" --window "$NB_TIME")" \
+        || { printf '%s\n' "$OUT" | tail -n 5; stop "A8b cannot open the $NB_TIME train"; }
+      LINE="$(train_line)"
+    fi
+    case "$LINE" in
+      *" state=open "*)
+        OUT="$(admin "$RUNNING_API" release train attach "$ORG" "$PROJECT" "$NB_DATE" "$MANIFEST_DIGEST" "$GITHUB_USER_ID" --window "$NB_TIME")" \
+          || { printf '%s\n' "$OUT" | tail -n 5; stop "A8b cannot attach the manifest to the $NB_TIME train"; }
+        LINE="$(train_line)" ;;
+    esac
+    [[ "$LINE" == *" state=manifest_attached manifest=$MANIFEST_DIGEST "* ]] \
+      || stop "A8b the $NB_DATE $NB_TIME train does not carry this manifest: ${LINE:-not found}"
+    ok "A8b train $NB_DATE $NB_TIME carries this manifest"
+  fi
+
+  printf 'GATE_ORG=%s\nGATE_PROJECT=%s\nMANIFEST_DIGEST=%s\nTARGET_SHA=%s\nPIPELINE_RUN_ID=%s\n' \
+    "$ORG" "$PROJECT" "$MANIFEST_DIGEST" "$TARGET_SHA" "$CI_RUN_ID" | sudo tee -a "$RELEASE_ENV" >/dev/null
+  [ "$(sudo grep -cE "$GATE_KEYS_RE" "$RELEASE_ENV" || true)" = 5 ] || stop "A8b gate keys in $RELEASE_ENV are wrong"
+
+  # Same command and image as release.sh step 2b. Before the approval it must refuse, and only for the reasons
+  # that time and the Owner's comment will remove; anything else would also stop step 3.
+  gate_rc=0
+  OUT="$(admin "$API_IMAGE" release gate "$ORG" "$PROJECT" "$MANIFEST_DIGEST" "$TARGET_SHA" "$CI_RUN_ID" "$API_IMAGE" "$WEB_IMAGE")" || gate_rc=$?
+  GATE_LINE="$(printf '%s\n' "$OUT" | grep -E '^gate=(pass|refused) ' | tail -n 1 || true)"
+  case "$gate_rc:$GATE_LINE" in
+    0:"gate=pass "*) ok "A8b gate already passes (the approval is recorded)" ;;
+    1:"gate=refused reasons="*)
+      REST="$(printf '%s\n' "${GATE_LINE#gate=refused reasons=}" | tr ',' '\n' | grep -vxF -e approval:no_approval -e deploy_before_train_window | paste -sd, - || true)"
+      [ -z "$REST" ] || stop "A8b the gate would refuse this release for other reasons: $REST"
+      ok "A8b gate waits only for: ${GATE_LINE#gate=refused reasons=}" ;;
+    *) printf '%s\n' "$OUT" | tail -n 5; stop "A8b gate check failed (exit $gate_rc)" ;;
+  esac
+fi
 
 # ---------- A9: no remote_coding run in flight ----------
 echo "== A9 remote_coding runs in flight"
@@ -395,13 +499,15 @@ STATE_FILE="$STATE_DIR/$VERSION.state"
   echo "EXPECTED_MIGRATION=$EXPECTED_MIGRATION"
   echo "NOT_BEFORE=$NOT_BEFORE"
   echo "REMOTE_WORKERS=$REMOTE_WORKERS"
+  echo "APPROVAL_MODE=$APPROVAL_MODE"
+  echo "PUBLIC_SMOKE=$PUBLIC_SMOKE"
   echo "PREPARED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } | sudo tee "$STATE_FILE" >/dev/null
 sudo chmod 600 "$STATE_FILE"
 ok "state $STATE_FILE"
 
 echo
-echo "STEP 1 DONE for $VERSION. Step 2: the Owner comments exactly one line on the manifest PR (do not edit it afterwards):"
+echo "STEP 1 DONE for $VERSION (approval mode: $APPROVAL_MODE, public smoke: $PUBLIC_SMOKE). Step 2: the Owner comments exactly one line on the manifest PR (do not edit it afterwards):"
 echo
 echo "/approve-production $MANIFEST_DIGEST"
 echo

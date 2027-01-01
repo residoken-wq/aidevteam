@@ -28,6 +28,14 @@ export const SupportFixVerificationInvalidReasonSchema = z.enum(
   SUPPORT_FIX_VERIFICATION_INVALID_REASONS,
 );
 
+export const SUPPORT_FIX_VERIFICATION_CONFLICT_CODES = [
+  "deployment_withdrawn",
+  "older_release_deployed",
+  "newer_deployment_required",
+] as const;
+export type SupportFixVerificationConflictCode =
+  (typeof SUPPORT_FIX_VERIFICATION_CONFLICT_CODES)[number];
+
 export const SUPPORT_FIX_VERIFICATION_REASON_MAX_CHARS = 500;
 export const SUPPORT_FIX_VERIFICATION_ELIGIBLE_RELEASES_LIMIT = 20;
 
