@@ -1030,6 +1030,10 @@ const EnvSchema = z.object({
     .optional()
     .transform((v) => v === "true"),
   SUPPORT_ANSWER_MAX_TOKENS: boundedIntEnvSchema("SUPPORT_ANSWER_MAX_TOKENS", 1024, 128, 4096),
+  SUPPORT_ANSWER_MONTHLY_BUDGET_USD: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === "" ? undefined : Number(v.trim()))),
   DOCS_DRAFT_ENABLED: z
     .string()
     .optional()
@@ -1219,6 +1223,17 @@ const EnvSchema = z.object({
       });
     }
   }
+  if (data.SUPPORT_ANSWER_ENABLED) {
+    const b = data.SUPPORT_ANSWER_MONTHLY_BUDGET_USD;
+    if (b === undefined || !Number.isFinite(b) || b <= 0 || b > 10000) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SUPPORT_ANSWER_MONTHLY_BUDGET_USD"],
+        message:
+          "SUPPORT_ANSWER_MONTHLY_BUDGET_USD must be a positive number up to 10000 when SUPPORT_ANSWER_ENABLED is true",
+      });
+    }
+  }
   if (data.CLAUDE_MANAGER_ENABLED) {
     if (!data.ANTHROPIC_API_KEY || data.ANTHROPIC_API_KEY.trim() === "") {
       ctx.addIssue({
@@ -1317,6 +1332,7 @@ export interface AppConfig {
   supportAnswer?: {
     enabled: boolean;
     maxTokens: number;
+    monthlyBudgetUsd?: number | null;
   };
   docsDraft?: {
     enabled: boolean;
@@ -1431,6 +1447,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     supportAnswer: {
       enabled: e.SUPPORT_ANSWER_ENABLED ?? false,
       maxTokens: e.SUPPORT_ANSWER_MAX_TOKENS,
+      monthlyBudgetUsd: e.SUPPORT_ANSWER_ENABLED ? (e.SUPPORT_ANSWER_MONTHLY_BUDGET_USD ?? null) : null,
     },
     docsDraft: {
       enabled: e.DOCS_DRAFT_ENABLED ?? false,

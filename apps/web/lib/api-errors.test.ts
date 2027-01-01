@@ -50,6 +50,7 @@ describe("apiErrorMessage", () => {
     );
     expect(apiErrorMessage(422, { message: "org_budget_not_configured" })).toMatch(/chưa được cấu hình ngân sách/);
     expect(apiErrorMessage(429, { message: "org_budget_exceeded" })).toMatch(/vượt hạn mức/);
+    expect(apiErrorMessage(429, { message: "purpose_budget_exceeded" })).toMatch(/vượt hạn mức/);
     expect(apiErrorMessage(409, { message: "docs_draft_not_reviewed" })).toMatch(/REVIEWED/);
     expect(apiErrorMessage(409, { message: "docs_draft_already_reviewed" })).toMatch(/đã rà soát/);
   });

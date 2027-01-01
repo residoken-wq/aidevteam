@@ -2265,6 +2265,9 @@ describe("Severity decision UI (P8-09B)", () => {
         /SUPPORT_ANSWER_ENABLED=false/,
       );
       expect(formatSupportAnswerError(409, { message: "kb_source_changed" })).toMatch(/lưu trữ hoặc thay đổi/);
+      expect(formatSupportAnswerError(429, { message: "purpose_budget_exceeded" })).toMatch(
+        /gợi ý trả lời.*vượt hạn mức/,
+      );
     });
 
     it("calls POST .../answer-suggestion and copies plain answer text", async () => {

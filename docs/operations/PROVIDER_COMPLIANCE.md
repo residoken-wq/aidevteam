@@ -39,7 +39,7 @@
 
 > Ghi ngày 31/12/2026 khi triển khai P8-03B (D-2026-12-21-09). Tài liệu ghi nhận phạm vi dữ liệu gửi ra ngoài và điều kiện bật; không đưa ra kết luận pháp lý.
 
-- **Model & điểm gọi:** `POST /support/products/:id/tickets/:ticketId/answer-suggestion` gọi Claude API (`claude-haiku-5-5`, không tool, `purpose = 'support_answer'`), dùng key Anthropic `usage_mode='api'` đã duyệt của chính org đó và ngân sách 3 tầng (`reserveProviderBudget`).
+- **Model & điểm gọi:** `POST /support/products/:id/tickets/:ticketId/answer-suggestion` gọi Claude API (`claude-haiku-5-5`, không tool, `purpose = 'support_answer'`), dùng key Anthropic `usage_mode='api'` đã duyệt của chính org đó, ngân sách 3 tầng (`reserveProviderBudget`) và trần chi phí tháng riêng theo `purpose` (`SUPPORT_ANSWER_MONTHLY_BUDGET_USD`, D-2027-01-01-08: 10 USD/tháng cộng gộp mọi org, vượt trả `429 purpose_budget_exceeded`, không ảnh hưởng Claude Manager hay coding).
 - **Dữ liệu gửi tới Anthropic:** Chỉ gửi `locale`, câu hỏi nhân viên nhập (`query`) đã qua `redact()` và tối đa 5 đoạn trích từ tài liệu KB nội bộ ở trạng thái `approved` (đều nằm trong khối `<untrusted_task_data>`). **Không gửi** mô tả ticket, evidence, lịch sử hội thoại, `end_user_ref` hay `tenant_hash`. Không thêm bên xử lý dữ liệu hay embedding ngoài PostgreSQL.
 - **Lưu giữ & hiển thị:** Không lưu câu hỏi và câu trả lời vào DB hay log; audit `support_ticket.answer_suggested` chỉ ghi ID, model, `usageId`, `doc_key` và `revision`. Kết quả chỉ là gợi ý tham khảo (`requiresHuman: true`), hệ thống không tự gửi cho khách hàng.
 - **Điều kiện bật trên staging/production:** Phải cấu hình ngân sách (`org_budgets` + tài khoản Anthropic `approved` / `usage_mode='api'`) và có chấp thuận của Owner trước khi đặt `SUPPORT_ANSWER_ENABLED=true`.

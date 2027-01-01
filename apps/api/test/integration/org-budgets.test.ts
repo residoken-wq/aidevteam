@@ -456,4 +456,169 @@ describe("Per-org & per-account provider budgets (MO-05: T06, T07, T09)", { time
     );
     expect(completed.rows[0]).toEqual({ status: "completed", cost_usd_micros: "50000" });
   });
+
+  it("SUPPORT-CAP-1: purposeCap enforces monthly cap across all orgs for (provider, purpose), isolates other purposes/months, throws on invalid capUsd, and prevents concurrent over-spend", async () => {
+    await setOrgBudget(pool, {
+      orgSlug: "budget-org-a",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 50_000_000n,
+      githubUserId: allowlistedUserId,
+    });
+    await setOrgBudget(pool, {
+      orgSlug: "budget-org-b",
+      provider: "anthropic",
+      monthlyBudgetUsdMicros: 50_000_000n,
+      githubUserId: allowlistedUserId,
+    });
+
+    // Invalid purposeCap.capUsd values must throw (never silently skipped)
+    for (const badCap of [0, -1, NaN, Infinity, -Infinity, "10" as unknown as number]) {
+      await expect(
+        reserveProviderBudget(pool, {
+          orgId: orgAId,
+          provider: "anthropic",
+          model: "claude-haiku-5-5",
+          purpose: "support_answer",
+          reserveUsdMicros: 1_000,
+          monthlyBudgetUsd: 100,
+          purposeCap: { capUsd: badCap },
+        }),
+      ).rejects.toThrow(/purposeCap/);
+    }
+    expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(0);
+
+    // Previous month's support_answer usage (2026-12 in Asia/Ho_Chi_Minh) must NOT count in 2027-01
+    const decVn = new Date("2026-12-31T16:30:00.000Z"); // 23:30 Dec 31 VN
+    const janVn = new Date("2027-01-01T10:00:00.000Z"); // 17:00 Jan 01 VN
+    await pool.query(
+      `INSERT INTO provider_usage (
+         org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, created_at, finished_at
+       ) VALUES ($1, 'anthropic', 'claude-haiku-5-5', 'support_answer', 'completed', 5000000, 5000000, $2, $2)`,
+      [orgAId, decVn.toISOString()],
+    );
+
+    // Other purpose (manager_plan, coding_patch) spend in the same month must NOT count toward support_answer cap
+    await pool.query(
+      `INSERT INTO provider_usage (
+         org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, created_at, finished_at
+       ) VALUES ($1, 'anthropic', 'claude-opus-5-5', 'manager_plan', 'completed', 2000000, 2000000, $2, $2)`,
+      [orgAId, janVn.toISOString()],
+    );
+
+    // Org A reserves $0.40 of $1.00 purposeCap -> allowed (under cap)
+    const rUnder = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      purpose: "support_answer",
+      reserveUsdMicros: 400_000,
+      monthlyBudgetUsd: 100,
+      now: janVn,
+      purposeCap: { capUsd: 1 },
+      auditActionOnExceeded: "support_ticket.answer_rejected",
+    });
+    expect(rUnder.budgetExceeded).toBe(false);
+    expect(rUnder.usageId).not.toBeNull();
+
+    // Org B's support_answer usage counts toward the SAME purposeCap ($0.40 + $0.60 = $1.00 exact cap -> allowed)
+    const rExact = await reserveProviderBudget(pool, {
+      orgId: orgBId,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      purpose: "support_answer",
+      reserveUsdMicros: 600_000,
+      monthlyBudgetUsd: 100,
+      now: janVn,
+      purposeCap: { capUsd: 1 },
+      auditActionOnExceeded: "support_ticket.answer_rejected",
+    });
+    expect(rExact.budgetExceeded).toBe(false);
+    expect(rExact.usageId).not.toBeNull();
+
+    const usageCountBeforeReject = (await pool.query("SELECT 1 FROM provider_usage")).rowCount;
+
+    // 1 micro over cap -> rejected with purpose_budget_exceeded, no new usage row, audit written
+    const rOver = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      purpose: "support_answer",
+      reserveUsdMicros: 1,
+      monthlyBudgetUsd: 100,
+      now: janVn,
+      purposeCap: { capUsd: 1 },
+      auditActionOnExceeded: "support_ticket.answer_rejected",
+    });
+    expect(rOver).toEqual({
+      budgetExceeded: true,
+      usageId: null,
+      reason: "purpose_budget_exceeded",
+    });
+    expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(usageCountBeforeReject);
+
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE action = 'support_ticket.answer_rejected' AND org_id = $1
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId],
+    );
+    expect(auditRes.rows[0]?.metadata).toMatchObject({
+      reason: "purpose_budget_exceeded",
+      provider: "anthropic",
+      purpose: "support_answer",
+      spentUsdMicros: 1_000_000,
+      reserveUsdMicros: 1,
+      budgetUsdMicros: 1_000_000,
+    });
+
+    // Manager and coding are NOT blocked by support_answer purposeCap
+    const managerOk = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      purpose: "manager_plan",
+      reserveUsdMicros: 500_000,
+      monthlyBudgetUsd: 100,
+      now: janVn,
+    });
+    expect(managerOk.budgetExceeded).toBe(false);
+
+    const codingOk = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      purpose: "coding_patch",
+      reserveUsdMicros: 500_000,
+      monthlyBudgetUsd: 100,
+      now: janVn,
+    });
+    expect(codingOk.budgetExceeded).toBe(false);
+
+    // Concurrent calls sharing purposeCap never together exceed the cap ($1.00 used -> reset and test $1.00 cap with 8 x $0.30 across two orgs)
+    await pool.query("DROP TRIGGER IF EXISTS provider_usage_enforce_mutation ON provider_usage");
+    await pool.query("DROP TRIGGER IF EXISTS provider_usage_no_truncate ON provider_usage");
+    await pool.query("TRUNCATE TABLE provider_usage");
+    await pool.query(`
+      CREATE TRIGGER provider_usage_no_truncate BEFORE TRUNCATE ON provider_usage
+        FOR EACH STATEMENT EXECUTE FUNCTION forbid_mutation();
+      CREATE TRIGGER provider_usage_enforce_mutation BEFORE UPDATE OR DELETE ON provider_usage
+        FOR EACH ROW EXECUTE FUNCTION provider_usage_enforce_mutation();
+    `);
+
+    const concurrent = await Promise.all(
+      Array.from({ length: 8 }, (_, idx) =>
+        reserveProviderBudget(pool, {
+          orgId: idx % 2 === 0 ? orgAId : orgBId,
+          provider: "anthropic",
+          model: "claude-haiku-5-5",
+          purpose: "support_answer",
+          reserveUsdMicros: 300_000,
+          monthlyBudgetUsd: 100,
+          purposeCap: { capUsd: 1 },
+        }),
+      ),
+    );
+    expect(concurrent.filter((r) => !r.budgetExceeded)).toHaveLength(3);
+    expect(concurrent.filter((r) => r.budgetExceeded && r.reason === "purpose_budget_exceeded")).toHaveLength(5);
+  });
 });

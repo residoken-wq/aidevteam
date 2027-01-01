@@ -23,6 +23,11 @@ export interface ReserveBudgetParams {
    * after the org lock, so concurrent requests of one run cannot together exceed the cap. The usage row records run_id.
    */
   runCap?: { runId: string; capUsdMicros: number } | null;
+  /**
+   * SUPPORT-CAP-1 (D-2027-01-01-08): optional monthly cap across all orgs for `(provider, purpose)` in `INSTANCE_BUDGET_TIMEZONE`.
+   * Checked in the same transaction under the instance lock so concurrent requests cannot together exceed the cap.
+   */
+  purposeCap?: { capUsd: number } | null;
 }
 
 export type ReserveBudgetRejectionReason =
@@ -30,6 +35,7 @@ export type ReserveBudgetRejectionReason =
   | "org_budget_exceeded"
   | "account_budget_exceeded"
   | "instance_budget_exceeded"
+  | "purpose_budget_exceeded"
   | "provider_account_unavailable"
   | "run_budget_exceeded";
 
@@ -126,6 +132,17 @@ export async function reserveProviderBudget(
   const idempotencyKey = params.idempotencyKey ?? null;
   if (idempotencyKey !== null && !IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
     throw new Error("idempotencyKey must be 1-128 printable ASCII characters");
+  }
+  const purposeCap = params.purposeCap ?? null;
+  if (purposeCap !== null) {
+    if (
+      typeof purposeCap !== "object" ||
+      typeof purposeCap.capUsd !== "number" ||
+      !Number.isFinite(purposeCap.capUsd) ||
+      purposeCap.capUsd <= 0
+    ) {
+      throw new Error("purposeCap.capUsd must be a positive finite number");
+    }
   }
 
   const instanceBudgetMicros = BigInt(Math.round(params.monthlyBudgetUsd * 1_000_000));
@@ -323,6 +340,35 @@ export async function reserveProviderBudget(
       });
       await client.query("COMMIT");
       return { budgetExceeded: true, usageId: null, reason: "instance_budget_exceeded" };
+    }
+
+    if (purposeCap !== null) {
+      const purposeBudgetMicros = BigInt(Math.round(purposeCap.capUsd * 1_000_000));
+      // Purpose-wide cap aggregates across all orgs for (provider, purpose); uses INSTANCE_BUDGET_TIMEZONE.
+      const purposeSpent = await sumUsageInMonth(
+        client,
+        "provider = $1 AND purpose = $2",
+        [params.provider, params.purpose],
+        refTsIso,
+        INSTANCE_BUDGET_TIMEZONE,
+      );
+      if (purposeSpent + reserveBigInt > purposeBudgetMicros) {
+        await writeAudit(client, {
+          action: params.auditActionOnExceeded ?? "manager.budget_exceeded",
+          orgId: params.orgId,
+          metadata: {
+            reason: "purpose_budget_exceeded",
+            provider: params.provider,
+            ...(providerAccountId ? { providerAccountId } : {}),
+            spentUsdMicros: Number(purposeSpent),
+            reserveUsdMicros: params.reserveUsdMicros,
+            budgetUsdMicros: Number(purposeBudgetMicros),
+            purpose: params.purpose,
+          },
+        });
+        await client.query("COMMIT");
+        return { budgetExceeded: true, usageId: null, reason: "purpose_budget_exceeded" };
+      }
     }
 
     const runCap = params.runCap ?? null;

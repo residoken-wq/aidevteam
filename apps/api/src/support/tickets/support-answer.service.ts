@@ -218,6 +218,22 @@ export class SupportAnswerService {
       });
     }
 
+    // Fail closed if monthly purpose cap is missing or invalid in runtime config (SUPPORT-CAP-1).
+    const purposeCapUsd = this.config.supportAnswer.monthlyBudgetUsd;
+    if (
+      typeof purposeCapUsd !== "number" ||
+      !Number.isFinite(purposeCapUsd) ||
+      purposeCapUsd <= 0 ||
+      purposeCapUsd > 10000
+    ) {
+      await this.auditRejected(orgId, actor, ticket.id, "purpose_budget_not_configured");
+      throw new ServiceUnavailableException({
+        statusCode: 503,
+        message: "support_answer_budget_not_configured",
+        reason: "purpose_budget_not_configured",
+      });
+    }
+
     const input = parseOr422(SupportAnswerSuggestRequestSchema, rawBody);
 
     // 2. Rate limit per user and per org.
@@ -336,7 +352,7 @@ export class SupportAnswerService {
       this.pricingTable,
     );
 
-    // 7. Reserve org 3-tier budget (instance -> org -> account).
+    // 7. Reserve org 3-tier budget (instance -> org -> account) + support_answer purpose cap.
     const reservation = await reserveProviderBudget(this.pool, {
       orgId,
       provider: "anthropic",
@@ -347,6 +363,7 @@ export class SupportAnswerService {
       defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
       providerAccountId: resolvedKey.providerAccountId,
       auditActionOnExceeded: "support_ticket.answer_rejected",
+      purposeCap: { capUsd: purposeCapUsd },
     });
 
     if (reservation.budgetExceeded || !reservation.usageId) {

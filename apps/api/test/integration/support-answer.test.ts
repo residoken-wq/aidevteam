@@ -16,6 +16,7 @@ import type {
   ClaudeMessageResponse,
 } from "../../src/manager/claude-client";
 import { DEFAULT_PRICING_TABLE, type PricingTable } from "../../src/manager/pricing";
+import { reserveProviderBudget } from "../../src/providers/budget";
 import { SUPPORT_ANSWER_SYSTEM_PROMPT } from "../../src/support/tickets/support-answer.service";
 import { testConfig } from "../helpers";
 
@@ -388,6 +389,7 @@ describe("Support Ticket KB Answer Suggestion Integration (P8-03B)", { timeout: 
     opts: {
       enabled?: boolean;
       maxTokens?: number;
+      monthlyBudgetUsd?: number | null;
       client?: ClaudeClientInterface;
       pricingTable?: PricingTable;
       secretEnv?: Record<string, string>;
@@ -412,6 +414,7 @@ describe("Support Ticket KB Answer Suggestion Integration (P8-03B)", { timeout: 
         supportAnswer: {
           enabled: opts.enabled ?? true,
           maxTokens: opts.maxTokens ?? 1024,
+          monthlyBudgetUsd: opts.monthlyBudgetUsd === undefined ? 10 : opts.monthlyBudgetUsd,
         },
         claudeManager: {
           enabled: false,
@@ -578,6 +581,81 @@ describe("Support Ticket KB Answer Suggestion Integration (P8-03B)", { timeout: 
 
     expect(called).toBe(0);
     expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(0);
+  });
+
+  it("SUPPORT-CAP-1: fails closed when monthlyBudgetUsd is missing at runtime, returns 429 purpose_budget_exceeded across orgs without calling Claude, and leaves manager/coding unaffected", async () => {
+    await seedApprovedKbDocs();
+    await seedOrgAKeyAndBudget(50_000_000);
+    let called = 0;
+    const client: ClaudeClientInterface = {
+      async createMessage() {
+        called++;
+        throw new Error("must not be called");
+      },
+    };
+
+    // 1. Missing monthlyBudgetUsd at runtime -> fail closed (503), no Claude call, no usage row
+    await withApp({ enabled: true, monthlyBudgetUsd: null, client }, async (app) => {
+      const res = await request(app.getHttpServer())
+        .post(`/support/products/${prodA1Id}/tickets/${ticketVerifiedId}/answer-suggestion`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ query: "password reset", locale: "vi" })
+        .expect(503);
+      expect(res.body.reason).toBe("purpose_budget_not_configured");
+    });
+    expect(called).toBe(0);
+    expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(0);
+
+    // 2. Org B already spent $0.99 on support_answer this month -> cap $1.00 allows small reserve? No, reserve for 1024 maxTokens at TEST_PRICING_TABLE is > $0.0005, let's seed exact $1.00 in Org B
+    await pool.query(
+      `INSERT INTO provider_usage (
+         org_id, provider, model, purpose, status, reserved_usd_micros, cost_usd_micros, created_at, finished_at
+       ) VALUES ($1, 'anthropic', $2, 'support_answer', 'completed', 1000000, 1000000, now(), now())`,
+      [orgBId, SUPPORT_ANSWER_MODEL],
+    );
+
+    await withApp({ enabled: true, monthlyBudgetUsd: 1, client }, async (app) => {
+      const res = await request(app.getHttpServer())
+        .post(`/support/products/${prodA1Id}/tickets/${ticketVerifiedId}/answer-suggestion`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ query: "password reset", locale: "vi" })
+        .expect(429);
+      expect(res.body.message).toBe("purpose_budget_exceeded");
+      expect(res.body.reason).toBe("purpose_budget_exceeded");
+    });
+    expect(called).toBe(0);
+    expect((await pool.query("SELECT 1 FROM provider_usage")).rowCount).toBe(1);
+
+    const auditRes = await pool.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+        WHERE action = 'support_ticket.answer_rejected' AND org_id = $1
+        ORDER BY id DESC LIMIT 1`,
+      [orgAId],
+    );
+    expect(auditRes.rows[0]?.metadata.reason).toBe("purpose_budget_exceeded");
+
+    // 3. Claude Manager and coding are NOT blocked by support_answer purpose cap
+    const mgrRes = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      purpose: "manager_plan",
+      reserveUsdMicros: 500_000,
+      monthlyBudgetUsd: 100,
+    });
+    expect(mgrRes.budgetExceeded).toBe(false);
+
+    const codingRes = await reserveProviderBudget(pool, {
+      orgId: orgAId,
+      provider: "anthropic",
+      model: "claude-opus-5-5",
+      purpose: "coding_patch",
+      reserveUsdMicros: 500_000,
+      monthlyBudgetUsd: 100,
+    });
+    expect(codingRes.budgetExceeded).toBe(false);
   });
 
   it("redacts query PII, isolates KB scope, blocks ticket metadata leaks, prevents prompt injection, and audits metadata only", async () => {

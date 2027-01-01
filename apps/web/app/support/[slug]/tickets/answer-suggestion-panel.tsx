@@ -33,6 +33,12 @@ export function formatSupportAnswerError(status: number, body: unknown): string 
   if (status === 429 && b.message === "instance_budget_exceeded") {
     return "Ngân sách hệ thống đã vượt hạn mức.";
   }
+  if (status === 429 && b.message === "purpose_budget_exceeded") {
+    return "Ngân sách AI hằng tháng cho tính năng gợi ý trả lời đã vượt hạn mức.";
+  }
+  if (status === 503 && b.message === "support_answer_budget_not_configured") {
+    return "Máy chủ chưa cấu hình trần ngân sách hằng tháng cho tính năng gợi ý trả lời.";
+  }
   if (status === 403 && b.message === "provider_usage_mode_assisted") {
     return "Tài khoản Anthropic của tổ chức đang ở chế độ Hỗ trợ (assisted), không thể gọi API tự động.";
   }
