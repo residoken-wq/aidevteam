@@ -22,6 +22,7 @@ Policy 1.0.4 bắt buộc check `claude-review`, nhưng check này chưa chạy 
 | `policy_version` / `supersedes` | `1.0.4` / `1.0.3` | `1.0.5` / `1.0.4` |
 | `effective_date`, `owner_decision.confirmed`, `confirmed_on` | Đã điền | `null`, `false`, `null` tới khi kích hoạt |
 | `github_controls.required_status_checks` | `[claude-review]` | `[ci, e2e]` |
+| `release_train.required_gates` | Có `claude_review_status_passed` | Bỏ mục này. 7 gate còn lại giữ nguyên |
 | `implementation.policy_document_approved`, `notes` | `true`, ghi chú 1.0.4 | `false`, ghi chú đề xuất |
 | Mọi mục khác | | **Không đổi** |
 
@@ -38,7 +39,7 @@ Quy tắc "review của Claude hay bot không phải approval của người" gi
 ## 4. Kế hoạch kích hoạt
 
 1. **PR đề xuất (hiện tại):** thêm 2 file đề xuất. Không đổi policy đang hiệu lực, không đổi code.
-2. **Owner trả lời mục 5**, ghi vào `DECISION_LOG.md`.
+2. **Owner trả lời câu hỏi ở mục 5**, ghi vào `DECISION_LOG.md`.
 3. **PR hỗ trợ `1.0.5`** trong parser, loader, manifest và test.
 4. **PR kích hoạt riêng**, sau khi 0.17.0 phát hành xong và không còn manifest `1.0.4` đang chờ. Chuyển `1.0.4` vào `archive/`; điền ngày và xác nhận; sửa `RELEASE_POLICY.md` §8 và bảng lịch release. **Owner tự merge.**
 
@@ -46,5 +47,4 @@ Quy tắc "review của Claude hay bot không phải approval của người" gi
 
 | # | Câu hỏi | Đề xuất |
 |---|---|---|
-| Q1 | `release_train.required_gates` vẫn có `claude_review_status_passed`. Bản này giữ nguyên vì quyết định chỉ nói về required checks. Có bỏ luôn không? | **Bỏ cùng lần kích hoạt.** Giữ lại thì policy vẫn đòi một check không chạy, và mỗi hồ sơ phải ghi ngoại lệ |
-| Q2 | Khi nào kích hoạt? | Sau khi 0.17.0 phát hành và UAT xong |
+| Q1 | Khi nào kích hoạt? | Sau khi 0.17.0 phát hành và UAT xong |

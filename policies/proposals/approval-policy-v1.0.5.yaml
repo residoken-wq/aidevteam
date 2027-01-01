@@ -1,5 +1,5 @@
 # ĐỀ XUẤT (PROPOSAL) — CHƯA CÓ HIỆU LỰC: Release governance policy 1.0.5 (GATE-DOC-1).
-# Chép từ 1.0.4 (policies/approval-policy.yaml). Chỉ đổi `github_controls.required_status_checks`: bỏ `claude-review`, ghi `ci` và `e2e`.
+# Chép từ 1.0.4 (policies/approval-policy.yaml). Bỏ yêu cầu `claude-review` ở hai chỗ (D-2027-01-01-05): `github_controls.required_status_checks` ghi `ci` và `e2e`; `release_train.required_gates` bỏ `claude_review_status_passed`.
 # Không thay thế `policies/approval-policy.yaml`; evaluator chỉ nhận 1.0.4. Có hiệu lực khi Owner merge PR kích hoạt riêng, sau release 0.17.0.
 policy_id: ai-dev-team-release-governance
 policy_version: 1.0.5
@@ -54,7 +54,6 @@ release_train:
   carry_over_unapproved_items: true
   required_gates:
   - pull_request_checks_passed
-  - claude_review_status_passed
   - ci_passed_on_target_sha        # thay staging_verified (E-1a)
   - deploy_dry_run_passed          # thay staging_verified (E-1b)
   - pre_deploy_backup_taken        # thay staging_verified (E-1c)
@@ -164,4 +163,4 @@ owner_absence:
 implementation:
   policy_document_approved: false
   automation_enforced: false
-  notes: 'PROPOSAL 1.0.5 composed from 1.0.4; replaces claude-review with ci and e2e in github_controls.required_status_checks. Not effective until the Owner merges a separate activation PR.'
+  notes: 'PROPOSAL 1.0.5 composed from 1.0.4; replaces claude-review with ci and e2e in github_controls.required_status_checks and drops claude_review_status_passed from release_train.required_gates. Not effective until the Owner merges a separate activation PR.'

@@ -55,6 +55,20 @@ q "SELECT process_state, count(*) FROM github_webhook_deliveries GROUP BY 1"
 
 Thấy: 0 dòng `pending` là tốt nhất. Có dòng `pending` ở bảng đầu thì email cũ sẽ được gửi khi bật; báo Claude trước khi làm tiếp nếu không muốn gửi.
 
+**2.4.** Thử sớm địa chỉ công khai từ chính VPS. Bước 1 và bước 3 của release đều chạy kiểm tra này, không đạt thì release dừng. Mạng VPS có thể không đi vòng ra được domain của chính nó, nên thử ngay khi còn thời gian sửa.
+
+Mở `nano /etc/aidevteam/release-0.16.1.env`, thêm dòng này nếu chưa có. Bước 1 chép file này sang bản 0.17.0.
+
+```ini
+PUBLIC_URL=https://<domain production>
+```
+
+```bash
+bash /opt/aidevteam/smoke.sh --api-url http://127.0.0.1:3001 --web-url "http://$(sed -n 's/^WEB_PUBLISH_ADDR=//p' /opt/aidevteam/host.env):3301" --public-url "$(sed -n 's/^PUBLIC_URL=//p' /etc/aidevteam/release-0.16.1.env)"; echo "exit=$?"
+```
+
+Thấy: không có dòng `FAIL`, và `exit=0`. Có `FAIL` thì gửi Claude các dòng đó. Không tự thêm `--skip-public-smoke`; bỏ kiểm tra này là quyết định riêng của Owner.
+
 **Hoàn tác cho mọi bước ở mục 3 và 5:**
 
 ```bash
@@ -310,8 +324,10 @@ App **không** tự quét lại comment cũ. Comment gửi trước khi App cài
 |---|---|---|
 | `approval:approval_expired` | Quá **120 phút** từ lúc gửi comment tới lúc gate chạy | Gửi comment trong khoảng 16:15 đến 16:45 |
 | `approval:no_approval` | Chưa có biên nhận đúng digest | Chờ biên nhận `production` hiện ra rồi mới chạy bước 3 |
+| `approval:receipt_already_deployed` | Biên nhận này đã dùng cho một lần deploy trước | Muốn deploy lại thì gửi comment `/approve-production` mới |
+| `approval:approver_not_in_allowlist` | Người duyệt không còn trong danh sách được đăng nhập | Không gỡ tài khoản Owner khỏi allowlist trước release |
 | (không có biên nhận, `comment_edited`) | Comment bị sửa | Gửi comment mới, không sửa comment cũ |
-| `train_missing` | Chưa mở train, hoặc chưa gắn manifest | Làm theo hồ sơ 0.17.0 |
+| `train_missing` | Chưa mở train, hoặc chưa gắn manifest | Bước 1 của release tự làm cả hai. Chạy lại bước 1 |
 | `train_manifest_mismatch` | Train gắn manifest khác | Chỉ gắn bản cuối, xem cảnh báo dưới |
 | `deploy_before_train_window` | Chạy trước **16:45** | Chờ tới 16:45 |
 | `train_window_invalid` | Sai khung hoặc sai ngày | Khung `17:00`, ngày 02/01 |
@@ -320,16 +336,18 @@ App **không** tự quét lại comment cũ. Comment gửi trước khi App cài
 | `approval:pipeline_run_changed` | Run trong release-env không phải run **`ci`** của manifest | Dùng đúng số trong hồ sơ |
 | `approval:rejected_after_approval` | Có lệnh từ chối sau khi duyệt | Báo Claude |
 
-Hai điểm dễ mất khung:
+Ba điểm dễ mất khung:
 
-- **Train chỉ mở được trong chính ngày đó.** Lệnh mở train cho 17:00 ngày 02/01 phải chạy vào ngày 02/01.
-- **Gắn manifest vào train là không gỡ được.** Hồ sơ đổi sau khi gắn thì mất khung 17:00. Chỉ gắn khi Claude xác nhận hồ sơ đã chốt.
+- **Cài lại hai script trước bước 1.** `release-prepare.sh` và `release-run.sh` trên VPS là bản cũ, chưa biết chế độ gate. Lệnh cài nằm ở phần "Lần đầu" trong [RELEASE_AUTOMATION.md](./RELEASE_AUTOMATION.md) §5.0.
+- **Bước 1 phải chạy trong chính ngày 02/01.** Bước này mở train, và train chỉ mở được trong ngày của nó.
+- **Bước 1 cũng gắn manifest vào train, không gỡ được.** Hồ sơ đổi sau đó thì mất khung 17:00. Chỉ chạy bước 1 khi Claude xác nhận hồ sơ đã chốt.
 
 Xem train: `admin release train list conix aidevteam`.
 
 ## 9. Checklist và mốc 16:00
 
 - [ ] Có bản sao `app.env` và `host.env` (2.2)
+- [ ] Kiểm tra địa chỉ công khai từ VPS: không có `FAIL` (2.4)
 - [ ] `CONFIG OK`, đúng 7 cờ (5.2)
 - [ ] `SMTP OK` (3.5)
 - [ ] 4 dịch vụ `running`, `/health/ready` trả `ok` (5.3)
@@ -340,7 +358,7 @@ Xem train: `admin release train list conix aidevteam`.
 - [ ] Diễn tập: `recorded`, có biên nhận `uat`, email đã tới hộp thư (7.3)
 - [ ] Danh sách cờ trong hồ sơ 0.17.0 khớp 5.2
 
-> **16:00 ngày 02/01, GO hoặc NO-GO.** Đủ 10 ô: GO, gửi cho Claude kết quả bước 7.3.
+> **16:00 ngày 02/01, GO hoặc NO-GO.** Đủ 11 ô: GO, gửi cho Claude kết quả bước 7.3.
 > Thiếu bất kỳ ô nào: **NO-GO**, báo Claude ô nào thiếu. Không tự chuyển sang duyệt tay; đổi cách duyệt là một quyết định riêng của Owner.
 
 Khi release xong và ổn định, xoá hai bản sao cấu hình vì chúng chứa secret:
