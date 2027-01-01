@@ -27,13 +27,12 @@
 | Người rà soát hợp lệ | Lúc xuất bản vẫn trong allowlist và còn quyền `docs_draft:review` trong org |
 | Bản ghi cũ không có digest | Không xuất bản được cho tới khi rà soát lại |
 
-**Bằng chứng deploy: `CHƯA CẤU HÌNH`.** Không có dữ liệu nào trong DB chứng minh một bản phát hành đã deploy:
+**Bằng chứng deploy (DEPLOY-REC-1):** đọc từ bảng `deployment_records` do `deploy/release.sh` ghi sau khi health check và smoke đạt (`RELEASE_AUTOMATION.md` §5.2). Chỉ xuất bản được khi bản ghi **đang hiện hành** của đúng org và project khớp cả phiên bản, `target_sha` và digest release manifest, với health, smoke và smoke công khai đều `passed`. Thiếu một điều kiện thì vẫn từ chối với `version_not_deployed`.
 
-- `release_approvals`, `release_trains` và audit `release.deploy_gate_checked` chỉ cho biết được phép deploy;
-- `deploy/release.sh` không ghi kết quả về DB;
-- `hotfix_events` (`HEALTHCHECK`) và `support_product_releases.deployed_at` là lời khai do người gõ vào.
-
-Vì vậy mọi lần xuất bản đều bị từ chối với `version_not_deployed`. Khi Owner chọn nguồn bằng chứng, cài hàm `DocsDeploymentEvidenceSource` trong `docs-draft.service.ts`.
+- **Bản đã bị thay thế hoặc rollback:** không xuất bản được, dù trước đó đã deploy thật. Đây là mặc định an toàn: tài liệu mới xuất bản luôn mô tả bản người dùng đang dùng. Tài liệu đã xuất bản trước đó không bị ảnh hưởng.
+- **Smoke công khai bị bỏ qua (`--skip-public-smoke`) hoặc chưa cấu hình `PUBLIC_URL`:** chưa đủ bằng chứng, từ chối.
+- **Không dùng làm bằng chứng:** `release_approvals`, `release_trains` và audit `release.deploy_gate_checked` (chỉ cho biết được phép deploy); `hotfix_events` và `support_product_releases.deployed_at` (người gõ vào).
+- **Hiện tại chưa có bản ghi nào trên production:** quy trình 3 bước còn chạy `--manual-approval`, nên mọi lần xuất bản vẫn bị từ chối.
 
 ---
 

@@ -67,6 +67,12 @@ const CONFLICTS: Record<string, string> = {
   environment_in_use: "Không xoá được: môi trường đã có release hoặc hội thoại hỗ trợ.",
   support_product_release_already_exists: "Release với phiên bản này đã được đăng ký cho môi trường.",
   ticket_status_conflict: "Trạng thái ticket vừa thay đổi ở nơi khác. Vui lòng tải lại trang để xem trạng thái mới nhất trước khi thử lại.",
+  ticket_closed: "Ticket đã đóng, không thể gắn hotfix.",
+  hotfix_cancelled: "Hotfix đã bị huỷ (CANCELLED), không thể gắn ticket.",
+  ticket_hotfix_already_linked: "Ticket này đã gắn với một hotfix khác. Vui lòng gỡ liên kết cũ trước khi gắn hotfix mới.",
+  deployment_withdrawn: "Bản ghi deploy của phiên bản này đã bị rút lại (withdrawn).",
+  older_release_deployed: "Bản đang chạy là phiên bản cũ hơn phiên bản này, nên không thể xác nhận đã sửa.",
+  draft_changed: "Bản nháp phản hồi vừa thay đổi do trạng thái hoặc xác nhận của ticket thay đổi. Vui lòng kiểm tra lại bản nháp mới trước khi gửi.",
   connector_not_configured: "Connector Sentry chưa được cấu hình cho môi trường này.",
   connector_disabled: "Connector Sentry đang tắt trên môi trường này.",
   connector_invalid_config: "Cấu hình connector Sentry chưa đầy đủ (thiếu org slug).",
@@ -77,6 +83,8 @@ const CONFLICTS: Record<string, string> = {
   kb_document_not_approved: "Chỉ có thể lưu trữ tài liệu KB đang ở trạng thái đã duyệt.",
   kb_document_archive_conflict: "Trạng thái tài liệu KB vừa thay đổi, vui lòng tải lại trang.",
   kb_document_already_reviewed: "Tài liệu KB này vừa được xử lý ở nơi khác, vui lòng tải lại trang.",
+  kb_source_changed: "Tài liệu KB được trích dẫn vừa bị lưu trữ hoặc thay đổi phiên bản. Vui lòng thử soạn gợi ý lại.",
+  support_answer_rate_limited: "Đã vượt giới hạn số lần gọi gợi ý trả lời AI. Vui lòng thử lại sau.",
   passkey_already_registered: "Passkey này đã được đăng ký trước đó.",
   passkey_not_registered: "Bạn chưa đăng ký passkey nào. Vui lòng thêm passkey tại trang Hồ sơ trước khi xác thực lại.",
   org_budget_exceeded: "Ngân sách AI hằng tháng của tổ chức đã vượt hạn mức, không thể sinh bản nháp tài liệu.",
@@ -122,6 +130,10 @@ const SPECIFIC_422: Record<string, string> = {
   evidence_consent_required: "Ticket chưa có chấp thuận gửi bằng chứng (evidence_consent).",
   invalid_sentry_event_id: "Ticket không có mã sentry_event_id hợp lệ trong evidence.",
   invalid_ticket_transition: "Không thể chuyển từ trạng thái hiện tại sang trạng thái được chọn.",
+  severity_not_hotfix_eligible: "Chỉ gắn được hotfix khi SEV do người chốt mới nhất là SEV1 hoặc SEV2.",
+  ticket_has_no_project: "Ticket chưa gắn với dự án nào, không thể gắn hotfix.",
+  release_not_deployed: "Phiên bản này chưa có bản ghi deploy hợp lệ (hoặc thiếu digest).",
+  ticket_not_a_bug: "Chỉ có thể xác nhận đã sửa cho ticket loại lỗi (bug).",
   provider_not_supported: "Nhà cung cấp bằng chứng này chưa được hỗ trợ.",
   org_budget_not_configured: "Tổ chức chưa được cấu hình ngân sách AI (org_budgets), không thể sinh bản nháp tài liệu.",
   provider_account_unavailable: "Tài khoản provider Anthropic không khả dụng hoặc chưa được duyệt.",
@@ -194,6 +206,13 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (
     status === 403 &&
+    (b.message === "support_answer_disabled" ||
+      (b.reason === "flag_disabled" && b.message !== "docs_draft_disabled"))
+  ) {
+    return "Tính năng gợi ý trả lời từ tài liệu bằng AI đang tắt trên máy chủ (SUPPORT_ANSWER_ENABLED=false).";
+  }
+  if (
+    status === 403 &&
     (b.reason === "flag_disabled" || b.message === "docs_draft_disabled")
   ) {
     return "Tính năng sinh bản nháp tài liệu bằng AI đang tắt trên máy chủ (DOCS_DRAFT_ENABLED=false).";
@@ -215,6 +234,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 503 && typeof b.message === "string" && b.message === "docs_draft_client_error") {
     return "Lỗi kết nối tới Claude API khi sinh bản nháp. Vui lòng thử lại sau.";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "support_answer_client_error") {
+    return "Lỗi kết nối tới Claude API khi soạn gợi ý trả lời. Vui lòng thử lại sau.";
   }
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";

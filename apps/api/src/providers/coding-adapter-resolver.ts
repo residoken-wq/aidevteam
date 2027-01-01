@@ -3,32 +3,53 @@ import type { Pool } from "@aidevteam/db";
 import { writeAudit } from "../audit";
 import { ManagerError } from "../manager/errors";
 import type { CodingProposeOptions } from "./claude-coding-adapter";
-
-/** What a provider-specific coding adapter must offer the resolver. `ClaudeCodingAdapter` satisfies it. */
-export interface CodingAdapter {
-  proposePatch(orgId: string, input: CodingPatchInput, options?: CodingProposeOptions): Promise<CodingPatchProposal>;
-}
+import { AdapterMetadataSchema, type ProviderAdapter } from "./provider-adapter";
 
 /**
  * Adapters keyed by `provider_accounts.provider`. AGT-1 registers only `anthropic`; GEM-1 (ADR-016 §3) adds
  * `google` here. A provider without an entry fails closed with `provider_adapter_unavailable`.
  */
-export type CodingAdapterRegistry = Readonly<Partial<Record<string, CodingAdapter>>>;
+export type CodingAdapterRegistry = Readonly<Partial<Record<string, ProviderAdapter>>>;
 
 export interface CodingAdapterRegistryInput {
   /** Always present: agents without a bound account and `anthropic` accounts use it. */
-  anthropic: CodingAdapter;
+  anthropic: ProviderAdapter;
   /** GEM-1: registered under `google` only when passed (GEM-2 passes it behind GEMINI_CODING_ENABLED). */
-  gemini?: CodingAdapter | null;
+  gemini?: ProviderAdapter | null;
+}
+
+function validateCodingAdapter(expectedProvider: string, adapter: ProviderAdapter): ProviderAdapter {
+  const parsed = AdapterMetadataSchema.safeParse(adapter?.metadata);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid adapter metadata for provider "${expectedProvider}": ${parsed.error.issues.map((i) => i.message).join("; ")}`,
+    );
+  }
+  if (parsed.data.provider !== expectedProvider) {
+    throw new Error(
+      `Adapter metadata provider mismatch for slot "${expectedProvider}": got "${parsed.data.provider}"`,
+    );
+  }
+  if (!parsed.data.capabilities.includes("propose_patch")) {
+    throw new Error(
+      `Adapter "${parsed.data.id}" for provider "${expectedProvider}" lacks required capability "propose_patch"`,
+    );
+  }
+  return adapter;
 }
 
 /**
  * GEM-1: builds the provider registry. Without `gemini` the registry holds only `anthropic`, so a `google`
  * account still fails closed with `provider_adapter_unavailable` (production behaviour unchanged).
+ * P4-01B: validates adapter metadata schema, registry provider match, and `propose_patch` capability at startup.
  */
 export function buildCodingAdapterRegistry(input: CodingAdapterRegistryInput): CodingAdapterRegistry {
-  const registry: Record<string, CodingAdapter> = { anthropic: input.anthropic };
-  if (input.gemini) registry.google = input.gemini;
+  const registry: Record<string, ProviderAdapter> = {
+    anthropic: validateCodingAdapter("anthropic", input.anthropic),
+  };
+  if (input.gemini) {
+    registry.google = validateCodingAdapter("google", input.gemini);
+  }
   return Object.freeze(registry);
 }
 
@@ -98,7 +119,7 @@ export class CodingAdapterResolver {
    * `provider_usage_mode_assisted` (account is `assisted`), `provider_adapter_disabled` (adapter switched off)
    * or `provider_adapter_unavailable` (no adapter for the provider).
    */
-  async adapterFor(orgId: string, providerAccountId: string | null): Promise<CodingAdapter> {
+  async adapterFor(orgId: string, providerAccountId: string | null): Promise<ProviderAdapter> {
     let provider = this.defaultProvider;
     if (providerAccountId !== null) {
       const r = await this.pool.query<{ provider: string; usage_mode: string }>(

@@ -1,4 +1,4 @@
-import type { Agent, AgentModelsResponse, ProviderAccount } from "@aidevteam/contracts";
+import type { Agent, AgentConfigVersionListResponse, AgentModelsResponse, ProviderAccount } from "@aidevteam/contracts";
 import Link from "next/link";
 import { apiGet, can, type Me } from "../../lib/server-api";
 import { homeCrumb } from "../../lib/nav";
@@ -6,11 +6,14 @@ import { GuidedEmptyState } from "../../lib/empty-state";
 import { TableWrap } from "../components/ui";
 import { PageWithCreate } from "../components/collapsible-create";
 import { AgentModelCell, AgentRowActions, CreateAgentForm } from "./forms";
+import { AgentVersionHistory } from "./version-history";
 
 export const dynamic = "force-dynamic";
 
 export default async function AgentsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const showArchived = (await searchParams).archived === "true";
+  const sp = await searchParams;
+  const showArchived = sp.archived === "true";
+  const requestedHistory = typeof sp.history === "string" ? sp.history : null;
   const me = await apiGet<Me>("/auth/me");
   const data = await apiGet<{ items: Agent[] }>(`/agents?archived=${showArchived ? "true" : "false"}&limit=100`);
   const canWrite = can(me, "agent:write");
@@ -27,6 +30,17 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
         .map((a) => ({ slug: a.slug, provider: a.provider }))
     : [];
   const activeAgents = (data?.items ?? []).filter((a) => !a.archivedAt).map((a) => a.slug);
+  const agentOptions = (data?.items ?? []).map((a) => ({ slug: a.slug, name: a.name }));
+  const initialHistorySlug =
+    requestedHistory && agentOptions.some((a) => a.slug === requestedHistory)
+      ? requestedHistory
+      : (agentOptions[0]?.slug ?? null);
+  const initialVersionsRes =
+    data !== null && initialHistorySlug
+      ? await apiGet<AgentConfigVersionListResponse>(
+          `/agents/${encodeURIComponent(initialHistorySlug)}/versions?limit=50`,
+        ).catch(() => null)
+      : null;
 
   return (
     <PageWithCreate
@@ -122,6 +136,12 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
                 </table>
               </TableWrap>
           )}
+          <AgentVersionHistory
+            agents={agentOptions}
+            initialSlug={initialHistorySlug}
+            initialVersions={initialVersionsRes?.items ?? []}
+            timezone={me?.activeOrg?.timezone}
+          />
         </>
       )}
     </PageWithCreate>

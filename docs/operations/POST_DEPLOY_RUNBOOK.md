@@ -40,6 +40,8 @@
 
 ## 3. Chi tiết xử lý sau sự cố và chuyển trạng thái Hotfix
 
+> Sau **mọi** lần `deploy.sh --rollback` thủ công, chạy `release deployment withdraw <org> <project> rollback <github_user_id>` nếu project có bản ghi deploy (`RELEASE_AUTOMATION.md` §5.2). Không chạy thì hệ thống vẫn coi bản vừa bị rollback là bản đang chạy.
+
 1. **Không sửa bằng tay dữ liệu bằng chứng gốc:** Thư mục trong `$DEPLOY_DIR/evidence/` giữ nguyên quyền `700`/`600` làm nguồn kiểm toán.
 2. **Tạo bản nháp postmortem:**
    ```bash

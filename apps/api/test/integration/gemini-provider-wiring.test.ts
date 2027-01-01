@@ -13,7 +13,7 @@ import { createApp } from "../../src/bootstrap";
 import { SESSION_COOKIE } from "../../src/cookies";
 import { ManagerError } from "../../src/manager/errors";
 import type { PricingTable } from "../../src/manager/pricing";
-import type { CodingAdapter } from "../../src/providers/coding-adapter-resolver";
+import { buildAdapterMetadata, type ProviderAdapter } from "../../src/providers/provider-adapter";
 import { createCodingAdapterResolver, geminiKeyResolver, type GeminiWiringConfig } from "../../src/providers/coding-adapters";
 import type { GeminiClientInterface, GeminiGenerateRequest } from "../../src/providers/gemini-client";
 import { resolveGeminiProviderAccountSecret, resolveProviderAccountSecret } from "../../src/providers/provider-secret-resolver";
@@ -65,7 +65,19 @@ function fakeGemini(): { factory: (apiKey: string) => GeminiClientInterface; key
   };
 }
 
-const anthropicNeverCalled: CodingAdapter = {
+const anthropicNeverCalled: ProviderAdapter = {
+  metadata: buildAdapterMetadata({
+    id: "fake-anthropic",
+    provider: "anthropic",
+    capabilities: ["propose_patch"],
+    auth: { kind: "org_api_key", secretSource: "secret_ref" },
+    license: {
+      provider: "anthropic",
+      termsUrl: "UNVERIFIED",
+      approvedBy: "UNVERIFIED",
+      accountBinding: "org_api_key",
+    },
+  }),
   async proposePatch() {
     throw new Error("anthropic adapter must not be called here");
   },
@@ -130,6 +142,9 @@ describe("GEM-2 Gemini provider wiring (database)", { timeout: 60_000 }, () => {
     await pool.query("DELETE FROM provider_secrets");
     await pool.query("DELETE FROM agent_runs");
     await pool.query("DELETE FROM tasks");
+    await pool.query("ALTER TABLE agent_config_versions DISABLE TRIGGER agent_config_versions_no_update_delete");
+    await pool.query("DELETE FROM agent_config_versions");
+    await pool.query("ALTER TABLE agent_config_versions ENABLE TRIGGER agent_config_versions_no_update_delete");
     await pool.query("DELETE FROM agents");
     await pool.query("DELETE FROM provider_accounts");
     await pool.query("DELETE FROM org_budgets");

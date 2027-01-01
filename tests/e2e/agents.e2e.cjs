@@ -85,12 +85,19 @@ async function contextFor(browser, token) {
     });
 
     const vpage = await (await contextFor(browser, process.env.VIEWER_TOKEN)).newPage();
-    await step("viewer sees agents but cannot create or change them", async () => {
+    await step("viewer sees agents and config version history without secret_ref", async () => {
       await vpage.goto(`${BASE}/agents?archived=true`);
       await vpage.getByTestId("agent-lead-e2e").waitFor();
       assert.equal(await vpage.getByRole("button", { name: "Tạo agent" }).count(), 0);
       assert.equal(await vpage.getByRole("button", { name: "Lưu cấp trên" }).count(), 0);
       assert.ok(!(await vpage.content()).includes("AIDEV_SECRET_AGENT_E2E_PA"), "secret reference shown on the agents page");
+
+      const historySection = vpage.getByTestId("agent-version-history");
+      await historySection.waitFor();
+      await historySection.getByTestId("agent-history-select").selectOption("lead-e2e");
+      await historySection.getByTestId("agent-version-v1").filter({ hasText: "Agent lead-e2e" }).waitFor();
+      assert.match(await historySection.textContent(), /claude-opus-5-5/);
+      assert.ok(!(await historySection.textContent()).includes("AIDEV_SECRET_AGENT_E2E_PA"), "secret reference leaked in version history");
     });
   } finally {
     await browser.close();

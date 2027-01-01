@@ -1,9 +1,10 @@
 import type { Pool } from "@aidevteam/db";
 import type { ProviderSecretKekConfig } from "../config";
 import type { GeminiCodingConfig, GeminiModelConfig } from "../model-config";
-import { buildCodingAdapterRegistry, CodingAdapterResolver, type CodingAdapter } from "./coding-adapter-resolver";
+import { buildCodingAdapterRegistry, CodingAdapterResolver } from "./coding-adapter-resolver";
 import type { GeminiClientInterface } from "./gemini-client";
 import { GeminiCodingAdapter, type GeminiKeyResolver } from "./gemini-coding-adapter";
+import type { ProviderAdapter } from "./provider-adapter";
 import { resolveGeminiProviderAccountSecret, type ProviderSecretResolverDeps } from "./provider-secret-resolver";
 
 /** The config slices the coding adapters need; satisfied by both AppConfig (api) and WorkerConfig. */
@@ -64,7 +65,7 @@ export function buildGeminiCodingAdapter(
 export function createCodingAdapterResolver(
   pool: Pool,
   config: GeminiWiringConfig,
-  anthropic: CodingAdapter,
+  anthropic: ProviderAdapter,
   deps: GeminiWiringDeps = {},
 ): CodingAdapterResolver {
   const gemini = buildGeminiCodingAdapter(pool, config, deps);

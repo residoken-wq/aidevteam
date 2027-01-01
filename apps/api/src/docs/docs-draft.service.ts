@@ -24,7 +24,7 @@ import {
   redact,
   redactDeep,
 } from "@aidevteam/contracts";
-import type { Pool, PoolClient } from "@aidevteam/db";
+import { findCurrentDeployment, type Pool, type PoolClient } from "@aidevteam/db";
 import {
   ForbiddenException,
   HttpException,
@@ -59,7 +59,7 @@ import {
   reserveProviderBudget,
 } from "../providers/budget";
 import {
-  resolveCodingProviderKey,
+  resolveOrgAnthropicKey,
   type ProviderSecretResolverDeps,
   type ResolvedProviderKey,
 } from "../providers/provider-secret-resolver";
@@ -121,14 +121,29 @@ export interface DocsDeploymentQuery {
  */
 export type DocsDeploymentEvidenceSource = (
   query: DocsDeploymentQuery,
+  db: Pool | PoolClient,
 ) => Promise<DocPublishDeployed | null>;
 
 /**
- * The database has no trustworthy deployment record (P9-05C): deploy/release.sh writes nothing back, and
- * hotfix events and support_product_releases hold what a person typed in. So publishing stays refused with
- * `version_not_deployed` until the Owner chooses an evidence source.
+ * DEPLOY-REC-1: the newest deployment record of the project, written by deploy/release.sh after its health
+ * check and smoke. It must match the document's release exactly and still be current, so documents of a
+ * superseded or rolled back release stay refused. A skipped public smoke check is not a passed one.
  */
-const NO_DEPLOYMENT_EVIDENCE: DocsDeploymentEvidenceSource = async () => null;
+const deploymentRecordEvidence: DocsDeploymentEvidenceSource = async (query, db) => {
+  const current = await findCurrentDeployment(db, query.orgId, query.projectId);
+  if (
+    current === null ||
+    current.releaseVersion !== query.releaseVersion ||
+    current.targetSha !== query.targetSha ||
+    current.releaseManifestDigest !== query.releaseManifestDigest ||
+    current.health !== "passed" ||
+    current.smoke !== "passed" ||
+    current.publicSmoke !== "passed"
+  ) {
+    return null;
+  }
+  return { version: current.releaseVersion, target_sha: current.targetSha };
+};
 
 export interface DocsDraftServiceOptions {
   deploymentEvidence?: DocsDeploymentEvidenceSource;
@@ -328,7 +343,7 @@ export class DocsDraftService {
     this.secretResolverDeps = options.secretResolverDeps;
     this.maxUntrustedChars = options.maxUntrustedChars ?? DEFAULT_MAX_UNTRUSTED_CHARS;
     this.docsDir = resolveDocsDir(options.docsDir);
-    this.deploymentEvidence = options.deploymentEvidence ?? NO_DEPLOYMENT_EVIDENCE;
+    this.deploymentEvidence = options.deploymentEvidence ?? deploymentRecordEvidence;
   }
 
   async generateDraft(params: {
@@ -724,16 +739,16 @@ export class DocsDraftService {
       if (digest === null || row.reviewed_digest !== digest) {
         throw new TransitionRefused(409, "docs_draft_review_stale", state);
       }
-      const blocked = await this.publishBlockers(client, row);
-      if (blocked.length > 0) {
-        throw new TransitionRefused(409, "docs_publish_blocked", { blocked });
-      }
-
-      // The project row lock serialises the version number between drafts of the same release.
+      // The project row lock serialises the version number between drafts of the same release. Deployment records
+      // and withdrawals take it too, so the evidence read below cannot change before this commits.
       await client.query("SELECT 1 FROM projects WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE", [
         projectId,
         orgId,
       ]);
+      const blocked = await this.publishBlockers(client, row);
+      if (blocked.length > 0) {
+        throw new TransitionRefused(409, "docs_publish_blocked", { blocked });
+      }
       const publication = await client.query<{ version: number }>(
         `INSERT INTO docs_publications (
            org_id, project_id, draft_id, release_version, version, content_digest,
@@ -886,7 +901,7 @@ export class DocsDraftService {
         releaseVersion: row.release_version,
         targetSha: row.target_sha,
         releaseManifestDigest: manifest.release_manifest_digest,
-      }),
+      }, db),
     }).blocked;
   }
 
@@ -912,132 +927,33 @@ export class DocsDraftService {
     actor: DocsDraftActor,
     requestedAccountId: string | null,
   ): Promise<ResolvedProviderKey> {
-    const resolverDeps: ProviderSecretResolverDeps | undefined =
-      this.secretResolverDeps?.kekStore ||
-      this.secretResolverDeps?.kekConfig ||
-      this.secretResolverDeps?.env ||
-      !this.config.providerSecretKek
-        ? this.secretResolverDeps
-        : { ...this.secretResolverDeps, kekConfig: this.config.providerSecretKek };
-
-    if (requestedAccountId !== null) {
-      const acctRes = await this.pool.query<{
-        id: string;
-        provider: string;
-        usage_mode: string;
-        license_status: string;
-        archived_at: Date | null;
-      }>(
-        `SELECT id, provider, usage_mode, license_status, archived_at
-           FROM provider_accounts
-          WHERE id = $1 AND org_id = $2`,
-        [requestedAccountId, orgId],
-      );
-      const acct = acctRes.rows[0];
-      if (!acct || acct.provider !== "anthropic" || acct.archived_at !== null || acct.license_status !== "approved") {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
-      if (acct.usage_mode !== "api") {
-        await this.auditRejected(orgId, actor, "provider_usage_mode_assisted");
-        throw new ForbiddenException({
-          statusCode: 403,
-          message: "provider_usage_mode_assisted",
-          reason: "provider_usage_mode_assisted",
-        });
-      }
-      try {
-        return await resolveCodingProviderKey(
-          this.pool,
-          {
-            orgId,
-            providerAccountId: acct.id,
-            defaultApiKey: null,
-            defaultBudgetOrg: null,
-          },
-          resolverDeps,
-        );
-      } catch {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
-    }
-
-    // No explicit providerAccountId: look up org's own Anthropic accounts first (never cross-org).
-    const orgAccts = await this.pool.query<{
-      id: string;
-      usage_mode: string;
-      license_status: string;
-      secret_ref: string | null;
-    }>(
-      `SELECT id, usage_mode, license_status, secret_ref
-         FROM provider_accounts
-        WHERE org_id = $1 AND provider = 'anthropic' AND archived_at IS NULL
-        ORDER BY (usage_mode = 'api') DESC, created_at ASC`,
-      [orgId],
+    const result = await resolveOrgAnthropicKey(
+      this.pool,
+      {
+        orgId,
+        requestedAccountId,
+        defaultApiKey: this.config.claudeManager.apiKey,
+        defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
+        kekConfig: this.config.providerSecretKek,
+      },
+      this.secretResolverDeps,
     );
-
-    const usableApiAcct = orgAccts.rows.find(
-      (a) => a.usage_mode === "api" && a.license_status === "approved" && a.secret_ref !== null,
-    );
-    if (usableApiAcct) {
-      try {
-        return await resolveCodingProviderKey(
-          this.pool,
-          {
-            orgId,
-            providerAccountId: usableApiAcct.id,
-            defaultApiKey: null,
-            defaultBudgetOrg: null,
-          },
-          resolverDeps,
-        );
-      } catch {
-        await this.auditRejected(orgId, actor, "provider_key_unavailable");
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: "provider_key_unavailable",
-          reason: "provider_key_unavailable",
-        });
-      }
+    if (result.ok) {
+      return result.resolved;
     }
-
-    if (orgAccts.rows.some((a) => a.usage_mode !== "api")) {
-      await this.auditRejected(orgId, actor, "provider_usage_mode_assisted");
+    await this.auditRejected(orgId, actor, result.reason);
+    if (result.reason === "provider_usage_mode_assisted") {
       throw new ForbiddenException({
         statusCode: 403,
         message: "provider_usage_mode_assisted",
         reason: "provider_usage_mode_assisted",
       });
     }
-
-    try {
-      return await resolveCodingProviderKey(
-        this.pool,
-        {
-          orgId,
-          providerAccountId: null,
-          defaultApiKey: this.config.claudeManager.apiKey,
-          defaultBudgetOrg: this.config.defaultBudgetOrg ?? null,
-        },
-        resolverDeps,
-      );
-    } catch {
-      await this.auditRejected(orgId, actor, "provider_key_unavailable");
-      throw new UnprocessableEntityException({
-        statusCode: 422,
-        message: "provider_key_unavailable",
-        reason: "provider_key_unavailable",
-      });
-    }
+    throw new UnprocessableEntityException({
+      statusCode: 422,
+      message: "provider_key_unavailable",
+      reason: "provider_key_unavailable",
+    });
   }
 
   /**

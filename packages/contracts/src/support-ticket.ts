@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { rejectNullBytes } from "./common";
 import { SupportEnvironmentSchema, SupportTenantHashSchema } from "./support-registry";
+import { SupportTicketHotfixSummarySchema } from "./support-ticket-hotfix";
 import {
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_TITLE_MAX_CHARS,
@@ -227,6 +228,7 @@ export const SupportAdminTicketSchema = z
     status: SupportTicketStatusSchema,
     created_at: z.string(),
     sla: SupportTicketSlaSchema,
+    hotfix: SupportTicketHotfixSummarySchema.nullable(),
   })
   .strict();
 

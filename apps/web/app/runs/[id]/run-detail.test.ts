@@ -178,4 +178,32 @@ describe("RunDetail component (AC-8)", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
   });
+
+  it("P2-05B: renders agentConfigVersion as v<N> · <model> or Không có dữ liệu for legacy/unassigned runs", () => {
+    const withVersion = renderToStaticMarkup(
+      createElement(RunDetail, {
+        run: { ...baseRun, agentConfigVersion: { version: 3, model: "claude-opus-5-5" } },
+        canCancel: false,
+      }),
+    );
+    expect(withVersion).toContain("Cấu hình agent");
+    expect(withVersion).toContain("v3 · claude-opus-5-5");
+
+    const withDefaultModel = renderToStaticMarkup(
+      createElement(RunDetail, {
+        run: { ...baseRun, agentConfigVersion: { version: 2, model: null } },
+        canCancel: false,
+      }),
+    );
+    expect(withDefaultModel).toContain("v2 · (mặc định)");
+
+    const legacyRun = renderToStaticMarkup(
+      createElement(RunDetail, {
+        run: { ...baseRun, agentConfigVersion: null },
+        canCancel: false,
+      }),
+    );
+    expect(legacyRun).toContain("Cấu hình agent");
+    expect(legacyRun).toContain("Không có dữ liệu");
+  });
 });
