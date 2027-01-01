@@ -1255,14 +1255,9 @@ describe("Cross-project isolation: project_member (pm_a) vs unassigned project X
 });
 
 describe("Cross-org isolation: aggregate values", () => {
-  // Pattern: each "current:" test runs the setup and asserts today's leaking value, so a broken
-  // fixture fails loudly. The it.fails test only checks the desired value on the captured response.
-  // When MO-04 / MO-07 land, the "current:" test fails and the it.fails test passes unexpectedly:
-  // flip the "current:" assertion and turn it.fails into it.
+  // Counts and timestamps computed over several orgs leak activity even when no row is returned.
 
-  let monitorRes: request.Response | null = null;
-
-  it("current: Org A agent monitor counts Org B's live worker instance (MO-04 fixes)", async () => {
+  it("Org A agent monitor does not count a live worker instance that belongs to Org B (MO-04)", async () => {
     const runMeta = await pool.query<{ project_id: string; worker_id: string }>(
       `SELECT t.project_id, r.worker_id
          FROM agent_runs r JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
@@ -1282,9 +1277,10 @@ describe("Cross-org isolation: aggregate values", () => {
     await pool.query("UPDATE tasks SET status = 'TODO' WHERE id = $1 AND org_id = $2", [taskId, orgB.orgId]);
 
     const instRes = await pool.query<{ id: string }>(
-      `INSERT INTO worker_instances (label, last_heartbeat_at)
-       VALUES ('orgb-aggregate-leak-worker', now())
+      `INSERT INTO worker_instances (label, org_id, last_heartbeat_at)
+       VALUES ('orgb-aggregate-leak-worker', $1, now())
        RETURNING id`,
+      [orgB.orgId],
     );
     const instId = instRes.rows[0]!.id;
     const runRes = await pool.query<{ id: string }>(
@@ -1303,17 +1299,15 @@ describe("Cross-org isolation: aggregate values", () => {
     );
 
     try {
-      monitorRes = await sendReq("get", "/agents/monitor", "admin_a").expect(200);
-      expect(monitorRes.body.live_instance_count).toBeGreaterThan(0);
+      const resA = await sendReq("get", "/agents/monitor", "admin_a").expect(200);
+      expect(resA.body.live_instance_count).toBe(0);
+      // Control: the instance is live, so its own org must see it.
+      const resB = await sendReq("get", "/agents/monitor", "admin_b").expect(200);
+      expect(resB.body.live_instance_count).toBe(1);
     } finally {
       await pool.query("DELETE FROM agent_runs WHERE id = $1 AND org_id = $2", [tempRunId, orgB.orgId]);
       await pool.query("DELETE FROM worker_instances WHERE id = $1", [instId]);
     }
-  });
-
-  // FIXED BY MO-04
-  it.fails("reports 0 live instances for Org A when only Org B has a heartbeating worker instance", () => {
-    expect(monitorRes?.body.live_instance_count).toBe(0);
   });
 
   let statusRes: request.Response | null = null;
