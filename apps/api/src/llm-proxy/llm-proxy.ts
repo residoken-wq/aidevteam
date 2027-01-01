@@ -385,13 +385,15 @@ async function authenticate(pool: Pool, header: string | string[] | undefined): 
     claim_token: string;
     provider_account_id: string | null;
   }>(
-    `SELECT t.token_sha256, t.run_id, t.org_id, r.claim_token, a.provider_account_id
+    `SELECT t.token_sha256, t.run_id, t.org_id, r.claim_token,
+            CASE WHEN r.agent_config_version_id IS NOT NULL THEN v.provider_account_id ELSE a.provider_account_id END AS provider_account_id
        FROM run_llm_tokens t
        JOIN agent_runs r ON r.id = t.run_id AND r.org_id = t.org_id
        JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
        JOIN worker_instances wi ON wi.id = t.worker_instance_id AND wi.org_id = t.org_id
        JOIN tasks tk ON tk.id = r.task_id AND tk.org_id = r.org_id
        LEFT JOIN agents a ON a.id = tk.agent_id AND a.org_id = tk.org_id
+       LEFT JOIN agent_config_versions v ON v.id = r.agent_config_version_id AND v.org_id = r.org_id
       WHERE t.token_sha256 = $1
         AND t.revoked_at IS NULL
         AND t.expires_at > now()
