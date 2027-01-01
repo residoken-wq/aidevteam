@@ -66,7 +66,7 @@ export class CliUsageError extends Error {
   }
 }
 
-async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
+export async function tx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
@@ -639,7 +639,7 @@ export interface ReleaseManifestSummary {
   createdAt: Date;
 }
 
-function verifyCanonicalManifest(canonicalJson: string, expectedDigest: string): boolean {
+export function verifyCanonicalManifest(canonicalJson: string, expectedDigest: string): boolean {
   if (`sha256:${sha256Hex(canonicalJson)}` !== expectedDigest) return false;
   let raw: unknown;
   try {

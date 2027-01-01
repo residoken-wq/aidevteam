@@ -162,7 +162,7 @@ describe("Docs publications (P9-05C)", { timeout: 60_000 }, () => {
       pool,
       config: testConfig({ docsDraft: { enabled: false, maxTokens: 4096 } }),
       githubClient: noGithub,
-      docsDraftOptions: { deploymentEvidence: async (q) => (evidence ? evidence(q) : null) },
+      docsDraftOptions: { deploymentEvidence: async (q, db) => (evidence ? evidence(q, db) : null) },
     });
     await app.init();
   });
@@ -389,6 +389,146 @@ describe("Docs publications (P9-05C)", { timeout: 60_000 }, () => {
     } finally {
       await plain.close();
     }
+  });
+
+  describe("with deployment records as the evidence (DEPLOY-REC-1)", () => {
+    const img = (name: string) => `ghcr.io/example-org/aidevteam-${name}@sha256:${"d".repeat(64)}`;
+    const OTHER = `sha256:${"e".repeat(64)}`;
+    let plain: INestApplication;
+    let comment = 2000;
+
+    /** Rows as `release deployment record` writes them; the command itself is tested in packages/db. */
+    async function deploy(digest: string, publicSmoke = "passed", inOrg = orgId, inProject = projectId) {
+      comment += 1;
+      await pool.query(
+        `WITH m AS (SELECT * FROM release_manifests WHERE digest = $1 AND org_id = $5 AND project_id = $6),
+              receipt AS (
+                INSERT INTO release_approvals (org_id, project_id, manifest_id, environment, decision, target_sha,
+                  release_manifest_digest, pipeline_run_id, approver_github_user_id, decided_at, source_comment_url,
+                  source_comment_id, source_repo_id)
+                SELECT org_id, project_id, id, 'production', 'approved', target_sha, digest, '1001', 900000404, now(),
+                       'https://github.com/example-org/example-repo/pull/12#issuecomment-' || $2::text, $2::bigint, 7001
+                  FROM m RETURNING id),
+              gate AS (
+                INSERT INTO audit_events (org_id, action, target_type, target_id, metadata)
+                SELECT org_id, 'release.deploy_gate_checked', 'release_manifest', id::text, '{"ok": true}' FROM m
+                RETURNING id)
+         INSERT INTO deployment_records (org_id, project_id, kind, release_manifest_digest, target_sha, api_image,
+           web_image, pipeline_run_id, approval_receipt_id, gate_check_id, health_outcome, smoke_outcome,
+           public_smoke_outcome, deployed_at)
+         SELECT m.org_id, m.project_id, 'deployed', m.digest, m.target_sha, $3, $4, '1001', receipt.id, gate.id,
+                'passed', 'passed', $7, now()
+           FROM m, receipt, gate`,
+        [digest, comment, img("api"), img("web"), inOrg, inProject, publicSmoke],
+      );
+    }
+    const manifestIn = (digest: string, version: string, sha: string, inOrg = orgId, inProject = projectId) =>
+      pool.query(
+        `INSERT INTO release_manifests (org_id, project_id, release_version, target_sha, kind, digest,
+                                        canonical_json, created_by_github_user_id)
+         VALUES ($1, $2, $3, $4, 'release_train', $5, '{}', 900000401) ON CONFLICT DO NOTHING`,
+        [inOrg, inProject, version, sha, digest],
+      );
+    const blockers = async (id: string) => (await get(id, "publisher", plain)).publishBlocked;
+
+    beforeAll(async () => {
+      plain = await createApp({
+        pool,
+        config: testConfig({ docsDraft: { enabled: false, maxTokens: 4096 } }),
+        githubClient: noGithub,
+      });
+      await plain.init();
+    });
+    afterAll(() => plain?.close());
+    beforeEach(async () => {
+      await pool.query("ALTER TABLE deployment_records DISABLE TRIGGER USER");
+      await pool.query("DELETE FROM deployment_records");
+      await pool.query("ALTER TABLE deployment_records ENABLE TRIGGER USER");
+    });
+
+    it("publishes only while the record of exactly this release is current", async () => {
+      const id = await insertDraft();
+      await review(id);
+      await manifestIn(OTHER, "1.1.0", "b".repeat(40));
+
+      await deploy(MANIFEST, "skipped");
+      expect(await blockers(id)).toEqual(["version_not_deployed"]);
+      await deploy(MANIFEST);
+      expect(await blockers(id)).toEqual([]);
+
+      await deploy(OTHER);
+      expect(await blockers(id)).toEqual(["version_not_deployed"]);
+      expect((await post(id, "publish", "publisher", {}, plain)).status).toBe(409);
+
+      await deploy(MANIFEST);
+      await pool.query(
+        `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)
+         VALUES ($1, $2, 'withdrawn', 'rollback', 900000404)`,
+        [orgId, projectId],
+      );
+      expect(await blockers(id)).toEqual(["version_not_deployed"]);
+
+      await deploy(MANIFEST);
+      expect((await post(id, "publish", "publisher", {}, plain)).body).toMatchObject({ state: "PUBLISHED" });
+    });
+
+    it("refuses publishing when the deployment is withdrawn while the publish waits for the project lock", async () => {
+      const id = await insertDraft();
+      await review(id);
+      await deploy(MANIFEST);
+
+      const withdrawing = await pool.connect();
+      try {
+        await withdrawing.query("BEGIN");
+        await withdrawing.query("SELECT 1 FROM projects WHERE id = $1 FOR NO KEY UPDATE", [projectId]);
+        await withdrawing.query(
+          `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)
+           VALUES ($1, $2, 'withdrawn', 'rollback', 900000404)`,
+          [orgId, projectId],
+        );
+        const publishing = post(id, "publish", "publisher", {}, plain).then((r) => r);
+        await expect
+          .poll(
+            async () =>
+              (
+                await pool.query(
+                  `SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM projects%'`,
+                )
+              ).rowCount,
+            { timeout: 10_000 },
+          )
+          .toBe(1);
+        await withdrawing.query("COMMIT");
+        expect((await publishing).status).toBe(409);
+      } finally {
+        await withdrawing.query("ROLLBACK");
+        withdrawing.release();
+      }
+      expect(await stateOf(id)).toBe("REVIEWED");
+    });
+
+    it("does not accept the same version and SHA under another manifest, or a record of another org or project", async () => {
+      const id = await insertDraft();
+      await review(id);
+      const sameRelease = `sha256:${"f".repeat(64)}`;
+      await manifestIn(sameRelease, "1.0.0", SHA);
+      await deploy(sameRelease);
+      expect(await blockers(id)).toEqual(["version_not_deployed"]);
+
+      await pool.query("ALTER TABLE deployment_records DISABLE TRIGGER USER");
+      await pool.query("DELETE FROM deployment_records");
+      await pool.query("ALTER TABLE deployment_records ENABLE TRIGGER USER");
+      const orgB = (await pool.query("SELECT id FROM orgs WHERE slug = 'org-test-b'")).rows[0].id;
+      for (const org of [orgId, orgB]) {
+        const project = (
+          await pool.query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'docs-pub-x', 'X') RETURNING id", [org])
+        ).rows[0].id;
+        await manifestIn(MANIFEST, "1.0.0", SHA, org, project);
+        await deploy(MANIFEST, "passed", org, project);
+      }
+      expect(await blockers(id)).toEqual(["version_not_deployed"]);
+    });
   });
 
   it("refuses publishing when another version or SHA is what was deployed", async () => {

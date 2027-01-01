@@ -157,7 +157,11 @@ export const auditEvents = pgTable("audit_events", {
   /** Must already be redacted (no tokens, emails, phone numbers, national ids). */
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   occurredAt: ts("occurred_at").notNull().defaultNow(),
-});
+}, (t) => [
+  index("audit_events_deploy_gate_idx")
+    .on(t.targetId, t.id)
+    .where(sql`${t.action} = 'release.deploy_gate_checked'`),
+]);
 
 /** P1-08D: hash chain over append-only tables. Written only by audit-seal.ts; append-only by trigger. */
 export const auditSeals = pgTable(
@@ -209,6 +213,7 @@ export const releaseApprovals = pgTable(
   },
   (t) => [
     unique("release_approvals_source_comment_id_unique").on(t.sourceCommentId),
+    unique("release_approvals_id_project_org_unique").on(t.id, t.projectId, t.orgId),
     foreignKey({
       name: "release_approvals_project_same_org_fk",
       columns: [t.projectId, t.orgId],
@@ -372,6 +377,50 @@ export const agents = pgTable(
     foreignKey({ name: "agents_manager_same_org_fk", columns: [t.reportsToAgentId, t.orgId], foreignColumns: [t.id, t.orgId] }),
     check("agents_capabilities_len_check", sql`cardinality(${t.capabilities}) <= 20`),
     check("agents_max_active_tasks_range", sql`${t.maxActiveTasks} >= 1 AND ${t.maxActiveTasks} <= 50`),
+  ],
+);
+
+/**
+ * P2-05B (migration 0071): append-only snapshots of agent configuration (never stores secret_ref).
+ * Written by DB trigger on agents INSERT/UPDATE (IS DISTINCT FROM on config columns).
+ */
+export const agentConfigVersions = pgTable(
+  "agent_config_versions",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    agentId: uuid("agent_id").notNull(),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    title: text("title"),
+    model: text("model"),
+    providerAccountId: uuid("provider_account_id"),
+    description: text("description"),
+    capabilities: text("capabilities")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    maxActiveTasks: integer("max_active_tasks").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("agent_config_versions_agent_version_unique").on(t.agentId, t.version),
+    unique("agent_config_versions_id_org_unique").on(t.id, t.orgId),
+    foreignKey({
+      name: "agent_config_versions_agent_same_org_fk",
+      columns: [t.agentId, t.orgId],
+      foreignColumns: [agents.id, agents.orgId],
+    }),
+    foreignKey({
+      name: "agent_config_versions_provider_same_org_fk",
+      columns: [t.providerAccountId, t.orgId],
+      foreignColumns: [providerAccounts.id, providerAccounts.orgId],
+    }),
+    index("agent_config_versions_org_agent_version_idx").on(t.orgId, t.agentId, t.version.desc()),
+    check("agent_config_versions_capabilities_len_check", sql`cardinality(${t.capabilities}) <= 20`),
+    check("agent_config_versions_max_active_tasks_range", sql`${t.maxActiveTasks} >= 1 AND ${t.maxActiveTasks} <= 50`),
   ],
 );
 
@@ -600,6 +649,8 @@ export const agentRuns = pgTable(
     fixReviewId: uuid("fix_review_id"),
     // SDK-2a (migration 0058, ADR-013 §2.5): set while a tool approval is pending; the run stays RUNNING.
     awaitingApprovalSince: ts("awaiting_approval_since"),
+    // P2-05B (migration 0071): agent config version captured when the run transitions to RUNNING.
+    agentConfigVersionId: uuid("agent_config_version_id"),
   },
   (t) => [
     unique("agent_runs_id_org_unique").on(t.id, t.orgId),
@@ -615,6 +666,11 @@ export const agentRuns = pgTable(
       name: "agent_runs_fix_review_same_org_fk",
       columns: [t.fixReviewId, t.orgId],
       foreignColumns: [prReviews.id, prReviews.orgId],
+    }),
+    foreignKey({
+      name: "agent_runs_agent_config_version_same_org_fk",
+      columns: [t.agentConfigVersionId, t.orgId],
+      foreignColumns: [agentConfigVersions.id, agentConfigVersions.orgId],
     }),
     uniqueIndex("agent_runs_active_or_succeeded_fix_review_uniq")
       .on(t.fixReviewId)
@@ -890,7 +946,7 @@ export const providerUsage = pgTable(
     }),
     // GEM-2 (migration 0061): Gemini usage is recorded and budgeted next to Anthropic.
     check("provider_usage_provider_check", sql`${t.provider} IN ('anthropic', 'google')`),
-    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft')`),
+    check("provider_usage_purpose_check", sql`${t.purpose} IN ('manager_plan', 'manager_review', 'coding_patch', 'pr_review', 'sdk_agent', 'docs_draft', 'support_answer')`),
     index("provider_usage_created_at_idx").on(t.createdAt),
     index("provider_usage_org_provider_created_at_idx").on(t.orgId, t.provider, t.createdAt),
     index("provider_usage_provider_account_created_at_idx")
@@ -1671,6 +1727,7 @@ export const supportProductReleases = pgTable(
       foreignColumns: [supportProductEnvironments.id, supportProductEnvironments.orgId, supportProductEnvironments.productId],
     }),
     unique("support_product_releases_env_version_unique").on(t.productEnvId, t.releaseVersion),
+    unique("support_product_releases_id_org_project_unique").on(t.id, t.orgId, t.projectId),
     index("support_product_releases_env_deployed_idx").on(t.orgId, t.productEnvId, t.deployedAt, t.id),
   ],
 );
@@ -1934,6 +1991,7 @@ export const supportTickets = pgTable(
     ),
     unique("support_tickets_id_org_unique").on(t.id, t.orgId),
     unique("support_tickets_id_org_product_unique").on(t.id, t.orgId, t.productId),
+    unique("support_tickets_id_org_project_unique").on(t.id, t.orgId, t.projectId),
   ],
 );
 
@@ -2059,6 +2117,37 @@ export const supportTicketTaskLinks = pgTable(
   ],
 );
 
+export const supportTicketHotfixLinks = pgTable(
+  "support_ticket_hotfix_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    hotfixId: uuid("hotfix_id").notNull(),
+    projectId: uuid("project_id").notNull(),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_ticket_hotfix_links_org_ticket_unique").on(t.orgId, t.ticketId),
+    foreignKey({
+      name: "support_ticket_hotfix_links_ticket_same_org_fk",
+      columns: [t.ticketId, t.orgId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId],
+    }),
+    foreignKey({
+      name: "support_ticket_hotfix_links_hotfix_same_project_org_fk",
+      columns: [t.hotfixId, t.projectId, t.orgId],
+      foreignColumns: [hotfixes.id, hotfixes.projectId, hotfixes.orgId],
+    }),
+    index("support_ticket_hotfix_links_org_hotfix_idx").on(t.orgId, t.hotfixId),
+  ],
+);
+
 export const supportTicketSeverityDecisions = pgTable(
   "support_ticket_severity_decisions",
   {
@@ -2088,6 +2177,54 @@ export const supportTicketSeverityDecisions = pgTable(
       t.ticketId,
       t.createdAt,
       t.id,
+    ),
+  ],
+);
+
+export const supportTicketFixVerifications = pgTable(
+  "support_ticket_fix_verifications",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity().unique(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    projectId: uuid("project_id").notNull(),
+    outcome: text("outcome", { enum: ["fixed", "not_fixed"] }).notNull(),
+    productReleaseId: uuid("product_release_id"),
+    deploymentRecordId: uuid("deployment_record_id"),
+    method: text("method", { enum: ["uat", "smoke", "user_confirmed"] }),
+    reason: text("reason"),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "support_ticket_fix_verifications_ticket_same_org_project_fk",
+      columns: [t.ticketId, t.orgId, t.projectId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId, supportTickets.projectId],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "support_ticket_fix_verifications_release_same_org_project_fk",
+      columns: [t.productReleaseId, t.orgId, t.projectId],
+      foreignColumns: [
+        supportProductReleases.id,
+        supportProductReleases.orgId,
+        supportProductReleases.projectId,
+      ],
+    }),
+    foreignKey({
+      name: "support_ticket_fix_verifications_deployment_same_org_project_fk",
+      columns: [t.deploymentRecordId, t.orgId, t.projectId],
+      foreignColumns: [deploymentRecords.id, deploymentRecords.orgId, deploymentRecords.projectId],
+    }),
+    index("support_ticket_fix_verifications_org_ticket_seq_idx").on(
+      t.orgId,
+      t.ticketId,
+      t.seq.desc(),
     ),
   ],
 );
@@ -2253,11 +2390,61 @@ export const docsPublications = pgTable(
   ],
 );
 
+/** DEPLOY-REC-1: append-only by trigger. Only the newest row (highest seq) of a project can be the live release. */
+export const deploymentRecords = pgTable(
+  "deployment_records",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity().unique(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    projectId: uuid("project_id").notNull(),
+    kind: text("kind", { enum: ["deployed", "withdrawn"] }).notNull(),
+    releaseManifestDigest: text("release_manifest_digest"),
+    targetSha: text("target_sha"),
+    apiImage: text("api_image"),
+    webImage: text("web_image"),
+    pipelineRunId: text("pipeline_run_id"),
+    approvalReceiptId: uuid("approval_receipt_id"),
+    /** audit_events.id of the passed gate check; no foreign key on purpose. */
+    gateCheckId: bigint("gate_check_id", { mode: "number" }).unique(),
+    healthOutcome: text("health_outcome", { enum: ["passed"] }),
+    smokeOutcome: text("smoke_outcome", { enum: ["passed"] }),
+    publicSmokeOutcome: text("public_smoke_outcome", { enum: ["passed", "skipped", "not_configured"] }),
+    deployedAt: ts("deployed_at"),
+    withdrawnReason: text("withdrawn_reason", { enum: ["rollback", "manual_release", "other"] }),
+    actorGithubUserId: bigint("actor_github_user_id", { mode: "number" }),
+    recordedAt: ts("recorded_at").notNull().defaultNow(),
+  },
+  (t) => [
+    foreignKey({
+      name: "deployment_records_project_same_org_fk",
+      columns: [t.projectId, t.orgId],
+      foreignColumns: [projects.id, projects.orgId],
+    }),
+    foreignKey({
+      name: "deployment_records_release_manifest_fk",
+      columns: [t.projectId, t.releaseManifestDigest],
+      foreignColumns: [releaseManifests.projectId, releaseManifests.digest],
+    }),
+    foreignKey({
+      name: "deployment_records_receipt_same_project_fk",
+      columns: [t.approvalReceiptId, t.projectId, t.orgId],
+      foreignColumns: [releaseApprovals.id, releaseApprovals.projectId, releaseApprovals.orgId],
+    }),
+    unique("deployment_records_id_org_project_unique").on(t.id, t.orgId, t.projectId),
+    index("deployment_records_org_project_seq_idx").on(t.orgId, t.projectId, t.seq.desc()),
+  ],
+);
+
 export const allTables = {
+  agent_config_versions: agentConfigVersions,
   agent_runs: agentRuns,
   agents,
   audit_events: auditEvents,
   audit_seals: auditSeals,
+  deployment_records: deploymentRecords,
   docs_drafts: docsDrafts,
   docs_publications: docsPublications,
   epics,
@@ -2309,6 +2496,8 @@ export const allTables = {
   support_tenants: supportTenants,
   support_ticket_duplicate_links: supportTicketDuplicateLinks,
   support_ticket_evidence_links: supportTicketEvidenceLinks,
+  support_ticket_fix_verifications: supportTicketFixVerifications,
+  support_ticket_hotfix_links: supportTicketHotfixLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,

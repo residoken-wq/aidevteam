@@ -658,6 +658,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) => `/agents/${b.agentSlug}`,
   },
+  "GET /agents/{id}/versions": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/agents/${b.agentId}/versions`,
+  },
   "POST /agents": {
     mode: "session_write",
     path: "/agents",
@@ -1170,6 +1175,16 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       reason: "Cross-org isolation regression probe.",
     }),
   },
+  "POST /support/products/{id}/tickets/{ticketId}/answer-suggestion": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/answer-suggestion`,
+    body: () => ({
+      query: "Cross-org isolation regression probe.",
+      locale: "vi",
+    }),
+  },
   "POST /support/products/{id}/tickets/{ticketId}/status": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -1195,6 +1210,37 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) =>
       `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
+  },
+  "POST /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+    body: (b) => ({
+      incident_id: b.hotfixIncidentId,
+    }),
+  },
+  "DELETE /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+  },
+  "GET /support/products/{id}/tickets/{ticketId}/fix-verification": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/fix-verification`,
+  },
+  "POST /support/products/{id}/tickets/{ticketId}/fix-verification": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/fix-verification`,
+    body: () => ({
+      outcome: "not_fixed",
+      reason: "Cross-org isolation regression probe.",
+    }),
   },
   "GET /support/products/{id}/environments/{envId}/connectors/sentry": {
     mode: "direct_param",

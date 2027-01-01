@@ -40,6 +40,8 @@ import {
   WorkerUpdateSchema,
 } from "./worker";
 import {
+  AgentConfigVersionListQuerySchema,
+  AgentConfigVersionListResponseSchema,
   AgentCreateSchema,
   AgentListQuerySchema,
   AgentModelsResponseSchema,
@@ -229,11 +231,21 @@ import {
   SupportTicketCreateSchema,
 } from "./support-ticket";
 import {
-  SupportAdminTicketDetailSchema,
   SupportTicketDuplicateLinkPutSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
+  SupportAdminTicketDetailSchema,
 } from "./support-ticket-duplicate-link";
+import {
+  SupportTicketFixVerificationCreateResponseSchema,
+  SupportTicketFixVerificationCreateSchema,
+  SupportTicketFixVerificationGetResponseSchema,
+} from "./support-ticket-fix-verification";
+import {
+  SupportTicketHotfixLinkCreateSchema,
+  SupportTicketHotfixLinkResponseSchema,
+  SupportTicketHotfixUnlinkResponseSchema,
+} from "./support-ticket-hotfix";
 import {
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
@@ -248,6 +260,10 @@ import {
   SupportTicketStatusFeedbackQuerySchema,
   SupportTicketStatusFeedbackResponseSchema,
 } from "./support-status-feedback";
+import {
+  SupportAnswerSuggestRequestSchema,
+  SupportAnswerSuggestResponseSchema,
+} from "./support-answer";
 import { SupportTicketSuggestionsResponseSchema } from "./support-ticket-suggestions";
 import {
   SupportTicketTaskCreateResponseSchema,
@@ -1288,6 +1304,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       200: AgentListResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/versions",
+    summary: "List configuration versions of an agent (newest first)",
+    permission: "agent:read",
+    query: AgentConfigVersionListQuerySchema,
+    responses: {
+      200: AgentConfigVersionListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
       422: ErrorResponseSchema,
     },
   },
@@ -2694,6 +2724,23 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   },
   {
     method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/answer-suggestion",
+    summary: "Generate an AI KB answer suggestion for a support ticket using approved KB excerpts only (org_admin or maintainer with task:write, disabled by default, audited)",
+    permission: "support_ticket:read",
+    request: SupportAnswerSuggestRequestSchema,
+    responses: {
+      200: SupportAnswerSuggestResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+      429: ErrorResponseSchema,
+      503: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
     path: "/support/products/{id}/tickets/{ticketId}/status",
     summary: "Change support ticket status (open/triaged/closed) with optimistic concurrency check and reason (org_admin or maintainer with task:write, audited)",
     permission: "support_ticket:read",
@@ -2732,6 +2779,61 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
       404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/hotfix",
+    summary: "Link a SEV1/SEV2 support ticket to an already-opened hotfix in the same org and project (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketHotfixLinkCreateSchema,
+    responses: {
+      200: SupportTicketHotfixLinkResponseSchema,
+      201: SupportTicketHotfixLinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/support/products/{id}/tickets/{ticketId}/hotfix",
+    summary: "Remove the hotfix link on a support ticket (org_admin or maintainer with task:write; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketHotfixUnlinkResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/support/products/{id}/tickets/{ticketId}/fix-verification",
+    summary: "Get latest fix verification, validity, and eligible deployed releases for a support ticket (org_admin, maintainer; audited)",
+    permission: "support_ticket:read",
+    responses: {
+      200: SupportTicketFixVerificationGetResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "POST",
+    path: "/support/products/{id}/tickets/{ticketId}/fix-verification",
+    summary: "Record a human post-deploy fix verification (fixed or not_fixed) on a bug ticket (org_admin or maintainer with task:write; append-only, audited)",
+    permission: "support_ticket:read",
+    request: SupportTicketFixVerificationCreateSchema,
+    responses: {
+      201: SupportTicketFixVerificationCreateResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+      422: ErrorResponseSchema,
     },
   },
 

@@ -259,6 +259,19 @@ expect "A5 accepts AUDIT_SEAL_ENABLED when listed in --expected-flags" 0 "$rc" "
   "OK   A5 AUDIT_SEAL_ENABLED,CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED"
 printf '%s\n' "$orig_app_env" > "$ETC/app.env"
 
+# 20c. P8-03B: SUPPORT_ANSWER_ENABLED=true in app.env is detected by A5 and accepted in --expected-flags
+reset_vps
+orig_app_env="$(cat "$ETC/app.env")"
+m20c_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
+printf '%s\nSUPPORT_ANSWER_ENABLED=true\n' "$orig_app_env" > "$ETC/app.env"
+out="$(M_SHA="$m20c_sha" FLAGS=WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 detects unexpected SUPPORT_ANSWER_ENABLED=true and stops" 1 "$rc" "$out" \
+  "STOP A5 enabled flags differ: got 'CLAUDE_MANAGER_ENABLED,SUPPORT_ANSWER_ENABLED,WORKER_API_ENABLED', expected 'CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED'"
+out="$(M_SHA="$m20c_sha" FLAGS=SUPPORT_ANSWER_ENABLED,WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED run_prepare)"; rc=$?
+expect "A5 accepts SUPPORT_ANSWER_ENABLED when listed in --expected-flags" 0 "$rc" "$out" \
+  "OK   A5 CLAUDE_MANAGER_ENABLED,SUPPORT_ANSWER_ENABLED,WORKER_API_ENABLED"
+printf '%s\n' "$orig_app_env" > "$ETC/app.env"
+
 # 21. OPS-22: real policies/approval-policy.yaml parsed; both windows accepted (09:00 and 17:00)
 reset_vps
 m21_sha="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d' ' -f1)"
