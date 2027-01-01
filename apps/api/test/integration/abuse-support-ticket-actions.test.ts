@@ -396,7 +396,7 @@ beforeAll(async () => {
     pool,
     config: testConfig({
       supportGateway: { ...baseGateway, enabled: true },
-      supportAnswer: { enabled: true, maxTokens: 512 },
+      supportAnswer: { enabled: true, maxTokens: 512, monthlyBudgetUsd: 10 },
       claudeManager: { enabled: false, apiKey: null, monthlyBudgetUsd: 100 },
     }),
     githubClient: noopGithubClient,

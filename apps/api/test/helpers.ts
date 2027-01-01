@@ -105,6 +105,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     supportAnswer: {
       enabled: false,
       maxTokens: 1024,
+      monthlyBudgetUsd: null,
     },
     docsDraft: {
       enabled: false,

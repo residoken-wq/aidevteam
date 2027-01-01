@@ -92,6 +92,7 @@ const CONFLICTS: Record<string, string> = {
   org_budget_exceeded: "Ngân sách AI hằng tháng của tổ chức đã vượt hạn mức, không thể sinh bản nháp tài liệu.",
   account_budget_exceeded: "Ngân sách tài khoản provider Anthropic đã vượt hạn mức.",
   instance_budget_exceeded: "Ngân sách hệ thống đã vượt hạn mức.",
+  purpose_budget_exceeded: "Ngân sách AI hằng tháng cho tính năng này đã vượt hạn mức.",
   docs_draft_already_reviewed: "Bản nháp này đã được đánh dấu đã rà soát trước đó.",
   docs_draft_not_reviewed: "Cần đánh dấu đã rà soát (REVIEWED) trước khi xuất bản.",
   docs_draft_already_published: "Bản nháp này đã được xuất bản trước đó.",
@@ -239,6 +240,9 @@ export function apiErrorMessage(status: number, body: unknown): string {
   }
   if (status === 503 && typeof b.message === "string" && b.message === "support_answer_client_error") {
     return "Lỗi kết nối tới Claude API khi soạn gợi ý trả lời. Vui lòng thử lại sau.";
+  }
+  if (status === 503 && typeof b.message === "string" && b.message === "support_answer_budget_not_configured") {
+    return "Máy chủ chưa cấu hình trần ngân sách hằng tháng cho tính năng gợi ý trả lời (SUPPORT_ANSWER_MONTHLY_BUDGET_USD).";
   }
   if (status === 400 && typeof b.message === "string") {
     if (b.message === "invalid_or_expired_challenge") return "Phiên xác thực passkey đã hết hạn hoặc đã được dùng. Vui lòng thử lại.";
