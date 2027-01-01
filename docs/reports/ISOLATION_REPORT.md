@@ -23,8 +23,8 @@
 | Kiểm tra bất biến DB Org B (**61** bảng `org_id` + `updated_at`) | **1** | 1/1 PASS (0 dòng đổi, `max(updated_at)` giữ nguyên) |
 | Ca cross-project cho `project_member` (`pm_a` vs project X chưa được gán) | **78** (`43` `404` + `35` `403`) + **2** | 80/80 PASS (`404`/`403` cho routes project X; list chỉ chứa project được gán) |
 | Meta-test bao phủ `API_OPERATIONS`, `PROJECT_SCOPED_CASES` & `ORG_SCOPED_TABLES` | **3** | 3/3 PASS |
-| Ca kiểm tra giá trị tổng hợp cross-org (`MO-04`, `MO-07`) | **6** | 5 PASS (`MO-07` đã sửa), 1 `it.fails` (`MO-04`: `/agents/monitor` `live_instance_count`) |
-| **Tổng số test trong `isolation-regression.test.ts`** | **248** | **247 PASS, 1 expected fail (`MO-04`)** |
+| Ca kiểm tra giá trị tổng hợp cross-org (`MO-04`, `MO-07`) | **5** | 5/5 PASS (`MO-07` đã sửa; `live_instance_count` của `/agents/monitor` sửa ở `MO-04F`, #537) |
+| **Tổng số test trong `isolation-regression.test.ts`** | **247** | **247/247 PASS** |
 
 > Kiểm chứng số liệu: chạy `vitest run test/integration/isolation-regression.test.ts --no-file-parallelism` trên PostgreSQL test thật (`127.0.0.1:55432`). Các suite bổ sung: `multi-org-regression-2.test.ts` (**9** test), `tenant-isolation.test.ts` (**6** test).
 
@@ -77,7 +77,7 @@ node -e 'const fs=require("fs"); const doc=JSON.parse(fs.readFileSync("docs/api/
 1. `supportGateway.enabled` tắt trong `testConfig()` (nên `/support/embed/*` trả `404`); cách ly của widget gateway khi bật được kiểm riêng trong [support-gateway.test.ts](../../apps/api/test/integration/support-gateway.test.ts) và các suite `abuse-support-*`.
 2. Các tích hợp GitHub outbound (`githubIssues`, `claudePrReview`, `githubChecksPublish`) tắt trong `testConfig()`, nhưng các route tương ứng đều gọi `verifyProjectScope` trước khi kiểm tra cờ bật/tắt nên vẫn được kiểm chứng đầy đủ về cách ly cross-org/cross-project (`404`).
 3. E2E trình duyệt (`tests/e2e/run-local.sh`) không chạy trên môi trường Windows.
-4. Một ca giá trị tổng hợp `MO-04` (`/agents/monitor` `live_instance_count`) đang giữ ở dạng `it.fails` (expected fail) chờ task sửa `MO-04`.
+4. `/agents/monitor` vẫn đếm worker có `org_id` rỗng cho mọi org: đó là worker dùng chung chạy trong tiến trình.
 
 ---
 
@@ -85,8 +85,9 @@ node -e 'const fs=require("fs"); const doc=JSON.parse(fs.readFileSync("docs/api/
 
 - **08/12/2026 (sau PR #163 / P8-04A):** Meta-test chặn CI `main` khi thêm 4 operation ticket (`GET /support/products/{id}/tickets`, `GET /support/products/{id}/tickets/{ticketId}`, `POST/GET /support/embed/tickets`); lúc đó số đếm là 127 operation (20 miễn trừ, 78 `direct_param`, 174 test).
 - **01/01/2027 (P10-01C ở `HEAD`):** Làm mới số liệu đo trực tiếp ở `HEAD`: **194** operation trong `docs/api/openapi.json` & `API_OPERATIONS` (**39** miễn trừ, **123** `direct_param`, **26** `list_no_leak`, **6** `session_write`), **78** ca `project_member` (**43** `404`, **35** `403`), **61** bảng có `org_id`, tổng **248** ca trong `isolation-regression.test.ts` (**247 PASS, 1 `it.fails` `MO-04`**).
+- **01/01/2027 (sau `MO-04F`, #537):** `live_instance_count` đã lọc theo org. Hai ca cũ (ghi nhận lỗi và `it.fails`) gộp thành một ca thật, tổng **247** ca, **247 PASS**.
 
 ## Owner cần kiểm tra
 
 - Xác nhận danh sách **39 operation miễn trừ** ở mục 2 (`health`, `auth`, `webhook`, `worker_api`, `public_embed`, `platform`) là đúng chủ đích thiết kế bảo mật.
-- Theo dõi 1 ca `it.fails` còn lại cho `MO-04` (`/agents/monitor` `live_instance_count`).
+- Không còn ca `it.fails` nào trong `isolation-regression.test.ts`.
