@@ -72,6 +72,9 @@ describe("GEM-1 GeminiCodingAdapter (database)", { timeout: 60_000 }, () => {
   beforeEach(async () => {
     await pool.query("DELETE FROM agent_runs");
     await pool.query("DELETE FROM tasks");
+    await pool.query("ALTER TABLE agent_config_versions DISABLE TRIGGER agent_config_versions_no_update_delete");
+    await pool.query("DELETE FROM agent_config_versions");
+    await pool.query("ALTER TABLE agent_config_versions ENABLE TRIGGER agent_config_versions_no_update_delete");
     await pool.query("DELETE FROM agents");
     await pool.query("DELETE FROM provider_accounts");
     await pool.query("DELETE FROM org_budgets");

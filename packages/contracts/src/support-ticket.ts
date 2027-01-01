@@ -1,14 +1,31 @@
 import { z } from "zod";
 import { rejectNullBytes } from "./common";
 import { SupportEnvironmentSchema, SupportTenantHashSchema } from "./support-registry";
+import { SupportTicketHotfixSummarySchema } from "./support-ticket-hotfix";
+import {
+  SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
+  SUPPORT_TICKET_TITLE_MAX_CHARS,
+  SupportTicketKindSchema,
+  SupportTicketStatusSchema,
+  type SupportTicketKind,
+  type SupportTicketStatus,
+} from "./support-ticket-primitives";
+import { SupportTicketSlaSchema } from "./support-ticket-sla";
+
+export {
+  SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
+  SUPPORT_TICKET_TITLE_MAX_CHARS,
+  SupportTicketKindSchema,
+  SupportTicketStatusSchema,
+  type SupportTicketKind,
+  type SupportTicketStatus,
+};
 
 /**
  * Support ticket intake, consent, and PII-redacted evidence contracts (P8-04A).
  * Pure Zod schemas only (safe for both browser and server bundles).
  */
 
-export const SUPPORT_TICKET_TITLE_MAX_CHARS = 200;
-export const SUPPORT_TICKET_DESCRIPTION_MAX_CHARS = 8000;
 export const SUPPORT_TICKET_EVIDENCE_MAX_DEPTH = 5;
 export const SUPPORT_TICKET_EVIDENCE_MAX_KEYS = 200;
 export const SUPPORT_TICKET_EVIDENCE_MAX_BYTES = 64 * 1024;
@@ -20,12 +37,6 @@ const Utf8Encoder = (
 function utf8ByteLength(value: string): number {
   return new Utf8Encoder().encode(value).length;
 }
-
-export const SupportTicketKindSchema = z.enum(["bug", "question", "feature"]);
-export type SupportTicketKind = z.infer<typeof SupportTicketKindSchema>;
-
-export const SupportTicketStatusSchema = z.enum(["open", "triaged", "closed"]);
-export type SupportTicketStatus = z.infer<typeof SupportTicketStatusSchema>;
 
 interface EvidenceInspectResult {
   readonly ok: boolean;
@@ -216,6 +227,8 @@ export const SupportAdminTicketSchema = z
     consent_at: z.string().nullable(),
     status: SupportTicketStatusSchema,
     created_at: z.string(),
+    sla: SupportTicketSlaSchema,
+    hotfix: SupportTicketHotfixSummarySchema.nullable(),
   })
   .strict();
 

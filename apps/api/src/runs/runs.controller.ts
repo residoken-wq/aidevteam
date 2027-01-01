@@ -282,11 +282,14 @@ export class RunsController {
               r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
               r.output_summary, r.log, r.error_code,
               r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason,
-              r.fix_review_id
+              r.fix_review_id,
+              acv.version AS agent_config_version,
+              acv.model AS agent_config_version_model
          FROM agent_runs r
          JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
          JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
          LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+         LEFT JOIN agent_config_versions acv ON acv.id = r.agent_config_version_id AND acv.org_id = r.org_id
         WHERE r.org_id = $1 AND r.id = $2`,
       [org.orgId, id],
     );

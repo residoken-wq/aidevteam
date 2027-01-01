@@ -13,9 +13,12 @@ const MAX_STREAM_ERRORS = 3;
  * SDK-2a (ADR-013 §2.6): live view of an sdk_agent run. Uses the SSE stream (`/api/runs/:id/events/stream`, closes
  * every ~25 s and is reopened with after=<last seq>); after repeated stream errors, or without EventSource, it falls
  * back to polling `/api/runs/:id/events` every 5 s. Stops once the stream reports the run finished.
+ * `variant="progress"` (RUN-PROGRESS-1) shows the milestones of a remote_coding run: such a run has no tool approvals
+ * and reports no cost or turns here.
  */
 export function AgentPanel({
   runId,
+  variant = "agent",
   initialEvents,
   initialApprovals,
   canDecide,
@@ -23,6 +26,7 @@ export function AgentPanel({
   timezone,
 }: {
   runId: string;
+  variant?: "agent" | "progress";
   initialEvents: RunEvent[];
   initialApprovals: RunToolApproval[];
   canDecide: boolean;
@@ -34,6 +38,7 @@ export function AgentPanel({
   const [mode, setMode] = useState<"sse" | "poll" | "done">(live ? "sse" : "done");
   const afterRef = useRef(lastSeq(initialEvents));
   const base = `/api/runs/${encodeURIComponent(runId)}`;
+  const progress = variant === "progress";
 
   const addEvents = useCallback((incoming: RunEvent[]) => {
     if (incoming.length === 0) return;
@@ -45,9 +50,10 @@ export function AgentPanel({
   }, []);
 
   const reloadApprovals = useCallback(async () => {
+    if (progress) return;
     const res = await fetch(`${base}/tool-approvals`, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
     if (res?.ok) setApprovals(((await res.json()) as RunToolApprovalsResponse).items);
-  }, [base]);
+  }, [base, progress]);
 
   useEffect(() => {
     if (mode !== "sse") return;
@@ -115,32 +121,39 @@ export function AgentPanel({
   }, [mode, base, addEvents, reloadApprovals]);
 
   const counters = agentCounters(events);
+  const title = progress ? "Tiến trình lượt chạy" : "Theo dõi agent";
 
   return (
-    <section aria-label="Theo dõi agent" className="card stack" data-testid="agent-panel">
+    <section aria-label={title} className="card stack" data-testid="agent-panel">
       <div className="cluster-between">
-        <h2>Theo dõi agent</h2>
+        <h2>{title}</h2>
         <span className="text-xs muted" data-testid="agent-live-mode">
           {mode === "sse" ? "Đang cập nhật trực tiếp" : mode === "poll" ? "Tự tải lại mỗi 5 giây" : "Đã dừng cập nhật"}
         </span>
       </div>
-      <dl className="cluster">
-        <dt>Chi phí luỹ kế</dt>
-        <dd data-testid="agent-cost">{counters.costUsdMicros === null ? "—" : formatUsdMicros(counters.costUsdMicros)}</dd>
-        <dt>Số lượt</dt>
-        <dd data-testid="agent-turns">
-          {counters.turn === null ? "—" : counters.maxTurns ? `${counters.turn} / ${counters.maxTurns}` : String(counters.turn)}
-        </dd>
-      </dl>
-      <ApprovalQueue
-        runId={runId}
-        approvals={approvals}
-        canDecide={canDecide}
-        timezone={timezone}
-        onDecided={(updated) => setApprovals((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))}
-      />
-      <h3>Dòng thời gian</h3>
-      <AgentTimeline events={events} timezone={timezone} />
+      {progress ? (
+        <AgentTimeline events={events} timezone={timezone} emptyText="Chưa có mốc nào." />
+      ) : (
+        <>
+          <dl className="cluster">
+            <dt>Chi phí luỹ kế</dt>
+            <dd data-testid="agent-cost">{counters.costUsdMicros === null ? "—" : formatUsdMicros(counters.costUsdMicros)}</dd>
+            <dt>Số lượt</dt>
+            <dd data-testid="agent-turns">
+              {counters.turn === null ? "—" : counters.maxTurns ? `${counters.turn} / ${counters.maxTurns}` : String(counters.turn)}
+            </dd>
+          </dl>
+          <ApprovalQueue
+            runId={runId}
+            approvals={approvals}
+            canDecide={canDecide}
+            timezone={timezone}
+            onDecided={(updated) => setApprovals((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))}
+          />
+          <h3>Dòng thời gian</h3>
+          <AgentTimeline events={events} timezone={timezone} />
+        </>
+      )}
     </section>
   );
 }

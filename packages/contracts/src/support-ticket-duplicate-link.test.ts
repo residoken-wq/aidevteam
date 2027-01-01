@@ -7,6 +7,7 @@ import {
   SupportTicketDuplicateUnlinkResponseSchema,
   truncateDuplicateTitle,
 } from "./support-ticket-duplicate-link";
+import { computeTicketSla } from "./support-ticket-sla";
 
 describe("support-ticket-duplicate-link contracts (P8-07C)", () => {
   const validTicketId = "11111111-1111-4111-8111-111111111111";
@@ -74,6 +75,15 @@ describe("support-ticket-duplicate-link contracts (P8-07C)", () => {
       consent_at: null,
       status: "open",
       created_at: "2026-12-20T10:00:00.000Z",
+      sla: computeTicketSla({
+        severity: null,
+        status: "open",
+        createdAt: "2026-12-20T10:00:00.000Z",
+        closedAt: null,
+        responses: [],
+        now: "2026-12-20T10:05:00.000Z",
+      }),
+      hotfix: null,
       duplicateOf: { id: validTargetId, title: "Canonical issue" },
       duplicates: [],
     });

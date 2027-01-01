@@ -58,7 +58,7 @@ export class SupportRetentionLoop {
       .then((r) => {
         const t = r.total;
         this.logger.log(
-          `support retention run: cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} severity_decisions=${t.severityDecisions} messages=${t.messages} conversations=${t.conversations}`,
+          `support retention run: cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} ticket_hotfix_links=${t.ticketHotfixLinks} severity_decisions=${t.severityDecisions} fix_verifications=${t.fixVerifications} messages=${t.messages} conversations=${t.conversations}`,
         );
         return r;
       })

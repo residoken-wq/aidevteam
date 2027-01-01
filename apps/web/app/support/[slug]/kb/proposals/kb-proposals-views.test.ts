@@ -1,4 +1,5 @@
 import {
+  computeTicketSla,
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
   type SupportKbDocument,
@@ -99,6 +100,15 @@ const sampleTicket: SupportAdminTicket = {
   consent_at: null,
   status: "open",
   created_at: "2026-12-07T03:00:00.000Z",
+  sla: computeTicketSla({
+    severity: null,
+    status: "open",
+    createdAt: "2026-12-07T03:00:00.000Z",
+    closedAt: null,
+    responses: [],
+    now: "2026-12-07T03:05:00.000Z",
+  }),
+  hotfix: null,
 };
 
 function makeProposal(overrides: Partial<SupportKbProposalRecord> = {}): SupportKbProposalRecord {

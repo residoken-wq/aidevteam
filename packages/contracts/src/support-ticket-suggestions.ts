@@ -19,6 +19,7 @@ export const SupportTicketSuggestionsResponseSchema = z
     bundle: SupportSuggestionBundleOutputSchema,
     linked_task: SupportTicketLinkedTaskSchema.nullable().default(null),
     severity_decision: SupportTicketSeverityDecisionSchema.nullable().default(null),
+    support_answer_enabled: z.boolean().optional(),
     requiresHuman: z.literal(true),
   })
   .strict();

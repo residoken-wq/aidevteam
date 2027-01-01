@@ -5,20 +5,27 @@ import type {
   SupportKbDocument,
   SupportProduct,
   SupportTicketEvidenceLink,
+  SupportTicketFixVerificationGetResponse,
   SupportTicketKind,
+  SupportTicketSla,
+  SupportTicketSlaState,
   SupportTicketStatus,
   SupportTicketStatusFeedbackResponse,
   SupportTicketSuggestionsResponse,
 } from "@aidevteam/contracts";
 import Link from "next/link";
+import { formatDateTime } from "../../../../lib/datetime";
 import { EmptyState, PageHeader, TableWrap } from "../../../components/ui";
 import { FilterToolbar } from "../../../components/filter-toolbar";
 import { formatUtcAndVn, SupportProductNav } from "../../support-views";
+import { AnswerSuggestionPanel } from "./answer-suggestion-panel";
 import { DuplicateSuggestionsSection } from "./duplicate-link-actions";
 import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
+import { TicketHotfixActions } from "./ticket-hotfix-actions";
+import { TicketFixVerificationActions } from "./ticket-fix-verification-actions";
 import { TicketStatusActions } from "./ticket-status-actions";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
@@ -40,6 +47,8 @@ export interface SupportTicketDetailViewProps {
   canChangeStatus?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may link/unlink an existing hotfix (support_ticket:read + task:write, TICKET-HOTFIX-1). */
+  canManageHotfix?: boolean;
   /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
   canManageDuplicates?: boolean;
   /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
@@ -51,6 +60,13 @@ export interface SupportTicketDetailViewProps {
   evidenceFeatureEnabled?: boolean;
   evidenceLinks?: readonly SupportTicketEvidenceLink[];
   canFetchEvidence?: boolean;
+  /** Post-deploy fix verification state & write permission (TICKET-FIXED-1). */
+  fixVerification?: SupportTicketFixVerificationGetResponse | null;
+  fixVerificationUnavailable?: boolean;
+  canVerifyFix?: boolean;
+  /** Feature flag & permission for AI KB answer suggestion (P8-03B). */
+  supportAnswerEnabled?: boolean;
+  canSuggestAnswer?: boolean;
   timezone?: string | null;
 }
 
@@ -71,6 +87,81 @@ const TICKET_STATUS_BADGE: Record<SupportTicketStatus, string> = {
   triaged: "badge badge-info",
   closed: "badge badge-neutral",
 };
+
+const SLA_STATE_BADGE: Record<SupportTicketSlaState, string> = {
+  no_severity: "badge badge-neutral",
+  on_track: "badge badge-success",
+  due_soon: "badge badge-warning",
+  overdue: "badge badge-danger",
+  stopped: "badge badge-neutral",
+};
+
+const SLA_STATE_LABELS: Record<SupportTicketSlaState, string> = {
+  no_severity: "Chưa có SEV nên chưa tính SLA",
+  on_track: "Đúng hạn",
+  due_soon: "Sắp đến hạn",
+  overdue: "Quá hạn",
+  stopped: "Đã dừng (đã đóng)",
+};
+
+function formatSlaVnTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return `${formatDateTime(iso, "Asia/Ho_Chi_Minh")} (UTC+7, Asia/Ho_Chi_Minh)`;
+}
+
+function TicketSlaBadge({
+  sla,
+  testId,
+}: {
+  sla: SupportTicketSla;
+  testId: string;
+}) {
+  if (sla.state === "no_severity") {
+    return (
+      <span className={SLA_STATE_BADGE.no_severity} data-testid={testId}>
+        {SLA_STATE_LABELS.no_severity}
+      </span>
+    );
+  }
+
+  if (sla.state === "stopped") {
+    return (
+      <div className="stack-xs">
+        <span className={SLA_STATE_BADGE.stopped} data-testid={testId}>
+          {SLA_STATE_LABELS.stopped}
+        </span>
+        {sla.clock_stopped_at ? (
+          <span className="text-xs muted tabular-nums">
+            Dừng lúc: {formatSlaVnTime(sla.clock_stopped_at)}
+          </span>
+        ) : null}
+        {sla.first_response ? (
+          <span className="text-xs muted">
+            Phản hồi đầu: {sla.first_response.status === "met" ? "Đạt hạn" : "Lỡ hạn"}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
+  const timingLabel =
+    sla.state === "overdue"
+      ? `Quá ${sla.overdue_minutes ?? 1} phút`
+      : `Còn ${sla.remaining_minutes ?? 0} phút`;
+
+  return (
+    <div className="stack-xs">
+      <span className={SLA_STATE_BADGE[sla.state]} data-testid={testId}>
+        {SLA_STATE_LABELS[sla.state]} · {timingLabel}
+      </span>
+      {sla.active_due_at ? (
+        <span className="text-xs muted tabular-nums">
+          Hạn: {formatSlaVnTime(sla.active_due_at)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * Truncate tenant_hash / end_user_ref to at most 8 leading characters + "…".
@@ -212,6 +303,8 @@ export function SupportTicketsListView({
                   <th>Loại</th>
                   <th>Tiêu đề</th>
                   <th>Trạng thái</th>
+                  <th>SLA</th>
+                  <th>Hotfix</th>
                   <th>Phiên bản phát hành</th>
                   <th className="col-secondary">Ngày tạo</th>
                 </tr>
@@ -232,6 +325,18 @@ export function SupportTicketsListView({
                       <span className={TICKET_STATUS_BADGE[ticket.status]}>
                         {TICKET_STATUS_LABELS[ticket.status]}
                       </span>
+                    </td>
+                    <td data-label="SLA">
+                      <TicketSlaBadge sla={ticket.sla} testId={`ticket-sla-badge-${ticket.id}`} />
+                    </td>
+                    <td data-label="Hotfix">
+                      {ticket.hotfix ? (
+                        <span className="badge badge-info" data-testid={`ticket-hotfix-badge-${ticket.id}`}>
+                          {ticket.hotfix.incident_id}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td data-label="Phiên bản phát hành">
                       {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
@@ -296,6 +401,7 @@ export function SupportTicketDetailView({
   statusFeedbackUnavailable = false,
   canChangeStatus = false,
   canDecideSeverity = false,
+  canManageHotfix = false,
   canManageDuplicates = false,
   canProposeKbEdit = false,
   kbDocuments = [],
@@ -303,6 +409,11 @@ export function SupportTicketDetailView({
   evidenceFeatureEnabled = false,
   evidenceLinks = [],
   canFetchEvidence = false,
+  fixVerification = null,
+  fixVerificationUnavailable = false,
+  canVerifyFix = false,
+  supportAnswerEnabled = false,
+  canSuggestAnswer = false,
   timezone,
 }: SupportTicketDetailViewProps) {
   const slug = product.project_slug;
@@ -384,6 +495,74 @@ export function SupportTicketDetailView({
             currentStatus={ticket.status}
           />
         ) : null}
+      </section>
+
+      <section className="section-block card stack-sm" data-testid="ticket-sla-section">
+        <h2>SLA</h2>
+        <div>
+          <TicketSlaBadge sla={ticket.sla} testId="ticket-sla-badge" />
+        </div>
+        {ticket.sla.state !== "no_severity" && ticket.sla.severity !== null ? (
+          <>
+            <dl className="detail-dl">
+              <dt>Mức SEV đã chốt</dt>
+              <dd>
+                <code>{ticket.sla.severity}</code>
+                {ticket.sla.targets
+                  ? ` (phản hồi đầu ${ticket.sla.targets.first_response_minutes} phút, cập nhật mỗi ${ticket.sla.targets.update_interval_minutes} phút)`
+                  : ""}
+              </dd>
+              {ticket.sla.first_response ? (
+                <>
+                  <dt>Phản hồi đầu tiên</dt>
+                  <dd>
+                    Hạn: {formatSlaVnTime(ticket.sla.first_response.due_at)} ·{" "}
+                    {ticket.sla.first_response.status === "met"
+                      ? ticket.sla.first_response.responded_at
+                        ? `Đạt hạn (phản hồi lúc ${formatSlaVnTime(ticket.sla.first_response.responded_at)})`
+                        : `Đạt hạn (đóng trước hạn lúc ${formatSlaVnTime(ticket.sla.clock_stopped_at)})`
+                      : ticket.sla.first_response.status === "breached"
+                        ? `Lỡ hạn (quá ${ticket.sla.first_response.overdue_minutes ?? 1} phút${
+                            ticket.sla.first_response.responded_at
+                              ? `, phản hồi lúc ${formatSlaVnTime(ticket.sla.first_response.responded_at)}`
+                              : ""
+                          })`
+                        : `Đang chờ (còn ${ticket.sla.first_response.remaining_minutes ?? 0} phút)`}
+                  </dd>
+                </>
+              ) : null}
+              <dt>Cập nhật định kỳ kế tiếp</dt>
+              <dd>
+                {ticket.sla.next_update ? (
+                  <>
+                    Hạn: {formatSlaVnTime(ticket.sla.next_update.due_at)} ·{" "}
+                    {ticket.sla.next_update.status === "breached"
+                      ? `Quá hạn (quá ${ticket.sla.next_update.overdue_minutes ?? 1} phút)`
+                      : `Đang chờ (còn ${ticket.sla.next_update.remaining_minutes ?? 0} phút)`}
+                    {" · "}Lần phản hồi gần nhất: {formatSlaVnTime(ticket.sla.next_update.last_response_at)}
+                  </>
+                ) : ticket.sla.state === "stopped" ? (
+                  `Đã dừng đồng hồ khi đóng ticket lúc ${formatSlaVnTime(ticket.sla.clock_stopped_at)} (không có hạn mới).`
+                ) : (
+                  "Chưa có phản hồi đầu — chưa tính hạn cập nhật kế tiếp."
+                )}
+              </dd>
+            </dl>
+            <p className="text-sm muted">
+              Tính theo giờ liên tục 24/7; hiển thị theo múi giờ Asia/Ho_Chi_Minh.
+            </p>
+          </>
+        ) : null}
+      </section>
+
+      <section className="section-block card stack-sm" data-testid="ticket-hotfix-section">
+        <h2>Hotfix</h2>
+        <TicketHotfixActions
+          productId={product.id}
+          ticketId={ticket.id}
+          hotfix={ticket.hotfix}
+          canManageHotfix={canManageHotfix}
+        />
       </section>
 
       <section className="section-block card stack-sm">
@@ -556,6 +735,35 @@ export function SupportTicketDetailView({
         canPublish={canPublishStatusFeedback}
         timezone={timezone}
       />
+
+      <AnswerSuggestionPanel
+        productId={product.id}
+        ticketId={ticket.id}
+        initialQuery={ticket.title}
+        enabled={supportAnswerEnabled}
+        canSuggest={canSuggestAnswer}
+      />
+
+      <section
+        className="section-block card stack-sm"
+        data-testid="ticket-fix-verification-section"
+      >
+        <h2>Xác nhận đã sửa</h2>
+        {ticket.kind !== "bug" ? (
+          <p className="text-sm muted" data-testid="fix-verification-not-a-bug">
+            Chỉ áp dụng xác nhận đã sửa sau deploy cho ticket loại lỗi (bug).
+          </p>
+        ) : (
+          <TicketFixVerificationActions
+            productId={product.id}
+            ticketId={ticket.id}
+            initialData={fixVerification}
+            initialUnavailable={fixVerificationUnavailable}
+            canVerify={canVerifyFix}
+            timezone={timezone}
+          />
+        )}
+      </section>
 
       {canProposeKbEdit ? (
         <ProposeKbEditForm

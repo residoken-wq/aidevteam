@@ -7,11 +7,14 @@ import { loadMigrations, migrateDown, migrateUp, migrationStatus } from "../../s
 import { resetSchema, tableNames, testPool } from "./helpers";
 
 const EXPECTED_TABLES = [
+  "agent_config_versions",
   "agent_runs",
   "agents",
   "audit_events",
   "audit_seals",
+  "deployment_records",
   "docs_drafts",
+  "docs_publications",
   "epics",
   "fix_loop_escalations",
   "github_check_runs",
@@ -62,6 +65,8 @@ const EXPECTED_TABLES = [
   "support_tenants",
   "support_ticket_duplicate_links",
   "support_ticket_evidence_links",
+  "support_ticket_fix_verifications",
+  "support_ticket_hotfix_links",
   "support_ticket_severity_decisions",
   "support_ticket_task_links",
   "support_tickets",

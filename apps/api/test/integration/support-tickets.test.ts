@@ -1,7 +1,12 @@
 import {
   SupportAdminTicketDetailSchema,
+  SupportAdminTicketListResponseSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
+  SupportTicketFixVerificationCreateResponseSchema,
+  SupportTicketFixVerificationGetResponseSchema,
+  SupportTicketHotfixLinkResponseSchema,
+  SupportTicketHotfixUnlinkResponseSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketStatusChangeResponseSchema,
   SupportTicketStatusFeedbackPublishResponseSchema,
@@ -257,6 +262,8 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
   beforeEach(async () => {
     await pool.query("DELETE FROM rate_limit_hits");
     await pool.query("DELETE FROM support_ticket_duplicate_links");
+    await pool.query("DELETE FROM support_ticket_hotfix_links");
+    await pool.query("DELETE FROM support_ticket_fix_verifications");
     await pool.query("DELETE FROM support_ticket_task_links");
     await pool.query("DELETE FROM support_tickets");
     await pool.query("DELETE FROM support_messages");
@@ -1961,7 +1968,22 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
       "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
       [prodBId],
     );
-    const stgPkB = existingEnvB.rows[0]!.publishable_key_id;
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
     const hsB = await handshake(
       stgPkB,
       signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_status_b1" }), FAKE_SECRET_STG),
@@ -2295,5 +2317,1336 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     expect(remainingReopened.rowCount).toBe(1);
     expect(remainingReopened.rows[0]!.status).toBe("open");
     expect(remainingReopened.rows[0]!.closed_at).toBeNull();
+  });
+
+  it("computes ticket SLA from human SEV + published status feedback, ignores widget system messages, enforces org isolation, and omits SLA from widget (TICKET-SLA-1)", async () => {
+    const hsSla = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_sla_a1" }), FAKE_SECRET_STG),
+    );
+    const hsSla2 = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_sla_a2" }), FAKE_SECRET_STG),
+    );
+
+    const createEmbedTicket = async (token: string, title: string, description: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description })
+          .expect(201)
+      ).body as Record<string, unknown> & { id: string; conversation_id: string };
+
+    // 1. Ticket with bug + severe keywords, but NO human SEV decision yet -> no_severity (never uses suggested SEV)
+    const tNoSev = await createEmbedTicket(
+      hsSla.conversation_token,
+      "SLA test: lỗi 500 hệ thống sập",
+      "Mất dữ liệu trên production không có workaround",
+    );
+    expect(tNoSev).not.toHaveProperty("sla");
+
+    // Widget list must also omit internal SLA
+    const embedList = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsSla.conversation_token}`)
+      .expect(200);
+    for (const item of embedList.body.items as Array<Record<string, unknown>>) {
+      expect(item).not.toHaveProperty("sla");
+    }
+
+    const noSevDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(noSevDetail.sla.state).toBe("no_severity");
+    expect(noSevDetail.sla.severity).toBeNull();
+    expect(noSevDetail.sla.first_response).toBeNull();
+    expect(noSevDetail.sla.next_update).toBeNull();
+
+    // 2. Widget auto-reply (support_messages.role = 'system') must NOT count as a human SLA response
+    const autoReplyRes = await api()
+      .post("/support/embed/messages")
+      .set("Authorization", `Bearer ${hsSla.conversation_token}`)
+      .send({ body: "Khi nào có phản hồi vậy?" })
+      .expect(201);
+    expect(autoReplyRes.body.system_message.role).toBe("system");
+
+    // Human decides SEV4 first, then overrides to SEV1 -> latest SEV1 must be used
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV4", reason: "Đánh giá ban đầu trước khi nâng mức" })
+      .expect(201);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV1", reason: "Xác nhận sự cố nghiêm trọng mức SEV1" })
+      .expect(201);
+
+    const afterWidgetMsg = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterWidgetMsg.sla.severity).toBe("SEV1");
+    expect(afterWidgetMsg.sla.targets).toEqual({
+      first_response_minutes: 15,
+      update_interval_minutes: 30,
+    });
+    expect(afterWidgetMsg.sla.state).toBe("on_track");
+    expect(afterWidgetMsg.sla.first_response?.status).toBe("pending");
+    expect(afterWidgetMsg.sla.first_response?.responded_at).toBeNull();
+    expect(afterWidgetMsg.sla.next_update).toBeNull();
+
+    // 3. Human publishes status feedback -> counts as first response, activates next_update
+    const draft = (
+      await api()
+        .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/status-feedback?locale=vi`)
+        .set("Cookie", as("maintainer_a"))
+        .expect(200)
+    ).body as { messageKind: string; draftSha256: string };
+
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tNoSev.id}/status-feedback/publish`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({
+        locale: "vi",
+        messageKind: draft.messageKind,
+        expectedDraftSha256: draft.draftSha256,
+      })
+      .expect(201);
+
+    const afterPublish = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tNoSev.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterPublish.sla.first_response?.status).toBe("met");
+    expect(afterPublish.sla.first_response?.responded_at).not.toBeNull();
+    expect(afterPublish.sla.next_update).not.toBeNull();
+    expect(afterPublish.sla.next_update?.target_minutes).toBe(30);
+    expect(afterPublish.sla.next_update?.status).toBe("pending");
+    expect(afterPublish.sla.state).toBe("on_track");
+
+    // 4. Overdue ticket, closed/reopened clock handling, and cross-org audit isolation
+    const tOverdue = await createEmbedTicket(
+      hsSla2.conversation_token,
+      "SLA overdue ticket",
+      "Created 20 minutes ago with SEV1",
+    );
+    await pool.query(
+      "UPDATE support_tickets SET created_at = now() - interval '20 minutes' WHERE id = $1",
+      [tOverdue.id],
+    );
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV1", reason: "Xác nhận SEV1 cho ticket quá hạn" })
+      .expect(201);
+
+    // Inject a cross-org audit row with orgBId targeting tOverdue.id — must NEVER affect orgA SLA
+    await pool.query(
+      `INSERT INTO audit_events (org_id, action, target_type, target_id, metadata)
+       VALUES ($1, 'support_ticket.status_published', 'support_ticket', $2, '{}'::jsonb)`,
+      [orgBId, tOverdue.id],
+    );
+
+    const overdueDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tOverdue.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(overdueDetail.sla.state).toBe("overdue");
+    expect(overdueDetail.sla.first_response?.status).toBe("breached");
+    expect(overdueDetail.sla.first_response?.responded_at).toBeNull();
+    expect(overdueDetail.sla.next_update).toBeNull();
+
+    // Closed ticket stops clock; reopened resumes overdue
+    const tClosedMet = await createEmbedTicket(
+      hsSla2.conversation_token,
+      "SLA closed within limit",
+      "Closed before first response deadline",
+    );
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tClosedMet.id}/severity`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ severity: "SEV2", reason: "Xác nhận SEV2 cho ticket đóng sớm" })
+      .expect(201);
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tClosedMet.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đã xử lý ngay cho khách" })
+      .expect(200);
+
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng ticket quá hạn" })
+      .expect(200);
+
+    const stoppedList = SupportAdminTicketListResponseSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets?limit=50`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    const byId = new Map(stoppedList.items.map((item) => [item.id, item]));
+    expect(byId.get(tNoSev.id)?.sla.state).toBe("on_track");
+    expect(byId.get(tNoSev.id)?.sla.first_response?.status).toBe("met");
+    expect(byId.get(tOverdue.id)?.sla.state).toBe("stopped");
+    expect(byId.get(tOverdue.id)?.sla.first_response?.status).toBe("breached");
+    expect(byId.get(tOverdue.id)?.sla.first_response?.responded_at).toBeNull();
+    expect(byId.get(tClosedMet.id)?.sla.state).toBe("stopped");
+    expect(byId.get(tClosedMet.id)?.sla.first_response?.status).toBe("met");
+
+    // Reopen tOverdue -> clock resumes as overdue
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tOverdue.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Mở lại ticket để kiểm tra SLA" })
+      .expect(200);
+
+    const reopenedDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tOverdue.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(reopenedDetail.sla.state).toBe("overdue");
+    expect(reopenedDetail.sla.clock_stopped_at).toBeNull();
+  });
+
+  it("links and unlinks SEV1/SEV2 tickets to hotfixes, enforces RBAC/isolation/state guards, concurrency, widget omission, retention, and audit (TICKET-HOTFIX-1)", async () => {
+    const hsHf = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_hotfix_a1" }), FAKE_SECRET_STG),
+    );
+    const existingEnvB = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodBId],
+    );
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_hotfix_b1" }), FAKE_SECRET_STG),
+    );
+
+    const createEmbedTicket = async (token: string, title: string, description: string) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind: "bug", title, description })
+          .expect(201)
+      ).body as Record<string, unknown> & { id: string };
+
+    // Widget POST response must not include hotfix
+    const tSuggestedOnly = await createEmbedTicket(
+      hsHf.conversation_token,
+      "Production outage database down payment failed",
+      "Critical outage production payment failed mất dữ liệu trên toàn hệ thống",
+    );
+    expect("hotfix" in tSuggestedOnly).toBe(false);
+
+    const tSev1 = await createEmbedTicket(hsHf.conversation_token, "Hotfix ticket SEV1", "Ticket SEV1 description");
+    const tSev2 = await createEmbedTicket(hsHf.conversation_token, "Hotfix ticket SEV2", "Ticket SEV2 description");
+    const tSev3 = await createEmbedTicket(hsHf.conversation_token, "Hotfix ticket SEV3", "Ticket SEV3 description");
+    const tClosed = await createEmbedTicket(hsHf.conversation_token, "Hotfix closed ticket", "Closed ticket description");
+    const tRaceSame = await createEmbedTicket(hsHf.conversation_token, "Hotfix race same", "Race same description");
+    const tRaceDiff = await createEmbedTicket(hsHf.conversation_token, "Hotfix race diff", "Race diff description");
+    const otherOrgTicket = await createEmbedTicket(hsB.conversation_token, "Other org hotfix ticket", "Org B description");
+
+    // Widget GET list must not include hotfix
+    const embedList = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsHf.conversation_token}`)
+      .expect(200);
+    for (const item of embedList.body.items as Array<Record<string, unknown>>) {
+      expect("hotfix" in item).toBe(false);
+    }
+
+    // Lookup project IDs for demo-erp (prodA1), demo-crm (prodA2), demo-lms (prodB)
+    const projA1Id = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-erp'", [orgAId])
+    ).rows[0]!.id;
+    const projA2Id = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-crm'", [orgAId])
+    ).rows[0]!.id;
+    const projBId = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-lms'", [orgBId])
+    ).rows[0]!.id;
+
+    // Seed hotfixes directly (never modifying packages/db/src/admin.ts)
+    const insertHotfix = async (orgId: string, projectId: string, incidentId: string, severity: "SEV1" | "SEV2", cancelled = false) => {
+      const id = (
+        await pool.query<{ id: string }>(
+          `INSERT INTO hotfixes (org_id, project_id, incident_id, severity, severity_justification, opened_by_github_user_id)
+           VALUES ($1, $2, $3, $4, 'Operator opened hotfix justification >= 20 chars', 900000031)
+           RETURNING id`,
+          [orgId, projectId, incidentId, severity],
+        )
+      ).rows[0]!.id;
+      if (cancelled) {
+        await pool.query("UPDATE hotfixes SET state = 'CANCELLED' WHERE id = $1", [id]);
+      }
+      return id;
+    };
+
+    const hfA1 = await insertHotfix(orgAId, projA1Id, "INC-20261231-001", "SEV1");
+    const hfA1Second = await insertHotfix(orgAId, projA1Id, "INC-20261231-002", "SEV2");
+    await insertHotfix(orgAId, projA1Id, "INC-20261231-003", "SEV1", true);
+    await insertHotfix(orgAId, projA2Id, "INC-20261231-004", "SEV1"); // Different project in same org
+    await insertHotfix(orgBId, projBId, "INC-20261231-005", "SEV1"); // Different org
+
+    // Human severity decisions
+    const decideSev = async (tid: string, severity: "SEV1" | "SEV2" | "SEV3" | "SEV4") =>
+      api()
+        .post(`/support/products/${prodA1Id}/tickets/${tid}/severity`)
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ severity, reason: `Human decided ${severity} for hotfix link test` })
+        .expect(201);
+
+    await decideSev(tSev1.id, "SEV1");
+    await decideSev(tSev2.id, "SEV2");
+    await decideSev(tSev3.id, "SEV3");
+    await decideSev(tClosed.id, "SEV1");
+    await decideSev(tRaceSame.id, "SEV1");
+    await decideSev(tRaceDiff.id, "SEV2");
+
+    // Close tClosed
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${tClosed.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Closing ticket for hotfix test" })
+      .expect(200);
+
+    const hfUrl = (pid: string, tid: string) => `/support/products/${pid}/tickets/${tid}/hotfix`;
+
+    // 401 unauthenticated & 403 CSRF Origin mismatch
+    await api().post(hfUrl(prodA1Id, tSev1.id)).set("Origin", ORIGIN).send({ incident_id: "INC-20261231-001" }).expect(401);
+    await api().delete(hfUrl(prodA1Id, tSev1.id)).set("Origin", ORIGIN).expect(401);
+    await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(403);
+    await api()
+      .delete(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .expect(403);
+
+    // 403 viewer_a and pm_a
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api()
+        .post(hfUrl(prodA1Id, tSev1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send({ incident_id: "INC-20261231-001" })
+        .expect(403);
+      await api()
+        .delete(hfUrl(prodA1Id, tSev1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .expect(403);
+    }
+
+    // 404 cross-org, cross-product, unknown ticket, unknown incident, cross-project hotfix (must not leak)
+    await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(404);
+    await api()
+      .post(hfUrl(prodBId, otherOrgTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-005" })
+      .expect(404);
+    await api()
+      .post(hfUrl(prodA2Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-004" })
+      .expect(404);
+    await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-999" })
+      .expect(404);
+    // Hotfix exists in orgA projA2 (INC-20261231-004), ticket is in projA1 -> generic 404
+    const crossProjRes = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-004" })
+      .expect(404);
+    expect(JSON.stringify(crossProjRes.body)).not.toContain("demo-crm");
+    expect(JSON.stringify(crossProjRes.body)).not.toContain("other");
+
+    // Hotfix exists in orgB (INC-20261231-005) -> 404
+    await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-005" })
+      .expect(404);
+
+    // 422 invalid payload
+    for (const bad of [{}, { incident_id: "bad-id" }, { incident_id: "INC-20261231-001", extra: true }]) {
+      await api()
+        .post(hfUrl(prodA1Id, tSev1.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send(bad)
+        .expect(422);
+    }
+
+    // 422 severity_not_hotfix_eligible: suggested SEV2/SEV1 WITHOUT human decision must be rejected!
+    const sugCheck = await api()
+      .get(`/support/products/${prodA1Id}/tickets/${tSuggestedOnly.id}/suggestions`)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    expect(["SEV1", "SEV2"]).toContain(sugCheck.body.bundle.severity.suggested);
+    const noHumanSevErr = await api()
+      .post(hfUrl(prodA1Id, tSuggestedOnly.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(422);
+    expect(noHumanSevErr.body.message).toBe("severity_not_hotfix_eligible");
+
+    // 422 severity_not_hotfix_eligible: human SEV3 rejected
+    const sev3Err = await api()
+      .post(hfUrl(prodA1Id, tSev3.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(422);
+    expect(sev3Err.body.message).toBe("severity_not_hotfix_eligible");
+
+    // 409 ticket_closed
+    const closedErr = await api()
+      .post(hfUrl(prodA1Id, tClosed.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(409);
+    expect(closedErr.body.message).toBe("ticket_closed");
+
+    // 409 hotfix_cancelled
+    const cancelledErr = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-003" })
+      .expect(409);
+    expect(cancelledErr.body.message).toBe("hotfix_cancelled");
+
+    // DELETE when no link exists -> 404
+    await api()
+      .delete(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(404);
+
+    // 201 link tSev1 (admin_a) and tSev2 (maintainer_a) to same hotfix INC-20261231-001
+    const link1Res = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(201);
+    const link1 = SupportTicketHotfixLinkResponseSchema.parse(link1Res.body);
+    expect(link1.created).toBe(true);
+    expect(link1.hotfix_id).toBe(hfA1);
+    expect(link1.hotfix).toEqual({
+      incident_id: "INC-20261231-001",
+      severity: "SEV1",
+      state: "INCIDENT_CONFIRMED",
+    });
+
+    const link2Res = await api()
+      .post(hfUrl(prodA1Id, tSev2.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(201);
+    expect(SupportTicketHotfixLinkResponseSchema.parse(link2Res.body).created).toBe(true);
+
+    // 200 idempotent re-link of same hotfix -> no duplicate DB row, no new audit row
+    const relinkRes = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("maintainer_a"))
+      .send({ incident_id: "INC-20261231-001" })
+      .expect(200);
+    const relinkDto = SupportTicketHotfixLinkResponseSchema.parse(relinkRes.body);
+    expect(relinkDto.created).toBe(false);
+    expect(relinkDto.linked_by_github_user_id).toBe(900000031);
+
+    // 409 ticket_hotfix_already_linked when linking to a DIFFERENT hotfix
+    const diffErr = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-002" })
+      .expect(409);
+    expect(diffErr.body.message).toBe("ticket_hotfix_already_linked");
+
+    // Admin detail and list show hotfix: { incident_id, severity, state }
+    const detail1 = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tSev1.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(detail1.hotfix).toEqual({
+      incident_id: "INC-20261231-001",
+      severity: "SEV1",
+      state: "INCIDENT_CONFIRMED",
+    });
+
+    const list1 = SupportAdminTicketListResponseSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets?limit=50`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    const listMap = new Map(list1.items.map((i) => [i.id, i]));
+    expect(listMap.get(tSev1.id)?.hotfix).toEqual({
+      incident_id: "INC-20261231-001",
+      severity: "SEV1",
+      state: "INCIDENT_CONFIRMED",
+    });
+    expect(listMap.get(tSev3.id)?.hotfix).toBeNull();
+
+    // Concurrent requests: same incident -> 1x 201 and 1x 200, only 1 link row
+    const [rSameA, rSameB] = await Promise.all([
+      api()
+        .post(hfUrl(prodA1Id, tRaceSame.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ incident_id: "INC-20261231-001" }),
+      api()
+        .post(hfUrl(prodA1Id, tRaceSame.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ incident_id: "INC-20261231-001" }),
+    ]);
+    expect([rSameA.status, rSameB.status].sort()).toEqual([200, 201]);
+    expect(
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(*)::text AS n FROM support_ticket_hotfix_links WHERE ticket_id = $1",
+            [tRaceSame.id],
+          )
+        ).rows[0]!.n,
+      ),
+    ).toBe(1);
+
+    // Concurrent requests: different incidents -> 1x 201 and 1x 409, only 1 link row
+    const [rDiffA, rDiffB] = await Promise.all([
+      api()
+        .post(hfUrl(prodA1Id, tRaceDiff.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ incident_id: "INC-20261231-001" }),
+      api()
+        .post(hfUrl(prodA1Id, tRaceDiff.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ incident_id: "INC-20261231-002" }),
+    ]);
+    expect([rDiffA.status, rDiffB.status].sort()).toEqual([201, 409]);
+    expect(
+      Number(
+        (
+          await pool.query<{ n: string }>(
+            "SELECT count(*)::text AS n FROM support_ticket_hotfix_links WHERE ticket_id = $1",
+            [tRaceDiff.id],
+          )
+        ).rows[0]!.n,
+      ),
+    ).toBe(1);
+
+    // DELETE unlink -> 200, clears link, writes audit
+    const unlinkRes = await api()
+      .delete(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .expect(200);
+    const unlinkDto = SupportTicketHotfixUnlinkResponseSchema.parse(unlinkRes.body);
+    expect(unlinkDto.removed).toBe(true);
+    expect(unlinkDto.hotfix_id).toBe(hfA1);
+    expect(unlinkDto.incident_id).toBe("INC-20261231-001");
+
+    const afterUnlinkDetail = SupportAdminTicketDetailSchema.parse(
+      (
+        await api()
+          .get(`/support/products/${prodA1Id}/tickets/${tSev1.id}`)
+          .set("Cookie", as("admin_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(afterUnlinkDetail.hotfix).toBeNull();
+
+    // Can re-link to hfA1Second after unlinking
+    const relinkOtherRes = await api()
+      .post(hfUrl(prodA1Id, tSev1.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ incident_id: "INC-20261231-002" })
+      .expect(201);
+    expect(SupportTicketHotfixLinkResponseSchema.parse(relinkOtherRes.body).hotfix_id).toBe(hfA1Second);
+
+    // Verify audit events for tSev1: linked (001), unlinked (001), linked (002); no ticket content in metadata
+    const audits = await pool.query<{ action: string; metadata: Record<string, unknown> }>(
+      `SELECT action, metadata FROM audit_events
+        WHERE org_id = $1
+          AND action IN ('support_ticket.hotfix_linked', 'support_ticket.hotfix_unlinked')
+          AND target_id = $2
+        ORDER BY occurred_at ASC, id ASC`,
+      [orgAId, tSev1.id],
+    );
+    expect(audits.rows.map((r) => r.action)).toEqual([
+      "support_ticket.hotfix_linked",
+      "support_ticket.hotfix_unlinked",
+      "support_ticket.hotfix_linked",
+    ]);
+    for (const row of audits.rows) {
+      expect(Object.keys(row.metadata).sort()).toEqual([
+        "hotfix_id",
+        "incident_id",
+        "productId",
+        "ticketId",
+      ]);
+    }
+    const serializedAudit = JSON.stringify(audits.rows);
+    expect(serializedAudit).not.toContain("Hotfix ticket SEV1");
+    expect(serializedAudit).not.toContain("Ticket SEV1 description");
+  });
+
+  it("verifies bug fix post-deploy via deployment_records, unlocks/blocks status feedback, handles withdraw/not_fixed/reopen/newer-release/concurrency/isolation/widget (TICKET-FIXED-1)", async () => {
+    const hsFix = await handshake(
+      stgPkA1,
+      signIdentityToken(validClaims({ sub: "usr_fix_a1" }), FAKE_SECRET_STG),
+    );
+    const hsPrdFix = await handshake(
+      prdPkA1,
+      signIdentityToken(validClaims({ env: "production", sub: "usr_fix_prd_a1" }), FAKE_SECRET_PRD),
+    );
+    const existingEnvB = await pool.query<{ publishable_key_id: string }>(
+      "SELECT publishable_key_id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging' LIMIT 1",
+      [prodBId],
+    );
+    const stgPkB = existingEnvB.rows[0]
+      ? existingEnvB.rows[0].publishable_key_id
+      : (
+          (
+            await api()
+              .post("/projects/demo-lms/support-product/environments")
+              .set("Origin", ORIGIN)
+              .set("Cookie", as("admin_b"))
+              .send({
+                environment: "staging",
+                allowed_origins: ["https://app.example.com"],
+                identity_verification_secret_ref: FAKE_ENV_REF_STG,
+              })
+              .expect(201)
+          ).body.publishable_key_id as string
+        );
+    const hsB = await handshake(
+      stgPkB,
+      signIdentityToken(validClaims({ product: "demo-lms", sub: "usr_fix_b1" }), FAKE_SECRET_STG),
+    );
+
+    const createEmbedTicket = async (
+      token: string,
+      kind: "bug" | "question" | "feature",
+      title: string,
+      description: string,
+    ) =>
+      (
+        await api()
+          .post("/support/embed/tickets")
+          .set("Authorization", `Bearer ${token}`)
+          .send({ kind, title, description })
+          .expect(201)
+      ).body as Record<string, unknown> & { id: string };
+
+    const bugTicket = await createEmbedTicket(hsFix.conversation_token, "bug", "Fix ver bug 1", "Bug desc 1");
+    const bugTicket2 = await createEmbedTicket(hsFix.conversation_token, "bug", "Fix ver bug 2", "Bug desc 2");
+    const bugTicketRace = await createEmbedTicket(hsFix.conversation_token, "bug", "Fix ver bug race", "Race desc");
+    const bugTicketPrd = await createEmbedTicket(hsPrdFix.conversation_token, "bug", "Fix ver bug prod", "Prod bug");
+    const questionTicket = await createEmbedTicket(hsFix.conversation_token, "question", "Fix ver question", "How to?");
+    const orgBTicket = await createEmbedTicket(hsB.conversation_token, "bug", "Org B bug", "Org B desc");
+
+    const projA1Id = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-erp'", [orgAId])
+    ).rows[0]!.id;
+    const projA2Id = (
+      await pool.query<{ id: string }>("SELECT id FROM projects WHERE org_id = $1 AND slug = 'demo-crm'", [orgAId])
+    ).rows[0]!.id;
+    const stgEnvA1Id = (
+      await pool.query<{ id: string }>(
+        "SELECT id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging'",
+        [prodA1Id],
+      )
+    ).rows[0]!.id;
+    const prdEnvA1Id = (
+      await pool.query<{ id: string }>(
+        "SELECT id FROM support_product_environments WHERE product_id = $1 AND environment = 'production'",
+        [prodA1Id],
+      )
+    ).rows[0]!.id;
+    const stgEnvA2Id = (
+      await pool.query<{ id: string }>(
+        "SELECT id FROM support_product_environments WHERE product_id = $1 AND environment = 'staging'",
+        [prodA2Id],
+      )
+    ).rows[0]!.id;
+
+    // Seed releases & deployment_records directly (never modifying packages/db/src/deployment-records.ts)
+    const API_IMG = `ghcr.io/example/api@sha256:${"1".repeat(64)}`;
+    const WEB_IMG = `ghcr.io/example/web@sha256:${"2".repeat(64)}`;
+    let commentSeq = 50000;
+
+    const insertReleaseRow = async (opts: {
+      orgId: string;
+      projId: string;
+      prodId: string;
+      envId: string;
+      version: string;
+      sha: string;
+      digest: string | null;
+      tableDeployedAt: string;
+    }) =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO support_product_releases
+             (org_id, project_id, product_id, product_env_id, release_version, target_sha, release_manifest_digest, deployed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+           RETURNING id`,
+          [opts.orgId, opts.projId, opts.prodId, opts.envId, opts.version, opts.sha, opts.digest, opts.tableDeployedAt],
+        )
+      ).rows[0]!.id;
+
+    const insertDeployRecord = async (opts: {
+      orgId: string;
+      projId: string;
+      version: string;
+      sha: string;
+      digest: string;
+      deployedAt: string;
+    }) => {
+      const mRes = await pool.query<{ id: string }>(
+        `INSERT INTO release_manifests
+           (org_id, project_id, release_version, target_sha, digest, kind, canonical_json, created_by_github_user_id)
+         VALUES ($1, $2, $3, $4, $5, 'release_train', '{}', 900000001)
+         ON CONFLICT (project_id, digest) DO UPDATE SET release_version = EXCLUDED.release_version
+         RETURNING id`,
+        [opts.orgId, opts.projId, opts.version, opts.sha, opts.digest],
+      );
+      const cId = ++commentSeq;
+      const aRes = await pool.query<{ id: string }>(
+        `INSERT INTO release_approvals
+           (org_id, project_id, manifest_id, environment, release_manifest_digest, target_sha, pipeline_run_id,
+            decision, approver_github_user_id, source_comment_id, source_repo_id, source_comment_url, decided_at)
+         VALUES ($1, $2, $3, 'production', $4, $5, $6, 'approved', 900000001, $7, $8, $9, now())
+         RETURNING id`,
+        [
+          opts.orgId,
+          opts.projId,
+          mRes.rows[0]!.id,
+          opts.digest,
+          opts.sha,
+          `run-${cId}`,
+          cId,
+          cId + 1000,
+          `https://github.com/org/repo/pull/1#issuecomment-${cId}`,
+        ],
+      );
+      return (
+        await pool.query<{ id: string }>(
+          `INSERT INTO deployment_records
+             (org_id, project_id, kind, release_manifest_digest, target_sha, api_image, web_image, pipeline_run_id,
+              approval_receipt_id, gate_check_id, health_outcome, smoke_outcome, public_smoke_outcome, deployed_at)
+           VALUES ($1, $2, 'deployed', $3, $4, $5, $6, $7, $8, $9, 'passed', 'passed', 'passed', $10::timestamptz)
+           RETURNING id`,
+          [
+            opts.orgId,
+            opts.projId,
+            opts.digest,
+            opts.sha,
+            API_IMG,
+            WEB_IMG,
+            `run-${cId}`,
+            aRes.rows[0]!.id,
+            cId + 2000,
+            opts.deployedAt,
+          ],
+        )
+      ).rows[0]!.id;
+    };
+
+    const shaValid = "a".repeat(40);
+    const digestValid = `sha256:${"1".repeat(64)}`;
+    const shaOther = "b".repeat(40);
+    const digestOther = `sha256:${"2".repeat(64)}`;
+    const digestNewer = `sha256:${"3".repeat(64)}`;
+    const shaNewer = "c".repeat(40);
+
+    // Deliberately set support_product_releases.deployed_at to a DIFFERENT future/distinct time vs deployment_records.deployed_at
+    const releaseTableTimestamp = "2099-01-01T00:00:00.000Z";
+    const realDeployedAt1 = "2026-12-30T01:00:00.000Z";
+    const realDeployedAt2 = "2026-12-30T03:00:00.000Z";
+
+    // Release 1: only in support_product_releases (no deployment_records)
+    const relNoDeploy = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.1",
+      sha: "d".repeat(40),
+      digest: `sha256:${"d".repeat(64)}`,
+      tableDeployedAt: realDeployedAt1,
+    });
+
+    // Release 2: digest null
+    const relNullDigest = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.2",
+      sha: shaValid,
+      digest: null,
+      tableDeployedAt: realDeployedAt1,
+    });
+
+    // Release 3: valid deployment_records match (with different table deployed_at!)
+    const relValid1 = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.3",
+      sha: shaValid,
+      digest: digestValid,
+      tableDeployedAt: releaseTableTimestamp,
+    });
+    const depValid1 = await insertDeployRecord({
+      orgId: orgAId,
+      projId: projA1Id,
+      version: "10.0.3",
+      sha: shaValid,
+      digest: digestValid,
+      deployedAt: realDeployedAt1,
+    });
+
+    // Release 4: digest mismatch vs deployment_records (same sha, different digest)
+    const relDigestMismatch = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.4",
+      sha: shaOther,
+      digest: `sha256:${"9".repeat(64)}`,
+      tableDeployedAt: realDeployedAt1,
+    });
+    await insertDeployRecord({
+      orgId: orgAId,
+      projId: projA1Id,
+      version: "10.0.4",
+      sha: shaOther,
+      digest: digestOther,
+      deployedAt: realDeployedAt1,
+    });
+
+    // Release 5: target_sha mismatch vs deployment_records (same digest, different sha)
+    const relShaMismatch = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.5",
+      sha: "e".repeat(40),
+      digest: digestOther,
+      tableDeployedAt: realDeployedAt1,
+    });
+
+    // Release in prodA1 PRODUCTION env (different env from staging bugTicket!)
+    const relPrdEnv = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: prdEnvA1Id,
+      version: "10.0.6",
+      sha: shaValid,
+      digest: digestValid,
+      tableDeployedAt: realDeployedAt1,
+    });
+
+    // Release in prodA2 (different project in same org)
+    const relProjA2 = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA2Id,
+      prodId: prodA2Id,
+      envId: stgEnvA2Id,
+      version: "10.0.7",
+      sha: shaValid,
+      digest: digestValid,
+      tableDeployedAt: realDeployedAt1,
+    });
+    await insertDeployRecord({
+      orgId: orgAId,
+      projId: projA2Id,
+      version: "10.0.7",
+      sha: shaValid,
+      digest: digestValid,
+      deployedAt: realDeployedAt1,
+    });
+
+    const fvUrl = (pid: string, tid: string) => `/support/products/${pid}/tickets/${tid}/fix-verification`;
+    const draftUrl = (pid: string, tid: string, qs = "") =>
+      `/support/products/${pid}/tickets/${tid}/status-feedback${qs}`;
+    const publishUrl = (pid: string, tid: string) =>
+      `/support/products/${pid}/tickets/${tid}/status-feedback/publish`;
+
+    // 1. Auth / RBAC / CSRF / cross-org / cross-product / cross-env
+    await api().get(fvUrl(prodA1Id, bugTicket.id)).expect(401);
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .send({ outcome: "not_fixed" })
+      .expect(401);
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", "https://evil.example.com")
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "not_fixed" })
+      .expect(403);
+
+    for (const actor of ["viewer_a", "pm_a"]) {
+      await api().get(fvUrl(prodA1Id, bugTicket.id)).set("Cookie", as(actor)).expect(403);
+      await api()
+        .post(fvUrl(prodA1Id, bugTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as(actor))
+        .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+        .expect(403);
+    }
+
+    // Cross-org & cross-product 404
+    await api().get(fvUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_b")).expect(404);
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_b"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+      .expect(404);
+    await api()
+      .post(fvUrl(prodBId, orgBTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "not_fixed" })
+      .expect(404);
+    await api()
+      .post(fvUrl(prodA2Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relProjA2, method: "uat" })
+      .expect(404);
+
+    // Release from other project or other env of same product -> 404
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relProjA2, method: "uat" })
+      .expect(404);
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relPrdEnv, method: "uat" })
+      .expect(404);
+
+    // 2. Non-bug ticket -> 422 ticket_not_a_bug
+    const nonBugErr = await api()
+      .post(fvUrl(prodA1Id, questionTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+      .expect(422);
+    expect(nonBugErr.body.message).toBe("ticket_not_a_bug");
+
+    // 3. Invalid releases (no deploy record, null digest, digest mismatch, target_sha mismatch) -> 422 release_not_deployed
+    for (const badRelId of [relNoDeploy, relNullDigest, relDigestMismatch, relShaMismatch]) {
+      const errRes = await api()
+        .post(fvUrl(prodA1Id, bugTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ outcome: "fixed", product_release_id: badRelId, method: "uat" })
+        .expect(422);
+      expect(errRes.body.message).toBe("release_not_deployed");
+    }
+
+    // Strict body check: extra fields / client timestamps rejected
+    for (const badBody of [
+      { outcome: "fixed", product_release_id: relValid1, method: "uat", verified_at: "2026-12-31T00:00:00Z" },
+      { outcome: "fixed", product_release_id: relValid1, method: "uat", reason: "nope" },
+      { outcome: "not_fixed", product_release_id: relValid1 },
+    ]) {
+      await api()
+        .post(fvUrl(prodA1Id, bugTicket.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send(badBody)
+        .expect(422);
+    }
+
+    // 4. GET fix-verification shows ONLY relValid1 (deployed_at from deployment_records, NOT release table!)
+    const initialFv = SupportTicketFixVerificationGetResponseSchema.parse(
+      (
+        await api()
+          .get(fvUrl(prodA1Id, bugTicket.id))
+          .set("Cookie", as("maintainer_a"))
+          .expect(200)
+      ).body,
+    );
+    expect(initialFv.latest).toBeNull();
+    expect(initialFv.effective).toBe(false);
+    expect(initialFv.eligible_releases.map((r) => r.product_release_id)).toEqual([relValid1]);
+    expect(initialFv.eligible_releases[0]!.deployed_at).toBe(realDeployedAt1);
+    expect(initialFv.eligible_releases[0]!.deployed_at).not.toBe(releaseTableTimestamp);
+
+    // 5. Before verification, closed bugTicket stays blocked
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${bugTicket.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "open", to: "closed", reason: "Đóng tạm để kiểm tra chưa verify" })
+      .expect(200);
+    const blockedBefore = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(blockedBefore.messageKind).not.toBe("fixed");
+    expect(blockedBefore.blocked.length).toBeGreaterThan(0);
+
+    // 6. Maintainer verifies bugTicket fixed on relValid1 -> unlocks "fixed" draft and allows publish!
+    const createdFix = SupportTicketFixVerificationCreateResponseSchema.parse(
+      (
+        await api()
+          .post(fvUrl(prodA1Id, bugTicket.id))
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+          .expect(201)
+      ).body,
+    );
+    expect(createdFix.effective).toBe(true);
+    expect(createdFix.verification.deployment_record_id).toBe(depValid1);
+    expect(createdFix.verification.deployed_at).toBe(realDeployedAt1);
+
+    const fixedDraft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(fixedDraft.messageKind).toBe("fixed");
+    expect(fixedDraft.blocked).toEqual([]);
+    expect(fixedDraft.claims).toContain("fixed_in_release");
+    expect(fixedDraft.claims).toContain("verified_after_deploy");
+
+    const pubFixed = SupportTicketStatusFeedbackPublishResponseSchema.parse(
+      (
+        await api()
+          .post(publishUrl(prodA1Id, bugTicket.id))
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("maintainer_a"))
+          .send({
+            locale: "vi",
+            messageKind: "fixed",
+            expectedDraftSha256: fixedDraft.draftSha256,
+          })
+          .expect(201)
+      ).body,
+    );
+    expect(pubFixed.messageKind).toBe("fixed");
+
+    // 7. Newer release deployed in project -> earlier verification STILL remains effective!
+    const relValid2 = await insertReleaseRow({
+      orgId: orgAId,
+      projId: projA1Id,
+      prodId: prodA1Id,
+      envId: stgEnvA1Id,
+      version: "10.0.8",
+      sha: shaNewer,
+      digest: digestNewer,
+      tableDeployedAt: releaseTableTimestamp,
+    });
+    await insertDeployRecord({
+      orgId: orgAId,
+      projId: projA1Id,
+      version: "10.0.8",
+      sha: shaNewer,
+      digest: digestNewer,
+      deployedAt: realDeployedAt2,
+    });
+
+    const afterNewerReleaseFv = SupportTicketFixVerificationGetResponseSchema.parse(
+      (await api().get(fvUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(afterNewerReleaseFv.effective).toBe(true);
+    // Newest eligible release first
+    expect(afterNewerReleaseFv.eligible_releases.map((r) => r.product_release_id)).toEqual([
+      relValid2,
+      relValid1,
+    ]);
+    const stillFixedDraft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(stillFixedDraft.messageKind).toBe("fixed");
+
+    // 8. Reopening closed ticket (closed -> open) inserts not_fixed in same tx and blocks "fixed"
+    await api()
+      .post(`/support/products/${prodA1Id}/tickets/${bugTicket.id}/status`)
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ from: "closed", to: "open", reason: "Khách báo lỗi xuất hiện lại" })
+      .expect(200);
+    const afterReopenFv = SupportTicketFixVerificationGetResponseSchema.parse(
+      (await api().get(fvUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(afterReopenFv.effective).toBe(false);
+    expect(afterReopenFv.invalid_reason).toBe("not_fixed");
+    expect(afterReopenFv.latest?.outcome).toBe("not_fixed");
+
+    const afterReopenDraft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicket.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(afterReopenDraft.messageKind).not.toBe("fixed");
+
+    // 9. Newer not_fixed decision (with redacted reason) blocks earlier fixed verification
+    await api()
+      .post(fvUrl(prodA1Id, bugTicket2.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "smoke" })
+      .expect(201);
+    const secretMarker = ["gh", "p_"].join("") + "9".repeat(36);
+    const rejRes = SupportTicketFixVerificationCreateResponseSchema.parse(
+      (
+        await api()
+          .post(fvUrl(prodA1Id, bugTicket2.id))
+          .set("Origin", ORIGIN)
+          .set("Cookie", as("admin_a"))
+          .send({ outcome: "not_fixed", reason: `Vẫn lỗi token ${secretMarker}` })
+          .expect(201)
+      ).body,
+    );
+    expect(rejRes.effective).toBe(false);
+    expect(rejRes.verification.reason).not.toContain(secretMarker);
+    const bug2Draft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicket2.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(bug2Draft.messageKind).not.toBe("fixed");
+
+    // 10. Concurrent POST requests serialize cleanly with monotonic seq
+    const [raceA, raceB] = await Promise.all([
+      api()
+        .post(fvUrl(prodA1Id, bugTicketRace.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("admin_a"))
+        .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" }),
+      api()
+        .post(fvUrl(prodA1Id, bugTicketRace.id))
+        .set("Origin", ORIGIN)
+        .set("Cookie", as("maintainer_a"))
+        .send({ outcome: "fixed", product_release_id: relValid2, method: "smoke" }),
+    ]);
+    expect([raceA.status, raceB.status]).toEqual([201, 201]);
+    expect(raceA.body.verification.seq).not.toBe(raceB.body.verification.seq);
+
+    // 11. Withdrawn deployment BETWEEN viewing draft and publish -> publish rejected with 409 draft_changed!
+    await api()
+      .post(fvUrl(prodA1Id, bugTicketPrd.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relPrdEnv, method: "user_confirmed" })
+      .expect(201);
+    const preWithdrawDraft = SupportTicketStatusFeedbackResponseSchema.parse(
+      (await api().get(draftUrl(prodA1Id, bugTicketPrd.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(preWithdrawDraft.messageKind).toBe("fixed");
+
+    // Going back by deploying an OLDER release through the gate leaves no withdrawn row, but the fix is not live.
+    const deployVersion = (version: string, char: string) =>
+      insertDeployRecord({
+        orgId: orgAId,
+        projId: projA1Id,
+        version,
+        sha: char.repeat(40),
+        digest: `sha256:${char.repeat(64)}`,
+        deployedAt: new Date().toISOString(),
+      });
+    const readFv = async (ticketId: string) =>
+      SupportTicketFixVerificationGetResponseSchema.parse(
+        (await api().get(fvUrl(prodA1Id, ticketId)).set("Cookie", as("admin_a")).expect(200)).body,
+      );
+    await deployVersion("9.9.9", "8");
+    const olderLive = await readFv(bugTicketPrd.id);
+    expect(olderLive.effective).toBe(false);
+    expect(olderLive.invalid_reason).toBe("older_release_deployed");
+    expect(olderLive.eligible_releases).toEqual([]);
+    const publishOlder = await api()
+      .post(publishUrl(prodA1Id, bugTicketPrd.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ locale: "vi", messageKind: "fixed", expectedDraftSha256: preWithdrawDraft.draftSha256 })
+      .expect(409);
+    expect(publishOlder.body.message).toBe("draft_changed");
+    const verifyOlder = await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+      .expect(409);
+    expect(verifyOlder.body.message).toBe("older_release_deployed");
+
+    // Versions compare as numbers ("10.0.10" is newer than "10.0.9"); a newer release restores the verification.
+    await deployVersion("10.0.10", "9");
+    expect((await readFv(bugTicketPrd.id)).effective).toBe(true);
+
+    // Withdraw deployment in projA1
+    await pool.query(
+      `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)
+       VALUES ($1, $2, 'withdrawn', 'rollback', 900000001)`,
+      [orgAId, projA1Id],
+    );
+
+    const publishAfterWithdraw = await api()
+      .post(publishUrl(prodA1Id, bugTicketPrd.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({
+        locale: "vi",
+        messageKind: "fixed",
+        expectedDraftSha256: preWithdrawDraft.draftSha256,
+      })
+      .expect(409);
+    expect(publishAfterWithdraw.body.message).toBe("draft_changed");
+
+    // Also POST fix-verification on withdrawn release -> 409 deployment_withdrawn
+    const verifyWithdrawnErr = await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+      .expect(409);
+    expect(verifyWithdrawnErr.body.message).toBe("deployment_withdrawn");
+
+    const postWithdrawFv = SupportTicketFixVerificationGetResponseSchema.parse(
+      (await api().get(fvUrl(prodA1Id, bugTicketPrd.id)).set("Cookie", as("admin_a")).expect(200)).body,
+    );
+    expect(postWithdrawFv.effective).toBe(false);
+    expect(postWithdrawFv.invalid_reason).toBe("deployment_withdrawn");
+    expect(postWithdrawFv.eligible_releases).toEqual([]);
+
+    // 12. Widget endpoints must not expose verification data
+    const embedList = await api()
+      .get("/support/embed/tickets")
+      .set("Authorization", `Bearer ${hsFix.conversation_token}`)
+      .expect(200);
+    const embedStr = JSON.stringify(embedList.body);
+    expect(embedStr).not.toContain("fix_verification");
+    expect(embedStr).not.toContain("deployment_record_id");
+    expect(embedStr).not.toContain("verified_at");
+
+    // 13. Audit events contain IDs only, no reason or ticket content
+    const fvAudits = await pool.query<{ action: string; metadata: Record<string, unknown> }>(
+      `SELECT action, metadata FROM audit_events
+        WHERE org_id = $1
+          AND action IN ('support_ticket.fix_verified', 'support_ticket.fix_rejected')
+          AND target_id IN ($2, $3)
+        ORDER BY id ASC`,
+      [orgAId, bugTicket.id, bugTicket2.id],
+    );
+    expect(fvAudits.rows.length).toBeGreaterThanOrEqual(4);
+    const auditSerialized = JSON.stringify(fvAudits.rows);
+    expect(auditSerialized).not.toContain("Khách báo lỗi");
+    expect(auditSerialized).not.toContain("Vẫn lỗi token");
+    expect(auditSerialized).not.toContain(secretMarker);
+    expect(auditSerialized).not.toContain("Fix ver bug");
+    for (const row of fvAudits.rows) {
+      if (row.action === "support_ticket.fix_verified") {
+        expect(Object.keys(row.metadata).sort()).toEqual([
+          "deploymentRecordId",
+          "productId",
+          "productReleaseId",
+          "ticketId",
+          "verificationId",
+        ]);
+      } else {
+        expect(Object.keys(row.metadata).sort()).toEqual([
+          "productId",
+          "ticketId",
+          "verificationId",
+        ]);
+      }
+    }
   });
 });

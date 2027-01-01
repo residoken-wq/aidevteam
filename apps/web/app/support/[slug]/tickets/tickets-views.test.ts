@@ -2,11 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   buildSupportSuggestionBundle,
+  computeTicketSla,
   ROLE_PERMISSIONS,
   type SupportAdminTicket,
   type SupportAdminTicketDetail,
   type SupportProduct,
   type SupportTicketEvidenceLink,
+  type SupportTicketFixVerificationGetResponse,
+  type SupportAnswerSuggestResponse,
   type SupportTicketStatusFeedbackPublishResponse,
   type SupportTicketStatusFeedbackResponse,
   type SupportTicketSuggestionsResponse,
@@ -33,6 +36,12 @@ vi.mock("../../../../lib/server-api", async (importOriginal) => {
 });
 
 import SupportTicketDetailPage from "./[ticketId]/page";
+import {
+  AnswerSuggestionPanel,
+  copySupportAnswerText,
+  formatSupportAnswerError,
+  requestSupportAnswerSuggestion,
+} from "./answer-suggestion-panel";
 import {
   DUPLICATE_POLICY_NOTE,
   DuplicateSuggestionsSection,
@@ -63,6 +72,19 @@ import {
   SupportTicketsListView,
   truncateIdentityRef,
 } from "./tickets-views";
+import {
+  dispatchFixVerificationChanged,
+  FIX_VERIFICATION_EVENT,
+  NO_ELIGIBLE_RELEASES_MESSAGE,
+  submitFixVerification,
+  TicketFixVerificationActions,
+} from "./ticket-fix-verification-actions";
+import {
+  linkTicketHotfix,
+  TICKET_HOTFIX_POLICY_NOTE,
+  TicketHotfixActions,
+  unlinkTicketHotfix,
+} from "./ticket-hotfix-actions";
 import {
   changeTicketStatus,
   TICKET_STATUS_CLOSE_CONFIRM_MESSAGE,
@@ -124,6 +146,15 @@ const sampleTicket: SupportAdminTicket = {
   consent_at: "2026-12-07T01:10:00.000Z",
   status: "open",
   created_at: "2026-12-07T01:10:00.000Z",
+  sla: computeTicketSla({
+    severity: null,
+    status: "open",
+    createdAt: "2026-12-07T01:10:00.000Z",
+    closedAt: null,
+    responses: [],
+    now: "2026-12-07T01:15:00.000Z",
+  }),
+  hotfix: null,
 };
 
 describe("SupportTickets views & permission guards (P8-UI-01)", () => {
@@ -1498,6 +1529,821 @@ describe("Severity decision UI (P8-09B)", () => {
       } finally {
         globalThis.fetch = originalFetch;
       }
+    });
+  });
+
+  describe("Ticket SLA badges & detail section (TICKET-SLA-1)", () => {
+    const baseCreatedAt = "2026-12-30T00:00:00.000Z"; // 07:00 Asia/Ho_Chi_Minh
+
+    function ticketWithSla(
+      overrides: Partial<SupportAdminTicket>,
+      slaInput: Parameters<typeof computeTicketSla>[0],
+    ): SupportAdminTicket {
+      return {
+        ...sampleTicket,
+        ...overrides,
+        sla: computeTicketSla(slaInput),
+      };
+    }
+
+    it("renders 'Chưa có SEV nên chưa tính SLA' in both list and detail when state is no_severity", () => {
+      const noSev = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333341" },
+        {
+          severity: null,
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:10:00.000Z",
+        },
+      );
+
+      const listHtml = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: { items: [noSev], limit: 50, offset: 0 },
+          statusFilter: "",
+        }),
+      );
+      expect(listHtml).toContain(`data-testid="ticket-sla-badge-${noSev.id}"`);
+      expect(listHtml).toContain("Chưa có SEV nên chưa tính SLA");
+
+      const detailHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: noSev,
+        }),
+      );
+      expect(detailHtml).toContain('data-testid="ticket-sla-section"');
+      expect(detailHtml).toContain('data-testid="ticket-sla-badge"');
+      expect(detailHtml).toContain("Chưa có SEV nên chưa tính SLA");
+    });
+
+    it("renders Vietnamese labels, Asia/Ho_Chi_Minh times, and non-color indicators for on_track, due_soon, overdue, and stopped", () => {
+      const onTrack = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333342", status: "open" },
+        {
+          severity: "SEV2", // 60m -> 01:00 UTC = 08:00 Asia/Ho_Chi_Minh
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:20:00.000Z",
+        },
+      );
+
+      const dueSoon = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333343", status: "triaged" },
+        {
+          severity: "SEV1", // 15m -> 00:15 UTC = 07:15 Asia/Ho_Chi_Minh
+          status: "triaged",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:12:00.000Z",
+        },
+      );
+
+      const overdue = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333344", status: "open" },
+        {
+          severity: "SEV1",
+          status: "open",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: [],
+          now: "2026-12-30T00:20:00.000Z",
+        },
+      );
+
+      const stopped = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333345", status: "closed" },
+        {
+          severity: "SEV2",
+          status: "closed",
+          createdAt: baseCreatedAt,
+          closedAt: "2026-12-30T00:30:00.000Z", // 07:30 Asia/Ho_Chi_Minh
+          responses: [],
+          now: "2026-12-30T02:00:00.000Z",
+        },
+      );
+
+      const listHtml = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: {
+            items: [onTrack, dueSoon, overdue, stopped],
+            limit: 50,
+            offset: 0,
+          },
+          statusFilter: "",
+          timezone: "UTC", // SLA display must still show Asia/Ho_Chi_Minh
+        }),
+      );
+      expect(listHtml).toContain("Đúng hạn");
+      expect(listHtml).toContain("Còn 40 phút");
+      expect(listHtml).toContain("Sắp đến hạn");
+      expect(listHtml).toContain("Còn 3 phút");
+      expect(listHtml).toContain("Quá hạn");
+      expect(listHtml).toContain("Quá 5 phút");
+      expect(listHtml).toContain("Đã dừng (đã đóng)");
+      expect(listHtml).toContain("Asia/Ho_Chi_Minh");
+
+      // Detail views for each state
+      for (const [t, expectedText] of [
+        [onTrack, "Đúng hạn"],
+        [dueSoon, "Sắp đến hạn"],
+        [overdue, "Quá hạn"],
+        [stopped, "Đã dừng (đã đóng)"],
+      ] as const) {
+        const html = renderToStaticMarkup(
+          createElement(SupportTicketDetailView, {
+            product: sampleProduct,
+            ticket: t,
+            timezone: "UTC",
+          }),
+        );
+        expect(html).toContain('data-testid="ticket-sla-section"');
+        expect(html).toContain(expectedText);
+        expect(html).toContain("Asia/Ho_Chi_Minh");
+        expect(html).toContain("24/7");
+      }
+
+      // Responded ticket shows both first_response met and next_update deadline
+      const withNextUpdate = ticketWithSla(
+        { id: "33333333-3333-4333-8333-333333333346", status: "triaged" },
+        {
+          severity: "SEV1",
+          status: "triaged",
+          createdAt: baseCreatedAt,
+          closedAt: null,
+          responses: ["2026-12-30T00:05:00.000Z"],
+          now: "2026-12-30T00:10:00.000Z",
+        },
+      );
+      const nextHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: withNextUpdate,
+        }),
+      );
+      expect(nextHtml).toContain("Đạt hạn");
+      expect(nextHtml).toContain("Cập nhật định kỳ kế tiếp");
+      expect(nextHtml).toContain("Còn 25 phút");
+    });
+
+    it("does not add filters or auto-refresh polling in tickets-views.tsx", () => {
+      const src = fs.readFileSync(path.resolve(__dirname, "./tickets-views.tsx"), "utf8");
+      expect(src).not.toContain("setInterval");
+      expect(src).not.toContain("setTimeout");
+      expect(src).not.toContain("style={{");
+    });
+  });
+
+  describe("Ticket Hotfix link UI (TICKET-HOTFIX-1)", () => {
+    const linkedHotfix = {
+      incident_id: "INC-20261231-001",
+      severity: "SEV1" as const,
+      state: "INCIDENT_CONFIRMED" as const,
+    };
+
+    it("renders incident_id badge in ticket list when linked and em dash when unlinked", () => {
+      const linkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        id: "33333333-3333-4333-8333-333333333351",
+        hotfix: linkedHotfix,
+      };
+      const unlinkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        id: "33333333-3333-4333-8333-333333333352",
+        hotfix: null,
+      };
+
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketsListView, {
+          product: sampleProduct,
+          tickets: { items: [linkedTicket, unlinkedTicket], limit: 50, offset: 0 },
+          statusFilter: "",
+        }),
+      );
+      expect(html).toContain(`data-testid="ticket-hotfix-badge-${linkedTicket.id}"`);
+      expect(html).toContain("INC-20261231-001");
+      expect(html).not.toContain(`data-testid="ticket-hotfix-badge-${unlinkedTicket.id}"`);
+    });
+
+    it("renders unlinked state for read-only caller vs caller with task:write", () => {
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          canManageHotfix: false,
+        }),
+      );
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-section"');
+      expect(readonlyHtml).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-none"');
+      expect(readonlyHtml).not.toContain('data-testid="ticket-hotfix-form"');
+
+      const writeHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          canManageHotfix: true,
+        }),
+      );
+      expect(writeHtml).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-form"');
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-input"');
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-link-btn"');
+      expect(writeHtml).toContain("Gắn hotfix");
+    });
+
+    it("renders linked state with incident_id, severity, state, and unlink button only when canManageHotfix is true", () => {
+      const linkedTicket: SupportAdminTicket = {
+        ...sampleTicket,
+        hotfix: linkedHotfix,
+      };
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(TicketHotfixActions, {
+          productId: sampleProduct.id,
+          ticketId: linkedTicket.id,
+          hotfix: linkedTicket.hotfix,
+          canManageHotfix: false,
+        }),
+      );
+      expect(readonlyHtml).toContain('data-testid="ticket-hotfix-linked"');
+      expect(readonlyHtml).toContain("INC-20261231-001");
+      expect(readonlyHtml).toContain("SEV1");
+      expect(readonlyHtml).toContain("INCIDENT_CONFIRMED");
+      expect(readonlyHtml).not.toContain('data-testid="ticket-hotfix-unlink-btn"');
+
+      const writeHtml = renderToStaticMarkup(
+        createElement(TicketHotfixActions, {
+          productId: sampleProduct.id,
+          ticketId: linkedTicket.id,
+          hotfix: linkedTicket.hotfix,
+          canManageHotfix: true,
+        }),
+      );
+      expect(writeHtml).toContain('data-testid="ticket-hotfix-unlink-btn"');
+      expect(writeHtml).toContain("Gỡ liên kết");
+    });
+
+    it("uses ConfirmDialog without window.confirm or inline style and translates error codes cleanly", async () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, "./ticket-hotfix-actions.tsx"),
+        "utf8",
+      );
+      expect(src).toContain("ConfirmDialog");
+      expect(src).toContain(TICKET_HOTFIX_POLICY_NOTE);
+      expect(src).not.toContain("dangerouslySetInnerHTML");
+      expect(src).not.toContain("window.confirm");
+      expect(src).not.toMatch(/\bconfirm\s*\(/);
+      expect(src).not.toContain("style={{");
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 422,
+          json: async () => ({ message: "severity_not_hotfix_eligible" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "ticket_hotfix_already_linked" }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ticket_id: sampleTicket.id,
+            hotfix_id: "77777777-7777-4777-8777-777777777777",
+            incident_id: "INC-20261231-001",
+            removed: true,
+            requiresHuman: true,
+          }),
+        });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const err422 = await linkTicketHotfix(sampleProduct.id, sampleTicket.id, "INC-20261231-001");
+        expect(err422.ok).toBe(false);
+        if (!err422.ok) expect(err422.error).toContain("SEV1 hoặc SEV2");
+
+        const err409 = await linkTicketHotfix(sampleProduct.id, sampleTicket.id, "INC-20261231-002");
+        expect(err409.ok).toBe(false);
+        if (!err409.ok) expect(err409.error).toContain("đã gắn với một hotfix khác");
+
+        const okDel = await unlinkTicketHotfix(sampleProduct.id, sampleTicket.id);
+        expect(okDel.ok).toBe(true);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it("passes canManageHotfix from task:write on SupportTicketDetailPage", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-hotfix-form"');
+      expect(html).toContain(TICKET_HOTFIX_POLICY_NOTE);
+    });
+  });
+
+  describe("Ticket Fix Verification UI (TICKET-FIXED-1)", () => {
+    const sampleEligibleRelease = {
+      product_release_id: "77777777-7777-4777-8777-777777777701",
+      deployment_record_id: "77777777-7777-4777-8777-777777777702",
+      release_version: "1.4.0",
+      target_sha: "a".repeat(40),
+      release_manifest_digest: `sha256:${"b".repeat(64)}`,
+      deployed_at: "2026-12-31T01:00:00.000Z",
+    };
+
+    const sampleFixedRecord = {
+      id: "77777777-7777-4777-8777-777777777703",
+      seq: 3,
+      outcome: "fixed" as const,
+      product_release_id: sampleEligibleRelease.product_release_id,
+      deployment_record_id: sampleEligibleRelease.deployment_record_id,
+      release_version: "1.4.0",
+      target_sha: sampleEligibleRelease.target_sha,
+      release_manifest_digest: sampleEligibleRelease.release_manifest_digest,
+      deployed_at: sampleEligibleRelease.deployed_at,
+      method: "uat" as const,
+      reason: null,
+      verified_by_github_user_id: 900000003,
+      verified_at: "2026-12-31T02:00:00.000Z",
+    };
+
+    it("renders non-bug note when ticket kind is question/feature without form controls", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: { ...sampleTicket, kind: "question" },
+          canVerifyFix: true,
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-fix-verification-section"');
+      expect(html).toContain("<h2>Xác nhận đã sửa</h2>");
+      expect(html).toContain('data-testid="fix-verification-not-a-bug"');
+      expect(html).not.toContain('data-testid="fix-verification-confirm-btn"');
+    });
+
+    it("renders empty-release explanation when no deployed release is eligible and hides write controls when canVerify is false", () => {
+      const noReleaseWrite = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: null,
+            effective: false,
+            invalid_reason: null,
+            eligible_releases: [],
+            requiresHuman: true,
+          },
+          canVerify: true,
+        }),
+      );
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-none"');
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-no-eligible-releases"');
+      expect(noReleaseWrite).toContain(NO_ELIGIBLE_RELEASES_MESSAGE);
+      expect(noReleaseWrite).not.toContain('data-testid="fix-verification-confirm-btn"');
+      expect(noReleaseWrite).toContain('data-testid="fix-verification-reject-btn"');
+      expect(noReleaseWrite).toContain("Chưa sửa xong");
+
+      const readonlyHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: null,
+            effective: false,
+            invalid_reason: null,
+            eligible_releases: [sampleEligibleRelease],
+            requiresHuman: true,
+          },
+          canVerify: false,
+        }),
+      );
+      expect(readonlyHtml).not.toContain('data-testid="fix-verification-controls"');
+      expect(readonlyHtml).not.toContain('data-testid="fix-verification-confirm-btn"');
+    });
+
+    it("renders eligible release selector, verification method selector, ConfirmDialog-backed confirm button, and all verification outcome states", () => {
+      const eligibleData: SupportTicketFixVerificationGetResponse = {
+        ticket_id: sampleTicket.id,
+        latest: sampleFixedRecord,
+        effective: true,
+        invalid_reason: null,
+        eligible_releases: [sampleEligibleRelease],
+        requiresHuman: true,
+      };
+      const fixedHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          fixVerification: eligibleData,
+          canVerifyFix: true,
+        }),
+      );
+      expect(fixedHtml).toContain("Đã xác nhận sửa xong");
+      expect(fixedHtml).toContain("1.4.0");
+      expect(fixedHtml).toContain("uat");
+      expect(fixedHtml).toContain('data-testid="fix-verification-release-select"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-method-select"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-confirm-btn"');
+      expect(fixedHtml).toContain('data-testid="fix-verification-reject-btn"');
+
+      const withdrawnHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ...eligibleData,
+            effective: false,
+            invalid_reason: "deployment_withdrawn",
+            eligible_releases: [],
+          },
+          canVerify: true,
+        }),
+      );
+      expect(withdrawnHtml).toContain("Xác nhận đã hết hiệu lực");
+      expect(withdrawnHtml).toContain("withdrawn");
+
+      const rejectedHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: {
+            ticket_id: sampleTicket.id,
+            latest: {
+              ...sampleFixedRecord,
+              outcome: "not_fixed",
+              product_release_id: null,
+              deployment_record_id: null,
+              release_version: null,
+              target_sha: null,
+              release_manifest_digest: null,
+              deployed_at: null,
+              method: null,
+              reason: "Vẫn lỗi <script>alert(1)</script>",
+            },
+            effective: false,
+            invalid_reason: "not_fixed",
+            eligible_releases: [sampleEligibleRelease],
+            requiresHuman: true,
+          },
+          canVerify: true,
+        }),
+      );
+      expect(rejectedHtml).toContain("Chưa sửa xong");
+      expect(rejectedHtml).not.toContain("<script>");
+      expect(rejectedHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+
+      const unavailableHtml = renderToStaticMarkup(
+        createElement(TicketFixVerificationActions, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialData: null,
+          initialUnavailable: true,
+          canVerify: false,
+        }),
+      );
+      expect(unavailableHtml).toContain('data-testid="fix-verification-unavailable"');
+    });
+
+    it("uses ConfirmDialog without window.confirm/inline style, posts verification, translates 409/422 errors, and notifies StatusFeedbackPanel", async () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, "./ticket-fix-verification-actions.tsx"),
+        "utf8",
+      );
+      expect(src).toContain("ConfirmDialog");
+      expect(src).toContain(NO_ELIGIBLE_RELEASES_MESSAGE);
+      expect(src).toContain(FIX_VERIFICATION_EVENT);
+      expect(src).not.toContain("dangerouslySetInnerHTML");
+      expect(src).not.toContain("window.confirm");
+      expect(src).not.toMatch(/\bconfirm\s*\(/);
+      expect(src).not.toContain("style={{");
+
+      const panelSrc = fs.readFileSync(
+        path.resolve(__dirname, "./status-feedback-panel.tsx"),
+        "utf8",
+      );
+      expect(panelSrc).toContain("FIX_VERIFICATION_EVENT");
+
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 201,
+          json: async () => ({
+            ticket_id: sampleTicket.id,
+            verification: sampleFixedRecord,
+            effective: true,
+            invalid_reason: null,
+            requiresHuman: true,
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 422,
+          json: async () => ({ message: "release_not_deployed" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 409,
+          json: async () => ({ message: "deployment_withdrawn" }),
+        });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+      try {
+        const okRes = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(okRes.ok).toBe(true);
+        expect(mockFetch).toHaveBeenNthCalledWith(
+          1,
+          `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/fix-verification`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              outcome: "fixed",
+              product_release_id: sampleEligibleRelease.product_release_id,
+              method: "uat",
+            }),
+            credentials: "same-origin",
+          },
+        );
+
+        const err422 = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(err422.ok).toBe(false);
+        if (!err422.ok) expect(err422.error).toContain("chưa có bản ghi deploy");
+
+        const err409 = await submitFixVerification(sampleProduct.id, sampleTicket.id, {
+          outcome: "fixed",
+          product_release_id: sampleEligibleRelease.product_release_id,
+          method: "uat",
+        });
+        expect(err409.ok).toBe(false);
+        if (!err409.ok) expect(err409.error).toContain("withdrawn");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+
+      // dispatchFixVerificationChanged is safe in SSR (no window)
+      expect(() => dispatchFixVerificationChanged(sampleProduct.id, sampleTicket.id)).not.toThrow();
+    });
+
+    it("loads fix-verification on SupportTicketDetailPage for bug tickets and passes canVerifyFix", async () => {
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(sampleTicket)
+        .mockResolvedValueOnce(suggestionsFor(sampleTicket))
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          ticket_id: sampleTicket.id,
+          latest: null,
+          effective: false,
+          invalid_reason: null,
+          eligible_releases: [sampleEligibleRelease],
+          requiresHuman: true,
+        });
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: sampleTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="ticket-fix-verification-section"');
+      expect(html).toContain('data-testid="fix-verification-confirm-btn"');
+      expect(html).toContain("1.4.0");
+    });
+  });
+
+  describe("AnswerSuggestionPanel (P8-03B)", () => {
+    it("is hidden when supportAnswerEnabled is false or canSuggestAnswer is false", () => {
+      const disabledHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          supportAnswerEnabled: false,
+          canSuggestAnswer: true,
+        }),
+      );
+      expect(disabledHtml).not.toContain('data-testid="support-answer-section"');
+
+      const noPermHtml = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: sampleTicket,
+          supportAnswerEnabled: true,
+          canSuggestAnswer: false,
+        }),
+      );
+      expect(noPermHtml).not.toContain('data-testid="support-answer-section"');
+    });
+
+    it("renders form prefilled with ticket title, warning disclaimer, and no Send button when enabled and permitted", () => {
+      const html = renderToStaticMarkup(
+        createElement(SupportTicketDetailView, {
+          product: sampleProduct,
+          ticket: plainTicket,
+          supportAnswerEnabled: true,
+          canSuggestAnswer: true,
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-section"');
+      expect(html).toContain("Gợi ý trả lời từ tài liệu");
+      expect(html).toContain("Gợi ý do AI soạn, cần người kiểm tra trước khi gửi. Hệ thống không tự gửi.");
+      expect(html).toContain(plainTicket.title);
+      expect(html).toContain("Soạn gợi ý");
+      expect(html).not.toContain(">Gửi<");
+      expect(html).not.toContain(">Send<");
+    });
+
+    it("renders suggested answer as plain text (escapes HTML/script), citations with sha256, and copy button", () => {
+      const suggested: SupportAnswerSuggestResponse = {
+        status: "suggested",
+        answer: 'Vào **Cài đặt** <script>alert("xss")</script> để đặt lại.',
+        citations: [
+          {
+            doc_key: "kb-reset",
+            revision: 3,
+            title: "Hướng dẫn đặt lại <b>mật khẩu</b>",
+            content_sha256: "a".repeat(64),
+          },
+        ],
+        requiresHuman: true,
+      };
+      const html = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialResult: suggested,
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-result"');
+      expect(html).toContain('data-testid="support-answer-text"');
+      expect(html).toContain('data-testid="support-answer-copy"');
+      expect(html).toContain("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;");
+      expect(html).toContain("&lt;b&gt;mật khẩu&lt;/b&gt;");
+      expect(html).not.toContain("<script>");
+      expect(html).not.toContain("<b>mật khẩu</b>");
+      expect(html).toContain("kb-reset");
+      expect(html).toContain("rev 3");
+      expect(html).toContain("a".repeat(64));
+      expect(html).not.toContain("dangerouslySetInnerHTML");
+
+      const panelSrc = fs.readFileSync(path.resolve(__dirname, "answer-suggestion-panel.tsx"), "utf-8");
+      expect(panelSrc).not.toContain("dangerouslySetInnerHTML");
+    });
+
+    it("renders no_source, budget-exceeded, and unconfigured states clearly", () => {
+      const noSourceHtml = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialResult: { status: "no_source" },
+        }),
+      );
+      expect(noSourceHtml).toContain('data-testid="support-answer-no-source"');
+
+      const budgetMsg = formatSupportAnswerError(429, { message: "org_budget_exceeded" });
+      expect(budgetMsg).toMatch(/vượt hạn mức/);
+      const budgetHtml = renderToStaticMarkup(
+        createElement(AnswerSuggestionPanel, {
+          productId: sampleProduct.id,
+          ticketId: sampleTicket.id,
+          initialQuery: plainTicket.title,
+          enabled: true,
+          canSuggest: true,
+          initialError: budgetMsg,
+        }),
+      );
+      expect(budgetHtml).toContain('data-testid="support-answer-error"');
+      expect(budgetHtml).toContain("vượt hạn mức");
+
+      expect(formatSupportAnswerError(422, { message: "org_budget_not_configured" })).toMatch(
+        /chưa được cấu hình ngân sách/,
+      );
+      expect(formatSupportAnswerError(422, { message: "provider_key_unavailable" })).toMatch(
+        /Chưa cấu hình.*Anthropic/,
+      );
+      expect(formatSupportAnswerError(403, { message: "support_answer_disabled", reason: "flag_disabled" })).toMatch(
+        /SUPPORT_ANSWER_ENABLED=false/,
+      );
+      expect(formatSupportAnswerError(409, { message: "kb_source_changed" })).toMatch(/lưu trữ hoặc thay đổi/);
+    });
+
+    it("calls POST .../answer-suggestion and copies plain answer text", async () => {
+      const okPayload: SupportAnswerSuggestResponse = {
+        status: "suggested",
+        answer: "Kiểm tra mục Cài đặt.",
+        citations: [
+          {
+            doc_key: "kb-settings",
+            revision: 1,
+            title: "Cài đặt",
+            content_sha256: "b".repeat(64),
+          },
+        ],
+        requiresHuman: true,
+      };
+      const mockFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => okPayload,
+      });
+
+      const res = await requestSupportAnswerSuggestion(
+        sampleProduct.id,
+        sampleTicket.id,
+        { query: "Cài đặt ở đâu?", locale: "vi" },
+        mockFetch as unknown as typeof fetch,
+      );
+      expect(res).toEqual({ ok: true, data: okPayload });
+      expect(mockFetch).toHaveBeenCalledWith(
+        `/api/support/products/${encodeURIComponent(sampleProduct.id)}/tickets/${encodeURIComponent(sampleTicket.id)}/answer-suggestion`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ query: "Cài đặt ở đâu?", locale: "vi" }),
+        },
+      );
+
+      const errFetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ message: "org_budget_exceeded" }),
+      });
+      const errRes = await requestSupportAnswerSuggestion(
+        sampleProduct.id,
+        sampleTicket.id,
+        { query: "test", locale: "en" },
+        errFetch as unknown as typeof fetch,
+      );
+      expect(errRes.ok).toBe(false);
+      if (!errRes.ok) expect(errRes.error).toMatch(/vượt hạn mức/);
+
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      expect(await copySupportAnswerText("Plain answer", { writeText })).toBe(true);
+      expect(writeText).toHaveBeenCalledWith("Plain answer");
+      expect(await copySupportAnswerText("Plain answer", undefined)).toBe(false);
+    });
+
+    it("reads support_answer_enabled from suggestions on SupportTicketDetailPage", async () => {
+      const enabledSuggestions: SupportTicketSuggestionsResponse = {
+        ...suggestionsFor(plainTicket),
+        support_answer_enabled: true,
+      };
+      mockApiGet
+        .mockResolvedValueOnce(makeMe("maintainer"))
+        .mockResolvedValueOnce(sampleProduct)
+        .mockResolvedValueOnce(plainTicket)
+        .mockResolvedValueOnce(enabledSuggestions)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ items: [] })
+        .mockResolvedValueOnce(null);
+
+      const html = renderToStaticMarkup(
+        await SupportTicketDetailPage({
+          params: Promise.resolve({ slug: "demo-project", ticketId: plainTicket.id }),
+        }),
+      );
+      expect(html).toContain('data-testid="support-answer-section"');
     });
   });
 });

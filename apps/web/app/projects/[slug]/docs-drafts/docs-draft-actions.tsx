@@ -1,6 +1,6 @@
 "use client";
 
-import type { DocsDraft, DocsDraftState } from "@aidevteam/contracts";
+import type { DocPublishBlockedReason, DocsDraft } from "@aidevteam/contracts";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { sendJson } from "../../../../lib/api-errors";
@@ -109,43 +109,89 @@ export function DocsDraftGenerateForm({ slug }: { slug: string }) {
   );
 }
 
+/** Reasons `publishBlocked` may carry, in words. The two self-review codes cannot come up: the server refuses first. */
+const PUBLISH_BLOCKED_TEXT: Record<DocPublishBlockedReason, string> = {
+  review_missing: "Tài liệu chưa có lượt rà soát hợp lệ.",
+  review_for_stale_digest: "Nội dung đã đổi sau lượt rà soát, cần rà soát lại.",
+  self_review_only: "Tài liệu mới chỉ được chính tác giả rà soát.",
+  changes_requested_latest: "Người rà soát đang yêu cầu chỉnh sửa.",
+  version_not_deployed:
+    "Hệ thống chưa có bằng chứng bản phát hành này đã được triển khai lên production. Lượt duyệt production không được tính là đã triển khai.",
+  target_sha_mismatch: "Commit đã triển khai không khớp target SHA của tài liệu.",
+  reviewer_not_eligible: "Người đã rà soát không còn quyền rà soát trong tổ chức, cần người khác rà soát lại.",
+  self_review_exception_invalid: "Không áp dụng ngoại lệ tự duyệt.",
+};
+
+export interface DocsDraftActionState {
+  visible: boolean;
+  /** Empty when the button can be used. */
+  reasons: string[];
+}
+
+/** What the viewer can do now. A hint for the UI only: the server checks everything again. */
+export function docsDraftActions(
+  draft: DocsDraft,
+  viewer: { githubUserId: number | null; canReview: boolean; canPublish: boolean },
+): { review: DocsDraftActionState; publish: DocsDraftActionState } {
+  const isAuthor = draft.authors.some((a) => a.githubUserId === viewer.githubUserId);
+  const reviewed = draft.state === "REVIEWED" && draft.review?.current === true;
+  const open = draft.publication === null;
+
+  const reviewReasons: string[] = [];
+  if (isAuthor) reviewReasons.push("Bạn là tác giả của tài liệu này nên không được tự rà soát.");
+  if (draft.contentDigest === null) {
+    reviewReasons.push("Chưa có release manifest nào khớp phiên bản và target SHA của tài liệu.");
+  }
+
+  const publishReasons = (draft.publishBlocked ?? []).map((code) => PUBLISH_BLOCKED_TEXT[code]);
+  if (isAuthor) publishReasons.unshift("Bạn là tác giả của tài liệu này nên không được tự xuất bản.");
+
+  return {
+    review: { visible: viewer.canReview && open && !reviewed, reasons: reviewReasons },
+    publish: { visible: viewer.canPublish && open && reviewed, reasons: publishReasons },
+  };
+}
+
 export interface DocsDraftTransitionActionsProps {
   slug: string;
-  draftId: string;
-  state: DocsDraftState;
+  draft: DocsDraft;
+  viewerGithubUserId: number | null;
   canReview: boolean;
   canPublish: boolean;
 }
 
 export function DocsDraftTransitionActions({
   slug,
-  draftId,
-  state,
+  draft,
+  viewerGithubUserId,
   canReview,
   canPublish,
 }: DocsDraftTransitionActionsProps) {
   const router = useRouter();
-  const [submittingAction, setSubmittingAction] = useState<"review" | "publish" | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const showReview = canReview && state === "DRAFT";
-  const showPublish = canPublish && state === "REVIEWED";
+  const { review, publish } = docsDraftActions(draft, {
+    githubUserId: viewerGithubUserId,
+    canReview,
+    canPublish,
+  });
+  // The two are never visible together: publishing needs a current review, reviewing needs its absence.
+  const action = review.visible ? "review" : publish.visible ? "publish" : null;
+  if (action === null) return null;
+  const { reasons } = action === "review" ? review : publish;
 
-  if (!showReview && !showPublish) {
-    return null;
-  }
-
-  async function handleTransition(action: "review" | "publish") {
-    if (submittingAction !== null) return;
+  async function handleTransition() {
+    if (submitting || action === null) return;
     setError(null);
-    setSubmittingAction(action);
+    setSubmitting(true);
 
     const res = await sendJson<DocsDraft>(
       "POST",
-      `/api/projects/${encodeURIComponent(slug)}/docs-drafts/${encodeURIComponent(draftId)}/${action}`,
-      {},
+      `/api/projects/${encodeURIComponent(slug)}/docs-drafts/${encodeURIComponent(draft.id)}/${action}`,
+      action === "review" ? { contentDigest: draft.contentDigest } : {},
     );
-    setSubmittingAction(null);
+    setSubmitting(false);
 
     if (!res.ok) {
       setError(res.error);
@@ -155,32 +201,36 @@ export function DocsDraftTransitionActions({
     router.refresh();
   }
 
+  const label =
+    action === "review"
+      ? submitting
+        ? "Đang cập nhật…"
+        : "Đánh dấu đã rà soát"
+      : submitting
+        ? "Đang xuất bản…"
+        : "Xuất bản";
+
   return (
     <div className="stack-xs" data-testid="docs-draft-transition-actions">
       <div className="cluster">
-        {showReview ? (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={submittingAction !== null}
-            onClick={() => handleTransition("review")}
-            data-testid="docs-draft-review-btn"
-          >
-            {submittingAction === "review" ? "Đang cập nhật…" : "Đánh dấu đã rà soát"}
-          </button>
-        ) : null}
-        {showPublish ? (
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={submittingAction !== null}
-            onClick={() => handleTransition("publish")}
-            data-testid="docs-draft-publish-btn"
-          >
-            {submittingAction === "publish" ? "Đang xuất bản…" : "Xuất bản"}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={submitting || reasons.length > 0}
+          aria-describedby={reasons.length > 0 ? "docs-draft-action-reasons" : undefined}
+          onClick={handleTransition}
+          data-testid={`docs-draft-${action}-btn`}
+        >
+          {label}
+        </button>
       </div>
+      {reasons.length > 0 ? (
+        <ul id="docs-draft-action-reasons" className="text-sm muted" data-testid="docs-draft-action-reasons">
+          {reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      ) : null}
       {error ? (
         <p role="alert" className="alert-error text-sm" data-testid="docs-draft-transition-error">
           {error}

@@ -13,11 +13,11 @@
 | S-03 | Dashboard tổng quan | `/dashboard` | `dashboard:read` | **Đã có** (P2-02; E2E xanh trong CI) |
 | S-03b | Phân tích usage & chi phí ước tính | `/usage` | `provider_account:read` | **Đã có** (P7-03; chỉ đọc, tách bạch hoá đơn) |
 | S-04 | Project: danh sách, tạo/sửa | `/projects` | `project:read` / `project:write` | **Đã có** (P2-10) |
-| S-05 | Agent | `/agents` | `agent:read` / `agent:write` | **Đã có** (P2-05; mô hình dữ liệu đề xuất, chờ xác nhận) |
+| S-05 | Agent & lịch sử cấu hình | `/agents` | `agent:read` / `agent:write` | **Đã có** (P2-05; P2-05B thêm mục **Lịch sử cấu hình** chỉ đọc qua `GET /agents/:id/versions`) |
 | S-06 | Provider account (chỉ `secret_ref`) | `/provider-accounts` | `provider_account:*` | **Đã có** (P2-07) |
 | S-07 | Worker (`mock` & `remote_coding`) | `/workers` | `worker:read` / `worker:write` (thêm `agent:read` cho trạng thái kết nối) | **Đã có** (P2-08; UXR-5/#244 & UXR-10/#249 thêm loại `remote_coding`, trạng thái kết nối live và hướng dẫn kết nối VPS runner) |
 | S-08 | Task: Kanban | `/projects/:slug/tasks` | `task:*` | **Đã có** (P3-02/P3-04) |
-| S-09 | Dispatch + chi tiết run + log & patch đề xuất | trong S-08/S-34, `/runs/:id` | `dispatch:execute`, `run:read` | **Đã có** (P4-01/03/07; E2E xanh trong CI; UXR-6/#243 thêm khối Kết quả & việc tiếp theo; UXR-14/#252 thêm mục **Patch agent đề xuất**) |
+| S-09 | Dispatch + chi tiết run + log & patch đề xuất | trong S-08/S-34, `/runs/:id` | `dispatch:execute`, `run:read` | **Đã có** (P4-01/03/07; E2E xanh trong CI; UXR-6/#243 thêm khối Kết quả & việc tiếp theo; UXR-14/#252 thêm mục **Patch agent đề xuất**; P2-05B hiển thị **Cấu hình agent** tại thời điểm claim hoặc *Không có dữ liệu*) |
 | S-10 | Approval Center (chỉ đọc) | `/approvals` | `approval:read` | **Đã có** (P6-06 + P6-06b; gồm danh sách release chờ duyệt, lịch sử biên nhận, và 3 phần chỉ đọc: *Release train*, *Hotfix đang mở*, *Hạn hiệu lực approval*; link PR/comment chỉ hiện khi cấu hình `APPROVAL_REPO` — CHƯA CẤU HÌNH) |
 | S-11 | Audit log & explorer | `/audit` | `audit:read` | **Đã có** (API P1-06 + tìm kiếm/xuất biên nhận P7-05) |
 | S-12 | Quản trị tổ chức (platform admin) | `/platform/orgs` | `platform:org:*` | **Đã có** (P2-03) — chờ Owner duyệt (D-2026-11-26-13) |

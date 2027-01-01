@@ -41,6 +41,10 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(403, { message: "docs_draft_disabled", reason: "flag_disabled" })).toMatch(
       /DOCS_DRAFT_ENABLED=false/,
     );
+    expect(apiErrorMessage(403, { message: "support_answer_disabled", reason: "flag_disabled" })).toMatch(
+      /SUPPORT_ANSWER_ENABLED=false/,
+    );
+    expect(apiErrorMessage(409, { message: "kb_source_changed" })).toMatch(/lưu trữ hoặc thay đổi/);
     expect(apiErrorMessage(503, { message: "model_pricing_missing", reason: "model_pricing_missing" })).toMatch(
       /đơn giá/,
     );
@@ -48,6 +52,20 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(429, { message: "org_budget_exceeded" })).toMatch(/vượt hạn mức/);
     expect(apiErrorMessage(409, { message: "docs_draft_not_reviewed" })).toMatch(/REVIEWED/);
     expect(apiErrorMessage(409, { message: "docs_draft_already_reviewed" })).toMatch(/đã rà soát/);
+  });
+
+  it("maps docs-draft review and publish refusals (P9-05C)", () => {
+    expect(apiErrorMessage(403, { message: "docs_draft_self_review" })).toMatch(/tác giả.*tự rà soát/);
+    expect(apiErrorMessage(403, { message: "docs_draft_self_publish" })).toMatch(/tác giả.*tự xuất bản/);
+    expect(apiErrorMessage(409, { message: "docs_draft_digest_mismatch" })).toMatch(/tải lại trang/);
+    expect(apiErrorMessage(409, { message: "docs_draft_manifest_missing" })).toMatch(/release manifest/);
+    expect(apiErrorMessage(409, { message: "docs_draft_review_stale" })).toMatch(/rà soát lại/);
+    expect(
+      apiErrorMessage(409, { message: "docs_publish_blocked", blocked: ["version_not_deployed"] }),
+    ).toMatch(/chưa có bằng chứng.*triển khai/);
+    expect(
+      apiErrorMessage(409, { message: "docs_publish_blocked", blocked: ["reviewer_not_eligible"] }),
+    ).toMatch(/chưa đủ điều kiện/);
   });
 
   it("maps docs-draft release manifest binding errors", () => {

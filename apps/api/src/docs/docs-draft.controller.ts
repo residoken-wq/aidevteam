@@ -12,7 +12,7 @@ import { DocsDraftService } from "./docs-draft.service";
  * Release documentation draft endpoints (P9-01B / P9-01C).
  * - org_id comes strictly from session (`getOrg(req)`), never from request body.
  * - project scope is verified via `verifyProjectScope` (cross-org / unknown project returns 404).
- * - review/publish use conditional state transitions; PUBLISHED marks DB only.
+ * - review/publish are bound to the content digest and refused for authors (P9-05C); PUBLISHED marks DB only.
  */
 @Controller("projects/:slug/docs-drafts")
 export class DocsDraftController {
@@ -43,7 +43,6 @@ export class DocsDraftController {
     return this.docsDraftService.generateDraft({
       orgId: org.orgId,
       projectId: project.id,
-      projectSlug: project.slug,
       actor: { userId: auth.userId, githubUserId: auth.githubUserId },
       body,
     });
@@ -98,6 +97,7 @@ export class DocsDraftController {
     @Req() req: Request,
     @Param("slug") slug: string,
     @Param("id") id: string,
+    @Body() body: unknown,
   ): Promise<DocsDraft> {
     const org = getOrg(req);
     const auth = getAuth(req);
@@ -110,10 +110,13 @@ export class DocsDraftController {
       projectSlug: slug,
     });
 
-    return this.docsDraftService.reviewDraft(org.orgId, project.id, id, {
-      userId: auth.userId,
-      githubUserId: auth.githubUserId,
-    });
+    return this.docsDraftService.reviewDraft(
+      org.orgId,
+      project.id,
+      id,
+      { userId: auth.userId, githubUserId: auth.githubUserId },
+      body,
+    );
   }
 
   @RequirePermission("docs_draft:publish")

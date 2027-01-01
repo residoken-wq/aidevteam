@@ -116,6 +116,18 @@ describe("run contracts", () => {
 
     // Invalid deadLetterReason
     expect(RunSchema.safeParse({ ...validDto, deadLetterReason: "invalid" }).success).toBe(false);
+
+    // P2-05B: agentConfigVersion
+    expect(RunSchema.parse({ ...validDto, agentConfigVersion: null }).agentConfigVersion).toBeNull();
+    expect(
+      RunSchema.parse({ ...validDto, agentConfigVersion: { version: 3, model: "claude-opus-5-5" } }).agentConfigVersion,
+    ).toEqual({ version: 3, model: "claude-opus-5-5" });
+    expect(
+      RunSchema.safeParse({ ...validDto, agentConfigVersion: { version: 0, model: null } }).success,
+    ).toBe(false);
+    expect(
+      RunSchema.safeParse({ ...validDto, agentConfigVersion: { version: 1, model: null, secretRef: "env:X" } }).success,
+    ).toBe(false);
   });
 
   it("StatusListQuerySchema parses single, comma-separated, and array statuses", () => {

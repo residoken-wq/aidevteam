@@ -4,7 +4,7 @@ import {
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_TITLE_MAX_CHARS,
   SupportTicketKindSchema,
-} from "./support-ticket";
+} from "./support-ticket-primitives";
 import {
   escapeRegExp,
   normalizeTriageText,

@@ -49,6 +49,7 @@ pnpm release:report \
   --smoke-log /path/to/smoke.log \
   --approver-ids 228839459 \
   --out docs/releases/0.2 \
+  [--audit-anchor anchor.jsonl] \
   [--json]
 
 # Kiểm tra migration có tương thích lùi (additive) cho hồ sơ release
@@ -136,7 +137,7 @@ Claude đối chiếu qua GitHub API (tác giả ID `228839459`, digest, comment
 - Thành công: in `summary.txt` của thư mục bằng chứng, rồi kiểm tra D1 (4 service `running`, image đúng, `policy_loaded` đọc từ toàn bộ log container `api` hiện tại kể từ `.State.StartedAt` bằng `docker compose logs --since`, không giới hạn số dòng cuối, `worker started`), D2 (health `200` + 5 header bảo mật), D3 (gateway `404` khi tắt; Worker API `401` khi bật `WORKER_API_ENABLED`, `404` khi tắt), D5 (migration đúng mong đợi), D4 (worker từ xa gửi heartbeat trong 3 phút, chỉ khi có worker từ xa).
 - Exit `0` khi mọi mục OK; `1` khi dừng hoặc có mục `FAIL` (Owner quyết định rollback bằng `deploy.sh --rollback`).
 
-Sau bước 3: UAT trên trình duyệt theo `UAT_CHECKLIST.md` của release, rồi Owner comment `/approve-uat sha256:<digest>`. Gửi Claude toàn bộ output bước 1 và bước 3 để soạn `POST_RELEASE_REPORT.md` và `APPROVAL_RECORD.md` (`pnpm release:report`).
+Sau bước 3: UAT trên trình duyệt theo `UAT_CHECKLIST.md` của release, rồi Owner comment `/approve-uat sha256:<digest>`. Gửi Claude toàn bộ output bước 1 và bước 3 để soạn `POST_RELEASE_REPORT.md` và `APPROVAL_RECORD.md` (`pnpm release:report`). Khi niêm phong audit đã bật, gửi kèm dòng neo từ `admin audit seal head` để truyền qua `--audit-anchor` (`AUDIT_SEAL.md` §3).
 
 Kiểm thử tự động (không cần Docker, DB hay mạng):
 
@@ -186,7 +187,7 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
 1. **Preflight**: kiểm tra digest image theo `IMAGE_RE`, `--approval-ref`, chế độ gate (`gate` đủ 5 khoá hoặc `manual` với `--manual-approval`), danh tính stack (`DEPLOY_DIR`, `COMPOSE_PROJECT`, `.compose-project`) và giữ lock file `.release.lock`.
 2. **Pull**: `docker pull` cho cả `API_IMAGE` và `WEB_IMAGE`.
    **2b. Deploy gate**: chạy `docker run --rm --network host --env-file "$APP_ENV_FILE" "$API_IMAGE" node node_modules/@aidevteam/db/dist/admin-cli.js release gate …` (kể cả khi `--dry-run`). Nếu exit khác 0 → dừng ngay trước kiểm tra cờ, backup, migrate và deploy; không có cờ nào bỏ qua được khi đã cấu hình đủ khoá gate. Khi chạy `--manual-approval` (và thiếu khoá gate), in `MANUAL APPROVAL MODE: gate not run (policy phase 1)` và ghi `gate: manual`.
-3. **Kiểm tra cờ tính năng**: chỉ in *tên* các cờ đang đặt `true` trong `APP_ENV_FILE` (`GITHUB_ISSUES_ENABLED`, `CLAUDE_PR_REVIEW_ENABLED`, `GITHUB_CHECKS_PUBLISH_ENABLED`, `GITHUB_RECONCILE_ENABLED`, `CLAUDE_MANAGER_ENABLED`, `MOCK_WORKER_ENABLED`, `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_RETENTION_ENABLED` (bật job xoá dữ liệu D-3), `WORKER_API_ENABLED` (mở Worker API cho VPS runner, D6-4a), `WORKER_API_CODING_ENABLED` và `WORKER_API_PUBLISH_ENABLED` (token repo, gọi Claude, PR draft cho runner, D6-4b), `CODING_RUNNER_ENABLED`, `CODING_RUNNER_REPO_SYNC_ENABLED`, `CODING_RUNNER_PUBLISH_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`, `SDK_AGENT_ENABLED` (bật SDK agent và endpoint `/llm-proxy/v1/messages`, SDK-1), `GEMINI_CODING_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED`, `WORKER_INSTANCE_RETENTION_ENABLED` (bật job dọn `worker_instances` quá hạn heartbeat 30 ngày, `D-2026-12-29-04`), `DOCS_DRAFT_ENABLED` (bật tạo bản nháp tài liệu, mặc định tắt trừ khi đặt đúng `"true"`; giới hạn token qua `DOCS_DRAFT_MAX_TOKENS`, mặc định `4096`, hợp lệ `256..8192`; trước khi bật cần có tài khoản Anthropic của org với `usage_mode=api` kèm key và ngân sách tháng của org)). Nếu có cờ bật, yêu cầu xác nhận `yes` trên TTY tương tác; không phải TTY sẽ dừng.
+3. **Kiểm tra cờ tính năng**: chỉ in *tên* các cờ đang đặt `true` trong `APP_ENV_FILE` (`GITHUB_ISSUES_ENABLED`, `CLAUDE_PR_REVIEW_ENABLED`, `GITHUB_CHECKS_PUBLISH_ENABLED`, `GITHUB_RECONCILE_ENABLED`, `CLAUDE_MANAGER_ENABLED`, `MOCK_WORKER_ENABLED`, `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED`, `SUPPORT_GATEWAY_ENABLED`, `SUPPORT_RETENTION_ENABLED` (bật job xoá dữ liệu D-3), `WORKER_API_ENABLED` (mở Worker API cho VPS runner, D6-4a), `WORKER_API_CODING_ENABLED` và `WORKER_API_PUBLISH_ENABLED` (token repo, gọi Claude, PR draft cho runner, D6-4b), `CODING_RUNNER_ENABLED`, `CODING_RUNNER_REPO_SYNC_ENABLED`, `CODING_RUNNER_PUBLISH_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `NOTIFICATION_RULES_ENABLED`, `SDK_AGENT_ENABLED` (bật SDK agent và endpoint `/llm-proxy/v1/messages`, SDK-1), `GEMINI_CODING_ENABLED`, `SUPPORT_EVIDENCE_CONNECTORS_ENABLED`, `WORKER_INSTANCE_RETENTION_ENABLED` (bật job dọn `worker_instances` quá hạn heartbeat 30 ngày, `D-2026-12-29-04`), `AUDIT_SEAL_ENABLED` (bật job niêm phong audit, P1-08D; cần migration `0065_audit_seals`), `DOCS_DRAFT_ENABLED` (bật tạo bản nháp tài liệu, mặc định tắt trừ khi đặt đúng `"true"`; giới hạn token qua `DOCS_DRAFT_MAX_TOKENS`, mặc định `4096`, hợp lệ `256..8192`; trước khi bật cần có tài khoản Anthropic của org với `usage_mode=api` kèm key và ngân sách tháng của org)). Nếu có cờ bật, yêu cầu xác nhận `yes` trên TTY tương tác; không phải TTY sẽ dừng.
 4. **Backup**: gọi `backup.sh` và in tên file backup cùng SHA-256.
 5. **Migrate**: chạy `cli.js status` bằng `API_IMAGE`; nếu có pending thì chạy `cli.js up` rồi `cli.js status` lại và xác nhận còn `0` pending.
 6. **Deploy**: gọi `deploy.sh` với từng `--health-url`. Nếu `deploy.sh` fail, `deploy.sh` tự rollback container; `release.sh` dừng và in hướng dẫn khôi phục dữ liệu bằng `restore.sh` (**không** chạy `migrate down`).
@@ -195,13 +196,68 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
      sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
      ```
 7. **Smoke**: gọi `smoke.sh` (`--public-url` mặc định được truyền nếu có `PUBLIC_URL` và không bật `--skip-public-smoke`). Nếu smoke fail, script thoát khác 0, không tự rollback và in lệnh rollback cho operator quyết định.
-8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
+   **7b. Ghi bản ghi deploy** (chỉ ở chế độ gate, chỉ sau khi health check và smoke đều đạt): xem §5.2. Bước này không bao giờ đổi exit code và không rollback.
+8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log`, kết quả smoke và `deployment_record` để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
 
 #### Kiểm thử tự động
 
 ```bash
 bash tests/deploy/test_release.sh
 ```
+
+### 5.2 Bản ghi deploy (DEPLOY-REC-1)
+
+Bảng `deployment_records` (migration `0067_deployment_records`) chỉ ghi thêm: trigger chặn UPDATE, DELETE và TRUNCATE. Hai chức năng dùng bảng này: xuất bản tài liệu (`DOC_ARTIFACTS.md` §0) và thông báo "đã sửa" cho ticket CSKH (`SUPPORT_STATUS_FEEDBACK.md` §6). Quên `withdraw` sau khi rollback tay thì cả hai vẫn coi bản đã gỡ là đang chạy.
+
+> **Quy trình 3 bước hiện chưa ghi bản ghi nào.** `release-run.sh` gọi `release.sh --manual-approval`, chế độ này không có biên nhận gate. Bản ghi chỉ xuất hiện khi `release.sh` chạy với đủ 5 khoá gate. Chuyển `release-run.sh` sang chế độ gate là quyết định của Owner.
+
+#### Lệnh
+
+Chạy trên VPS bằng image API, giống bước gate: `sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> node node_modules/@aidevteam/db/dist/admin-cli.js …`
+
+| Lệnh | Tác dụng |
+|---|---|
+| `release deployment record <org> <project> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> <receipt_id> --health passed --smoke passed --public-smoke passed\|skipped\|not_configured` | `release.sh` tự gọi. Ghi một dòng và audit `release.deployment_recorded` trong cùng transaction |
+| `release deployment withdraw <org> <project> rollback\|manual_release\|other <github_user_id>` | Người vận hành gọi sau khi rollback hoặc release ngoài gate. Thêm một dòng `withdrawn`; người gọi phải có trong allowlist |
+| `release deployment list <org> <project>` | Chỉ đọc, dòng mới nhất trước; `current=true` là bản đang được coi là chạy |
+
+Exit code: `0` đã ghi hoặc đã có sẵn; `1` bị từ chối (in lý do, ghi audit `release.deployment_record_refused`); `2` tham số sai, không thấy project hoặc manifest; `3` không ghi được DB.
+
+`record` từ chối khi:
+
+- SHA, hai image hoặc run ID khác manifest đã đăng ký (`target_sha_mismatch`, `image_mismatch`, `pipeline_run_not_in_manifest`);
+- `receipt_id` không phải biên nhận duyệt production của đúng manifest, SHA và run đó (`receipt_mismatch`);
+- không có audit `release.deploy_gate_checked` với `ok=true` cho đúng các giá trị này (`gate_pass_not_found`);
+- đã có bản ghi mới hơn, đã `withdraw`, hoặc manifest khác đã qua gate sau đó (`superseded`).
+
+Mỗi lần gate đạt chỉ sinh tối đa một bản ghi, nên chạy lại lệnh là an toàn (`already_recorded`). Deploy lại cùng bản sau khi gate đạt lần nữa thì có bản ghi mới.
+
+#### Khi ghi thất bại
+
+Release vẫn thành công: `release.sh` thoát `0`, in cảnh báo cùng lệnh chạy lại, và ghi `deployment_record: FAILED …` vào `summary.txt`. Lý do giữ exit `0`: `release-run.sh` coi mọi mã khác `0` là release lỗi. Không rollback và không chạy lại release vì việc này; chỉ chạy lại đúng lệnh đã in, trước mọi release hoặc rollback khác. Nếu image cũ chưa có lệnh `release deployment` thì chạy lại cũng không được; để trống bản ghi.
+
+#### "Đã từng deploy" và "đang chạy"
+
+Một bản ghi chỉ nói bản đó **đã từng** deploy. Bản được coi là **đang chạy** phải thoả cả hai điều kiện:
+
+1. là dòng mới nhất của project và không phải `withdrawn`;
+2. sau nó, chưa có manifest **khác** nào của project qua gate.
+
+Điều kiện 2 xử lý trường hợp bản mới đã deploy nhưng ghi thất bại. Hệ quả: nếu bản mới qua gate rồi deploy lỗi và tự rollback, hoặc chỉ chạy `--dry-run`, thì bản cũ cũng không còn được coi là đang chạy cho tới lần deploy qua gate tiếp theo.
+
+`deploy.sh --rollback` và `release.sh --manual-approval` không ghi gì vào DB. Sau khi dùng một trong hai, **phải** chạy ngay:
+
+```bash
+sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> \
+  node node_modules/@aidevteam/db/dist/admin-cli.js release deployment withdraw <org> <project> rollback <github_user_id>
+```
+
+(`manual_release` thay cho `rollback` khi release ngoài gate.) Dùng image có lệnh này; image của bản vừa bị rollback vẫn dùng được. Quên chạy thì bản ghi cũ vẫn được coi là đang chạy: hệ thống không tự phát hiện được. `withdraw` không khôi phục bản ghi của phiên bản trước.
+
+#### Bản ghi chứng minh được gì
+
+- **Có:** manifest đã đăng ký, Owner đã duyệt production, gate đã đạt cho đúng SHA, image và run; sau đó có người giữ quyền truy cập DB chạy lệnh ghi. Thời điểm lấy từ đồng hồ DB (là lúc ghi, muộn hơn lúc deploy nếu phải chạy lại).
+- **Không:** container thật sự đang chạy image đó. Kết quả health và smoke là lời khai của lệnh gọi. Người có `DATABASE_URL` có thể gõ lệnh tay sau khi gate đạt, và chủ DB có thể tắt trigger. Bảng này chưa nằm trong chuỗi niêm phong audit; sự kiện audit đi kèm thì có, khi `AUDIT_SEAL_ENABLED` bật.
 
 ---
 

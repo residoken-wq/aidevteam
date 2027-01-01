@@ -1,8 +1,13 @@
 import type {
   SupportAdminTicketDetail,
   SupportAdminTicketListResponse,
+  SupportAnswerSuggestResponse,
   SupportTicketDuplicateLinkResponse,
   SupportTicketDuplicateUnlinkResponse,
+  SupportTicketFixVerificationCreateResponse,
+  SupportTicketFixVerificationGetResponse,
+  SupportTicketHotfixLinkResponse,
+  SupportTicketHotfixUnlinkResponse,
   SupportTicketSeverityDecisionResponse,
   SupportTicketStatusChangeResponse,
   SupportTicketStatusFeedbackPublishResponse,
@@ -10,10 +15,11 @@ import type {
   SupportTicketSuggestionsResponse,
   SupportTicketTaskCreateResponse,
 } from "@aidevteam/contracts";
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, HttpException, HttpStatus, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { getAuth, getOrg } from "../../rbac/auth-context";
 import { RequirePermission } from "../../rbac/decorators";
+import { SupportAnswerService } from "./support-answer.service";
 import { SupportTicketsService } from "./support-tickets.service";
 
 /**
@@ -24,7 +30,10 @@ import { SupportTicketsService } from "./support-tickets.service";
  */
 @Controller("support/products/:id/tickets")
 export class SupportTicketsController {
-  constructor(private readonly ticketsService: SupportTicketsService) {}
+  constructor(
+    private readonly ticketsService: SupportTicketsService,
+    private readonly answerService: SupportAnswerService,
+  ) {}
 
   @RequirePermission("support_ticket:read")
   @Get()
@@ -177,6 +186,39 @@ export class SupportTicketsController {
   }
 
   @RequirePermission("support_ticket:read")
+  @Post(":ticketId/answer-suggestion")
+  @HttpCode(200)
+  async suggestAnswer(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportAnswerSuggestResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    const result = await this.answerService.suggestAnswer(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+    if (result.kind === "rate_limited") {
+      res.setHeader("Retry-After", String(result.retryAfterSeconds));
+      throw new HttpException(
+        { statusCode: 429, message: "support_answer_rate_limited", reason: "rate_limited" },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    return result.body;
+  }
+
+  @RequirePermission("support_ticket:read")
   @Post(":ticketId/status")
   @HttpCode(200)
   async changeTicketStatus(
@@ -242,6 +284,98 @@ export class SupportTicketsController {
       },
       productId,
       ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/hotfix")
+  async linkHotfix(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketHotfixLinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    const result = await this.ticketsService.linkTicketHotfix(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+    res.status(result.created ? 201 : 200);
+    return result;
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Delete(":ticketId/hotfix")
+  @HttpCode(200)
+  async unlinkHotfix(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketHotfixUnlinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.unlinkTicketHotfix(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Get(":ticketId/fix-verification")
+  async getFixVerification(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketFixVerificationGetResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.getFixVerification(
+      org.orgId,
+      { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/fix-verification")
+  @HttpCode(201)
+  async recordFixVerification(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketFixVerificationCreateResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.recordFixVerification(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
     );
   }
 }

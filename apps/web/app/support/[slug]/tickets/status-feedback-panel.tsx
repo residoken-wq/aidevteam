@@ -7,9 +7,10 @@ import type {
   SupportTicketStatusFeedbackPublishResponse,
   SupportTicketStatusFeedbackResponse,
 } from "@aidevteam/contracts";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { apiErrorMessage } from "../../../../lib/api-errors";
 import { formatUtcAndVn } from "../../support-views";
+import { FIX_VERIFICATION_EVENT } from "./ticket-fix-verification-actions";
 
 export const BLOCKED_REASON_LABELS: Record<SupportFeedbackBlockedReason, string> = {
   fixed_requires_deploy_evidence: "Chưa thể báo đã sửa: chưa có bằng chứng deploy",
@@ -126,22 +127,50 @@ export function StatusFeedbackPanel({
 
   const showPublishButton = canPublish && draft !== null && draft.blocked.length === 0;
 
+  const reloadDraft = useCallback(
+    async (targetLocale: SupportFeedbackLocale) => {
+      setLoading(true);
+      setError(null);
+      setCopied("idle");
+      setConfirming(false);
+      setPublishError(null);
+
+      const result = await fetchStatusFeedbackDraft(productId, ticketId, targetLocale);
+      setLoading(false);
+
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setDraft(result.data);
+    },
+    [productId, ticketId],
+  );
+
+  useEffect(() => {
+    if (locale === "vi") {
+      setDraft(initialDraft);
+      setError(initialUnavailable ? "Không thể tải bản nháp phản hồi trạng thái." : null);
+    }
+  }, [initialDraft, initialUnavailable, locale]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ productId?: string; ticketId?: string }>).detail;
+      if (detail?.productId === productId && detail?.ticketId === ticketId) {
+        void reloadDraft(locale);
+      }
+    };
+    window.addEventListener(FIX_VERIFICATION_EVENT, handler);
+    return () => {
+      window.removeEventListener(FIX_VERIFICATION_EVENT, handler);
+    };
+  }, [locale, productId, reloadDraft, ticketId]);
+
   async function onLocaleChange(nextLocale: SupportFeedbackLocale) {
     setLocale(nextLocale);
-    setLoading(true);
-    setError(null);
-    setCopied("idle");
-    setConfirming(false);
-    setPublishError(null);
-
-    const result = await fetchStatusFeedbackDraft(productId, ticketId, nextLocale);
-    setLoading(false);
-
-    if (!result.ok) {
-      setError(result.error);
-      return;
-    }
-    setDraft(result.data);
+    await reloadDraft(nextLocale);
   }
 
   async function onCopy() {

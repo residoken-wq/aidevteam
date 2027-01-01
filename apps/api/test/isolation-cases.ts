@@ -178,7 +178,7 @@ export const EXEMPT_OPERATIONS: Readonly<Record<string, ExemptOperation>> = {
   "POST /worker-api/v1/runs/{runId}/events": {
     category: "worker_api",
     reason:
-      "SDK-2a Worker API: same checks as the tool-approval route; rows are written with the run's org. Disabled (404) unless SDK_AGENT_ENABLED.",
+      "SDK-2a Worker API: same checks as the tool-approval route; rows are written with the run's org. Disabled (404) for sdk_agent runs unless SDK_AGENT_ENABLED; a remote_coding run accepts milestone codes only (RUN-PROGRESS-1, run-agent.test.ts).",
   },
   "POST /webhooks/github": {
     category: "webhook",
@@ -532,6 +532,7 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) =>
       `/projects/${b.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+    body: () => ({ contentDigest: `sha256:${"a".repeat(64)}` }),
   },
   "POST /projects/{slug}/docs-drafts/{id}/publish": {
     mode: "direct_param",
@@ -656,6 +657,11 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     mode: "direct_param",
     expectedStatus: 404,
     resolvePath: (b) => `/agents/${b.agentSlug}`,
+  },
+  "GET /agents/{id}/versions": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) => `/agents/${b.agentId}/versions`,
   },
   "POST /agents": {
     mode: "session_write",
@@ -1169,6 +1175,16 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
       reason: "Cross-org isolation regression probe.",
     }),
   },
+  "POST /support/products/{id}/tickets/{ticketId}/answer-suggestion": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/answer-suggestion`,
+    body: () => ({
+      query: "Cross-org isolation regression probe.",
+      locale: "vi",
+    }),
+  },
   "POST /support/products/{id}/tickets/{ticketId}/status": {
     mode: "direct_param",
     expectedStatus: 404,
@@ -1194,6 +1210,37 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     expectedStatus: 404,
     resolvePath: (b) =>
       `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
+  },
+  "POST /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+    body: (b) => ({
+      incident_id: b.hotfixIncidentId,
+    }),
+  },
+  "DELETE /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+  },
+  "GET /support/products/{id}/tickets/{ticketId}/fix-verification": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/fix-verification`,
+  },
+  "POST /support/products/{id}/tickets/{ticketId}/fix-verification": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/fix-verification`,
+    body: () => ({
+      outcome: "not_fixed",
+      reason: "Cross-org isolation regression probe.",
+    }),
   },
   "GET /support/products/{id}/environments/{envId}/connectors/sentry": {
     mode: "direct_param",
@@ -1680,6 +1727,7 @@ export const PROJECT_SCOPED_CASES: Readonly<Record<string, ProjectScopedCase>> =
     reason: "project_member lacks docs_draft:review at RBAC guard",
     resolvePath: (x) =>
       `/projects/${x.projectSlug}/docs-drafts/00000000-0000-4000-8000-000000000001/review`,
+    body: () => ({ contentDigest: `sha256:${"a".repeat(64)}` }),
   },
   "POST /projects/{slug}/docs-drafts/{id}/publish": {
     expectedStatus: 403,

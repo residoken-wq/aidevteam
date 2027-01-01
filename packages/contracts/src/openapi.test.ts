@@ -124,8 +124,11 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /support/products/{id}/kb/documents",
       "POST /support/products/{id}/tickets/{ticketId}/task",
       "POST /support/products/{id}/tickets/{ticketId}/severity",
+      "POST /support/products/{id}/tickets/{ticketId}/answer-suggestion",
       "POST /support/products/{id}/tickets/{ticketId}/status",
       "PUT /support/products/{id}/tickets/{ticketId}/duplicate-of",
+      "POST /support/products/{id}/tickets/{ticketId}/hotfix",
+      "POST /support/products/{id}/tickets/{ticketId}/fix-verification",
       "PUT /support/products/{id}/environments/{envId}/connectors/sentry",
       "POST /support/products/{id}/tickets/{ticketId}/evidence-links",
       "POST /support/products/{id}/kb/proposals",
@@ -144,6 +147,7 @@ describe("OpenAPI 3.1.0 generation", () => {
       "POST /worker-api/v1/runs/{runId}/events",
       "POST /runs/{id}/tool-approvals/{approvalId}/decision",
       "POST /projects/{slug}/docs-drafts",
+      "POST /projects/{slug}/docs-drafts/{id}/review",
     ]);
 
     for (const [pathKey, pathItem] of Object.entries(doc.paths)) {

@@ -6,7 +6,9 @@
  * Usage:
  *   pnpm release:report --repo <owner/repo> --manifest-pr <N> --manifest <path manifest.json> \
  *     --deploy-log <file> --smoke-log <file> --approver-ids <id1,id2> --out <dir> \
- *     [--digest-mode json|file-sha256] [--ttl-minutes <N>] [--json]
+ *     [--digest-mode json|file-sha256] [--ttl-minutes <N>] [--audit-anchor <file>] [--json]
+ *
+ * --audit-anchor (P1-08F): the one line printed by `admin audit seal head`; without it the report says CHƯA CẤU HÌNH.
  *
  * Security invariants:
  * - Read-only GitHub API via `gh api --method GET` using execFileSync with argv array (no shell).
@@ -29,7 +31,7 @@ import {
   validatePositiveInt,
   validateRepoArg,
 } from "./lib/gh.mjs";
-import { loadReleaseManifestContracts } from "./release-dossier.mjs";
+import { loadAuditAnchorFormat, loadReleaseManifestContracts } from "./release-dossier.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,6 +110,21 @@ export function readBoundedLogFile(filePath, flagName) {
   return buf.toString("utf8");
 }
 
+/** Returns the anchor as the canonical line. Throws unless the file holds exactly one valid anchor. */
+export function parseSingleAnchor(content, { parseAnchorFile, formatAnchorLine }) {
+  const text = content.replace(/^\uFEFF/, "");
+  if (parseAnchorFile(text).length !== 1) {
+    throw new Error("--audit-anchor must contain exactly one anchor line");
+  }
+  const a = JSON.parse(text);
+  return formatAnchorLine({
+    seq: a.seq,
+    sealDigest: a.seal_digest,
+    sealedAt: a.sealed_at,
+    rowCount: a.row_count,
+  }).trimEnd();
+}
+
 export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = process.cwd() } = {}) {
   let repo = null;
   let manifestPr = null;
@@ -118,6 +135,7 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
   let outArg = null;
   let digestMode = null;
   let ttlMinutes = null;
+  let auditAnchorPath = null;
   let json = false;
 
   for (let i = 0; i < argv.length; i++) {
@@ -155,6 +173,9 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
     } else if (arg === "--ttl-minutes") {
       if (i + 1 >= argv.length || ttlMinutes !== null) throw new Error("Missing or duplicate --ttl-minutes argument");
       ttlMinutes = validatePositiveInt(argv[++i], "--ttl-minutes");
+    } else if (arg === "--audit-anchor") {
+      if (i + 1 >= argv.length || auditAnchorPath !== null) throw new Error("Missing or duplicate --audit-anchor argument");
+      auditAnchorPath = argv[++i];
     } else {
       throw new Error(`Unknown or unexpected argument: ${arg}`);
     }
@@ -178,6 +199,7 @@ export function parseReportCliArgs(argv, { repoRoot = DEFAULT_REPO_ROOT, cwd = p
     outDir,
     digestMode: digestMode ?? "json",
     ttlMinutes: ttlMinutes ?? DEFAULT_APPROVAL_TTL_MINUTES,
+    auditAnchorPath,
     json,
   };
 }
@@ -451,6 +473,7 @@ function renderPostReleaseReportMarkdown({
   approvals,
   deployEvents,
   smokeResults,
+  auditAnchor,
 }) {
   const approvalRows =
     approvals.valid.length > 0
@@ -481,6 +504,15 @@ function renderPostReleaseReportMarkdown({
     approvals.rejected.length > 0
       ? `\n- Có ${approvals.rejected.length} comment \`/approve-*\` không hợp lệ (chi tiết tại \`APPROVAL_RECORD.md\` §3).\n`
       : "";
+
+  const auditAnchorBlock =
+    auditAnchor === null
+      ? "`CHƯA CẤU HÌNH` (không có `--audit-anchor`)"
+      : `Chép dòng dưới vào file để đối chiếu bằng \`admin audit seal verify --anchor <file>\` (\`docs/operations/AUDIT_SEAL.md\` §3). Script chỉ kiểm định dạng, không đối chiếu với DB.
+
+\`\`\`json
+${auditAnchor}
+\`\`\``;
 
   const manifestFileNote = digestMode === "json" ? "`manifest.json`" : "`RELEASE_MANIFEST.md`";
 
@@ -529,6 +561,10 @@ ${smokeRows}
 | Migration áp | UNVERIFIED | Chưa xác minh trực tiếp trên VPS |
 | Backup trước migrate | UNVERIFIED | Chưa xác minh trực tiếp trên VPS |
 
+### 5.1 Neo niêm phong audit
+
+${auditAnchorBlock}
+
 ## 6. Owner cần kiểm tra
 
 - [ ] Xác nhận \`APPROVAL_RECORD.md\` và các giá trị \`UNVERIFIED\`.
@@ -563,6 +599,23 @@ export async function runPostReleaseReport({
     const msg = err instanceof Error ? err.message : "Log file error";
     stderr.write(`Input file error: ${msg}\n`);
     return 2;
+  }
+
+  let auditAnchor = null;
+  if (args.auditAnchorPath !== null) {
+    let format;
+    try {
+      format = await loadAuditAnchorFormat(repoRoot);
+    } catch (err) {
+      stderr.write(`Anchor error: ${err instanceof Error ? err.message : "Failed to load anchor format"}\n`);
+      return 1;
+    }
+    try {
+      auditAnchor = parseSingleAnchor(readBoundedLogFile(args.auditAnchorPath, "--audit-anchor"), format);
+    } catch (err) {
+      stderr.write(`Input file error: ${err instanceof Error ? err.message : "Invalid anchor"}\n`);
+      return 2;
+    }
   }
 
   let pr;
@@ -656,6 +709,7 @@ export async function runPostReleaseReport({
     approvals,
     deployEvents,
     smokeResults,
+    auditAnchor,
   });
 
   fs.mkdirSync(args.outDir, { recursive: true });
@@ -679,6 +733,7 @@ export async function runPostReleaseReport({
           approvals,
           deploy_events: deployEvents,
           smoke_results: smokeResults,
+          audit_anchor: auditAnchor === null ? null : JSON.parse(auditAnchor),
           files: {
             approval_record_md: approvalPath,
             post_release_report_md: reportPath,
