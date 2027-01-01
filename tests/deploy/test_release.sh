@@ -72,6 +72,7 @@ case "$sub" in
     is_flag_check=0
     flag_script=""
     is_gate_check=0
+    is_record=0
     migrate_cmd=""
     expect_flag_script=0
     for arg in "$@"; do
@@ -85,6 +86,8 @@ case "$sub" in
         expect_flag_script=1
       elif [ "$arg" = "gate" ]; then
         is_gate_check=1
+      elif [ "$arg" = "record" ]; then
+        is_record=1
       elif [ "$arg" = "status" ] || [ "$arg" = "up" ]; then
         migrate_cmd="$arg"
       fi
@@ -97,6 +100,15 @@ case "$sub" in
         exit "$rc"
       fi
       echo "gate=pass receipt=${FAKE_GATE_RECEIPT:-00000000-0000-4000-8000-000000000999} expires_at=2026-12-06T12:00:00.000Z"
+      exit 0
+    fi
+
+    if [ "$is_record" -eq 1 ]; then
+      if [ "${FAKE_RECORD_RC:-0}" -ne 0 ]; then
+        echo "${FAKE_RECORD_OUT:-deployment=refused reasons=superseded}"
+        exit "$FAKE_RECORD_RC"
+      fi
+      echo "${FAKE_RECORD_OUT:-deployment=recorded id=00000000-0000-4000-8000-000000000777 gate_check=42}"
       exit 0
     fi
 
@@ -308,14 +320,14 @@ else
   bad "Test 4: invalid approval-ref was not rejected (rc=$rc)" "$out"
 fi
 
-# 5. Full flow: exact call order pull -> gate -> flags -> backup -> migrate status -> up -> status -> deploy -> smoke
+# 5. Full flow: exact call order pull -> gate -> flags -> backup -> migrate status -> up -> status -> deploy -> smoke -> record
 T5_ENV="$TMP/rel5.env"; write_valid_env "$T5_ENV"
 T5_LOG="$TMP/t5.log"; T5_MARK="$TMP/t5.mark"; T5_CNT="$TMP/t5.cnt"; : > "$T5_LOG"; rm -f "$T5_MARK" "$T5_CNT"
 rm -f "$TMP/deploy/deploy.log"
 out="$(FAKE_MIGRATE_COUNT_FILE="$T5_CNT" run_release "$T5_LOG" "$T5_MARK" --release-env "$T5_ENV" --approval-ref "$APPROVAL")"; rc=$?
 mapfile -t calls < "$T5_LOG"
 expected_order=1
-if [ "${#calls[@]}" -eq 10 ] \
+if [ "${#calls[@]}" -eq 11 ] \
   && [[ "${calls[0]}" == "docker pull $API" ]] \
   && [[ "${calls[1]}" == "docker pull $WEB" ]] \
   && [[ "${calls[2]}" == *"admin-cli.js release gate "* ]] \
@@ -325,11 +337,13 @@ if [ "${#calls[@]}" -eq 10 ] \
   && [[ "${calls[6]}" == *"cli.js up" ]] \
   && [[ "${calls[7]}" == *"cli.js status" ]] \
   && [[ "${calls[8]}" == "deploy.sh "* ]] \
-  && [[ "${calls[9]}" == "smoke.sh "*"--public-url https://aicenter.example.com"* ]]; then
+  && [[ "${calls[9]}" == "smoke.sh "*"--public-url https://aicenter.example.com"* ]] \
+  && [[ "${calls[10]}" == "docker run --rm --network host --env-file $TMP/etc/app.env $API node node_modules/@aidevteam/db/dist/admin-cli.js release deployment record example-org aidevteam sha256:"*" 0123456789abcdef0123456789abcdef01234567 900000101 $API $WEB 00000000-0000-4000-8000-000000000999 --health passed --smoke passed --public-smoke passed" ]] \
+  && grep -qF "deployment_record: recorded id=00000000-0000-4000-8000-000000000777" <<<"$out"; then
   expected_order=0
 fi
 if [ "$rc" -eq 0 ] && [ "$expected_order" -eq 0 ]; then
-  ok "Test 5: full flow calls pull -> gate -> flags -> backup -> status -> up -> status -> deploy -> smoke in order"
+  ok "Test 5: full flow calls pull -> gate -> flags -> backup -> status -> up -> status -> deploy -> smoke -> record in order"
 else
   bad "Test 5: full flow failed or wrong order (rc=$rc, count=${#calls[@]})" "$out"$'\n'"CALLS:"$'\n'"$(cat "$T5_LOG")"
 fi
@@ -812,6 +826,67 @@ if [ "$rc_man" -eq 0 ] && [ "$rc_gate" -eq 0 ] \
 else
   bad "Test 32: RELEASE SUMMARY manifest fields failed (rc_man=$rc_man rc_gate=$rc_gate)" "$out_man"$'\n'"---"$'\n'"$out_gate"
 fi
+
+# 33. A failed recording never fails the release: exit 0, loud warning, exact retry command, no rollback
+t33=""
+for scenario in "1|deployment=refused reasons=superseded" "3|deployment=error db down" "1|admin failed: usage: admin-cli.js org create" "0|unexpected output"; do
+  T33_ENV="$TMP/rel33.env"; write_valid_env "$T33_ENV"
+  T33_LOG="$TMP/t33.log"; T33_CNT="$TMP/t33.cnt"; : > "$T33_LOG"; rm -f "$T33_CNT"
+  out="$(FAKE_RECORD_RC="${scenario%%|*}" FAKE_RECORD_OUT="${scenario#*|}" FAKE_MIGRATE_COUNT_FILE="$T33_CNT" run_release "$T33_LOG" "$TMP/t33.mark" --release-env "$T33_ENV" --approval-ref "$APPROVAL")"; rc=$?
+  ev="$(sed -n "s/^Evidence saved: //p" <<<"$out")"
+  retry="$(grep -F "release deployment record" "$T33_LOG")"
+  if [ "$rc" -ne 0 ] \
+    || ! grep -qF "WARNING: DEPLOYMENT RECORD NOT WRITTEN (exit=${scenario%%|*})" <<<"$out" \
+    || ! grep -qF "DO NOT roll back" <<<"$out" \
+    || [ -z "$retry" ] || ! grep -qF "$retry" <<<"$out" \
+    || ! grep -qF "deployment_record: FAILED (exit=${scenario%%|*})" "$ev/summary.txt" \
+    || ! grep -qxF "result=OK" "$ev/result.txt" \
+    || grep -q -- "--rollback" "$T33_LOG"; then
+    t33+="[$scenario rc=$rc] $out"$'\n'
+  fi
+done
+if [ -z "$t33" ]; then
+  ok "Test 33: a failed recording keeps exit 0, warns, prints the exact retry command and shows in the summary"
+else
+  bad "Test 33: recording failure handling is wrong" "$t33"
+fi
+
+# 34. Nothing is recorded when deploy or smoke failed, in manual mode, or in --dry-run
+t34=""
+T34_ENV="$TMP/rel34.env"; write_valid_env "$T34_ENV"
+T34_MAN="$TMP/rel34m.env"; write_manual_env "$T34_MAN"
+T34_LOG="$TMP/t34.log"; T34_CNT="$TMP/t34.cnt"
+fresh34() { : > "$T34_LOG"; rm -f "$T34_CNT"; }
+fresh34; FAKE_DEPLOY_RC=1 FAKE_MIGRATE_COUNT_FILE="$T34_CNT" run_release "$T34_LOG" "$TMP/t34.mark" --release-env "$T34_ENV" --approval-ref "$APPROVAL" >/dev/null && t34+="deploy failure exited 0;"
+grep -q "^deploy.sh" "$T34_LOG" || t34+="deploy not reached;"
+grep -q "deployment record" "$T34_LOG" && t34+="recorded after a failed deploy;"
+fresh34; FAKE_SMOKE_RC=1 FAKE_MIGRATE_COUNT_FILE="$T34_CNT" run_release "$T34_LOG" "$TMP/t34.mark" --release-env "$T34_ENV" --approval-ref "$APPROVAL" >/dev/null && t34+="smoke failure exited 0;"
+grep -q "^smoke.sh" "$T34_LOG" || t34+="smoke not reached;"
+grep -q "deployment record" "$T34_LOG" && t34+="recorded after a failed smoke;"
+fresh34; out="$(FAKE_MIGRATE_COUNT_FILE="$T34_CNT" run_release "$T34_LOG" "$TMP/t34.mark" --release-env "$T34_MAN" --approval-ref "$APPROVAL" --manual-approval)" || t34+="manual mode failed;"
+grep -q "deployment record" "$T34_LOG" && t34+="recorded in manual mode;"
+grep -qF "deployment NOT recorded" <<<"$out" || t34+="manual mode is silent;"
+grep -qF "deployment_record: not recorded (manual approval mode" <<<"$out" || t34+="manual summary line missing;"
+fresh34; out="$(run_release "$T34_LOG" "$TMP/t34.mark" --release-env "$T34_ENV" --approval-ref "$APPROVAL" --dry-run)" || t34+="dry-run failed;"
+grep -q "deployment record" "$T34_LOG" && t34+="dry-run recorded;"
+grep -F "DRY-RUN (not executed):" <<<"$out" | grep -qF "release deployment record" || t34+="dry-run does not print the command;"
+if [ -z "$t34" ]; then
+  ok "Test 34: no record after a failed deploy or smoke, in manual mode, or in --dry-run"
+else
+  bad "Test 34: $t34"
+fi
+
+# 35. The public smoke outcome is recorded as it happened
+t35=""
+T35_LOG="$TMP/t35.log"; T35_CNT="$TMP/t35.cnt"
+: > "$T35_LOG"; rm -f "$T35_CNT"
+FAKE_MIGRATE_COUNT_FILE="$T35_CNT" run_release "$T35_LOG" "$TMP/t35.mark" --release-env "$T34_ENV" --approval-ref "$APPROVAL" --skip-public-smoke >/dev/null
+grep -qE "release deployment record .*--public-smoke skipped$" "$T35_LOG" || t35+="skipped not recorded;"
+T35_ENV="$TMP/rel35.env"; write_valid_env "$T35_ENV"; sed -i '/^PUBLIC_URL=/d' "$T35_ENV"
+: > "$T35_LOG"; rm -f "$T35_CNT"
+FAKE_MIGRATE_COUNT_FILE="$T35_CNT" run_release "$T35_LOG" "$TMP/t35.mark" --release-env "$T35_ENV" --approval-ref "$APPROVAL" >/dev/null
+grep -qE "release deployment record .*--public-smoke not_configured$" "$T35_LOG" || t35+="not_configured not recorded;"
+if [ -z "$t35" ]; then ok "Test 35: public smoke skipped / not configured is recorded as such"; else bad "Test 35: $t35" "$(cat "$T35_LOG")"; fi
 
 echo "---"
 echo "passed=$pass failed=$fail"

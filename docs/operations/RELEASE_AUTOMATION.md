@@ -196,13 +196,68 @@ File `--release-env` phải là file thường (không phải symlink), thuộc 
      sudo docker compose --project-name aidevteam --env-file /opt/aidevteam/host.env --env-file /opt/aidevteam/release.env -f /opt/aidevteam/compose.yaml stop notifier
      ```
 7. **Smoke**: gọi `smoke.sh` (`--public-url` mặc định được truyền nếu có `PUBLIC_URL` và không bật `--skip-public-smoke`). Nếu smoke fail, script thoát khác 0, không tự rollback và in lệnh rollback cho operator quyết định.
-8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log` và kết quả smoke để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
+   **7b. Ghi bản ghi deploy** (chỉ ở chế độ gate, chỉ sau khi health check và smoke đều đạt): xem §5.2. Bước này không bao giờ đổi exit code và không rollback.
+8. **Tóm tắt**: in khối text gồm thời điểm UTC, image digest, trạng thái gate (`gate: pass receipt=…` hoặc `gate: manual`), file backup + SHA-256, migration đã chạy, dòng cuối `deploy.log`, kết quả smoke và `deployment_record` để dán vào báo cáo release (không chứa secret hay nội dung `app.env`).
 
 #### Kiểm thử tự động
 
 ```bash
 bash tests/deploy/test_release.sh
 ```
+
+### 5.2 Bản ghi deploy (DEPLOY-REC-1)
+
+Bảng `deployment_records` (migration `0067_deployment_records`) chỉ ghi thêm: trigger chặn UPDATE, DELETE và TRUNCATE. Hiện chỉ việc xuất bản tài liệu dùng bảng này (`DOC_ARTIFACTS.md` §0).
+
+> **Quy trình 3 bước hiện chưa ghi bản ghi nào.** `release-run.sh` gọi `release.sh --manual-approval`, chế độ này không có biên nhận gate. Bản ghi chỉ xuất hiện khi `release.sh` chạy với đủ 5 khoá gate. Chuyển `release-run.sh` sang chế độ gate là quyết định của Owner.
+
+#### Lệnh
+
+Chạy trên VPS bằng image API, giống bước gate: `sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> node node_modules/@aidevteam/db/dist/admin-cli.js …`
+
+| Lệnh | Tác dụng |
+|---|---|
+| `release deployment record <org> <project> <manifest_digest> <target_sha> <pipeline_run_id> <api_image> <web_image> <receipt_id> --health passed --smoke passed --public-smoke passed\|skipped\|not_configured` | `release.sh` tự gọi. Ghi một dòng và audit `release.deployment_recorded` trong cùng transaction |
+| `release deployment withdraw <org> <project> rollback\|manual_release\|other <github_user_id>` | Người vận hành gọi sau khi rollback hoặc release ngoài gate. Thêm một dòng `withdrawn`; người gọi phải có trong allowlist |
+| `release deployment list <org> <project>` | Chỉ đọc, dòng mới nhất trước; `current=true` là bản đang được coi là chạy |
+
+Exit code: `0` đã ghi hoặc đã có sẵn; `1` bị từ chối (in lý do, ghi audit `release.deployment_record_refused`); `2` tham số sai, không thấy project hoặc manifest; `3` không ghi được DB.
+
+`record` từ chối khi:
+
+- SHA, hai image hoặc run ID khác manifest đã đăng ký (`target_sha_mismatch`, `image_mismatch`, `pipeline_run_not_in_manifest`);
+- `receipt_id` không phải biên nhận duyệt production của đúng manifest, SHA và run đó (`receipt_mismatch`);
+- không có audit `release.deploy_gate_checked` với `ok=true` cho đúng các giá trị này (`gate_pass_not_found`);
+- đã có bản ghi mới hơn, đã `withdraw`, hoặc manifest khác đã qua gate sau đó (`superseded`).
+
+Mỗi lần gate đạt chỉ sinh tối đa một bản ghi, nên chạy lại lệnh là an toàn (`already_recorded`). Deploy lại cùng bản sau khi gate đạt lần nữa thì có bản ghi mới.
+
+#### Khi ghi thất bại
+
+Release vẫn thành công: `release.sh` thoát `0`, in cảnh báo cùng lệnh chạy lại, và ghi `deployment_record: FAILED …` vào `summary.txt`. Lý do giữ exit `0`: `release-run.sh` coi mọi mã khác `0` là release lỗi. Không rollback và không chạy lại release vì việc này; chỉ chạy lại đúng lệnh đã in, trước mọi release hoặc rollback khác. Nếu image cũ chưa có lệnh `release deployment` thì chạy lại cũng không được; để trống bản ghi.
+
+#### "Đã từng deploy" và "đang chạy"
+
+Một bản ghi chỉ nói bản đó **đã từng** deploy. Bản được coi là **đang chạy** phải thoả cả hai điều kiện:
+
+1. là dòng mới nhất của project và không phải `withdrawn`;
+2. sau nó, chưa có manifest **khác** nào của project qua gate.
+
+Điều kiện 2 xử lý trường hợp bản mới đã deploy nhưng ghi thất bại. Hệ quả: nếu bản mới qua gate rồi deploy lỗi và tự rollback, hoặc chỉ chạy `--dry-run`, thì bản cũ cũng không còn được coi là đang chạy cho tới lần deploy qua gate tiếp theo.
+
+`deploy.sh --rollback` và `release.sh --manual-approval` không ghi gì vào DB. Sau khi dùng một trong hai, **phải** chạy ngay:
+
+```bash
+sudo docker run --rm --network host --env-file /etc/aidevteam/app.env <API_IMAGE> \
+  node node_modules/@aidevteam/db/dist/admin-cli.js release deployment withdraw <org> <project> rollback <github_user_id>
+```
+
+(`manual_release` thay cho `rollback` khi release ngoài gate.) Dùng image có lệnh này; image của bản vừa bị rollback vẫn dùng được. Quên chạy thì bản ghi cũ vẫn được coi là đang chạy: hệ thống không tự phát hiện được. `withdraw` không khôi phục bản ghi của phiên bản trước.
+
+#### Bản ghi chứng minh được gì
+
+- **Có:** manifest đã đăng ký, Owner đã duyệt production, gate đã đạt cho đúng SHA, image và run; sau đó có người giữ quyền truy cập DB chạy lệnh ghi. Thời điểm lấy từ đồng hồ DB (là lúc ghi, muộn hơn lúc deploy nếu phải chạy lại).
+- **Không:** container thật sự đang chạy image đó. Kết quả health và smoke là lời khai của lệnh gọi. Người có `DATABASE_URL` có thể gõ lệnh tay sau khi gate đạt, và chủ DB có thể tắt trigger. Bảng này chưa nằm trong chuỗi niêm phong audit; sự kiện audit đi kèm thì có, khi `AUDIT_SEAL_ENABLED` bật.
 
 ---
 

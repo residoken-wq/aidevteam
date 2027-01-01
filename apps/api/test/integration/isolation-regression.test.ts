@@ -160,6 +160,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "run_events", orgCol: "org_id", hasUpdatedAt: false },
   { table: "docs_drafts", orgCol: "org_id", hasUpdatedAt: true },
   { table: "docs_publications", orgCol: "org_id", hasUpdatedAt: false },
+  { table: "deployment_records", orgCol: "org_id", hasUpdatedAt: false },
   { table: "audit_events", orgCol: "org_id", hasUpdatedAt: false },
 ];
 

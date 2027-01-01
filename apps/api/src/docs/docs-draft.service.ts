@@ -24,7 +24,7 @@ import {
   redact,
   redactDeep,
 } from "@aidevteam/contracts";
-import type { Pool, PoolClient } from "@aidevteam/db";
+import { findCurrentDeployment, type Pool, type PoolClient } from "@aidevteam/db";
 import {
   ForbiddenException,
   HttpException,
@@ -121,14 +121,29 @@ export interface DocsDeploymentQuery {
  */
 export type DocsDeploymentEvidenceSource = (
   query: DocsDeploymentQuery,
+  db: Pool | PoolClient,
 ) => Promise<DocPublishDeployed | null>;
 
 /**
- * The database has no trustworthy deployment record (P9-05C): deploy/release.sh writes nothing back, and
- * hotfix events and support_product_releases hold what a person typed in. So publishing stays refused with
- * `version_not_deployed` until the Owner chooses an evidence source.
+ * DEPLOY-REC-1: the newest deployment record of the project, written by deploy/release.sh after its health
+ * check and smoke. It must match the document's release exactly and still be current, so documents of a
+ * superseded or rolled back release stay refused. A skipped public smoke check is not a passed one.
  */
-const NO_DEPLOYMENT_EVIDENCE: DocsDeploymentEvidenceSource = async () => null;
+const deploymentRecordEvidence: DocsDeploymentEvidenceSource = async (query, db) => {
+  const current = await findCurrentDeployment(db, query.orgId, query.projectId);
+  if (
+    current === null ||
+    current.releaseVersion !== query.releaseVersion ||
+    current.targetSha !== query.targetSha ||
+    current.releaseManifestDigest !== query.releaseManifestDigest ||
+    current.health !== "passed" ||
+    current.smoke !== "passed" ||
+    current.publicSmoke !== "passed"
+  ) {
+    return null;
+  }
+  return { version: current.releaseVersion, target_sha: current.targetSha };
+};
 
 export interface DocsDraftServiceOptions {
   deploymentEvidence?: DocsDeploymentEvidenceSource;
@@ -328,7 +343,7 @@ export class DocsDraftService {
     this.secretResolverDeps = options.secretResolverDeps;
     this.maxUntrustedChars = options.maxUntrustedChars ?? DEFAULT_MAX_UNTRUSTED_CHARS;
     this.docsDir = resolveDocsDir(options.docsDir);
-    this.deploymentEvidence = options.deploymentEvidence ?? NO_DEPLOYMENT_EVIDENCE;
+    this.deploymentEvidence = options.deploymentEvidence ?? deploymentRecordEvidence;
   }
 
   async generateDraft(params: {
@@ -886,7 +901,7 @@ export class DocsDraftService {
         releaseVersion: row.release_version,
         targetSha: row.target_sha,
         releaseManifestDigest: manifest.release_manifest_digest,
-      }),
+      }, db),
     }).blocked;
   }
 
