@@ -2479,6 +2479,62 @@ export class SupportTicketsService {
           });
         }
 
+        // TICKET-REOPEN-1: If the ticket was previously verified fixed and subsequently reopened,
+        // re-confirming fixed requires a different, newer deployment record (higher seq).
+        const prevFixedBeforeReopenRes = await client.query<{
+          deployment_record_id: string;
+          deployment_seq: string | number;
+        }>(
+          `WITH latest_reopen AS (
+             SELECT ae.id, ae.occurred_at
+               FROM audit_events ae
+              WHERE ae.org_id = $1
+                AND ae.action = 'support_ticket.status_changed'
+                AND ae.target_type = 'support_ticket'
+                AND ae.target_id = $4
+                AND ae.metadata->>'from' = 'closed'
+                AND ae.metadata->>'to' = 'open'
+              ORDER BY ae.id DESC
+              LIMIT 1
+           )
+           SELECT v.deployment_record_id,
+                  d.seq AS deployment_seq
+             FROM latest_reopen reopen
+             JOIN support_ticket_fix_verifications v
+               ON v.org_id = $1
+              AND v.ticket_id = $2
+              AND v.project_id = $3
+              AND v.outcome = 'fixed'
+             JOIN deployment_records d
+               ON d.id = v.deployment_record_id
+              AND d.org_id = v.org_id
+              AND d.project_id = v.project_id
+             LEFT JOIN audit_events ae_fix
+               ON ae_fix.org_id = $1
+              AND ae_fix.action = 'support_ticket.fix_verified'
+              AND ae_fix.target_type = 'support_ticket'
+              AND ae_fix.target_id = $4
+              AND ae_fix.metadata->>'verificationId' = v.id::text
+            WHERE (
+              (ae_fix.id IS NOT NULL AND ae_fix.id < reopen.id)
+              OR (ae_fix.id IS NULL AND v.created_at <= reopen.occurred_at)
+            )
+            ORDER BY v.seq DESC
+            LIMIT 1`,
+          [orgId, row.id, row.project_id, row.id],
+        );
+        const prevFixedBeforeReopen = prevFixedBeforeReopenRes.rows[0];
+        if (
+          prevFixedBeforeReopen &&
+          (dep.id === prevFixedBeforeReopen.deployment_record_id ||
+            BigInt(dep.seq) <= BigInt(prevFixedBeforeReopen.deployment_seq))
+        ) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: "newer_deployment_required",
+          });
+        }
+
         const insRes = await client.query<{ id: string; seq: string | number; created_at: Date }>(
           `INSERT INTO support_ticket_fix_verifications
              (org_id, ticket_id, project_id, outcome, product_release_id, deployment_record_id, method, reason, created_by_user_id)

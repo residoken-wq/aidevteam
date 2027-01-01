@@ -35,6 +35,7 @@ describe("apiErrorMessage", () => {
     expect(apiErrorMessage(422, { message: "contract_not_approved" })).toBe(
       "Hợp đồng chưa được duyệt, không thể giao việc cho agent coding.",
     );
+    expect(apiErrorMessage(409, { message: "newer_deployment_required" })).toMatch(/mở lại.*bản deploy mới hơn/);
   });
 
   it("maps docs-draft errors (flag_disabled, model_pricing_missing, budget, transitions)", () => {

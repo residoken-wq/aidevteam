@@ -2824,7 +2824,8 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
   {
     method: "POST",
     path: "/support/products/{id}/tickets/{ticketId}/fix-verification",
-    summary: "Record a human post-deploy fix verification (fixed or not_fixed) on a bug ticket (org_admin or maintainer with task:write; append-only, audited)",
+    summary:
+      "Record a human post-deploy fix verification (fixed or not_fixed) on a bug ticket (org_admin or maintainer with task:write; append-only, audited; rejects fixed after reopen with 409 newer_deployment_required unless a newer deployment_records.seq is used)",
     permission: "support_ticket:read",
     request: SupportTicketFixVerificationCreateSchema,
     responses: {

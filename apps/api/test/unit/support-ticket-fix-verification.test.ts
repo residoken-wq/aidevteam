@@ -1,4 +1,4 @@
-import { ForbiddenException, UnprocessableEntityException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, UnprocessableEntityException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { SupportTicketsService } from "../../src/support/tickets/support-tickets.service";
 import { testConfig } from "../helpers";
@@ -139,6 +139,9 @@ describe("SupportTicketsService fix verification guards & transaction behavior (
         if (sql.includes("FROM deployment_records") && sql.includes("kind = 'withdrawn'")) {
           return { rows: [], rowCount: 0 };
         }
+        if (sql.includes("WITH latest_reopen AS")) {
+          return { rows: [], rowCount: 0 };
+        }
         if (sql.includes("INSERT INTO support_ticket_fix_verifications")) {
           return {
             rows: [{ id: VER_ID, seq: 1, created_at: new Date("2026-12-30T02:00:00.000Z") }],
@@ -209,5 +212,185 @@ describe("SupportTicketsService fix verification guards & transaction behavior (
     expect(executed[0]).toBe("BEGIN");
     expect(executed.some((s) => s.includes("FROM support_tickets") && s.includes("FOR UPDATE OF t"))).toBe(true);
     expect(executed).toContain("COMMIT");
+  });
+
+  it("rejects re-confirming fixed after reopen with 409 newer_deployment_required when deployment seq is not newer (TICKET-REOPEN-1)", async () => {
+    const executed: string[] = [];
+    const fakeClient = {
+      query: vi.fn(async (sql: string) => {
+        executed.push(sql);
+        if (sql === "BEGIN" || sql === "ROLLBACK") return { rows: [], rowCount: 0 };
+        if (sql.includes("FROM support_products")) return { rows: [{ id: PRODUCT_ID }], rowCount: 1 };
+        if (sql.includes("FROM support_tickets")) return { rows: [makeTicketRow("bug")], rowCount: 1 };
+        if (sql.includes("FROM projects")) {
+          return { rows: [{ id: PROJECT_ID, slug: "proj", archived_at: null }], rowCount: 1 };
+        }
+        if (sql.includes("FROM support_product_releases")) {
+          return {
+            rows: [
+              {
+                id: RELEASE_ID,
+                release_version: "1.2.3",
+                target_sha: "a".repeat(40),
+                release_manifest_digest: `sha256:${"b".repeat(64)}`,
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("AS older FROM deployment_records")) return { rows: [{ older: false }], rowCount: 1 };
+        if (sql.includes("FROM deployment_records") && sql.includes("kind = 'deployed'")) {
+          return {
+            rows: [
+              {
+                id: DEPLOY_ID,
+                seq: "10",
+                release_manifest_digest: `sha256:${"b".repeat(64)}`,
+                target_sha: "a".repeat(40),
+                deployed_at: new Date("2026-12-30T01:00:00.000Z"),
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("FROM deployment_records") && sql.includes("kind = 'withdrawn'")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("WITH latest_reopen AS")) {
+          return {
+            rows: [{ deployment_record_id: DEPLOY_ID, deployment_seq: "10" }],
+            rowCount: 1,
+          };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      }),
+      release: vi.fn(),
+    };
+    const fakePool = {
+      connect: vi.fn(async () => fakeClient),
+    } as unknown as ConstructorParameters<typeof SupportTicketsService>[0];
+    const service = new SupportTicketsService(fakePool, testConfig(), {} as never);
+
+    let caught: unknown;
+    try {
+      await service.recordFixVerification(
+        ORG_ID,
+        {
+          userId: USER_ID,
+          githubUserId: 900000001,
+          roles: ["maintainer"],
+          permissions: new Set(["support_ticket:read", "task:write"]),
+        },
+        PRODUCT_ID,
+        TICKET_ID,
+        { outcome: "fixed", product_release_id: RELEASE_ID, method: "uat" },
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException);
+    expect((caught as ConflictException).getResponse()).toMatchObject({
+      statusCode: 409,
+      message: "newer_deployment_required",
+    });
+    expect(executed.some((s) => s.includes("INSERT INTO support_ticket_fix_verifications"))).toBe(false);
+    expect(executed.some((s) => s.includes("INSERT INTO audit_events"))).toBe(false);
+    expect(executed).toContain("ROLLBACK");
+    expect(executed).not.toContain("COMMIT");
+  });
+
+  it("allows re-confirming fixed after reopen when deployment_records.seq is strictly newer and allows not_fixed unconditionally", async () => {
+    const newerDeployId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const fakeClient = {
+      query: vi.fn(async (sql: string) => {
+        if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [], rowCount: 0 };
+        if (sql.includes("FROM support_products")) return { rows: [{ id: PRODUCT_ID }], rowCount: 1 };
+        if (sql.includes("FROM support_tickets")) return { rows: [makeTicketRow("bug")], rowCount: 1 };
+        if (sql.includes("FROM projects")) {
+          return { rows: [{ id: PROJECT_ID, slug: "proj", archived_at: null }], rowCount: 1 };
+        }
+        if (sql.includes("FROM support_product_releases")) {
+          return {
+            rows: [
+              {
+                id: RELEASE_ID,
+                release_version: "1.2.4",
+                target_sha: "c".repeat(40),
+                release_manifest_digest: `sha256:${"d".repeat(64)}`,
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("AS older FROM deployment_records")) return { rows: [{ older: false }], rowCount: 1 };
+        if (sql.includes("FROM deployment_records") && sql.includes("kind = 'deployed'")) {
+          return {
+            rows: [
+              {
+                id: newerDeployId,
+                seq: "11",
+                release_manifest_digest: `sha256:${"d".repeat(64)}`,
+                target_sha: "c".repeat(40),
+                deployed_at: new Date("2026-12-30T02:00:00.000Z"),
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("FROM deployment_records") && sql.includes("kind = 'withdrawn'")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("WITH latest_reopen AS")) {
+          return {
+            rows: [{ deployment_record_id: DEPLOY_ID, deployment_seq: "10" }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("INSERT INTO support_ticket_fix_verifications")) {
+          return {
+            rows: [{ id: VER_ID, seq: 2, created_at: new Date("2026-12-30T03:00:00.000Z") }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes("INSERT INTO audit_events")) return { rows: [], rowCount: 1 };
+        throw new Error(`Unexpected SQL: ${sql}`);
+      }),
+      release: vi.fn(),
+    };
+    const fakePool = {
+      connect: vi.fn(async () => fakeClient),
+    } as unknown as ConstructorParameters<typeof SupportTicketsService>[0];
+    const service = new SupportTicketsService(fakePool, testConfig(), {} as never);
+
+    const fixedRes = await service.recordFixVerification(
+      ORG_ID,
+      {
+        userId: USER_ID,
+        githubUserId: 900000001,
+        roles: ["maintainer"],
+        permissions: new Set(["support_ticket:read", "task:write"]),
+      },
+      PRODUCT_ID,
+      TICKET_ID,
+      { outcome: "fixed", product_release_id: RELEASE_ID, method: "smoke" },
+    );
+    expect(fixedRes.effective).toBe(true);
+    expect(fixedRes.verification.deployment_record_id).toBe(newerDeployId);
+
+    const notFixedRes = await service.recordFixVerification(
+      ORG_ID,
+      {
+        userId: USER_ID,
+        githubUserId: 900000001,
+        roles: ["maintainer"],
+        permissions: new Set(["support_ticket:read", "task:write"]),
+      },
+      PRODUCT_ID,
+      TICKET_ID,
+      { outcome: "not_fixed", reason: "Vẫn tái hiện" },
+    );
+    expect(notFixedRes.effective).toBe(false);
+    expect(notFixedRes.invalid_reason).toBe("not_fixed");
   });
 });
