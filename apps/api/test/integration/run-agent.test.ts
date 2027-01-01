@@ -7,6 +7,7 @@ import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
 import type { AppConfig } from "../../src/config";
 import { SESSION_COOKIE } from "../../src/cookies";
+import { appendRunEvents } from "../../src/runs/run-agent.service";
 import { RunQueue } from "../../src/runs/run-queue.service";
 import { testConfig } from "../helpers";
 
@@ -329,7 +330,8 @@ describe("Worker API tool approvals (SDK-2a)", () => {
     const remote = await runningRun(orgA, projectA, remoteWorkerA, instanceA);
     const res = await requestApproval(remote).expect(409);
     expect(res.body.message).toBe("run_not_sdk_agent");
-    await postEvents(remote, [{ seq: 1, kind: "turn", payload: { turn: 1 } }]).expect(409);
+    // RUN-PROGRESS-1: a remote_coding run takes milestones only, never agent events.
+    await postEvents(remote, [{ seq: 1, kind: "turn", payload: { turn: 1 } }]).expect(422);
 
     const h = await runA();
     const wrongClaim = await requestApproval({ ...h, claimToken: "00000000-0000-4000-8000-000000000000" }).expect(409);
@@ -400,6 +402,90 @@ describe("User decisions and inbox (SDK-2a)", () => {
 
     await api().get("/tool-approvals").set("Cookie", asUser(VIEWER_A)).expect(403);
     await api().get("/tool-approvals").set("Cookie", asUser(MEMBER_A)).expect(403);
+  });
+});
+
+describe("Run milestones of remote_coding runs (RUN-PROGRESS-1)", () => {
+  const milestone = (seq: number, name = "repo_prepared") => ({ seq, kind: "turn", payload: { milestone: name } });
+  const rows = async (runId: string) => (await pool.query("SELECT 1 FROM run_events WHERE run_id = $1", [runId])).rowCount;
+  const remoteRun = () => runningRun(orgA, projectA, remoteWorkerA, instanceA);
+
+  it("stores fixed codes only, readable in the run's org and project with run:read", async () => {
+    const h = await remoteRun();
+    expect((await postEvents(h, [milestone(1), milestone(2, "agent_started")]).expect(200)).body.accepted).toBe(2);
+    expect((await postEvents(h, [milestone(2, "patch_ready")]).expect(200)).body).toEqual({ accepted: 0, duplicates: 1, truncated: 0 });
+    for (const bad of [
+      { seq: 3, kind: "assistant_text", payload: { text: "output" } },
+      { seq: 3, kind: "turn", payload: { milestone: "repo_prepared", text: "output" } },
+      milestone(3, "free text"),
+      milestone(1000),
+    ]) {
+      await postEvents(h, [bad]).expect(422);
+    }
+    const list = await api().get(`/runs/${h.runId}/events`).set("Cookie", asUser(VIEWER_A)).expect(200);
+    expect(list.body.workerType).toBe("remote_coding");
+    expect(list.body.items.map((e: { payload: unknown }) => e.payload)).toEqual([{ milestone: "repo_prepared" }, { milestone: "agent_started" }]);
+
+    await api().get(`/runs/${h.runId}/events`).expect(401);
+    await api().get(`/runs/${h.runId}/events`).set("Cookie", asUser(ADMIN_B)).expect(404);
+    const stream = await sse(ADMIN_B, h.runId);
+    expect(stream.status).toBe(404);
+    expect(stream.text).not.toContain("repo_prepared");
+    // MEMBER_A is assigned to projectA only.
+    await api().get(`/runs/${h.runId}/events`).set("Cookie", asUser(MEMBER_A)).expect(200);
+    const other = (
+      await pool.query<{ id: string }>("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'proj-progress-x', 'Proj X') RETURNING id", [orgA])
+    ).rows[0]!.id;
+    const hidden = await runningRun(orgA, other, remoteWorkerA, instanceA);
+    await postEvents(hidden, [milestone(1)]).expect(200);
+    await api().get(`/runs/${hidden.runId}/events`).set("Cookie", asUser(MEMBER_A)).expect(404);
+  });
+
+  it("works with SDK_AGENT_ENABLED off, which still hides sdk_agent runs", async () => {
+    const post = (h: Held) =>
+      request(disabledApp.getHttpServer())
+        .post(`/worker-api/v1/runs/${h.runId}/events`)
+        .set(worker())
+        .send({ instanceId: h.instanceId, claimToken: h.claimToken, events: [milestone(1)] });
+    await post(await remoteRun()).expect(200);
+    const sdk = await runA();
+    await post(sdk).expect(404);
+    expect(await rows(sdk.runId)).toBe(0);
+  });
+
+  it("another org's credential or instance, or a wrong claim token, writes nothing", async () => {
+    const h = await remoteRun();
+    const denied = await auditCount("worker_api.cross_org_denied");
+    await postEvents({ ...h, instanceId: instanceB }, [milestone(1)], WORKER_TOKEN_B).expect(404);
+    await postEvents({ ...h, instanceId: instanceB }, [milestone(1)]).expect(404);
+    expect(await auditCount("worker_api.cross_org_denied")).toBe(denied + 2);
+    await postEvents({ ...h, claimToken: "00000000-0000-4000-8000-000000000000" }, [milestone(1)]).expect(409);
+    expect(await rows(h.runId)).toBe(0);
+  });
+
+  it.each(["CANCELLED", "FAILED", "SUCCEEDED", "INTERRUPTED"])("writes nothing once the run is %s", async (status) => {
+    const h = await remoteRun();
+    await pool.query("UPDATE agent_runs SET status = $2, finished_at = now() WHERE id = $1", [h.runId, status]);
+    await postEvents(h, [milestone(1)]).expect(409);
+    expect(await rows(h.runId)).toBe(0);
+  });
+
+  it("a cancel that commits while the milestone is being written wins", async () => {
+    const h = await remoteRun();
+    const held = { runId: h.runId, orgId: orgA, instanceId: h.instanceId, claimToken: h.claimToken };
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE agent_runs SET status = 'CANCELLED', finished_at = now() WHERE id = $1", [h.runId]);
+      // The uncommitted cancel is invisible to the checks before the insert; the insert itself has to wait for it.
+      const write = appendRunEvents(pool, held, [{ seq: 1, kind: "turn", payload: { milestone: "repo_prepared" } }]).catch((e: unknown) => e);
+      await new Promise((r) => setTimeout(r, 300));
+      await client.query("COMMIT");
+      expect(await write).toMatchObject({ status: 409 });
+    } finally {
+      client.release();
+    }
+    expect(await rows(h.runId)).toBe(0);
   });
 });
 

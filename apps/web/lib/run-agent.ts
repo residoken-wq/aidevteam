@@ -1,8 +1,12 @@
 import {
   RunEventCostPayloadSchema,
   RunEventTurnPayloadSchema,
+  RunMilestonePayloadSchema,
+  RUN_MILESTONE_EVENT_KIND,
   type RunEvent,
   type RunEventKind,
+  type RunMilestone,
+  type RunMilestonePayload,
   type RunToolApproval,
   type ToolApprovalStatus,
 } from "@aidevteam/contracts";
@@ -21,6 +25,34 @@ export const EVENT_KIND_LABELS: Record<RunEventKind, string> = {
   turn: "Lượt",
   finished: "Kết thúc",
 };
+
+/** RUN-PROGRESS-1: fixed text of each remote_coding milestone. */
+export const MILESTONE_LABELS: Record<RunMilestone, string> = {
+  repo_prepared: "Đã chuẩn bị repo",
+  agent_started: "Agent bắt đầu viết patch",
+  patch_ready: "Patch đã sẵn sàng (đã commit trên branch của lượt chạy)",
+  tests_started: "Bắt đầu chạy test",
+  tests_finished: "Test đã chạy xong",
+  push_done: "Đã push branch của lượt chạy",
+};
+
+/** The milestone carried by an event, or null for an ordinary agent event. */
+export function eventMilestone(event: RunEvent): RunMilestonePayload | null {
+  if (event.kind !== RUN_MILESTONE_EVENT_KIND) return null;
+  const m = RunMilestonePayloadSchema.safeParse(event.payload);
+  return m.success ? m.data : null;
+}
+
+export function eventLabel(event: RunEvent): string {
+  return eventMilestone(event) ? "Tiến trình" : (EVENT_KIND_LABELS[event.kind] ?? event.kind);
+}
+
+function milestoneText(m: RunMilestonePayload): string {
+  if (m.milestone !== "tests_finished") return MILESTONE_LABELS[m.milestone];
+  return m.exitCode === null
+    ? "Test dừng mà không có mã thoát (quá giờ hoặc lỗi sandbox)"
+    : `${MILESTONE_LABELS.tests_finished}, mã thoát ${m.exitCode}`;
+}
 
 export const APPROVAL_STATUS_LABELS: Record<ToolApprovalStatus, string> = {
   pending: "Chờ duyệt",
@@ -54,6 +86,8 @@ const PREVIEW_MAX = 300;
 
 /** One-line text preview of an event payload (already redacted by the api); never rendered as HTML. */
 export function eventPreview(event: RunEvent): string {
+  const milestone = eventMilestone(event);
+  if (milestone) return milestoneText(milestone);
   const p = event.payload;
   const pick = (...keys: string[]) => {
     for (const k of keys) {

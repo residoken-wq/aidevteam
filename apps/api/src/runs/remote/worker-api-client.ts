@@ -179,12 +179,15 @@ export class WorkerApiClient {
   appendRunEvents(
     held: HeldRunRef,
     events: { seq: number; kind: RunEventKind; payload: Record<string, unknown> }[],
+    signal?: AbortSignal,
   ): Promise<WorkerApiRunEventsResponse> {
     return this.post(
       `runs/${uuid(held.runId)}/events`,
       { ...heldBody(held), events },
       WorkerApiRunEventsResponseSchema,
       200,
+      this.timeoutMs,
+      signal,
     );
   }
 
