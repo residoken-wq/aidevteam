@@ -72,6 +72,8 @@ const CONFLICTS: Record<string, string> = {
   ticket_hotfix_already_linked: "Ticket này đã gắn với một hotfix khác. Vui lòng gỡ liên kết cũ trước khi gắn hotfix mới.",
   deployment_withdrawn: "Bản ghi deploy của phiên bản này đã bị rút lại (withdrawn).",
   older_release_deployed: "Bản đang chạy là phiên bản cũ hơn phiên bản này, nên không thể xác nhận đã sửa.",
+  newer_deployment_required:
+    "Ticket đã được mở lại sau khi xác nhận đã sửa, nên cần một bản deploy mới hơn lần xác nhận trước mới được xác nhận lại.",
   draft_changed: "Bản nháp phản hồi vừa thay đổi do trạng thái hoặc xác nhận của ticket thay đổi. Vui lòng kiểm tra lại bản nháp mới trước khi gửi.",
   connector_not_configured: "Connector Sentry chưa được cấu hình cho môi trường này.",
   connector_disabled: "Connector Sentry đang tắt trên môi trường này.",

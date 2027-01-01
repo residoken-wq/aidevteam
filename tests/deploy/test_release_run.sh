@@ -28,6 +28,8 @@ EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED
 EXPECTED_MIGRATION=0048|fake_table
 NOT_BEFORE=$NB
 REMOTE_WORKERS=1
+APPROVAL_MODE=${STATE_MODE:-manual}
+PUBLIC_SMOKE=${STATE_SMOKE:-skipped}
 PREPARED_AT=2026-12-20T06:00:00Z
 EOS
   : > "$CALLS"
@@ -51,7 +53,7 @@ out="$(FAKE_NOW=$((NB_EPOCH - 15 * 60)) run_release)"; rc=$?
 expect "happy path" 0 "$rc" "$out" "OK   D1 running: api notifier web worker" "OK   D1 images are $VERSION" \
   "OK   D1 policy_loaded version=1.0.4" "OK   D1 worker started" "OK   D2 health 200" "OK   D3 support gateway off (404)" \
   "OK   D3 worker-api 401" "OK   D5 0048|fake_table" "OK   D4 1 remote worker(s)" "result=OK" "STEP 3 DONE: $VERSION released"
-grep -qF -- "--release-env $ETC/release-$VERSION.env --approval-ref $APPROVAL --manual-approval --skip-public-smoke --manifest $SRC/docs/releases/9.9/manifest.json" "$CALLS" \
+grep -qF -- "--release-env $ETC/release-$VERSION.env --approval-ref $APPROVAL --manifest $SRC/docs/releases/9.9/manifest.json --manual-approval --skip-public-smoke" "$CALLS" \
   && pass "release.sh called with manual approval + manifest" || fail "release.sh arguments wrong"
 grep -q "deploy.sh --rollback" "$CALLS" && fail "rolled back by itself" || pass "no automatic rollback"
 
@@ -148,5 +150,42 @@ expect "D1 missing policy_loaded fails" 1 "$rc" "$out" "FAIL D1 no policy_loaded
 reset_vps
 out="$(FAKE_API_OLD_LOG="policy_loaded version=1.0.2" FAKE_API_LOG="listening on 3001" FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
 expect "D1 ignores policy_loaded from before StartedAt" 1 "$rc" "$out" "FAIL D1 no policy_loaded line in api log"
+
+# ---------- REL-GATE-1: gate mode ----------
+reset_gate() {
+  STATE_MODE=gate STATE_SMOKE=required reset_vps
+  printf 'GATE_ORG=conix\nGATE_PROJECT=aidevteam\nMANIFEST_DIGEST=%s\nTARGET_SHA=%s\nPIPELINE_RUN_ID=7001\n' "$DIGEST" "$TARGET_SHA" >> "$ETC/release-$VERSION.env"
+}
+not_released() { grep -q "^release.sh" "$CALLS" && fail "$1: release.sh ran" || pass "$1: release.sh not run"; }
+
+# 16. happy path
+reset_gate
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "gate mode releases" 0 "$rc" "$out" "OK   C0b receipt recorded for comment 1001" "OK   C2 gate passed" "OK   C2 deployment recorded" "STEP 3 DONE: $VERSION released"
+grep "^release.sh" "$CALLS" | grep -qE -- "--manual-approval|--skip-public-smoke" && fail "gate mode passed an opt-out to release.sh" || pass "gate mode passes no opt-out"
+grep -qF "source_comment_id = 1001 AND environment = 'production' AND decision = 'approved' AND release_manifest_digest = '$DIGEST'" "$CALLS" \
+  && pass "receipt tied to the comment and the digest" || fail "receipt query is not tied to comment and digest"
+
+# 17. no receipt, or the app rejected the comment: nothing changes
+reset_gate
+out="$(FAKE_RECEIPTS=0 FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "no receipt stops" 1 "$rc" "$out" "STOP C0b no receipt for comment 1001 (verification: comment not received)"; not_released "no receipt"
+reset_gate
+out="$(FAKE_RECEIPTS=0 FAKE_VERIFICATION=rejected:comment_edited FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "rejected comment stops" 1 "$rc" "$out" "STOP C0b the app did not accept comment 1001 (rejected:comment_edited)"; not_released "rejected comment"
+
+# 18. deployment record not written: reported, never rolled back or released again
+reset_gate
+out="$(FAKE_RECORD='FAILED (exit=3)' FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "missing deployment record reported" 1 "$rc" "$out" "FAIL C2 deployment record not written" "WITH 1 FAILED CHECK(S)"
+[ "$(grep -c "^release.sh" "$CALLS")" = 1 ] && ! grep -q -- "--rollback" "$CALLS" && pass "released once, no rollback" || fail "released again or rolled back"
+
+# 19. state written by an older release-prepare.sh, or with an unknown mode
+reset_gate; sed -i '/^APPROVAL_MODE=/d' "$STATE/$VERSION.state"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "state without approval mode stops" 1 "$rc" "$out" "STOP missing APPROVAL_MODE in state file: rerun release-prepare.sh"; not_released "old state"
+reset_gate; sed -i 's/^APPROVAL_MODE=.*/APPROVAL_MODE=none/' "$STATE/$VERSION.state"
+out="$(FAKE_NOW=$NB_EPOCH run_release)"; rc=$?
+expect "unknown approval mode stops" 1 "$rc" "$out" "STOP invalid APPROVAL_MODE"; not_released "unknown mode"
 
 finish

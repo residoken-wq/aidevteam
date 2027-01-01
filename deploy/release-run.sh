@@ -21,6 +21,8 @@ API_URL="${RELEASE_API_URL:-http://127.0.0.1:3001}"
 EXPECTED_SERVICES="${RELEASE_EXPECTED_SERVICES:-api notifier web worker}"
 HEARTBEAT_TRIES="${RELEASE_HEARTBEAT_TRIES:-18}"
 HEARTBEAT_SLEEP="${RELEASE_HEARTBEAT_SLEEP:-10}"
+RECEIPT_TRIES="${RELEASE_RECEIPT_TRIES:-12}"
+RECEIPT_SLEEP="${RELEASE_RECEIPT_SLEEP:-10}"
 EARLY_SECONDS=900
 
 APPROVAL_RE='^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+#issuecomment-[0-9]+$'
@@ -61,16 +63,28 @@ while IFS= read -r line; do
   [ -n "$line" ] || continue
   [[ "$line" =~ ^([A-Z0-9_]+)=(.*)$ ]] || stop "invalid line in state file"
   case "${BASH_REMATCH[1]}" in
-    VERSION|MANIFEST_DIGEST|MANIFEST_FILE|MANIFEST_SHA256|RELEASE_SH_SHA256|TARGET_SHA|API_IMAGE|WEB_IMAGE|RELEASE_ENV|EXPECTED_FLAGS|EXPECTED_MIGRATION|NOT_BEFORE|REMOTE_WORKERS|PREPARED_AT)
+    VERSION|MANIFEST_DIGEST|MANIFEST_FILE|MANIFEST_SHA256|RELEASE_SH_SHA256|TARGET_SHA|API_IMAGE|WEB_IMAGE|RELEASE_ENV|EXPECTED_FLAGS|EXPECTED_MIGRATION|NOT_BEFORE|REMOTE_WORKERS|APPROVAL_MODE|PUBLIC_SMOKE|PREPARED_AT)
       S[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}" ;;
     *) stop "unknown key in state file: ${BASH_REMATCH[1]}" ;;
   esac
 done <<< "$RAW"
 [ "${S[VERSION]:-}" = "$VERSION" ] || stop "state file is for another version"
 [[ "${S[API_IMAGE]:-}" =~ $API_IMAGE_RE && "${S[WEB_IMAGE]:-}" =~ $WEB_IMAGE_RE ]] || stop "invalid images in state file"
-for k in MANIFEST_DIGEST MANIFEST_FILE MANIFEST_SHA256 RELEASE_SH_SHA256 RELEASE_ENV EXPECTED_MIGRATION NOT_BEFORE REMOTE_WORKERS; do
-  [ -n "${S[$k]:-}" ] || stop "missing $k in state file"
+for k in MANIFEST_DIGEST MANIFEST_FILE MANIFEST_SHA256 RELEASE_SH_SHA256 RELEASE_ENV EXPECTED_MIGRATION NOT_BEFORE REMOTE_WORKERS APPROVAL_MODE PUBLIC_SMOKE; do
+  [ -n "${S[$k]:-}" ] || stop "missing $k in state file: rerun release-prepare.sh"
 done
+[[ "${S[MANIFEST_DIGEST]}" =~ ^sha256:[0-9a-f]{64}$ ]] || stop "invalid MANIFEST_DIGEST in state file"
+RELEASE_ARGS=(--release-env "${S[RELEASE_ENV]}" --approval-ref "$APPROVAL_REF" --manifest "${S[MANIFEST_FILE]}")
+case "${S[APPROVAL_MODE]}" in
+  gate) ;;
+  manual) RELEASE_ARGS+=(--manual-approval) ;;
+  *) stop "invalid APPROVAL_MODE in state file" ;;
+esac
+case "${S[PUBLIC_SMOKE]}" in
+  required) ;;
+  skipped) RELEASE_ARGS+=(--skip-public-smoke) ;;
+  *) stop "invalid PUBLIC_SMOKE in state file" ;;
+esac
 [[ "${S[RELEASE_ENV]}" =~ $ABS_PATH_RE && "${S[RELEASE_ENV]}" != *..* ]] || stop "invalid RELEASE_ENV in state file"
 
 # Read-only psql as root with PGHOST/PGUSER/PGDATABASE/PGPASSFILE from the release-env (the same settings
@@ -117,23 +131,48 @@ LONG_TX="$(q "SELECT count(*) FROM pg_stat_activity WHERE datname = current_data
 [ "$LONG_TX" -eq 0 ] || stop "C0 $LONG_TX transaction(s) open for more than 5 seconds (a backup?). Nothing was changed: wait for them to end, then run step 3 again"
 ok "C0 no long transaction"
 
+# ---------- C0b: the app has verified this very comment ----------
+if [ "${S[APPROVAL_MODE]}" = gate ]; then
+  COMMENT_ID="${APPROVAL_REF##*-}" # digits only, see APPROVAL_RE
+  echo "== C0b approval receipt (up to $((RECEIPT_TRIES * RECEIPT_SLEEP))s)"
+  for _ in $(seq 1 "$RECEIPT_TRIES"); do
+    N="$(q "SELECT count(*) FROM release_approvals WHERE source_comment_id = $COMMENT_ID AND environment = 'production' AND decision = 'approved' AND release_manifest_digest = '${S[MANIFEST_DIGEST]}';")" || stop "C0b psql failed"
+    [ "$N" = 0 ] || break
+    SEEN="$(q "SELECT state || ':' || coalesce(reason, '') FROM release_approval_verifications WHERE comment_id = $COMMENT_ID;")" || stop "C0b psql failed"
+    case "$SEEN" in
+      rejected:*|failed:*) stop "C0b the app did not accept comment $COMMENT_ID ($SEEN). Nothing was changed" ;;
+    esac
+    sleep "$RECEIPT_SLEEP"
+  done
+  [ "$N" = 1 ] || stop "C0b no receipt for comment $COMMENT_ID (verification: ${SEEN:-comment not received}). Nothing was changed: check the webhook and worker (docs/operations/GATE_ENABLEMENT.md), then run step 3 again"
+  ok "C0b receipt recorded for comment $COMMENT_ID"
+fi
+
 # ---------- C1: release ----------
 START="$(date +%s)"
 echo "== C1 release.sh (step 3/8 lists enabled flags; type yes only if they are: ${S[EXPECTED_FLAGS]:-none})"
-sudo "$DEPLOY_DIR/release.sh" --release-env "${S[RELEASE_ENV]}" --approval-ref "$APPROVAL_REF" \
-  --manual-approval --skip-public-smoke --manifest "${S[MANIFEST_FILE]}"
+sudo "$DEPLOY_DIR/release.sh" "${RELEASE_ARGS[@]}"
 RC=$?
 EV="$(sudo sh -c 'ls -1d "$1"/evidence/*/ 2>/dev/null | tail -n 1' sh "$DEPLOY_DIR")"
 if [ "$RC" -ne 0 ]; then
   echo "release.sh exit $RC. Collecting evidence (read-only):"
   sudo "$DEPLOY_DIR/collect-evidence.sh" || true
-  stop "C1 release.sh exit $RC. Steps 1-4: production unchanged. Step 5 (migrate): containers unchanged, but each migration commits on its own, so check the last row of schema_migrations. Step 6: deploy.sh already rolled back. Step 7: new release is running; the Owner decides on rollback (deploy.sh --rollback)."
+  stop "C1 release.sh exit $RC. Steps 1-4: production unchanged. Step 5 (migrate): containers unchanged, but each migration commits on its own, so check the last row of schema_migrations. Step 6: deploy.sh already rolled back. Step 7: new release is running; the Owner decides on rollback (docs/operations/ROLLBACK_WITH_DB_RESTORE.md)."
 fi
 
 echo "== C2 evidence"
 if [ -n "$EV" ] && sudo test -f "${EV}summary.txt"; then
   echo "     ${EV}summary.txt"
-  sudo cat "${EV}summary.txt"
+  SUMMARY="$(sudo cat "${EV}summary.txt")"
+  printf '%s\n' "$SUMMARY"
+  if [ "${S[APPROVAL_MODE]}" = gate ]; then
+    if printf '%s\n' "$SUMMARY" | grep -qE '^gate: pass receipt='; then ok "C2 gate passed"; else bad "C2 summary has no gate receipt"; fi
+    if printf '%s\n' "$SUMMARY" | grep -qE '^deployment_record: (recorded|already_recorded) id='; then
+      ok "C2 deployment recorded"
+    else
+      bad "C2 deployment record not written: run only the retry command printed above, do not release again or roll back for this"
+    fi
+  fi
 else
   bad "C2 summary.txt not found under $DEPLOY_DIR/evidence"
 fi
@@ -210,5 +249,5 @@ if [ "$FAILS" -eq 0 ]; then
   echo "STEP 3 DONE: $VERSION released, every post-deploy check OK. Next: UAT in the browser, then /approve-uat ${S[MANIFEST_DIGEST]} on the manifest PR."
   exit 0
 fi
-echo "STEP 3 DONE WITH $FAILS FAILED CHECK(S). No automatic rollback: the Owner decides (deploy.sh --rollback)."
+echo "STEP 3 DONE WITH $FAILS FAILED CHECK(S). No automatic rollback: the Owner decides (docs/operations/ROLLBACK_WITH_DB_RESTORE.md)."
 exit 1

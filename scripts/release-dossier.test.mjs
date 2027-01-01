@@ -805,8 +805,8 @@ describe("release-dossier 3-step operator commands (OPS-23)", () => {
 ## 7. Kế hoạch rollback
 
 1. Backup DB trước khi migrate bằng /opt/aidevteam/backup.sh và ghi checksum.
-2. Nếu health check fail khi deploy, deploy.sh tự quay về release.prev.env.
-3. Rollback chủ động về ${PREV_SHA} (api: CHƯA CẤU HÌNH; web: CHƯA CẤU HÌNH): sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/health/ready
+2. Nếu health check fail khi deploy, deploy.sh tự quay container về release.prev.env; DB vẫn ở migration mới, Owner quyết định tiếp theo mục 3.
+3. Rollback chủ động về ${PREV_SHA} (api: CHƯA CẤU HÌNH; web: CHƯA CẤU HÌNH): theo docs/operations/ROLLBACK_WITH_DB_RESTORE.md (dừng ghi, khôi phục backup trước migrate vào DB rỗng, trỏ app sang DB đó, rồi chạy lại image cũ).
 4. Không chạy migrate down trên production; nếu lỗi dữ liệu, khôi phục backup bằng restore.sh vào DB rỗng.
 
 ## 8. Digest của manifest
@@ -821,8 +821,8 @@ ${digest}
     // P10-05B only appends section 9.
     assert.equal(mdText.slice(0, expectedLegacyMd.length), expectedLegacyMd);
     assert.match(mdText.slice(expectedLegacyMd.length), /^\n## 9\. Go\/No-Go/);
-    // Exact bytes produced by the script before P10-05B for this input.
-    assert.equal(crypto.createHash("sha256").update(jsonRaw).digest("hex"), "f0f68bbee4fd843644c62753afa5ee12ae449cb97e0b7db48819c1cd320ee130");
+    // Exact bytes for this input; last changed by the rollback plan text in REL-GATE-1.
+    assert.equal(crypto.createHash("sha256").update(jsonRaw).digest("hex"), "e23d522e5f5e94adacab9d2fd31c5bff3ae22b06802738197f0de0a2777fa1c8");
   });
 });
 
