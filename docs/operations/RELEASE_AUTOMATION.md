@@ -91,6 +91,10 @@ Khi truyền đủ 4 tham số tuỳ chọn cho `pnpm release:dossier` (`--windo
 d=$(mktemp -d) && git clone --depth 1 https://github.com/residoken-wq/aidevteam.git "$d" && sudo install -o root -g root -m 755 "$d/deploy/release-prepare.sh" "$d/deploy/release-run.sh" /opt/aidevteam/
 ```
 
+**Chế độ duyệt.** Mặc định là **gate**: bước 3 chỉ deploy khi app đang chạy đã tự xác minh comment của Owner và ghi biên nhận. Cấu hình một lần theo `GATE_ENABLEMENT.md`. Bước 1 phải chạy trong **ngày release** vì train chỉ mở được đúng ngày. `--manual-approval` (không gate, không có bản ghi deploy) và `--skip-public-smoke` chỉ dùng khi Owner quyết định rõ cho lần đó.
+
+**Khi nâng từ bản script trước REL-GATE-1:** cài lại 2 script bằng lệnh "Lần đầu" ở trên trước khi chạy bước 1. Bản cũ vẫn chạy chế độ duyệt tay.
+
 **Bước 1: chuẩn bị** (user vận hành, **không** chạy bằng `sudo`, script tự gọi `sudo`; không đổi gì đang chạy):
 
 ```bash
@@ -106,11 +110,16 @@ Script dừng ở mục sai đầu tiên với dòng `STOP …`. Các mục ki�
 | A1 | Clone `main`, so SHA-256 `manifest.json` và `release.sh`; đọc version, `target_sha`, image, migrations từ `manifest.json` (cần `python3` hoặc `node`); kiểm tra `--not-before` khớp một khung trong `release_train.execution_windows_local` và `early_deploy_tolerance_minutes * 60` khớp `EARLY_SECONDS` trong `deploy/release-run.sh` trước mọi thay đổi trên VPS |
 | A2 | Cài `release.sh` (giữ bản cũ `release.sh.before-<version>`), cài `release-prepare.sh`/`release-run.sh`; script deploy khác (`deploy.sh`, `compose.yaml`, `smoke.sh`, `backup.sh`, `restore.sh`, `collect-evidence.sh`) khác repo thì dừng, trừ khi truyền `--install-changed-scripts` (giữ bản cũ `<file>.before-<version>`) |
 | A3 | Tạo `/etc/aidevteam/release-<version>.env` từ file bản trước, thay `API_IMAGE`/`WEB_IMAGE`; quyền `root:root 600` |
+| A3 (gate) | Xoá 5 khoá gate chép từ bản trước. Cần `PUBLIC_URL=https://…`, trừ khi có `--skip-public-smoke` |
 | A4 | `docker pull` 2 image |
 | A5 | Tên cờ đang bật trong `app.env` (chỉ in tên) phải đúng `--expected-flags` |
+| A5 (gate) | Bốn cờ `GITHUB_WEBHOOK_ENABLED`, `GITHUB_SYNC_ENABLED`, `NOTIFICATION_EMAIL_ENABLED`, `RELEASE_APPROVAL_VERIFY_ENABLED` phải bật; thiếu thì comment duyệt không thành biên nhận |
 | A6 | Migration hiện tại phải nhỏ hơn migration đầu tiên của manifest; ghi migration mong đợi sau release; PostgreSQL phải từ 14 trở lên (`server_version_num` ≥ 140000, migration 0065 cần) |
-| A7 | `release.sh --dry-run --manifest`: có `Manifest OK`, `MANUAL APPROVAL MODE`, tới `[8/8]`, không có `ERROR` |
+| A6b (gate) | Project đã liên kết với repo GitHub |
+| A6c | Chạy `smoke.sh` với `PUBLIC_URL` trên bản **đang chạy** (chỉ GET). Trượt ở đây thì sau deploy cũng trượt, nên dừng trước |
+| A7 | `release.sh --dry-run --manifest`: có `Manifest OK`, `MANUAL APPROVAL MODE`, tới `[8/8]`, không có `ERROR`. Luôn chạy thử ở chế độ duyệt tay vì lúc này chưa có biên nhận |
 | A8 | Đăng ký manifest bằng image api **đang chạy**; digest phải bằng `--manifest-digest` |
+| A8b (gate) | Mở train của khung và gắn manifest (chạy lại không mở thêm), ghi 5 khoá gate vào release-env, rồi chạy thử `release gate` bằng image **mới**. Chỉ chấp nhận hai lý do từ chối: `approval:no_approval` và `deploy_before_train_window`; lý do khác thì dừng |
 | A9 | Không còn lượt chạy `remote_coding` `QUEUED`/`RUNNING`; đếm worker hoạt động (heartbeat < 15 phút) |
 
 Truy vấn DB (A6, A9, C0, D4, D5) chạy bằng `root` với `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE` lấy từ file release-env (cùng thiết lập `backup.sh` dùng) và `psql -w` nên không bao giờ hỏi mật khẩu; script chỉ truyền đường dẫn file mật khẩu, không mở file. Release-env thiếu 3 khoá đầu thì dừng ở A3. Mã nguồn clone vào `/tmp/aidevteam-src-<X.Y>` (thư mục riêng theo release, thuộc user vận hành); nếu thư mục mặc định này do `root` để lại từ lần trước thì script xoá bằng `sudo` (chỉ đúng đường dẫn đó).
@@ -133,10 +142,12 @@ Claude đối chiếu qua GitHub API (tác giả ID `228839459`, digest, comment
 
 - Kiểm tra lại SHA-256 `manifest.json` và `release.sh` so với bước 1; khác thì dừng.
 - C0: dừng khi có giao dịch DB mở quá 5 giây (ví dụ một `pg_dump`), vì migration sẽ chờ nó và chặn mọi thao tác ghi phía sau. Chưa có gì thay đổi; chờ xong rồi chạy lại bước 3. Nếu user DB không phải superuser, kiểm tra này chỉ thấy phiên của chính user đó.
-- Gọi `release.sh --manual-approval --skip-public-smoke --manifest …`. Ở bước 3/8, `release.sh` in tên cờ đang bật và hỏi `yes`: gõ `yes` chỉ khi đúng danh sách cờ của bước 1.
+- C0b (gate): chờ tối đa 2 phút cho tới khi app đã ghi biên nhận đúng comment trong `--approval-ref` và đúng digest. App từ chối comment hoặc không nhận được thì dừng, chưa có gì thay đổi.
+- Gọi `release.sh --manifest …`, ở chế độ gate và có smoke công khai. `--manual-approval`, `--skip-public-smoke` chỉ được truyền khi đã chọn ở bước 1. Ở bước 3/8, `release.sh` in tên cờ đang bật và hỏi `yes`: gõ `yes` chỉ khi đúng danh sách cờ của bước 1.
 - `release.sh` lỗi: tự chạy `collect-evidence.sh` (chỉ đọc) rồi dừng. **Không** tự rollback.
 - Thành công: in `summary.txt` của thư mục bằng chứng, rồi kiểm tra D1 (4 service `running`, image đúng, `policy_loaded` đọc từ toàn bộ log container `api` hiện tại kể từ `.State.StartedAt` bằng `docker compose logs --since`, không giới hạn số dòng cuối, `worker started`), D2 (health `200` + 5 header bảo mật), D3 (gateway `404` khi tắt; Worker API `401` khi bật `WORKER_API_ENABLED`, `404` khi tắt), D5 (migration đúng mong đợi), D4 (worker từ xa gửi heartbeat trong 3 phút, chỉ khi có worker từ xa).
-- Exit `0` khi mọi mục OK; `1` khi dừng hoặc có mục `FAIL` (Owner quyết định rollback bằng `deploy.sh --rollback`).
+- Exit `0` khi mọi mục OK; `1` khi dừng hoặc có mục `FAIL` (Owner quyết định rollback theo `ROLLBACK_WITH_DB_RESTORE.md`).
+- C2 (gate): `summary.txt` phải có biên nhận gate và `deployment_record: recorded`. Không ghi được bản ghi thì chỉ chạy lại lệnh ghi mà `release.sh` in ra; không deploy lại, không rollback vì lỗi này.
 
 Sau bước 3: UAT trên trình duyệt theo `UAT_CHECKLIST.md` của release, rồi Owner comment `/approve-uat sha256:<digest>`. Gửi Claude toàn bộ output bước 1 và bước 3 để soạn `POST_RELEASE_REPORT.md` và `APPROVAL_RECORD.md` (`pnpm release:report`). Khi niêm phong audit đã bật, gửi kèm dòng neo từ `admin audit seal head` để truyền qua `--audit-anchor` (`AUDIT_SEAL.md` §3).
 
@@ -144,6 +155,7 @@ Kiểm thử tự động (không cần Docker, DB hay mạng):
 
 ```bash
 bash tests/deploy/test_release_prepare.sh
+bash tests/deploy/test_release_prepare_gate.sh
 bash tests/deploy/test_release_run.sh
 ```
 
@@ -210,7 +222,7 @@ bash tests/deploy/test_release.sh
 
 Bảng `deployment_records` (migration `0067_deployment_records`) chỉ ghi thêm: trigger chặn UPDATE, DELETE và TRUNCATE. Hai chức năng dùng bảng này: xuất bản tài liệu (`DOC_ARTIFACTS.md` §0) và thông báo "đã sửa" cho ticket CSKH (`SUPPORT_STATUS_FEEDBACK.md` §6). Quên `withdraw` sau khi rollback tay thì cả hai vẫn coi bản đã gỡ là đang chạy.
 
-> **Quy trình 3 bước hiện chưa ghi bản ghi nào.** `release-run.sh` gọi `release.sh --manual-approval`, chế độ này không có biên nhận gate. Bản ghi chỉ xuất hiện khi `release.sh` chạy với đủ 5 khoá gate. Chuyển `release-run.sh` sang chế độ gate là quyết định của Owner.
+> Từ REL-GATE-1 (Owner quyết định 01/01/2027), quy trình 3 bước mặc định chạy chế độ gate nên có ghi bản ghi. Release chạy với `--manual-approval` không ghi; khi đó phải `withdraw` bản ghi cũ nếu có.
 
 #### Lệnh
 
