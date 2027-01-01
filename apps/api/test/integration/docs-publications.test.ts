@@ -472,6 +472,42 @@ describe("Docs publications (P9-05C)", { timeout: 60_000 }, () => {
       expect((await post(id, "publish", "publisher", {}, plain)).body).toMatchObject({ state: "PUBLISHED" });
     });
 
+    it("refuses publishing when the deployment is withdrawn while the publish waits for the project lock", async () => {
+      const id = await insertDraft();
+      await review(id);
+      await deploy(MANIFEST);
+
+      const withdrawing = await pool.connect();
+      try {
+        await withdrawing.query("BEGIN");
+        await withdrawing.query("SELECT 1 FROM projects WHERE id = $1 FOR NO KEY UPDATE", [projectId]);
+        await withdrawing.query(
+          `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)
+           VALUES ($1, $2, 'withdrawn', 'rollback', 900000404)`,
+          [orgId, projectId],
+        );
+        const publishing = post(id, "publish", "publisher", {}, plain).then((r) => r);
+        await expect
+          .poll(
+            async () =>
+              (
+                await pool.query(
+                  `SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM projects%'`,
+                )
+              ).rowCount,
+            { timeout: 10_000 },
+          )
+          .toBe(1);
+        await withdrawing.query("COMMIT");
+        expect((await publishing).status).toBe(409);
+      } finally {
+        await withdrawing.query("ROLLBACK");
+        withdrawing.release();
+      }
+      expect(await stateOf(id)).toBe("REVIEWED");
+    });
+
     it("does not accept the same version and SHA under another manifest, or a record of another org or project", async () => {
       const id = await insertDraft();
       await review(id);

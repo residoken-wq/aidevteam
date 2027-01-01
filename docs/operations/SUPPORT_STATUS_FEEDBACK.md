@@ -114,10 +114,12 @@
   - `outcome = 'fixed'` bắt buộc đủ `product_release_id`, `deployment_record_id`, `method` (`uat | smoke | user_confirmed`); `outcome = 'not_fixed'` để 3 cột này `null` và tuỳ chọn `reason` (đã redact, tối đa 500 ký tự). Thời điểm xác nhận do DB ghi (`now()`), không nhận từ client.
 - **Hết hiệu lực (fail-closed):** Xác nhận `fixed` mất hiệu lực ngay khi:
   1. Có dòng `deployment_records` `kind = 'withdrawn'` của project với `seq` lớn hơn `deployment_record_id` gắn với xác nhận; hoặc
-  2. Có quyết định mới hơn là `not_fixed`; hoặc
-  3. Ticket được mở lại từ `closed` sang `open` (`changeTicketStatus` tự ghi thêm dòng `not_fixed` trong cùng transaction).
+  2. Bản deploy mới nhất có phiên bản **thấp hơn** bản đã xác nhận (quay về bản cũ qua gate, không có dòng `withdrawn`), lý do `older_release_deployed`; hoặc
+  3. Có quyết định mới hơn là `not_fixed`; hoặc
+  4. Ticket được mở lại từ `closed` sang `open` (`changeTicketStatus` tự ghi thêm dòng `not_fixed` trong cùng transaction).
   - Nếu có release mới hơn được deploy nhưng bản deploy gắn với xác nhận chưa bị `withdrawn`, xác nhận cũ vẫn còn hiệu lực.
+  - **Giới hạn:** chỉ so số phiên bản. Hotfix có số cao hơn nhưng dựng từ nền cũ, không chứa bản sửa, vẫn được coi là còn hiệu lực; người vận hành phải ghi `not_fixed`.
 - **Endpoint & khoá giao dịch:**
   - `GET /support/products/:id/tickets/:ticketId/fix-verification`: trả về quyết định mới nhất, trạng thái còn hiệu lực và danh sách release đủ điều kiện (tối đa 20, mới nhất trước).
-  - `POST /support/products/:id/tickets/:ticketId/fix-verification` (body `.strict()`, quyền `support_ticket:read` + `task:write`, kiểm tra CSRF Origin & project scope, khoá ticket `FOR UPDATE`): release không thuộc ticket → `404`; thiếu bản ghi deploy/digest → `422 release_not_deployed`; đã `withdrawn` → `409 deployment_withdrawn`; ticket không phải `bug` → `422 ticket_not_a_bug`. Audit `support_ticket.fix_verified` / `support_ticket.fix_rejected` cùng transaction (chỉ ghi ID, không chép nội dung).
+  - `POST /support/products/:id/tickets/:ticketId/fix-verification` (body `.strict()`, quyền `support_ticket:read` + `task:write`, kiểm tra CSRF Origin & project scope, khoá ticket `FOR UPDATE`): release không thuộc ticket → `404`; thiếu bản ghi deploy/digest → `422 release_not_deployed`; đã `withdrawn` → `409 deployment_withdrawn`; bản đang chạy cũ hơn → `409 older_release_deployed`; ticket không phải `bug` → `422 ticket_not_a_bug`. Audit `support_ticket.fix_verified` / `support_ticket.fix_rejected` cùng transaction (chỉ ghi ID, không chép nội dung).
   - Cả `GET .../status-feedback` và `POST .../status-feedback/publish` đều đọc lại trạng thái ticket và bằng chứng trong transaction khoá `FOR UPDATE` trên ticket. Widget (`/support/embed/*`) không thấy dữ liệu xác nhận.
