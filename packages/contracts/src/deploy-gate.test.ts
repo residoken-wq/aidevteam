@@ -144,6 +144,7 @@ function makeInput(overrides: Partial<EvaluateDeployGateInput> = {}): EvaluateDe
       ],
     },
     receipts: [makeReceipt()],
+    receiptChecks: { deployedReceiptIds: [], allowlistedApproverIds: [APPROVER_ID] },
     train: makeTrain(),
     hotfix: null,
     manifestId: MANIFEST_ID,
@@ -577,6 +578,7 @@ describe("evaluateDeployGate (P6-08)", () => {
         ],
       },
       receipts: [makeReceipt({ release_manifest_digest: d104, decided_at: decidedAt })],
+      receiptChecks: { deployedReceiptIds: [], allowlistedApproverIds: [APPROVER_ID] },
       train: makeTrain({ trainDate: "2026-12-28", trainWindow: "09:00" }),
       hotfix: null,
       manifestId: MANIFEST_ID,
@@ -685,6 +687,7 @@ describe("evaluateDeployGate (P6-08)", () => {
           ],
         },
         receipts: [makeReceipt({ release_manifest_digest: hf104Digest, decided_at: decidedAt })],
+        receiptChecks: { deployedReceiptIds: [], allowlistedApproverIds: [APPROVER_ID] },
         train: null,
         hotfix: makeHotfix(),
         manifestId: MANIFEST_ID,
@@ -719,5 +722,19 @@ describe("evaluateDeployGate (P6-08)", () => {
       ok: false,
       reasons: ["approval:policy_version_mismatch", "policy_version_mismatch"],
     });
+  });
+
+  it("refuses a receipt already used for a completed deployment and a receipt whose approver left the allowlist (GATE-FIX-1)", () => {
+    const allowlistedApproverIds = [APPROVER_ID];
+    expect(
+      evaluateDeployGate(
+        makeInput({ receiptChecks: { deployedReceiptIds: [RECEIPT_ID], allowlistedApproverIds } }),
+      ),
+    ).toEqual({ ok: false, reasons: ["approval:receipt_already_deployed"] });
+    expect(
+      evaluateDeployGate(
+        makeInput({ receiptChecks: { deployedReceiptIds: [], allowlistedApproverIds: [] } }),
+      ),
+    ).toEqual({ ok: false, reasons: ["approval:approver_not_in_allowlist"] });
   });
 });

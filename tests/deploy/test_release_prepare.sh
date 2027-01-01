@@ -4,21 +4,6 @@ set -uo pipefail
 . "$(dirname "$0")/lib_release_steps.sh"
 SCRIPT="$ROOT/deploy/release-prepare.sh"
 
-reset_vps() {
-  rm -rf "$STATE"/* "$ETC/release-$VERSION.env" "$OPT"/*.before-* "$OPT/evidence" "$OPT/release-run.sh"
-  printf '#!/usr/bin/env bash\necho old release.sh\n' > "$OPT/release.sh"
-  for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh compose.yaml; do cp "$REPO/deploy/$f" "$OPT/$f"; done
-  cp "$ROOT/policies/approval-policy.yaml" "$REPO/policies/approval-policy.yaml"
-  cp "$ROOT/deploy/release-run.sh" "$REPO/deploy/release-run.sh"
-  : > "$CALLS"
-}
-run_prepare() {
-  bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json --manifest-sha256 "${M_SHA:-$MANIFEST_SHA}" \
-    --release-sh-sha256 "$RELEASE_SH_SHA" --manifest-digest "$DIGEST" \
-    --expected-flags "${FLAGS:-WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED}" --prev-env "$ETC/release-9.8.env" \
-    --not-before "${NB:-2026-12-20 09:00}" --github-user-id 1001 "$@" 2>&1
-}
-
 # 1. happy path
 reset_vps
 out="$(run_prepare)"; rc=$?
@@ -26,7 +11,7 @@ expect "happy path" 0 "$rc" "$out" "OK   A1 checksums" "OK   A5 CLAUDE_MANAGER_E
   "expected after release 0048|fake_table" "OK   A7 dry-run" "/approve-production $DIGEST"
 st="$(cat "$STATE/$VERSION.state" 2>/dev/null)"
 for line in "VERSION=$VERSION" "MANIFEST_DIGEST=$DIGEST" "API_IMAGE=$API" "WEB_IMAGE=$WEB" "EXPECTED_MIGRATION=0048|fake_table" \
-  "EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" "NOT_BEFORE=2026-12-20 09:00" "REMOTE_WORKERS=1" "RELEASE_SH_SHA256=$RELEASE_SH_SHA"; do
+  "EXPECTED_FLAGS=CLAUDE_MANAGER_ENABLED,WORKER_API_ENABLED" "NOT_BEFORE=2026-12-20 09:00" "REMOTE_WORKERS=1" "RELEASE_SH_SHA256=$RELEASE_SH_SHA" "APPROVAL_MODE=manual" "PUBLIC_SMOKE=skipped"; do
   printf '%s\n' "$st" | grep -qxF "$line" && pass "state has $line" || fail "state lacks $line"
 done
 grep -qxF "API_IMAGE=$API" "$ETC/release-$VERSION.env" && grep -qxF "WEB_IMAGE=$WEB" "$ETC/release-$VERSION.env" \
@@ -141,14 +126,14 @@ printf 'API_IMAGE=%s\nWEB_IMAGE=%s\n' "$OLD_API" "$OLD_API" > "$ETC/release-nopg
 out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-nopg.env" \
-  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 --manual-approval --skip-public-smoke 2>&1)"; rc=$?
 expect "release-env without PG keys stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
 reset_vps
 printf 'API_IMAGE=%s\nWEB_IMAGE=%s\nPGHOST=bad host;rm\nPGUSER=aidevteam\nPGDATABASE=aidevteam\n' "$OLD_API" "$OLD_API" > "$ETC/release-badpg.env"
 out="$(bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9/manifest.json" | cut -d" " -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-badpg.env" \
-  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 --manual-approval --skip-public-smoke 2>&1)"; rc=$?
 expect "invalid PGHOST stops" 1 "$rc" "$out" "STOP A3" "needs valid PGHOST"
 
 # 12. patch release folder docs/releases/X.Y.Z/ is accepted (0.9.1 next to 0.9 of 0.9.0)
@@ -157,7 +142,7 @@ rm -rf "$REPO/docs/releases/9.9.1"; cp -r "$REPO/docs/releases/9.9" "$REPO/docs/
 out="$(M_SHA="$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" bash "$SCRIPT" --manifest-path docs/releases/9.9.1/manifest.json \
   --manifest-sha256 "$(sha256sum "$REPO/docs/releases/9.9.1/manifest.json" | cut -d' ' -f1)" --release-sh-sha256 "$RELEASE_SH_SHA" \
   --manifest-digest "$DIGEST" --expected-flags WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED --prev-env "$ETC/release-9.8.env" \
-  --not-before "2026-12-20 09:00" --github-user-id 1001 2>&1)"; rc=$?
+  --not-before "2026-12-20 09:00" --github-user-id 1001 --manual-approval --skip-public-smoke 2>&1)"; rc=$?
 expect "patch release folder accepted" 0 "$rc" "$out" "OK   A1 checksums" "/approve-production $DIGEST"
 rm -rf "$REPO/docs/releases/9.9.1"
 for p in docs/releases/9.9.1.1/manifest.json docs/releases/9/manifest.json docs/releases/9.9.x/manifest.json docs/releases/9.9.1/../manifest.json; do

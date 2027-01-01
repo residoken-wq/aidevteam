@@ -31,6 +31,7 @@ cat > "$REPO/docs/releases/9.9/manifest.json" <<EOF
   "kind": "release_train",
   "target_sha": "$TARGET_SHA",
   "images": [{"name": "api", "ref": "$API"}, {"name": "web", "ref": "$WEB"}],
+  "pipeline_runs": [{"workflow": "build-image", "run_id": "7002"}, {"workflow": "ci", "run_id": "7001"}],
   "migrations": ["0047_fake_first", "0048_fake_table"]
 }
 EOF
@@ -42,17 +43,29 @@ printf 'release.sh %s\n' "$*" >> "$FAKE_CALL_LOG"
 dry=0; for a in "$@"; do [ "$a" = --dry-run ] && dry=1; done
 echo "Preflight OK (project=aidevteam, deploy_dir=$DEPLOY_DIR)"
 echo "Manifest OK (release_version=${FAKE_MANIFEST_VERSION}, target_sha=${FAKE_TARGET_SHA})"
-echo "MANUAL APPROVAL MODE: gate not run (policy phase 1)"
+manual=0; for a in "$@"; do [ "$a" = --manual-approval ] && manual=1; done
+env_file="$2"
+# Like the real script: gate keys and --manual-approval exclude each other.
+keys="$(grep -cE '^(GATE_ORG|GATE_PROJECT|MANIFEST_DIGEST|TARGET_SHA|PIPELINE_RUN_ID)=' "$env_file")"
+if [ "$manual" = 1 ]; then
+  [ "$keys" = 0 ] || { echo "ERROR: --manual-approval cannot be used when gate keys are configured"; exit 2; }
+  echo "MANUAL APPROVAL MODE: gate not run (policy phase 1)"; gate="gate: manual"
+else
+  [ "$keys" = 5 ] || { echo "ERROR: gate keys missing in release-env"; exit 2; }
+  gate="gate: pass receipt=11111111-1111-4111-8111-111111111111"
+fi
 if [ "$dry" = 1 ]; then echo "==> [8/8] Summary"; exit "${FAKE_DRYRUN_RC:-0}"; fi
 [ "${FAKE_RELEASE_RC:-0}" = 0 ] || exit "$FAKE_RELEASE_RC"
 mkdir -p "$DEPLOY_DIR/evidence/20261220T070000Z"
-echo "result=OK" > "$DEPLOY_DIR/evidence/20261220T070000Z/summary.txt"
+printf 'result=OK\n%s\ndeployment_record: %s\n' "$gate" "${FAKE_RECORD:-recorded id=22222222-2222-4222-8222-222222222222}" \
+  > "$DEPLOY_DIR/evidence/20261220T070000Z/summary.txt"
 printf 'IMAGE_API=%s\nIMAGE_WEB=%s\n' "${FAKE_NEW_IMAGE_API}" "${FAKE_NEW_IMAGE_WEB}" > "$DEPLOY_DIR/release.env"
 echo "==> [8/8] Summary"
 EOF
 for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh; do
   printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >> "$FAKE_CALL_LOG"\n' "$f" > "$REPO/deploy/$f"
 done
+echo 'exit "${FAKE_SMOKE_RC:-0}"' >> "$REPO/deploy/smoke.sh"
 echo "services: {}" > "$REPO/deploy/compose.yaml"
 cp "$ROOT/deploy/release-prepare.sh" "$ROOT/deploy/release-run.sh" "$REPO/deploy/"
 cp "$ROOT/policies/approval-policy.yaml" "$REPO/policies/approval-policy.yaml"
@@ -108,7 +121,17 @@ stub docker <<'EOF'
 printf 'docker %s\n' "$*" >> "$FAKE_CALL_LOG"
 case "$1" in
   pull) exit "${FAKE_PULL_RC:-0}" ;;
-  run) echo "${FAKE_ADMIN_OUT:-}"; exit "${FAKE_ADMIN_RC:-0}" ;;
+  run)
+    case "$*" in
+      *" release train list "*) [ ! -s "$FAKE_TRAIN" ] || cat "$FAKE_TRAIN"; exit 0 ;;
+      *" release train open "*)
+        [ "${FAKE_OPEN_RC:-0}" = 0 ] || { echo "refused: train_daily_limit_exceeded"; exit 1; }
+        echo "train=t1 date=2026-12-20 state=open manifest=none window=09:00 opened_by=1001 created_at=x" > "$FAKE_TRAIN"; exit 0 ;;
+      *" release train attach "*)
+        echo "train=t1 date=2026-12-20 state=manifest_attached manifest=$FAKE_DIGEST window=09:00 opened_by=1001 created_at=x" > "$FAKE_TRAIN"; exit 0 ;;
+      *" release gate "*) echo "${FAKE_GATE_OUT:-gate=refused reasons=approval:no_approval,deploy_before_train_window}"; exit "${FAKE_GATE_RC:-1}" ;;
+    esac
+    echo "${FAKE_ADMIN_OUT:-}"; exit "${FAKE_ADMIN_RC:-0}" ;;
   inspect)
     echo "${FAKE_API_STARTED_AT:-2026-12-20T07:00:00.123456789Z}"
     exit 0
@@ -160,6 +183,9 @@ sql="${@: -1}"
 case "$sql" in
   *server_version_num*) echo "${FAKE_PG_NUM:-160004}" ;;
   *pg_stat_activity*) echo "${FAKE_LONG_TX:-0}" ;;
+  *project_repositories*) echo "${FAKE_LINKED:-1}" ;;
+  *release_approval_verifications*) echo "${FAKE_VERIFICATION:-}" ;;
+  *release_approvals*) printf 'receipt-query %s\n' "$sql" >> "$FAKE_CALL_LOG"; echo "${FAKE_RECEIPTS:-1}" ;;
   *schema_migrations*) echo "${FAKE_MIG:-0046|fake_previous}" ;;
   *agent_runs*) echo "${FAKE_INFLIGHT:-0}" ;;
   *"15 minutes"*) echo "${FAKE_ACTIVE_WORKERS:-1}" ;;
@@ -185,6 +211,7 @@ EOF
 export PATH="$BIN:$PATH"
 export DEPLOY_DIR="$OPT" AIDEVTEAM_ETC_DIR="$ETC" RELEASE_STATE_DIR="$STATE" RELEASE_FILE_OWNER=root RELEASE_SRC_PREFIX="$TMP/aidevteam-src"
 export FAKE_REPO="$REPO" FAKE_CALL_LOG="$CALLS" FAKE_MANIFEST_VERSION="$VERSION" FAKE_TARGET_SHA="$TARGET_SHA"
+export FAKE_TRAIN="$TMP/train.txt" FAKE_DIGEST="$DIGEST" RELEASE_RECEIPT_TRIES=2 RELEASE_RECEIPT_SLEEP=0
 export FAKE_NEW_IMAGE_API="$API" FAKE_NEW_IMAGE_WEB="$WEB"
 export FAKE_ADMIN_OUT="digest=$DIGEST target_sha=$TARGET_SHA created"
 export RELEASE_RUN_ALLOW_NO_TTY=1 RELEASE_HEARTBEAT_TRIES=2 RELEASE_HEARTBEAT_SLEEP=0
@@ -202,6 +229,22 @@ expect() { # expect <name> <want_rc> <got_rc> <out> [must_contain]...
   pass "$name"
 }
 finish() { echo "passed=$PASS failed=$FAIL"; [ "$FAIL" -eq 0 ]; }
+
+# For the release-prepare.sh tests, which set SCRIPT. MODE="" runs the default (gate) mode.
+reset_vps() {
+  rm -rf "$STATE"/* "$ETC/release-$VERSION.env" "$OPT"/*.before-* "$OPT/evidence" "$OPT/release-run.sh"
+  printf '#!/usr/bin/env bash\necho old release.sh\n' > "$OPT/release.sh"
+  for f in deploy.sh smoke.sh backup.sh restore.sh collect-evidence.sh compose.yaml; do cp "$REPO/deploy/$f" "$OPT/$f"; done
+  cp "$ROOT/policies/approval-policy.yaml" "$REPO/policies/approval-policy.yaml"
+  cp "$ROOT/deploy/release-run.sh" "$REPO/deploy/release-run.sh"
+  : > "$CALLS"; rm -f "$FAKE_TRAIN"
+}
+run_prepare() {
+  bash "$SCRIPT" --manifest-path docs/releases/9.9/manifest.json --manifest-sha256 "${M_SHA:-$MANIFEST_SHA}" \
+    --release-sh-sha256 "$RELEASE_SH_SHA" --manifest-digest "$DIGEST" \
+    --expected-flags "${FLAGS:-WORKER_API_ENABLED,CLAUDE_MANAGER_ENABLED}" --prev-env "$ETC/release-9.8.env" \
+    --not-before "${NB:-2026-12-20 09:00}" --github-user-id 1001 ${MODE---manual-approval --skip-public-smoke} "$@" 2>&1
+}
 
 # Make python3 unusable to exercise the node fallback (also hides the Windows Store alias).
 hide_python() { printf '#!/usr/bin/env bash\nexit 1\n' > "$BIN/python3"; chmod +x "$BIN/python3"; }

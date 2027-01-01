@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  SUPPORT_FIX_VERIFICATION_CONFLICT_CODES,
   SUPPORT_FIX_VERIFICATION_ELIGIBLE_RELEASES_LIMIT,
   SUPPORT_FIX_VERIFICATION_REASON_MAX_CHARS,
   SupportTicketFixVerificationCreateResponseSchema,
@@ -110,5 +111,6 @@ describe("support-ticket-fix-verification contracts (TICKET-FIXED-1)", () => {
       requiresHuman: true,
     });
     expect(postRes.requiresHuman).toBe(true);
+    expect(SUPPORT_FIX_VERIFICATION_CONFLICT_CODES).toContain("newer_deployment_required");
   });
 });

@@ -606,8 +606,8 @@ function buildRollbackPlan(prevSha, prevImages) {
   const webText = prevImages?.web ?? "CHƯA CẤU HÌNH";
   return [
     `1. Backup DB trước khi migrate bằng /opt/aidevteam/backup.sh và ghi checksum.`,
-    `2. Nếu health check fail khi deploy, deploy.sh tự quay về release.prev.env.`,
-    `3. Rollback chủ động về ${prevSha} (api: ${apiText}; web: ${webText}): sudo /opt/aidevteam/deploy.sh --rollback --health-url http://127.0.0.1:3001/health/ready`,
+    `2. Nếu health check fail khi deploy, deploy.sh tự quay container về release.prev.env; DB vẫn ở migration mới, Owner quyết định tiếp theo mục 3.`,
+    `3. Rollback chủ động về ${prevSha} (api: ${apiText}; web: ${webText}): theo docs/operations/ROLLBACK_WITH_DB_RESTORE.md (dừng ghi, khôi phục backup trước migrate vào DB rỗng, trỏ app sang DB đó, rồi chạy lại image cũ).`,
     `4. Không chạy migrate down trên production; nếu lỗi dữ liệu, khôi phục backup bằng restore.sh vào DB rỗng.`,
   ].join("\n");
 }
