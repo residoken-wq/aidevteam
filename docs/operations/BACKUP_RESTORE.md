@@ -88,15 +88,19 @@ tail -5 /var/log/aidevteam-backup.log
 
 Luôn restore vào **database mới, rỗng** rồi kiểm tra, không restore đè.
 
+DB mới phải thuộc role của app (`<app-role>`, trên production là `aidevteam`), và `restore.sh` phải chạy bằng đúng role đó. `restore.sh` không giữ chủ sở hữu: chạy bằng tài khoản admin thì admin sở hữu mọi bảng và app bị `permission denied`.
+
 ```bash
-createdb -h <db-host> -U <admin-user> aidevteam_restore
+createdb -h <db-host> -U <admin-user> -O <app-role> aidevteam_restore
 ```
 
 ```bash
-env PGHOST=<db-host> PGUSER=<admin-user> /opt/aidevteam/restore.sh --file /var/backups/aidevteam/aidevteam-<UTC>.dump --target-db aidevteam_restore --yes
+env PGHOST=<db-host> PGUSER=<app-role> /opt/aidevteam/restore.sh --file /var/backups/aidevteam/aidevteam-<UTC>.dump --target-db aidevteam_restore --yes
 ```
 
 `restore.sh` từ chối khi: checksum không khớp, target không rỗng, thiếu `--yes`, tên target không hợp lệ. Restore chạy trong một transaction, lỗi giữa chừng thì target vẫn rỗng.
+
+Quay lui một bản release bằng backup trước migrate: làm theo [ROLLBACK_WITH_DB_RESTORE.md](./ROLLBACK_WITH_DB_RESTORE.md).
 
 **Đối chiếu neo audit** trước khi bật lại worker, nếu đã có lô niêm phong: [AUDIT_SEAL.md](./AUDIT_SEAL.md) §3.4.
 
