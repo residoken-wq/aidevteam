@@ -3,13 +3,11 @@
 > **Trạng thái:** `DRAFT — CHỜ OWNER CHỐT PHẠM VI` · Người soạn: AI Agent (không phải người duyệt).
 > **Phiên bản release kế tiếp:** `CHƯA CẤU HÌNH` (Owner chưa chốt số version, khung giờ, `target_sha`, digest).
 > **Mốc production hiện tại:** Release `0.16.1`, `target_sha` `2cbc5daaf5aed90440b522fadd153d759e8b4fd8` (migration tới `0064`).
-> **Phạm vi đối chiếu:** `git log --merges --first-parent 2cbc5daa..HEAD` và các commit tiếp nối trên nhánh `ai/REL-NEXT-1-uat-scope`.
+> **Phạm vi đối chiếu:** các PR merge vào `main` sau `2cbc5daa`, từ #499 tới #536.
 
 ---
 
 ## 1. Bảng các PR / merge từ `2cbc5daa` tới `HEAD`
-
-### 1.1 Các merge commit trên đường chính (`git log --merges --first-parent 2cbc5daa..HEAD`)
 
 | # | Merge / PR | Commit | Nhánh / Task ID | Người dùng (hoặc người vận hành) thấy gì khác |
 |---|---|---|---|---|
@@ -36,19 +34,23 @@
 | 21 | PR #520 | `f37846d2` | `P10-05B-dossier-go-no-go` | Không đổi giao diện; `pnpm release:dossier` tự chấm bảng kiểm Go/No-Go vào mục §9 của hồ sơ release cho người duyệt tham khảo. |
 | 22 | PR #521 | `8224290e` | `TICKET-STATUS-1-close-reopen` | Trên `/support/:slug/tickets/:ticketId`, `org_admin` và `maintainer` đổi được trạng thái ticket (`Mở` ↔ `Đã phân loại` ↔ `Đã đóng`) kèm lý do bắt buộc (5–500 ký tự) và hộp thoại xác nhận khi đóng. |
 | 23 | PR #512 | `fc4aace2` | `GOV-1231C-closeout-decisions` | Không đổi giao diện hay API; chốt một số quyết định kỹ thuật về niêm phong audit và backlog. |
-| 24 | Nhánh hợp nhất | `6b08ba6e` | `TICKET-SLA-1-deadlines` | Danh sách và chi tiết ticket CSKH hiển thị huy hiệu trạng thái SLA 24/7 (`Chưa có SEV nên chưa tính SLA`, `Đúng hạn`, `Sắp đến hạn`, `Quá hạn`, `Đã dừng (đã đóng)`) kèm hạn giờ `Asia/Ho_Chi_Minh`. |
-| 25 | Nhánh hợp nhất | `ec8ea081` | `DEPLOY-REC-1` + `P9-05C` | Operator có bản ghi `deployment_records` khi chạy `release.sh` chế độ gate và file neo audit đi kèm backup; người dùng ở `/projects/:slug/docs-drafts/:id` thấy **Digest nội dung**, bị chặn tự rà soát/xuất bản, và chỉ `org_admin` xuất bản được khi đã có bản ghi deploy. |
-| 26 | Nhánh hợp nhất | `77a58ccc` | `TICKET-HOTFIX-1` + `TICKET-FIXED-1` | Hợp nhất nhánh gắn hotfix vào nhánh xác nhận đã sửa (chi tiết hành vi người dùng ở bảng 1.2 bên dưới). |
+| 24 | PR #522 | | `RUN-CANCEL-2` | Trang `/runs/:id` hiện các bước chính của lượt chạy `remote_coding` theo thời gian; khi huỷ hoặc worker bị dừng, container của `sdk_agent` được dọn. |
+| 25 | PR #523 | | `P1-08F` | Không đổi giao diện; backup xuất thêm file neo niêm phong audit và `release:report` nhận `--audit-anchor` (chỉ có tác dụng khi bật niêm phong). |
+| 26 | PR #524 | | `P9-05C` | `/projects/:slug/docs-drafts/:id` hiện **Digest nội dung**; tác giả không tự rà soát hay xuất bản; chỉ `org_admin` xuất bản và chỉ khi có bản ghi deploy. |
+| 27 | PR #525 | | `TICKET-SLA-1` | Danh sách và chi tiết ticket hiện trạng thái SLA 24/7 và hạn theo giờ `Asia/Ho_Chi_Minh`. |
+| 28 | PR #526 | | `GOV-1231D` | Không đổi giao diện hay API; cập nhật bảng lệnh, ghi chú RBAC và quyết định. |
+| 29 | PR #527 | | `DEPLOY-REC-1` | Operator có bản ghi `deployment_records` khi `release.sh` chạy chế độ gate, và các lệnh `admin release deployment record/withdraw/list`. |
+| 30 | PR #528 | | `TICKET-HOTFIX-1` | `org_admin` và `maintainer` gắn hoặc gỡ ticket `SEV1`/`SEV2` chưa đóng với một hotfix đã mở. |
+| 31 | PR #529 | | `TICKET-FIXED-1` | Ticket loại `Lỗi (bug)` có khối **Xác nhận đã sửa**, mở khoá thông báo "đã sửa" khi có bản ghi deploy và người xác nhận. |
+| 32 | PR #530 | | `P8-03B` | Khi bật `SUPPORT_ANSWER_ENABLED`, ticket có khối **Gợi ý trả lời từ tài liệu** kèm trích dẫn (mặc định tắt). |
+| 33 | PR #531 | | `P2-05B` | `/agents` có **Lịch sử cấu hình**; `/runs/:id` hiện phiên bản cấu hình agent đã dùng. |
+| 34 | PR #532 | | `P4-01B` | Không đổi giao diện hay API; kiểm tra thông tin adapter Claude/Gemini lúc khởi động. |
+| 35 | PR #533 | | `STACK-FIX-1` | Xác nhận "đã sửa" hết hiệu lực khi production quay về phiên bản cũ hơn; tin gửi sau khi đóng ticket không làm SLA đổi sang trễ. |
+| 36 | PR #534 | | `P2-05C` | Lượt chạy đang chạy dùng đúng cấu hình agent đã ghi lúc bắt đầu, kể cả khi agent bị sửa giữa chừng. |
+| 37 | PR #535 | | `CI-MONTH-1` | Không đổi giao diện hay API; sửa một test hỏng khi sang năm 2027. |
+| 38 | PR #536 | | `OPS-PGCHECK-1` | Script release dừng khi PostgreSQL dưới 14 hoặc khi đang có giao dịch dài. |
 
-### 1.2 Các commit tiếp nối trên nhánh tới `HEAD` (`77a58ccc..HEAD` và phần nằm trong nhánh trước đó)
-
-| Commit | Task ID | Người dùng (hoặc người vận hành) thấy gì khác |
-|---|---|---|
-| `e52befe6` | `TICKET-HOTFIX-1` | Trên danh sách và chi tiết ticket (`/support/:slug/tickets/:ticketId`), `org_admin` và `maintainer` gắn hoặc gỡ ticket chưa đóng đã chốt `SEV1`/`SEV2` với một hotfix đã mở (`INC-YYYYMMDD-NNN`). |
-| `76e6907c`..`605180e7` | `TICKET-FIXED-1` | Trên chi tiết ticket loại `Lỗi (bug)`, thêm khối **Xác nhận đã sửa** cho phép chọn phiên bản đã deploy (theo `deployment_records`) và cách kiểm để mở khoá bản nháp thông báo `"đã sửa"`, hoặc đánh dấu **Chưa sửa xong**. |
-| `48d2a1c8`..`43d9a7fa` | `P8-03B` | Khi bật `SUPPORT_ANSWER_ENABLED=true`, chi tiết ticket hiện khối **Gợi ý trả lời từ tài liệu** giúp `org_admin`/`maintainer` soạn gợi ý văn bản thuần kèm trích dẫn tài liệu KB đã duyệt (mặc định tắt). |
-| `61d7c808`..`0cdd1371` | `P2-05B` | Trang `/agents` có bảng **Lịch sử cấu hình** (`v1`, `v2`, …) theo dõi các thay đổi cấu hình agent, và `/runs/:id` hiển thị trường **Cấu hình agent** tại thời điểm chạy. |
-| `b4eadcce`..`5633337e` | `STACK-FIX-1` | Nếu bản deploy mới nhất là phiên bản cũ hơn bản đã xác nhận (rollback qua gate), xác nhận `"đã sửa"` ở phiên bản cao hơn tự hết hiệu lực và không cho xác nhận lại bản cao hơn đó. |
+> Các dòng từ #522 trở đi được ghi theo số PR. Mã commit lấy từ `manifest.json` khi chốt `target_sha`.
 
 ---
 
@@ -81,6 +83,8 @@ Release `0.16.1` dừng ở migration `0064`. Release kế tiếp chạy thêm *
 ---
 
 ## 4. Việc người vận hành phải làm
+
+Đọc trước [UPGRADE_REHEARSAL.md](UPGRADE_REHEARSAL.md): kết quả diễn tập migration, kiểm tra trước giờ deploy và cách quay lui.
 
 1. **Cài/cập nhật thủ công `deploy/backup-offsite-encrypt.sh` trên VPS:** Danh sách `OTHER_SCRIPTS` trong [`deploy/release-prepare.sh`](../../../deploy/release-prepare.sh) chỉ so sánh và cài `deploy.sh`, `compose.yaml`, `smoke.sh`, `backup.sh`, `restore.sh`, `collect-evidence.sh` — **không tự cài `backup-offsite-encrypt.sh`**. Khi script này đổi (ví dụ `P1-08F` mã hoá thêm file neo `.anchor.jsonl`), người vận hành phải chép bản mới lên VPS và kiểm tra lại `age --help` (`-R`, `-o`) theo [BACKUP_OFFSITE.md](../../operations/BACKUP_OFFSITE.md).
 2. **Cập nhật `deploy/windows/pull-offsite-backup.ps1` trên Máy 1 (Windows):** Nếu sử dụng neo niêm phong audit (`P1-08F`), cập nhật script kéo offsite trên Máy 1 để kéo thêm các file `.anchor.jsonl.age`.
