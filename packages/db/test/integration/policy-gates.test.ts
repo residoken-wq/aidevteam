@@ -14,12 +14,18 @@ import {
   advanceHotfix,
   attachHotfixManifest,
   attachReleaseTrainManifest,
+  checkReleaseEligibility,
   createOrg,
   createReleaseManifest,
   openHotfix,
   openReleaseTrain,
 } from "../../src/admin";
 import { addToAllowlist, removeFromAllowlist } from "../../src/allowlist";
+import {
+  recordDeployment,
+  withdrawDeployment,
+  type DeploymentRecordArgs,
+} from "../../src/deployment-records";
 import { migrateUp } from "../../src/migrate";
 import { resetSchema, testPool } from "./helpers";
 
@@ -572,29 +578,76 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
     expect(Number(trainRows.rows[0]!.count)).toBe(1);
   });
 
-  it("[G7] running CLI release gate twice with identical manifest/receipt passes both times (read-only gate; no replay lock)", async () => {
-    const policyPath = writeTempPolicy("g7.yaml");
-    const args = [
-      "release",
-      "gate",
-      "org-p612",
-      "proj-p612",
-      trainManifestDigest,
-      TARGET_SHA,
-      PIPELINE_RUN_ID,
-      API_REF,
-      WEB_REF,
-    ];
+  const gateArgs = () => [
+    "release",
+    "gate",
+    "org-p612",
+    "proj-p612",
+    trainManifestDigest,
+    TARGET_SHA,
+    PIPELINE_RUN_ID,
+    API_REF,
+    WEB_REF,
+  ];
+  const deploymentArgs = (receiptId: string): DeploymentRecordArgs => ({
+    orgSlug: "org-p612",
+    projectSlug: "proj-p612",
+    manifestDigest: trainManifestDigest,
+    targetSha: TARGET_SHA,
+    pipelineRunId: PIPELINE_RUN_ID,
+    apiImage: API_REF,
+    webImage: WEB_REF,
+    receiptId,
+    publicSmoke: "passed",
+  });
+  const eligibility = async (policyFilePath: string) => {
+    const outcome = await checkReleaseEligibility(pool, {
+      orgSlug: "org-p612",
+      projectSlug: "proj-p612",
+      environment: "production",
+      manifestDigest: trainManifestDigest,
+      targetSha: TARGET_SHA,
+      pipelineRunId: PIPELINE_RUN_ID,
+      policyFilePath,
+    });
+    if (outcome.status !== "checked") throw new Error("expected eligibility checked");
+    return outcome.result;
+  };
+  async function insertTrainReceipt(commentId: number, minutesAgo: number): Promise<string> {
+    const r = await pool.query<{ id: string }>(
+      `INSERT INTO release_approvals (
+         org_id, project_id, manifest_id, environment, decision, target_sha,
+         release_manifest_digest, pipeline_run_id, approver_github_user_id,
+         source_comment_id, source_repo_id, source_comment_url, decided_at
+       ) VALUES ($1, $2, $3, 'production', 'approved', $4, $5, $6, $7, $8, $9, $10,
+                 now() - make_interval(mins => $11))
+       RETURNING id`,
+      [
+        orgId,
+        projApprovedId,
+        trainManifestId,
+        TARGET_SHA,
+        trainManifestDigest,
+        PIPELINE_RUN_ID,
+        OWNER_ID,
+        commentId,
+        REPO_ID,
+        `https://github.com/example-org/example-repo/pull/801#issuecomment-${commentId}`,
+        minutesAgo,
+      ],
+    );
+    return r.rows[0]!.id;
+  }
 
-    const first = runAdminCli(args, { APPROVAL_POLICY_FILE: policyPath });
-    const second = runAdminCli(args, { APPROVAL_POLICY_FILE: policyPath });
+  it("[G7] CLI release gate passes again with the same receipt while no deployment was recorded (retry after a failed release)", async () => {
+    const env = { APPROVAL_POLICY_FILE: writeTempPolicy("g7-retry.yaml") };
+    const first = runAdminCli(gateArgs(), env);
+    const second = runAdminCli(gateArgs(), env);
 
-    // Observed behavior: checkReleaseGate is read-only and does not consume the receipt,
-    // so both invocations exit 0. Recorded as a gap in POLICY_TEST_EVIDENCE.md.
     expect(first.status).toBe(0);
-    expect(second.status).toBe(0);
     expect(first.stdout.trim()).toMatch(/^gate=pass receipt=/);
-    expect(second.stdout.trim()).toMatch(/^gate=pass receipt=/);
+    expect(second.status).toBe(0);
+    expect(second.stdout).toBe(first.stdout);
 
     const auditCount = await pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM audit_events WHERE action = 'release.deploy_gate_checked' AND target_id = $1",
@@ -603,34 +656,81 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
     expect(Number(auditCount.rows[0]!.count)).toBeGreaterThanOrEqual(2);
   });
 
-  // Gap: admin release gate is read-only and does not track consumed receipts/deployments.
-  it.skip("[G7] second deploy gate invocation for an already-deployed manifest/receipt is blocked — GAP: checkReleaseGate does not consume receipts", () => {});
+  it("[G7] second deploy gate invocation for an already-deployed manifest/receipt is blocked; a newer approval passes", async () => {
+    const policyPath = writeTempPolicy("g7.yaml");
+    const env = { APPROVAL_POLICY_FILE: policyPath };
+    const refused = "gate=refused reasons=approval:receipt_already_deployed";
 
-  it("[G8] removing Owner from policy allowed_approver_user_ids blocks gate; allowlist remove revokes sessions but does not block gate while still in policy", async () => {
-    // 1. Removed from policy allowed_approver_user_ids -> blocked with approval:approver_not_in_policy
+    const pass = runAdminCli(gateArgs(), env);
+    const receiptId = /receipt=([0-9a-f-]{36})/.exec(pass.stdout)?.[1];
+    if (!receiptId) throw new Error(`expected gate pass, got: ${pass.stdout}`);
+    const recorded = await recordDeployment(pool, deploymentArgs(receiptId));
+    expect(recorded.status).toBe("recorded");
+
+    const replay = runAdminCli(gateArgs(), env);
+    expect(replay.stdout.trim()).toBe(refused);
+    expect(replay.status).toBe(1);
+    expect(await eligibility(policyPath)).toEqual({
+      eligible: false,
+      reasons: ["receipt_already_deployed"],
+    });
+    // The refused gate check must not disturb a retry of the recording.
+    expect(await recordDeployment(pool, deploymentArgs(receiptId))).toEqual({
+      ...recorded,
+      status: "already_recorded",
+    });
+
+    // A duplicate approval given before the used one is not a second permission to deploy.
+    await insertTrainReceipt(900000902, 60);
+    expect(runAdminCli(gateArgs(), env).stdout.trim()).toBe(refused);
+
+    // Withdrawing the deployment does not give the receipt back.
+    await withdrawDeployment(pool, {
+      orgSlug: "org-p612",
+      projectSlug: "proj-p612",
+      reason: "rollback",
+      githubUserId: String(OWNER_ID),
+    });
+    expect(runAdminCli(gateArgs(), env).stdout.trim()).toBe(refused);
+
+    const newerId = await insertTrainReceipt(900000903, 1);
+    const again = runAdminCli(gateArgs(), env);
+    expect(again.stdout).toContain(`gate=pass receipt=${newerId} `);
+    expect(again.status).toBe(0);
+    expect((await recordDeployment(pool, deploymentArgs(newerId))).status).toBe("recorded");
+    expect(runAdminCli(gateArgs(), env).stdout.trim()).toBe(refused);
+  });
+
+  it("[G7] a database error while looking up deployments fails closed", async () => {
+    const env = { APPROVAL_POLICY_FILE: writeTempPolicy("g7-db-error.yaml") };
+    await pool.query("ALTER TABLE deployment_records RENAME COLUMN approval_receipt_id TO approval_receipt_id_x");
+    try {
+      const res = runAdminCli(gateArgs(), env);
+      expect(res.status).not.toBe(0);
+      expect(res.stdout).not.toContain("gate=pass");
+      expect(res.stderr).toContain("approval_receipt_id");
+    } finally {
+      await pool.query("ALTER TABLE deployment_records RENAME COLUMN approval_receipt_id_x TO approval_receipt_id");
+    }
+  });
+
+  it("[G8] removing Owner from policy allowed_approver_user_ids blocks gate", async () => {
+    await insertTrainReceipt(900000904, 0);
     const revokedPolicyPath = writeTempPolicy("g8-revoked-policy.yaml", (draft) => {
       (draft.approval_channel as Record<string, unknown>).allowed_approver_user_ids = [
         OTHER_USER_ID,
       ];
     });
-    const blockedRes = runAdminCli(
-      [
-        "release",
-        "gate",
-        "org-p612",
-        "proj-p612",
-        trainManifestDigest,
-        TARGET_SHA,
-        PIPELINE_RUN_ID,
-        API_REF,
-        WEB_REF,
-      ],
-      { APPROVAL_POLICY_FILE: revokedPolicyPath },
-    );
+    const blockedRes = runAdminCli(gateArgs(), { APPROVAL_POLICY_FILE: revokedPolicyPath });
     expect(blockedRes.status).toBe(1);
     expect(blockedRes.stdout.trim()).toBe("gate=refused reasons=approval:approver_not_in_policy");
+  });
 
-    // 2. allowlist remove revokes login sessions, but checkReleaseGate only checks policy YAML
+  it("[G8] allowlist remove revokes sessions and blocks deploy gate for receipts from the removed Owner", async () => {
+    const policyPath = writeTempPolicy("g8-still-in-policy.yaml");
+    const env = { APPROVAL_POLICY_FILE: policyPath };
+    expect(runAdminCli(gateArgs(), env).stdout).toContain("gate=pass");
+
     const userRow = await pool.query<{ id: string }>(
       "INSERT INTO users (github_user_id, github_login) VALUES ($1, 'test-owner-p612') RETURNING id",
       [OWNER_ID],
@@ -640,8 +740,7 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
       [userRow.rows[0]!.id, Buffer.alloc(32, 7)],
     );
 
-    const removed = await removeFromAllowlist(pool, OWNER_ID);
-    expect(removed).toBe(true);
+    expect(await removeFromAllowlist(pool, OWNER_ID)).toBe(true);
 
     const activeSessions = await pool.query<{ count: string }>(
       "SELECT count(*)::text AS count FROM sessions WHERE user_id = $1 AND revoked_at IS NULL",
@@ -649,26 +748,12 @@ describe("Policy Gates DB & CLI Integration (P6-12)", { timeout: 120_000 }, () =
     );
     expect(Number(activeSessions.rows[0]!.count)).toBe(0);
 
-    const validPolicyPath = writeTempPolicy("g8-still-in-policy.yaml");
-    const afterAllowlistRemove = runAdminCli(
-      [
-        "release",
-        "gate",
-        "org-p612",
-        "proj-p612",
-        trainManifestDigest,
-        TARGET_SHA,
-        PIPELINE_RUN_ID,
-        API_REF,
-        WEB_REF,
-      ],
-      { APPROVAL_POLICY_FILE: validPolicyPath },
-    );
-    // Observed behavior: gate still exits 0 when approver remains in policy YAML.
-    // Recorded as a gap in POLICY_TEST_EVIDENCE.md.
-    expect(afterAllowlistRemove.status).toBe(0);
+    const res = runAdminCli(gateArgs(), env);
+    expect(res.stdout.trim()).toBe("gate=refused reasons=approval:approver_not_in_allowlist");
+    expect(res.status).toBe(1);
+    expect(await eligibility(policyPath)).toEqual({
+      eligible: false,
+      reasons: ["approver_not_in_allowlist"],
+    });
   });
-
-  // Gap: checkReleaseGate checks policy allowed_approver_user_ids but does not verify user_allowlist.
-  it.skip("[G8] allowlist remove blocks deploy gate for receipts from the removed Owner — GAP: checkReleaseGate does not query user_allowlist", () => {});
 });

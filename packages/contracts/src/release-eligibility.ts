@@ -4,12 +4,14 @@ import type { ReleasePolicy } from "./release-policy";
 
 export const ELIGIBILITY_FAILURE_REASONS = [
   "approval_expired",
+  "approver_not_in_allowlist",
   "approver_not_in_policy",
   "manifest_changed",
   "no_approval",
   "pipeline_run_changed",
   "policy_invalid",
   "policy_version_mismatch",
+  "receipt_already_deployed",
   "rejected_after_approval",
   "target_sha_changed",
   "ttl_not_configured",
@@ -37,12 +39,25 @@ export interface DeployEligibilityRequest {
   projectId: string;
 }
 
+/** Facts about the receipts that only the database knows (GATE-FIX-1). */
+export interface ApprovalReceiptChecks {
+  /** Receipts behind a recorded, completed deployment; a later withdrawal does not give them back. */
+  deployedReceiptIds: readonly string[];
+  /** Approvers of these receipts who are on the sign-in allowlist now. */
+  allowlistedApproverIds: readonly number[];
+}
+
 export interface EvaluateApprovalEligibilityInput {
   policy: ReleasePolicy;
   manifest: ReleaseManifestV1;
   environment: ApprovalCommandEnvironment;
   deployRequest: DeployEligibilityRequest;
   receipts: readonly ApprovalReceiptRow[];
+  /**
+   * Required for a decision about a future deployment (`release gate`, `release eligibility`). Omitted by the
+   * display-only queue and by the hotfix transition, which happens after the gate and may follow the record.
+   */
+  receiptChecks?: ApprovalReceiptChecks;
   now: Date;
 }
 
@@ -101,7 +116,7 @@ function compareReceiptsNewestFirst(a: ApprovalReceiptRow, b: ApprovalReceiptRow
 export function evaluateApprovalEligibility(
   input: EvaluateApprovalEligibilityInput,
 ): EvaluateApprovalEligibilityResult {
-  const { policy, manifest, environment, deployRequest, receipts, now } = input;
+  const { policy, manifest, environment, deployRequest, receipts, receiptChecks, now } = input;
   const globalReasons: EligibilityFailureReason[] = [];
 
   const ttlMinutes = policy.approval_record.ttl_minutes;
@@ -171,6 +186,15 @@ export function evaluateApprovalEligibility(
   const ttlMs = (ttlMinutes as number) * 60_000;
   const nowMs = now instanceof Date ? now.getTime() : Number.NaN;
   const allowedApprovers = policy.approval_channel.allowed_approver_user_ids;
+  // A used receipt also spends every approval of the same manifest given no later than it. Otherwise a
+  // duplicate comment would let the same release be deployed twice.
+  const usedAtMs = approvedReceipts
+    .filter(
+      (r) =>
+        r.release_manifest_digest === deployRequest.manifestDigest &&
+        receiptChecks?.deployedReceiptIds.includes(r.id),
+    )
+    .map((r) => parseTimestampMs(r.decided_at));
   let newestReasons: EligibilityFailureReason[] | null = null;
 
   for (const receipt of approvedReceipts) {
@@ -207,6 +231,19 @@ export function evaluateApprovalEligibility(
       !allowedApprovers.includes(receipt.approver_github_user_id)
     ) {
       reasons.push("approver_not_in_policy");
+    }
+
+    if (receiptChecks) {
+      if (!receiptChecks.allowlistedApproverIds.includes(receipt.approver_github_user_id)) {
+        reasons.push("approver_not_in_allowlist");
+      }
+      if (
+        receiptChecks.deployedReceiptIds.includes(receipt.id) ||
+        (receipt.release_manifest_digest === deployRequest.manifestDigest &&
+          usedAtMs.some((usedMs) => !(decidedAtMs > usedMs)))
+      ) {
+        reasons.push("receipt_already_deployed");
+      }
     }
 
     if (reasons.length === 0) {
