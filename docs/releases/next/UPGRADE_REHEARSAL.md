@@ -7,9 +7,9 @@
 
 1. **Nâng cấp chạy được, không cần dừng dịch vụ.** Cả 7 migration chạy xong trong 2 đến 5 giây. Khi có tải, yêu cầu chậm nhất mất dưới 1 giây và không có lỗi nào.
 2. **Không chạy migration khi có giao dịch dài đang mở**, ví dụ một `pg_dump` khác. Migration không đặt `lock_timeout`, nên nó chờ và các thao tác ghi xếp hàng phía sau cũng chờ theo. Kiểm tra trước bằng lệnh ở mục 6.
-3. **Muốn quay lui thì chỉ quay lui container** (`deploy.sh --rollback`), giữ nguyên DB ở 0071. Không chạy `migrate down`. Bản 0.16.1 khởi động và báo `health/ready` 200 trên schema 0071.
+3. **Muốn quay lui thì khôi phục DB từ backup, cùng lúc với container.** Owner chọn ngày 01/01/2027, theo [ROLLBACK_WITH_DB_RESTORE.md](../../operations/ROLLBACK_WITH_DB_RESTORE.md). Không chạy `migrate down`. Về kỹ thuật, 0.16.1 vẫn khởi động và báo `health/ready` 200 trên schema 0071, nhưng Owner không chấp nhận phương án chỉ đổi container.
 4. **Khi bản cũ chạy trên schema mới, có một chức năng hỏng ngay:** xuất bản bản nháp tài liệu trả lỗi 500. Không mất dữ liệu.
-5. **Sau khi quay lui container, không phát hành lại bằng hồ sơ cũ được.** Xem mục 5, cần biết trước khi quyết định quay lui.
+5. **Sau khi quay lui, không phát hành lại bằng hồ sơ cũ được.** Xem mục 5, cần biết trước khi quyết định quay lui.
 6. **Phải xác nhận PostgreSQL production từ 14 trở lên trước giờ deploy.** Phiên bản production chưa được ghi trong repo: `UNVERIFIED`.
 
 ## 2. Thời gian từng migration
@@ -67,16 +67,16 @@ API không tự migrate và không gọi kiểm tra lịch sử migration khi kh
 
 ## 5. Quay lui
 
-**Khuyến nghị: chỉ quay lui container, giữ DB ở 0071.**
+**Owner chọn (01/01/2027): khôi phục DB từ backup, không chỉ quay lui container.** Làm theo [ROLLBACK_WITH_DB_RESTORE.md](../../operations/ROLLBACK_WITH_DB_RESTORE.md). Dữ liệu ghi sau lúc backup sẽ mất. Sau khi khôi phục, DB về 0064, nên các lưu ý 1 đến 4 dưới đây không áp dụng; phát hành lại vẫn cần hồ sơ mới.
 
-Lưu ý khi làm:
+Bản đầu của tài liệu này khuyến nghị chỉ quay lui container và giữ DB ở 0071. Phần dưới giữ lại để tham khảo, vì `deploy.sh` vẫn tự quay lui container khi health check lỗi, và DB ở 0071 cho tới khi khôi phục xong.
+
+Lưu ý khi container 0.16.1 chạy trên DB 0071:
 
 1. Dùng `deploy.sh --rollback`. **Không** chạy `release.sh` với image 0.16.1: bước migrate của nó sẽ dừng với lỗi ở mục 4.
 2. Quy trình 3 bước hiện tại chưa ghi bản ghi deploy. Nếu project đã có bản ghi (chế độ gate), chạy `release deployment withdraw … rollback …` bằng **image mới**, vì image 0.16.1 không có lệnh này.
 3. **Phát hành lại sau khi quay lui:** `release-prepare.sh` dừng ở bước A6 nếu manifest còn liệt kê migration đã có trong DB. Tạo hồ sơ mới với `--prev-sha` là SHA của bản vừa bị quay lui, để manifest chỉ còn migration mới.
 4. **Hotfix phải tách từ bản mới**, hoặc ít nhất chứa đủ file migration 0065 đến 0071. Hotfix tách từ 0.16.1 sẽ bị chặn ở bước migrate.
-
-Nếu dữ liệu hỏng thì khôi phục bản backup vào DB rỗng theo `POST_DEPLOY_RUNBOOK.md` tình huống 4. Mọi dữ liệu ghi sau lúc backup sẽ mất.
 
 ### Vì sao không dùng `migrate down`
 
@@ -134,5 +134,5 @@ Nếu `release.sh` báo `MIGRATE_FAILED`, kiểm tra migration cuối trong `sch
 
 - [ ] Phiên bản PostgreSQL production từ 14 trở lên.
 - [ ] Không có backup hoặc giao dịch dài trùng khung deploy.
-- [ ] Đồng ý phương án quay lui: chỉ container, giữ DB ở 0071.
-- [ ] Chấp nhận lỗi 500 khi xuất bản tài liệu nếu phải quay lui.
+- [x] Phương án quay lui: khôi phục DB từ backup (Owner chọn 01/01/2027), theo [ROLLBACK_WITH_DB_RESTORE.md](../../operations/ROLLBACK_WITH_DB_RESTORE.md).
+- [ ] Đủ dung lượng đĩa cho hai DB và hai bản backup.
