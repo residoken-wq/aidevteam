@@ -108,6 +108,15 @@ got="$(sudo sha256sum "$DEPLOY_DIR/release.sh" 2>/dev/null | cut -d' ' -f1)"
 [ "$got" = "${S[RELEASE_SH_SHA256]}" ] || stop "$DEPLOY_DIR/release.sh changed since step 1: rerun release-prepare.sh"
 ok "state ${S[VERSION]} digest ${S[MANIFEST_DIGEST]}"
 
+# ---------- C0: long transactions ----------
+# Migrations wait for an open transaction (a pg_dump, a forgotten psql) and every write then queues behind them.
+# A role that is not superuser only sees its own sessions here.
+LONG_TX="$(q "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start < now() - interval '5 seconds';")" \
+  || stop "C0 psql failed"
+[[ "$LONG_TX" =~ ^[0-9]+$ ]] || stop "C0 unexpected pg_stat_activity output"
+[ "$LONG_TX" -eq 0 ] || stop "C0 $LONG_TX transaction(s) open for more than 5 seconds (a backup?). Nothing was changed: wait for them to end, then run step 3 again"
+ok "C0 no long transaction"
+
 # ---------- C1: release ----------
 START="$(date +%s)"
 echo "== C1 release.sh (step 3/8 lists enabled flags; type yes only if they are: ${S[EXPECTED_FLAGS]:-none})"
@@ -118,7 +127,7 @@ EV="$(sudo sh -c 'ls -1d "$1"/evidence/*/ 2>/dev/null | tail -n 1' sh "$DEPLOY_D
 if [ "$RC" -ne 0 ]; then
   echo "release.sh exit $RC. Collecting evidence (read-only):"
   sudo "$DEPLOY_DIR/collect-evidence.sh" || true
-  stop "C1 release.sh exit $RC. Steps 1-5: production unchanged. Step 6: deploy.sh already rolled back. Step 7: new release is running; the Owner decides on rollback (deploy.sh --rollback)."
+  stop "C1 release.sh exit $RC. Steps 1-4: production unchanged. Step 5 (migrate): containers unchanged, but each migration commits on its own, so check the last row of schema_migrations. Step 6: deploy.sh already rolled back. Step 7: new release is running; the Owner decides on rollback (deploy.sh --rollback)."
 fi
 
 echo "== C2 evidence"
