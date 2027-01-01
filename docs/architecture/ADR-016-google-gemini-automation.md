@@ -38,7 +38,8 @@ Từ bảng trên: chạy agy bằng **tài khoản thuê bao cá nhân** trên 
 
 - `GeminiCodingAdapter` cài `ProviderAdapter`:
   - nhận cùng `CodingPatchInput`, trả `CodingPatchProposal`;
-  - kiểm tra kết quả bằng `verifyCodingPatch` như adapter Claude.
+  - kiểm tra kết quả bằng `verifyCodingPatch` như adapter Claude;
+  - khai báo `metadata` chỉ đọc, đóng băng (`id`, `provider`, `capabilities: ["propose_patch"]`, `auth`, `license` với điều khoản ghi `UNVERIFIED` tới khi xong GEM-0) theo `AdapterMetadataSchema` (`apps/api/src/providers/provider-adapter.ts`); `buildCodingAdapterRegistry` kiểm khớp `provider`, schema hợp lệ và capability `propose_patch` lúc khởi động (fail closed).
 - **Không** cho model chạy lệnh hay dùng tool ở giai đoạn này: chỉ đề xuất patch. Việc áp patch, chạy test và mở PR vẫn do pipeline `remote_coding` hiện có làm.
 - **Prompt:**
   - tách phần chỉ dẫn hệ thống khỏi dữ liệu không tin cậy (thẻ `<untrusted_task_data>`, như `CODING_SYSTEM_PROMPT`);

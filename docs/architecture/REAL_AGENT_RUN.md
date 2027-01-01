@@ -14,7 +14,7 @@
 | Thành phần | Có gì | Thiếu gì |
 |---|---|---|
 | Hàng đợi run (P4-02, P4-04, P4-08) | `RunQueue` có claim, lease, heartbeat, reaper, retry, DLQ. `WorkerProcess` (`apps/api/dist/worker-main.js`) gọi `MockRunner` | Runner thật |
-| Adapter Claude (P4-10) | `ClaudeCodingAdapter.proposePatch`: gửi file và task, nhận unified diff (structured output). `verifyCodingPatch` fail closed: chặn tạo, xoá, đổi tên file, binary, `.github/`, `.env*`, `deploy/`, `migrations/`. Ngân sách chung `provider_usage` | Chưa nối vào dispatch. Chưa gọi API thật (`UNVERIFIED`) |
+| Adapter Claude (P4-10) | `ClaudeCodingAdapter` (và `GeminiCodingAdapter` ở GEM-1) cài chung interface `ProviderAdapter` với `metadata` chỉ đọc, đóng băng (`id`, `provider`, `capabilities: ["propose_patch"]`, `auth`, `license`); `buildCodingAdapterRegistry` kiểm schema, khớp `provider` và capability lúc khởi động (fail closed). `proposePatch` gửi file và task, nhận unified diff (structured output). `verifyCodingPatch` fail closed: chặn tạo, xoá, đổi tên file, binary, `.github/`, `.env*`, `deploy/`, `migrations/`. Ngân sách chung `provider_usage` | Chưa nối vào dispatch. Chưa gọi API thật (`UNVERIFIED`) |
 | Worktree (P4-05) | `prepareTaskWorkspace` / `finishTaskWorkspace`: mỗi run một worktree, branch `ai/*`, kiểm ref được bảo vệ không đổi, git chạy với env allowlist | Chưa có bước lấy repo sản phẩm về máy runner |
 | Task contract (P3) | `allowedPaths`, `forbiddenPaths`, `testCommands`, acceptance criteria, có bước duyệt | Chưa dùng để chọn file gửi cho agent |
 | Runner cách ly (P4-06) | `deploy/compose.runner.yaml` (gVisor, userns-remap, không docker.sock), `deploy/runner-firewall.sh` (egress default deny) | VPS runner `CHƯA CẤU HÌNH`. Kết nối runner ↔ Control Center chưa thiết kế |
