@@ -7,7 +7,8 @@ import { ManagerError } from "../../src/manager/errors";
 import { DEFAULT_PRICING_TABLE, type PricingTable } from "../../src/manager/pricing";
 import type { CodingModelConfig } from "../../src/model-config";
 import { ClaudeCodingAdapter, type CodingProposeOptions } from "../../src/providers/claude-coding-adapter";
-import { CodingAdapterResolver, type CodingAdapter } from "../../src/providers/coding-adapter-resolver";
+import { CodingAdapterResolver } from "../../src/providers/coding-adapter-resolver";
+import { buildAdapterMetadata, type ProviderAdapter } from "../../src/providers/provider-adapter";
 import { testConfig } from "../helpers";
 
 /**
@@ -196,11 +197,26 @@ describe("AGT-1 agent model & provider selection", { timeout: 60_000 }, () => {
   });
 
   describe("CodingAdapterResolver (provider account → adapter)", () => {
-    function recordingAdapter(): { adapter: CodingAdapter; seen: CodingProposeOptions[] } {
+    function recordingAdapter(provider: "anthropic" | "google" = "anthropic"): {
+      adapter: ProviderAdapter;
+      seen: CodingProposeOptions[];
+    } {
       const seen: CodingProposeOptions[] = [];
       return {
         seen,
         adapter: {
+          metadata: buildAdapterMetadata({
+            id: `fake-${provider}`,
+            provider,
+            capabilities: ["propose_patch"],
+            auth: { kind: "org_api_key", secretSource: "secret_ref" },
+            license: {
+              provider,
+              termsUrl: "UNVERIFIED",
+              approvedBy: "UNVERIFIED",
+              accountBinding: "org_api_key",
+            },
+          }),
           async proposePatch(_orgId: string, _input: CodingPatchInput, options?: CodingProposeOptions): Promise<CodingPatchProposal> {
             seen.push(options ?? {});
             return JSON.parse(proposalJson) as CodingPatchProposal;
@@ -241,8 +257,8 @@ describe("AGT-1 agent model & provider selection", { timeout: 60_000 }, () => {
     });
 
     it("a registered google adapter would be used for a google account (GEM-1 seam)", async () => {
-      const anthropic = recordingAdapter();
-      const google = recordingAdapter();
+      const anthropic = recordingAdapter("anthropic");
+      const google = recordingAdapter("google");
       const resolver = new CodingAdapterResolver(pool, { adapters: { anthropic: anthropic.adapter, google: google.adapter } });
       const acct = await providerAccount("google");
       await resolver.proposePatch(orgId, input, { providerAccountId: acct });

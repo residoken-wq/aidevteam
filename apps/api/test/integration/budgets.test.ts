@@ -14,6 +14,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { GithubOAuthClient } from "../../src/auth/github-client";
 import { createApp } from "../../src/bootstrap";
+import { BudgetsService } from "../../src/budgets/budgets.service";
 import { SESSION_COOKIE } from "../../src/cookies";
 import { testConfig } from "../helpers";
 
@@ -169,7 +170,6 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  vi.useRealTimers();
   await app?.close();
   await pool?.end();
 });
@@ -251,8 +251,12 @@ describe("GET /budgets RBAC, isolation, timezone, and thresholds (MO-15)", () =>
   });
 
   it("scopes budgets strictly to active org, ignores orgId in query, slices month by org timezone, and never exposes secrets", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-10T12:00:00.000Z"));
+    // The month comes from PostgreSQL now(), which fake timers do not change: pass a fixed instant instead.
+    const service = app.get(BudgetsService);
+    const getOrgBudgets = service.getOrgBudgets.bind(service);
+    const clock = vi
+      .spyOn(service, "getOrgBudgets")
+      .mockImplementation((orgId) => getOrgBudgets(orgId, new Date("2026-12-10T12:00:00.000Z")));
     try {
       // Usage in Org A at 2026-11-30T17:30:00Z = 2026-12-01 00:30 VN (counts in Dec 2026 for Org A)
       await pool.query(
@@ -376,7 +380,7 @@ describe("GET /budgets RBAC, isolation, timezone, and thresholds (MO-15)", () =>
       ]);
       expect(JSON.stringify(resB.body)).not.toContain("alpha-claude");
     } finally {
-      vi.useRealTimers();
+      clock.mockRestore();
     }
   });
 });

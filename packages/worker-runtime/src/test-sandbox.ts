@@ -295,6 +295,28 @@ export async function grantWorktreeAcl(options: {
 }
 
 /**
+ * Runs one `docker kill` / `docker rm` with a 30 s limit; never throws. Takes no abort signal: it has to run after the
+ * abort. Returns a short failure reason without docker's output, or null when done. A container that is already gone, or
+ * that `--rm` is removing right now, counts as done.
+ */
+export async function runDockerCleanup(
+  exec: SandboxExec,
+  docker: string,
+  env: Record<string, string>,
+  args: readonly [command: "kill" | "rm", ...rest: string[]],
+): Promise<string | null> {
+  const label = `docker ${args[0]}`;
+  try {
+    const res = await exec([docker, ...args], { env, timeoutMs: 30_000, onTimeout: async () => undefined });
+    if (res.timedOut) return `${label} timed out`;
+    if (res.exitCode === 0 || /no such container|is already in progress/i.test(res.output)) return null;
+    return `${label} exit ${res.exitCode ?? "unknown"}`;
+  } catch {
+    return `${label} could not run`;
+  }
+}
+
+/**
  * Runs the commands in order and stops at the first failure. The time budget is shared by all commands
  * (including worktree ACL setup when `usernsUidBase` is configured); on timeout the container is killed by name
  * (killing the docker CLI alone would leave it running).
@@ -326,9 +348,8 @@ export async function runTestCommands(options: {
   const results: TestCommandResult[] = [];
   const { signal } = options;
   if (signal?.aborted) return { status: "aborted", results };
-  // Never passes `signal` on: these commands have to run after the abort.
-  const dockerCleanup = async (...args: string[]): Promise<void> => {
-    await exec([docker, ...args], { env, timeoutMs: 30_000, onTimeout: async () => undefined }).catch(() => undefined);
+  const dockerCleanup = async (...args: Parameters<typeof runDockerCleanup>[3]): Promise<void> => {
+    await runDockerCleanup(exec, docker, env, args);
   };
 
   if (options.config.usernsUidBase !== undefined && options.config.usernsUidBase !== null) {
