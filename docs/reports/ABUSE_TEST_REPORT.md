@@ -278,3 +278,49 @@ Sửa tạm `apps/api/src/support/evidence/sentry-client.ts`, chạy lại file 
 ### Owner cần kiểm tra (P10-01F)
 
 - Xem O-03: có cần bắt buộc `eventID` trong response trùng event ID đã yêu cầu không.
+
+---
+
+## P10-01C bổ sung sau 0.16.1 (Ticket actions, Docs drafts, `GET /agents/:id/versions` & Tổng hợp ở `HEAD`)
+
+### Tổng hợp số ca đo ở `HEAD`
+
+Lệnh đếm:
+
+```powershell
+node -e 'const fs=require("fs"); const files=fs.readdirSync("apps/api/test/integration").filter(f=>f.startsWith("abuse-")&&f.endsWith(".test.ts")).sort(); let api=0; for(const f of files){const s=fs.readFileSync("apps/api/test/integration/"+f,"utf8"); const n=(s.match(/\bit\s*\(/g)||[]).length; const nf=(s.match(/\bit\.fails\s*\(/g)||[]).length; api+=n+nf; console.log(f,n,nf);} const w=(fs.readFileSync("apps/web/lib/abuse-security-headers.test.ts","utf8").match(/\bit\s*\(/g)||[]).length; console.log({api,web:w,total:api+w});'
+```
+
+| File test | Phạm vi | Số ca `it` | `it.fails` | Kết quả |
+|---|---|---:|---:|---|
+| [abuse-assisted-runs.test.ts](../../apps/api/test/integration/abuse-assisted-runs.test.ts) | Assisted runs (`0.16.0` / `#473`) | 7 | 0 | **7/7 PASS** |
+| [abuse-auth-csrf-oauth.test.ts](../../apps/api/test/integration/abuse-auth-csrf-oauth.test.ts) | Phiên, CSRF & OAuth (`P10-01A`) | 6 | 0 | **6/6 PASS** |
+| [abuse-docs-drafts.test.ts](../../apps/api/test/integration/abuse-docs-drafts.test.ts) | Docs drafts (`0.16.0` + bổ sung `P10-01C`) | 8 | 0 | **8/8 PASS** |
+| [abuse-input-payload.test.ts](../../apps/api/test/integration/abuse-input-payload.test.ts) | Input độc hại, null byte, kích thước & `GET /agents/:id/versions` (`P10-01A` + `P10-01C`) | 12 | 0 | **12/12 PASS** |
+| [abuse-provider-secrets.test.ts](../../apps/api/test/integration/abuse-provider-secrets.test.ts) | Provider secrets & usage-mode (`P10-01D`) | 11 | 0 | **11/11 PASS** |
+| [abuse-ratelimit-headers-webhook.test.ts](../../apps/api/test/integration/abuse-ratelimit-headers-webhook.test.ts) | Rate limit, headers API, lộ thông tin & webhook (`P10-01A`) | 9 | 0 | **9/9 PASS** |
+| [abuse-support-092.test.ts](../../apps/api/test/integration/abuse-support-092.test.ts) | Support KB proposals, `duplicate-of`, `status-feedback/publish` (`0.9.1/0.9.2`) | 13 | 0 | **13/13 PASS** |
+| [abuse-support-evidence.test.ts](../../apps/api/test/integration/abuse-support-evidence.test.ts) | Support Sentry evidence connector (`P8-06C`) | 13 | 0 | **13/13 PASS** |
+| [abuse-support-ticket-actions.test.ts](../../apps/api/test/integration/abuse-support-ticket-actions.test.ts) | Ticket actions sau `0.16.1`: `status`, `hotfix` (`POST`/`DELETE`), `fix-verification` (`GET`/`POST`), `answer-suggestion` (`P10-01C`) | 5 | 0 | **5/5 PASS** |
+| [abuse-security-headers.test.ts](../../apps/web/lib/abuse-security-headers.test.ts) | Security headers & CSP trên Web (`P10-01A`) | 4 | 0 | **4/4 PASS** |
+| **Tổng cộng (`HEAD`)** | **10 file (`9` API + `1` Web)** | **88** | **0** | **88/88 PASS** |
+
+### Chi tiết ca mới bổ sung ở `P10-01C`
+
+1. **[abuse-support-ticket-actions.test.ts](../../apps/api/test/integration/abuse-support-ticket-actions.test.ts) (5 ca mới):**
+   - **Ca 1 — Auth, RBAC, lớp kiểm `task:write`, CSRF & cách ly cross-org/cross-project:** Kiểm đủ `401` (chưa đăng nhập), `403` (`viewer`, `project_member` kể cả khi có `project_assignments` `write`, `no_role`), `ForbiddenException` ở service cho `linkTicketHotfix`, `unlinkTicketHotfix`, `recordFixVerification`, `suggestAnswer` khi thiếu `task:write`, `403` CSRF (`thiếu Origin`, `Origin` lạ, `Origin: null`, giả `Referer` không có `Origin`), và `404` cho cross-org + cross-project cùng org trên cả 6 route (`status`, `hotfix POST/DELETE`, `fix-verification GET/POST`, `answer-suggestion`).
+   - **Ca 2 — Payload độc, trường lạ, kiểu sai, null byte, chuỗi/body quá dài, non-JSON & UUID sai:** Kiểm `org_id`, `verified_by`, `status`/`closed_at`/`requiresHuman` giả, sai kiểu dữ liệu, JSON primitive, `\u0000` trong body & `%00` trong path, chuỗi vượt ngưỡng (`reason` > 500, `query` vượt `SUPPORT_ANSWER_QUERY_MAX_CHARS`), body > 100 KiB (`413`), `text/plain` / `application/x-www-form-urlencoded` / `application/xml` (`415`), JSON hỏng (`400`), path traversal & SQLi -> trả `4xx`, không `500`, không đổi DB, `0` lượt gọi Claude.
+   - **Ca 3 — Chèn chỉ dẫn ở `answer-suggestion`:** Chèn `</untrusted_task_data>` + lệnh/URL lạ vào cả tiêu đề/mô tả ticket và `query`; xác nhận mô tả ticket không lọt vào prompt, `query` nằm trong `<untrusted_task_data>` với thẻ đóng được escape `<\/untrusted_task_data>`, và đầu ra giả chứa trích dẫn bịa (`kb-fabricated-doc`), trích dẫn dạng URL (`https://evil.example.com/kb`), trường lệnh/ghi đè (`command`, `requiresHuman: false`), chuỗi lệnh không phải JSON, hoặc `\u0000` đều bị từ chối `422 invalid_model_output` (`provider_usage` = `failed`, ghi audit `support_ticket.answer_rejected`); đầu ra có token giả bị redact và luôn giữ `requiresHuman: true`.
+   - **Ca 4 — Gửi đồng thời thao tác mâu thuẫn:** (1) `open -> closed` + `fix-verification (fixed)` đồng thời; (2) `closed -> open` + `fix-verification (fixed)` đồng thời; (3) `open -> closed` + `open -> triaged` đồng thời; (4) gắn 2 hotfix khác nhau đồng thời; (5) gắn + gỡ hotfix đồng thời -> kết quả DB nhất quán, không deadlock/`500`, mỗi thay đổi có đúng 1 dòng audit.
+   - **Ca 5 — Chuỗi giống secret/PII trong lý do:** Token GitHub, Anthropic key, URL có mật khẩu, email, SĐT, CCCD, JWT trong `reason` (`status` đóng & mở lại, `fix-verification` `not_fixed`) và `query` (`answer-suggestion`) đều bị redact, không xuất hiện nguyên văn trong response, DB hay `audit_events`.
+2. **[abuse-docs-drafts.test.ts](../../apps/api/test/integration/abuse-docs-drafts.test.ts) (+2 ca → 8 ca):**
+   - Bổ sung fuzzing payload (`org_id`/`reviewed_by`/`state`/`status` lạ trên `review`, sai kiểu, `\u0000`, chuỗi/body > 100 KiB `413`, non-JSON `415`, JSON hỏng `400`, `Origin: null` & giả `Referer`, `%00`/traversal/SQLi ở `:slug` & `:id`) trên `generate`/`review`/`publish`.
+   - Bổ sung ca chèn `</untrusted_task_data>` + secret vào tiêu đề/`head_ref` PR ở `generate`, xác nhận escape `<\/untrusted_task_data>`, redact secret trước khi gửi Claude, từ chối đầu ra có `state: "PUBLISHED"` (`422 invalid_model_output`), và ép giữ `state: "DRAFT"` + `DOCS_DRAFT_STATUS_BANNER`.
+3. **[abuse-input-payload.test.ts](../../apps/api/test/integration/abuse-input-payload.test.ts) (+1 ca → 12 ca):**
+   - Bổ sung kiểm thử lạm dụng cho `GET /agents/:id/versions`: `401` khi thiếu phiên, `404` với `%00`/traversal/SQLi/UUID không tồn tại, `422` với `limit`/`offset` âm/vượt ngưỡng/chuỗi/null-byte/`org_id`, kiểm tra `nosniff` và `assertNoInfoLeak`.
+
+### Ghi nhận hành vi thiết kế (`P10-01C`)
+
+*(Không phát hiện lỗi Critical/High/Medium; 0 `it.fails` mới.)*
+
+- **O-06 (Info — `answer-suggestion` chỉ lọc trích dẫn & schema, không chặn URL/lệnh thuần trong chuỗi `answer`):** `SupportAnswerService` (`apps/api/src/support/tickets/support-answer.service.ts`) ép đầu ra JSON khớp `SupportAnswerModelOutputSchema.strict()`, yêu cầu mọi `citations` nằm trong danh sách `kbExcerpts` đã gửi (từ chối URL/trích dẫn lạ bằng `422 invalid_citations`), chạy `redact()` trên `answer`, và gắn `requiresHuman: true` (chỉ nhân viên xem và tự gửi). Chuỗi `answer` thuần text không chạy regex chặn URL/lệnh bổ sung; điều này đúng với thiết kế hiện có.

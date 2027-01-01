@@ -1,52 +1,62 @@
 # Báo cáo Hồi quy Cách ly Cross-Org & Cross-Project (P10-02A)
 
-- **Branch:** `ai/P10-02A-isolation-regression`
-- **Phạm vi:** Bề mặt API hiện có trên `main` theo danh sách `API_OPERATIONS` trong `@aidevteam/contracts` (Master Plan P10-02 Phần A; Phần B đầy đủ phụ thuộc P8-11/P9-07 chưa làm).
+- **Branch hiện tại (cập nhật số liệu):** `ai/P10-01C-abuse-new-endpoints` (khởi tạo từ `ai/P10-02A-isolation-regression`)
+- **Phạm vi:** Toàn bộ bề mặt API ở `HEAD` theo `docs/api/openapi.json` và `API_OPERATIONS` trong `@aidevteam/contracts` (**194** operations).
 - **File test:**
   - [isolation-regression.test.ts](../../apps/api/test/integration/isolation-regression.test.ts)
   - [isolation-cases.ts](../../apps/api/test/isolation-cases.ts)
+  - [multi-org-regression-2.test.ts](../../apps/api/test/integration/multi-org-regression-2.test.ts)
+  - [tenant-isolation.test.ts](../../apps/api/test/integration/tenant-isolation.test.ts)
 
 ---
 
-## 1. Tóm tắt số liệu kiểm chứng
+## 1. Tóm tắt số liệu kiểm chứng (đo ở `HEAD`)
 
 | Hạng mục | Số lượng | Kết quả |
-|---|---|---|
-| Tổng số operation trong `API_OPERATIONS` | **123** | Đã đối chiếu 100% qua meta-test |
-| Operation miễn trừ (`EXEMPT_OPERATIONS`) | **18** | Có lý do rõ ràng; `auth`/`platform` được kiểm bổ sung |
-| Ca cross-org `direct_param` (path params là id/slug thật của Org B) | **76** | 76/76 PASS (`404`, không lộ marker Org B) |
-| Ca cross-org `list_no_leak` (GET list/search/export/dashboard/analytics) | **23** | 23/23 PASS (`200`, không chứa dữ liệu Org B) |
+|---|---:|---|
+| Tổng số operation trong `docs/api/openapi.json` & `API_OPERATIONS` | **194** | Đã đối chiếu 100% qua meta-test (`194 = 39 + 123 + 26 + 6`) |
+| Operation miễn trừ (`EXEMPT_OPERATIONS`) | **39** | Có lý do rõ ràng; `auth`/`platform` được kiểm bổ sung |
+| Ca cross-org `direct_param` (path params là id/slug thật của Org B) | **123** | 123/123 PASS (`404`, không lộ marker Org B) |
+| Ca cross-org `list_no_leak` (GET list/search/export/dashboard/analytics) | **26** | 26/26 PASS (`200`, không chứa dữ liệu Org B) |
 | Ca cross-org `session_write` (POST/DELETE cấp org) | **6** | 6/6 PASS (ghi đúng Org A hoặc từ chối ref Org B) |
-| Ca bổ sung cross-org (export CSV/project filter, calendar filter, `/auth/me`, `/auth/active-org`, `/platform/orgs`, ref chéo agent/worker) | **4** | 4/4 PASS |
-| Kiểm tra bất biến DB Org B (28 bảng `org_id` + `updated_at`) | **1** | 1/1 PASS (0 dòng đổi, `max(updated_at)` giữ nguyên) |
-| Ca cross-project cho `project_member` (`pm_a` vs project X chưa được gán) | **59** + **2** | 61/61 PASS (`404`/`403` cho routes project X; list chỉ chứa project được gán) |
-| Meta-test bao phủ `API_OPERATIONS` & project-scoped routes | **2** | 2/2 PASS |
-| **Tổng số test trong `isolation-regression.test.ts`** | **172** | **172/172 PASS** |
+| Ca bổ sung cross-org (export CSV/project filter, calendar filter, `/auth/me`, `/auth/active-org`, `/platform/orgs`, ref chéo agent/worker) | **3** | 3/3 PASS |
+| Kiểm tra bất biến DB Org B (**61** bảng `org_id` + `updated_at`) | **1** | 1/1 PASS (0 dòng đổi, `max(updated_at)` giữ nguyên) |
+| Ca cross-project cho `project_member` (`pm_a` vs project X chưa được gán) | **78** (`43` `404` + `35` `403`) + **2** | 80/80 PASS (`404`/`403` cho routes project X; list chỉ chứa project được gán) |
+| Meta-test bao phủ `API_OPERATIONS`, `PROJECT_SCOPED_CASES` & `ORG_SCOPED_TABLES` | **3** | 3/3 PASS |
+| Ca kiểm tra giá trị tổng hợp cross-org (`MO-04`, `MO-07`) | **6** | 5 PASS (`MO-07` đã sửa), 1 `it.fails` (`MO-04`: `/agents/monitor` `live_instance_count`) |
+| **Tổng số test trong `isolation-regression.test.ts`** | **248** | **247 PASS, 1 expected fail (`MO-04`)** |
 
-> Kiểm chứng số liệu: chạy `vitest run test/integration/isolation --no-file-parallelism` trên PostgreSQL test thật (`127.0.0.1:55432`).
+> Kiểm chứng số liệu: chạy `vitest run test/integration/isolation-regression.test.ts --no-file-parallelism` trên PostgreSQL test thật (`127.0.0.1:55432`). Các suite bổ sung: `multi-org-regression-2.test.ts` (**9** test), `tenant-isolation.test.ts` (**6** test).
+
+### Lệnh đếm đo ở `HEAD`
+
+```powershell
+node -e 'const fs=require("fs"); const doc=JSON.parse(fs.readFileSync("docs/api/openapi.json","utf8")); let ops=0; for (const m of Object.values(doc.paths||{})) for (const k of Object.keys(m)) if (["get","post","put","patch","delete"].includes(k.toLowerCase())) ops++; const iso=fs.readFileSync("apps/api/test/isolation-cases.ts","utf8"); const ex=iso.slice(iso.indexOf("EXEMPT_OPERATIONS"),iso.indexOf("export const CROSS_ORG_CASES")); const cr=iso.slice(iso.indexOf("export const CROSS_ORG_CASES"),iso.indexOf("export const PROJECT_SCOPED_CASES")); const pr=iso.slice(iso.indexOf("export const PROJECT_SCOPED_CASES")); const cnt=(s,r)=>(s.match(r)||[]).length; console.log({openapiOps:ops, exempt:cnt(ex,/category:\s*"/g), direct_param:cnt(cr,/mode:\s*"direct_param"/g), list_no_leak:cnt(cr,/mode:\s*"list_no_leak"/g), session_write:cnt(cr,/mode:\s*"session_write"/g), project_scoped:cnt(pr,/expectedStatus:\s*\d+/g)});'
+```
 
 ---
 
-## 2. Danh sách miễn trừ (`EXEMPT_OPERATIONS` — 18 operations)
+## 2. Danh sách miễn trừ (`EXEMPT_OPERATIONS` — 39 operations)
 
-| Nhóm | Số lượng | Các route | Lý do miễn trừ |
+| Nhóm | Số lượng | Các route đại diện | Lý do miễn trừ |
 |---|---:|---|---|
 | `health` | 2 | `GET /health/live`, `GET /health/ready` | Probe hệ thống công khai, không truy cập dữ liệu tenant. |
-| `auth` | 5 | `GET /auth/github/login`, `GET /auth/github/callback`, `GET /auth/me`, `POST /auth/active-org`, `POST /auth/logout` | Luồng xác thực/phiên của chính người dùng. Đã kiểm bổ sung: `GET /auth/me` của `admin_a` không chứa Org B và `POST /auth/active-org` sang `org-test-b` bị chặn `403`. |
+| `auth` | 11 | `GET /auth/github/login`, `GET /auth/github/callback`, `GET /auth/me`, `POST /auth/active-org`, `POST /auth/logout`, 6 route `/auth/passkeys*` & `/auth/step-up*` | Luồng xác thực/phiên & passkey/step-up của chính người dùng (`user_id` từ session). Đã kiểm bổ sung: `GET /auth/me` của `admin_a` không chứa Org B và `POST /auth/active-org` sang `org-test-b` bị chặn `403`. |
 | `webhook` | 1 | `POST /webhooks/github` | Receiver công khai xác minh chữ ký HMAC `X-Hub-Signature-256`, không dùng session người dùng hay tham số org. |
-| `public_embed` | 4 | `GET /support/embed/frame-policy`, `POST /support/embed/handshake`, `POST /support/embed/messages`, `GET /support/embed/messages` | Gateway widget công khai dùng `publishable_key_id` + HMAC / token hội thoại ngắn hạn, không dùng session nội bộ. |
-| `platform` | 6 | `GET /platform/orgs`, `GET /platform/orgs/{slug}`, `POST /platform/orgs`, `PATCH /platform/orgs/{slug}`, `POST /platform/orgs/{slug}/archive`, `POST /platform/orgs/{slug}/restore` | Chỉ dành cho `platform_admin` vận hành org. Đã kiểm bổ sung: `admin_a` (`org_admin`) bị từ chối `403` trên `/platform/orgs` và `/platform/orgs/{orgB.slug}`. |
+| `worker_api` | 11 | `POST /worker-api/v1/instances*`, `POST /worker-api/v1/runs/{runId}/*`, `GET /worker-api/v1/runs/{runId}/tool-approvals/{approvalId}` | Worker API từ xa (`D6-4a`/`D6-4b`/`SDK-2a`): xác thực bằng bearer token SHA-256 + `lease_owner` + `claim_token`, `org` lấy từ run/credential. |
+| `public_embed` | 6 | `GET /support/embed/frame-policy`, `POST /support/embed/handshake`, `POST/GET /support/embed/messages`, `POST/GET /support/embed/tickets` | Gateway widget công khai dùng `publishable_key_id` + HMAC / token hội thoại ngắn hạn, lọc theo `tenant_hash` + `end_user_ref`. |
+| `platform` | 8 | `GET/POST/PATCH /platform/orgs*`, `POST /platform/orgs/{slug}/archive\|restore`, `PUT/DELETE /platform/orgs/{orgSlug}/provider-accounts/{id}/secret` | Chỉ dành cho `platform_admin` vận hành org. Đã kiểm bổ sung: `admin_a` (`org_admin`) bị từ chối `403` trên `/platform/orgs`, `/platform/orgs/{orgB.slug}` và `/platform/orgs/{orgB.slug}/provider-accounts/{id}/secret`. |
 
 ---
 
 ## 3. Quy ước mã trạng thái ghi nhận
 
 1. **Cross-org (`admin_a` gọi route có tham số của Org B):**
-   - Toàn bộ **76/76** route `direct_param` trả về **`404`** (ẩn sự tồn tại của tài nguyên Org B).
+   - Toàn bộ **123/123** route `direct_param` trả về **`404`** (ẩn sự tồn tại của tài nguyên Org B).
    - Payload hợp lệ (body + query qua bước Zod validation) được truyền cho mọi `POST`/`PATCH`/`PUT`/`DELETE` để bảo đảm request thực sự đi tới tầng truy vấn `org_id` thay vì bị chặn sớm ở `422`.
 2. **Cross-project (`pm_a` có vai trò `project_member`, được gán `write` ở `proj-a-assigned`, không được gán ở `proj-a-unassigned`):**
-   - **42/42** route project-scoped mà `project_member` có permission ở RBAC guard (`project:read`, `task:read`, `task:write`, `dispatch:execute`, `run:read`) đều trả **`404`** cho `proj-a-unassigned` (kể cả `contract/approve`, `github-issue`, `reviews`, `reviews/{reviewId}/publish` vì `verifyProjectScope` chạy trước `hasOrgWideAccess`).
-   - **17/17** route project-scoped mà `project_member` không có permission ở RBAC guard (`project:write` cho edit/archive project/epic/milestone/sprint, `project:assign` cho `members`, `support_product:read`/`write`) trả **`403`** tại `RbacGuard`.
+   - **43/43** route project-scoped mà `project_member` có permission ở RBAC guard (`project:read`, `task:read`, `task:write`, `dispatch:execute`, `run:read`) đều trả **`404`** cho `proj-a-unassigned` (kể cả `contract/approve`, `github-issue`, `reviews`, `reviews/{reviewId}/publish` vì `verifyProjectScope` chạy trước `hasOrgWideAccess`).
+   - **35/35** route project-scoped mà `project_member` không có permission ở RBAC guard (`project:write` cho edit/archive project/epic/milestone/sprint, `project:assign` cho `members`, `support_product:read`/`write`, `docs_draft:*`, `run_tool_approval:decide`) trả **`403`** tại `RbacGuard`.
    - `GET /projects`, `GET /stats/projects`, `GET /tasks/search`, `GET /runs` chỉ trả dữ liệu của `proj-a-assigned` và trả rỗng khi lọc theo `proj-a-unassigned`.
 
 ---
@@ -64,27 +74,19 @@
 
 ## 5. Giới hạn (Limitations)
 
-1. Chỉ kiểm tra bề mặt API hiện có trên `main` (`123` operations). Các route mới của `P8-11` / `P9-07` chưa có trên `main` nên chưa nằm trong lần kiểm tra này (sẽ bổ sung trong `P10-02B`, và meta-test sẽ tự động FAIL nếu thêm operation vào `API_OPERATIONS` mà chưa thêm ca cách ly).
-2. `supportGateway.enabled` tắt trong `testConfig()` (nên `/support/embed/*` trả `404`); cách ly của widget gateway khi bật được kiểm riêng trong [support-gateway.test.ts](../../apps/api/test/integration/support-gateway.test.ts).
-3. Các tích hợp GitHub outbound (`githubIssues`, `claudePrReview`, `githubChecksPublish`) tắt trong `testConfig()`, nhưng các route tương ứng đều gọi `verifyProjectScope` trước khi kiểm tra cờ bật/tắt nên vẫn được kiểm chứng đầy đủ về cách ly cross-org/cross-project (`404`).
-4. E2E trình duyệt (`tests/e2e/run-local.sh`) không chạy trên môi trường Windows.
+1. `supportGateway.enabled` tắt trong `testConfig()` (nên `/support/embed/*` trả `404`); cách ly của widget gateway khi bật được kiểm riêng trong [support-gateway.test.ts](../../apps/api/test/integration/support-gateway.test.ts) và các suite `abuse-support-*`.
+2. Các tích hợp GitHub outbound (`githubIssues`, `claudePrReview`, `githubChecksPublish`) tắt trong `testConfig()`, nhưng các route tương ứng đều gọi `verifyProjectScope` trước khi kiểm tra cờ bật/tắt nên vẫn được kiểm chứng đầy đủ về cách ly cross-org/cross-project (`404`).
+3. E2E trình duyệt (`tests/e2e/run-local.sh`) không chạy trên môi trường Windows.
+4. Một ca giá trị tổng hợp `MO-04` (`/agents/monitor` `live_instance_count`) đang giữ ở dạng `it.fails` (expected fail) chờ task sửa `MO-04`.
 
 ---
 
-## 6. Cập nhật 08/12/2026 sau khi merge P8-04A (#163)
+## 6. Lịch sử cập nhật
 
-Meta-test đã chặn CI `main` đúng như thiết kế: #163 thêm 4 operation chưa có ca cách ly. Bổ sung:
-
-| Operation | Loại | Mong đợi |
-|---|---|---|
-| `GET /support/products/{id}/tickets` | `direct_param` (id product thật của Org B) | `404` |
-| `GET /support/products/{id}/tickets/{ticketId}` | `direct_param` (id product thật của Org B; `ticketId` là UUID cố định vì gateway tắt trong `testConfig()`) | `404` |
-| `POST /support/embed/tickets` | miễn trừ `public_embed` | xác thực bằng token hội thoại ngắn hạn |
-| `GET /support/embed/tickets` | miễn trừ `public_embed` | lọc theo `tenant_hash` + `end_user_ref` |
-
-Số đếm mới: 127 operation, 20 miễn trừ, 78 `direct_param`; `isolation-regression.test.ts` 174/174 pass (máy 1, DB mới). Cách ly của luồng ticket qua widget được kiểm ở `support-tickets` test của P8-04A.
+- **08/12/2026 (sau PR #163 / P8-04A):** Meta-test chặn CI `main` khi thêm 4 operation ticket (`GET /support/products/{id}/tickets`, `GET /support/products/{id}/tickets/{ticketId}`, `POST/GET /support/embed/tickets`); lúc đó số đếm là 127 operation (20 miễn trừ, 78 `direct_param`, 174 test).
+- **01/01/2027 (P10-01C ở `HEAD`):** Làm mới số liệu đo trực tiếp ở `HEAD`: **194** operation trong `docs/api/openapi.json` & `API_OPERATIONS` (**39** miễn trừ, **123** `direct_param`, **26** `list_no_leak`, **6** `session_write`), **78** ca `project_member` (**43** `404`, **35** `403`), **61** bảng có `org_id`, tổng **248** ca trong `isolation-regression.test.ts` (**247 PASS, 1 `it.fails` `MO-04`**).
 
 ## Owner cần kiểm tra
 
-- Xác nhận danh sách **18 operation miễn trừ** ở mục 2 (`health`, `auth`, `webhook`, `public_embed`, `platform`) là đúng chủ đích thiết kế bảo mật trước khi đóng P10-02A.
-- Sau khi `P8-11` và `P9-07` được merge vào `main`, tiếp tục mở task `P10-02B` để bổ sung dữ liệu fixture và ca test cho các route mới (meta-test hiện tại sẽ nhắc tự động nếu quên).
+- Xác nhận danh sách **39 operation miễn trừ** ở mục 2 (`health`, `auth`, `webhook`, `worker_api`, `public_embed`, `platform`) là đúng chủ đích thiết kế bảo mật.
+- Theo dõi 1 ca `it.fails` còn lại cho `MO-04` (`/agents/monitor` `live_instance_count`).
