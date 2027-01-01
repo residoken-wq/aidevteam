@@ -3,7 +3,7 @@
 > **Trạng thái:** `DRAFT — CHỜ OWNER CHỐT PHẠM VI` · Người soạn: AI Agent (không phải người duyệt).
 > **Phiên bản release kế tiếp:** `CHƯA CẤU HÌNH` (Owner chưa chốt số version, khung giờ, `target_sha`, digest).
 > **Mốc production hiện tại:** Release `0.16.1`, `target_sha` `2cbc5daaf5aed90440b522fadd153d759e8b4fd8` (migration tới `0064`).
-> **Phạm vi đối chiếu:** các PR merge vào `main` sau `2cbc5daa`, từ #499 tới #536.
+> **Phạm vi đối chiếu:** các PR merge vào `main` sau `2cbc5daa`, từ #499 tới #537, cộng `P10-01C`.
 
 ---
 
@@ -49,6 +49,8 @@
 | 36 | PR #534 | | `P2-05C` | Lượt chạy đang chạy dùng đúng cấu hình agent đã ghi lúc bắt đầu, kể cả khi agent bị sửa giữa chừng. |
 | 37 | PR #535 | | `CI-MONTH-1` | Không đổi giao diện hay API; sửa một test hỏng khi sang năm 2027. |
 | 38 | PR #536 | | `OPS-PGCHECK-1` | Script release dừng khi PostgreSQL dưới 14 hoặc khi đang có giao dịch dài. |
+| 39 | PR #537 | | `MO-04F` | Trang giám sát agent chỉ đếm worker của org mình và worker dùng chung. |
+| 40 | PR `P10-01C` | | `P10-01C` | Không đổi giao diện hay API; thêm test chống lạm dụng cho các endpoint sau 0.16.1. |
 
 > Các dòng từ #522 trở đi được ghi theo số PR. Mã commit lấy từ `manifest.json` khi chốt `target_sha`.
 
