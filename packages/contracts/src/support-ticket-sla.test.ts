@@ -234,6 +234,17 @@ describe("support-ticket-sla contracts (TICKET-SLA-1)", () => {
     expect(closedAfterResp.state).toBe("stopped");
     expect(closedAfterResp.first_response?.status).toBe("met");
     expect(closedAfterResp.next_update).toBeNull();
+
+    // A message published after closing (the "closed" notice) is not a first response: the clock had stopped.
+    const noticeAfterClose = computeTicketSla({
+      severity: "SEV2",
+      status: "closed",
+      createdAt,
+      closedAt: firstDue,
+      responses: [addMs(firstDue, 50 * MINUTE_MS)],
+      now: addMs(createdAt, 1000 * MINUTE_MS),
+    });
+    expect(noticeAfterClose.first_response).toEqual(closedOnTime.first_response);
   });
 
   it("resumes SLA clock when ticket is reopened (closedAt is null)", () => {

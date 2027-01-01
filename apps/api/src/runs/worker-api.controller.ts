@@ -21,6 +21,7 @@ import {
   WorkerApiClaimRequestSchema,
   WorkerApiCompleteRequestSchema,
   WorkerApiHeartbeatRequestSchema,
+  WorkerApiMilestoneEventsSchema,
   WorkerApiProposePatchRequestSchema,
   WorkerApiPullRequestRequestSchema,
   WorkerApiRegisterRequestSchema,
@@ -54,6 +55,7 @@ import {
   assertHeldSdkRun,
   createToolApproval,
   expireStaleToolApprovals,
+  loadRunWorkerType,
   readToolApprovalStatus,
 } from "./run-agent.service";
 import { RunQueue } from "./run-queue.service";
@@ -346,14 +348,19 @@ export class WorkerApiController {
     @Param("runId") runId: string,
     @Body() body: unknown,
   ): Promise<WorkerApiRunEventsResponse> {
-    const api = await this.authorizeSdk(req);
+    const api = await this.authorize(req);
     const id = parseOr422(UuidParam, runId);
-    const input = parseOr422(WorkerApiRunEventsRequestSchema, body);
     const route = "POST /worker-api/v1/runs/:runId/events";
     await this.requireRunInOrg(id, api, route);
+    // RUN-PROGRESS-1: remote_coding runs may report milestones without SDK_AGENT_ENABLED; for any other run the route
+    // stays invisible while the flag is off.
+    const milestonesOnly = (await loadRunWorkerType(this.pool, api.orgId, id)) === "remote_coding";
+    if (!milestonesOnly && !this.config.sdkAgent?.enabled) throw new NotFoundException();
+    const input = parseOr422(WorkerApiRunEventsRequestSchema, body);
+    if (milestonesOnly) parseOr422(WorkerApiMilestoneEventsSchema, input.events);
     await this.requireInstanceInOrg(input.instanceId, api, route);
     const held = { runId: id, orgId: api.orgId, instanceId: input.instanceId, claimToken: input.claimToken };
-    await assertHeldSdkRun(this.pool, held, true);
+    await assertHeldSdkRun(this.pool, held, true, ["sdk_agent", "remote_coding"]);
     return appendRunEvents(this.pool, held, input.events);
   }
 

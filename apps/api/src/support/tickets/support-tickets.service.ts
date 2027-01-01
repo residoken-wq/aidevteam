@@ -323,6 +323,26 @@ export function buildStatusFeedbackInputFromTicket(
   };
 }
 
+/**
+ * SQL: is a release with a LOWER version than the one in deployment record `d` live now? Going back through the
+ * gate leaves a `deployed` row, not a `withdrawn` one. Manifest versions are always numeric X.Y.Z (0031).
+ */
+const olderReleaseDeployed = (orgId: string, projectId: string) => `EXISTS (
+                  SELECT 1
+                    FROM (SELECT seq, release_manifest_digest
+                            FROM deployment_records
+                           WHERE org_id = ${orgId} AND project_id = ${projectId} AND kind = 'deployed'
+                           ORDER BY seq DESC
+                           LIMIT 1) cur
+                    JOIN release_manifests cm
+                      ON cm.org_id = ${orgId} AND cm.project_id = ${projectId} AND cm.digest = cur.release_manifest_digest
+                    JOIN release_manifests vm
+                      ON vm.org_id = ${orgId} AND vm.project_id = ${projectId} AND vm.digest = d.release_manifest_digest
+                   WHERE cur.seq > d.seq
+                     AND string_to_array(cm.release_version, '.')::numeric[]
+                         < string_to_array(vm.release_version, '.')::numeric[]
+                )`;
+
 @Injectable()
 export class SupportTicketsService {
   private readonly logger = new Logger(SupportTicketsService.name);
@@ -904,6 +924,7 @@ export class SupportTicketsService {
       verified_by_github_user_id: string | number;
       created_at: Date;
       deployment_withdrawn: boolean;
+      older_release_deployed: boolean;
     }>(
       `SELECT v.id,
               v.seq,
@@ -930,7 +951,8 @@ export class SupportTicketsService {
                      AND w.seq > d.seq
                 ) THEN true
                 ELSE false
-              END AS deployment_withdrawn
+              END AS deployment_withdrawn,
+              (v.outcome = 'fixed' AND d.id IS NOT NULL AND ${olderReleaseDeployed("$1", "$3")}) AS older_release_deployed
          FROM support_ticket_fix_verifications v
          JOIN users u ON u.id = v.created_by_user_id
          LEFT JOIN support_product_releases r
@@ -978,6 +1000,10 @@ export class SupportTicketsService {
 
     if (row.deployment_withdrawn) {
       return { latest, effective: false, invalidReason: "deployment_withdrawn", verifiedEvidence: null };
+    }
+
+    if (row.older_release_deployed) {
+      return { latest, effective: false, invalidReason: "older_release_deployed", verifiedEvidence: null };
     }
 
     const matchesDeployment =
@@ -1067,6 +1093,7 @@ export class SupportTicketsService {
                AND w.kind = 'withdrawn'
                AND w.seq > d.seq
           )
+          AND NOT ${olderReleaseDeployed("$1", "$2")}
         ORDER BY d.deployed_at DESC, d.seq DESC, r.id DESC
         LIMIT $5`,
       [
@@ -2438,6 +2465,17 @@ export class SupportTicketsService {
           throw new ConflictException({
             statusCode: 409,
             message: "deployment_withdrawn",
+          });
+        }
+
+        const olderRes = await client.query<{ older: boolean }>(
+          `SELECT ${olderReleaseDeployed("$1", "$2")} AS older FROM deployment_records d WHERE d.id = $3`,
+          [orgId, row.project_id, dep.id],
+        );
+        if (olderRes.rows[0]?.older !== false) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: "older_release_deployed",
           });
         }
 

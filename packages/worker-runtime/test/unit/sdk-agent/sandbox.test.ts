@@ -284,10 +284,112 @@ describe("sdk-agent gVisor sandbox (SDK-2c)", () => {
     });
 
     runAbort.abort();
+    child.emitExit(137, "SIGKILL");
     await spawner.killActiveContainers();
     expect(proc.killed).toBe(true);
     expect(execCalls.some((a) => a[0] === "docker" && a[1] === "kill" && a[2] === "aidevteam-sdk-000000000001-1")).toBe(true);
-    child.emitExit(137, "SIGKILL");
+  });
+
+  describe("RUN-CANCEL-2: removes a stopped container", () => {
+    const NAME = "aidevteam-sdk-000000000001-1";
+
+    function start(options: { rm?: () => Promise<ExecResult>; timeoutMs?: number; spawnChild?: SdkAgentSpawnChild } = {}) {
+      const events: string[] = [];
+      const failures: string[] = [];
+      const child = makeFakeChild();
+      const runAbort = new AbortController();
+      const spawner = createSdkAgentContainerSpawner({
+        config: { ...baseConfig, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) },
+        runId: RUN_ID,
+        workspacePath: WORKSPACE,
+        abortSignal: runAbort.signal,
+        spawnChild: options.spawnChild ?? (() => child),
+        exec: async (argv, opts) => {
+          events.push(argv.join(" "));
+          expect(opts.signal).toBeUndefined();
+          expect(opts.timeoutMs).toBe(30_000);
+          if (argv[1] === "rm" && options.rm) return options.rm();
+          return { exitCode: 0, timedOut: false, output: "" };
+        },
+        onCleanupFailure: (name, reason) => failures.push(`${name}: ${reason}`),
+      });
+      const spawnIt = () =>
+        spawner.spawnClaudeCodeProcess({
+          command: DEFAULT_SDK_AGENT_EXECUTABLE_PATH,
+          args: [],
+          env: validAgentEnv(),
+          signal: new AbortController().signal,
+        });
+      const exit = () => {
+        events.push("cli exited");
+        child.emitExit(137, "SIGKILL");
+      };
+      return { events, failures, child, runAbort, spawner, spawnIt, exit };
+    }
+
+    it("after an abort: kill, then the docker CLI exits, then rm --force of the same name, once", async () => {
+      const t = start();
+      t.spawnIt();
+      t.runAbort.abort();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(t.events).toEqual([`docker kill ${NAME}`]);
+      t.exit();
+      await Promise.all([t.spawner.killActiveContainers(), t.spawner.killActiveContainers()]);
+      expect(t.events).toEqual([`docker kill ${NAME}`, "cli exited", `docker rm --force ${NAME}`]);
+      expect(t.failures).toEqual([]);
+    });
+
+    it("after the container timeout, and even if the docker CLI never reports its exit", async () => {
+      vi.useFakeTimers();
+      try {
+        const t = start({ timeoutMs: 15_000 });
+        t.spawnIt();
+        await vi.advanceTimersByTimeAsync(15_001);
+        expect(t.events).toEqual([`docker kill ${NAME}`]);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(t.events).toEqual([`docker kill ${NAME}`, `docker rm --force ${NAME}`]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not touch docker for a container that ended by itself", async () => {
+      const t = start();
+      t.spawnIt();
+      t.child.emitExit(0);
+      t.runAbort.abort();
+      await t.spawner.killActiveContainers();
+      expect(t.events).toEqual([]);
+    });
+
+    it.each<[string, () => Promise<ExecResult>, string[]]>([
+      ["exit code", async () => ({ exitCode: 1, timedOut: false, output: "daemon says: private detail" }), [`${NAME}: docker rm exit 1`]],
+      ["timeout", async () => ({ exitCode: null, timedOut: true, output: "" }), [`${NAME}: docker rm timed out`]],
+      ["spawn error", async () => Promise.reject(new Error("private detail")), [`${NAME}: docker rm could not run`]],
+      ["already gone", async () => ({ exitCode: 1, timedOut: false, output: `Error: No such container: ${NAME}` }), []],
+      ["being removed", async () => ({ exitCode: 1, timedOut: false, output: `removal of container ${NAME} is already in progress` }), []],
+    ])("reports a failed removal (%s) without throwing", async (_label, rm, expected) => {
+      const t = start({ rm });
+      t.spawnIt();
+      t.runAbort.abort();
+      t.exit();
+      await expect(t.spawner.killActiveContainers()).resolves.toBeUndefined();
+      expect(t.failures).toEqual(expected);
+    });
+
+    it("never starts a container once the run is aborted", () => {
+      let spawned = 0;
+      const t = start({
+        spawnChild: () => {
+          spawned += 1;
+          return makeFakeChild();
+        },
+      });
+      t.runAbort.abort();
+      expect(() => t.spawnIt()).toThrow(/aborted/);
+      expect(spawned).toBe(0);
+      expect(t.events).toEqual([]);
+    });
   });
 
   it("grants worktree ACLs via setfacl when usernsUidBase is set (rootless Docker)", async () => {

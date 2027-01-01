@@ -3533,6 +3533,44 @@ describe("Support Tickets, Consent & PII Redaction (P8-04A)", { timeout: 30_000 
     );
     expect(preWithdrawDraft.messageKind).toBe("fixed");
 
+    // Going back by deploying an OLDER release through the gate leaves no withdrawn row, but the fix is not live.
+    const deployVersion = (version: string, char: string) =>
+      insertDeployRecord({
+        orgId: orgAId,
+        projId: projA1Id,
+        version,
+        sha: char.repeat(40),
+        digest: `sha256:${char.repeat(64)}`,
+        deployedAt: new Date().toISOString(),
+      });
+    const readFv = async (ticketId: string) =>
+      SupportTicketFixVerificationGetResponseSchema.parse(
+        (await api().get(fvUrl(prodA1Id, ticketId)).set("Cookie", as("admin_a")).expect(200)).body,
+      );
+    await deployVersion("9.9.9", "8");
+    const olderLive = await readFv(bugTicketPrd.id);
+    expect(olderLive.effective).toBe(false);
+    expect(olderLive.invalid_reason).toBe("older_release_deployed");
+    expect(olderLive.eligible_releases).toEqual([]);
+    const publishOlder = await api()
+      .post(publishUrl(prodA1Id, bugTicketPrd.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ locale: "vi", messageKind: "fixed", expectedDraftSha256: preWithdrawDraft.draftSha256 })
+      .expect(409);
+    expect(publishOlder.body.message).toBe("draft_changed");
+    const verifyOlder = await api()
+      .post(fvUrl(prodA1Id, bugTicket.id))
+      .set("Origin", ORIGIN)
+      .set("Cookie", as("admin_a"))
+      .send({ outcome: "fixed", product_release_id: relValid1, method: "uat" })
+      .expect(409);
+    expect(verifyOlder.body.message).toBe("older_release_deployed");
+
+    // Versions compare as numbers ("10.0.10" is newer than "10.0.9"); a newer release restores the verification.
+    await deployVersion("10.0.10", "9");
+    expect((await readFv(bugTicketPrd.id)).effective).toBe(true);
+
     // Withdraw deployment in projA1
     await pool.query(
       `INSERT INTO deployment_records (org_id, project_id, kind, withdrawn_reason, actor_github_user_id)

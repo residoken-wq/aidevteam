@@ -19,6 +19,7 @@ export const SupportFixVerificationOutcomeSchema = z.enum(SUPPORT_FIX_VERIFICATI
 export const SUPPORT_FIX_VERIFICATION_INVALID_REASONS = [
   "not_fixed",
   "deployment_withdrawn",
+  "older_release_deployed",
   "verification_before_deploy",
 ] as const;
 export type SupportFixVerificationInvalidReason =
