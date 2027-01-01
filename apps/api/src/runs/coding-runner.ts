@@ -12,6 +12,7 @@ import {
   type CodingFile,
   type CodingPatchInput,
   type CodingPatchProposal,
+  type RunMilestonePayload,
   type TaskContract,
 } from "@aidevteam/contracts";
 import type { Pool } from "@aidevteam/db";
@@ -86,6 +87,8 @@ export interface CodingRunnerOptions {
     runId: string;
     summary: string;
     signal?: AbortSignal;
+    /** RUN-PROGRESS-1: called once the branch is on the remote, before the PR request. */
+    onPushed?: () => void;
   }) => Promise<{ prNumber: number; htmlUrl: string }>;
   /**
    * D6-5: runs `contract.testCommands` against the committed worktree in a gVisor sandbox (runner VPS only).
@@ -97,6 +100,11 @@ export interface CodingRunnerOptions {
     commands: string[][];
     signal?: AbortSignal;
   }) => Promise<TestRunResult>;
+  /**
+   * RUN-PROGRESS-1: creates the milestone sender of one run. Sending must return at once (the runner never waits for
+   * it) and its failures are ignored.
+   */
+  milestones?: (runId: string, signal?: AbortSignal) => (milestone: RunMilestonePayload) => void;
   /** MO-10: optional hook invoked after removing the per-run worktree directory with path and byte counts. */
   onWorkspaceCleanup?: (evidence: WorkspaceCleanupEvidence) => void;
 }
@@ -192,6 +200,7 @@ export class CodingRunner implements MockRunner {
    * Local git steps are short and always finish, so the worktree and repository stay consistent for the cleanup.
    */
   private async execute({ runId, signal }: MockRunnerInput): Promise<CodingRunOutput> {
+    const report = this.milestoneReporter(runId, signal);
     signal?.throwIfAborted();
     const ctx = await this.loadContext(runId);
     signal?.throwIfAborted();
@@ -241,6 +250,7 @@ export class CodingRunner implements MockRunner {
       });
       workspacePath = workspace.path;
       signal?.throwIfAborted();
+      report({ milestone: "repo_prepared" });
 
       const listed = await safeGit(["ls-files", "-z"], { cwd: workspace.path, homeDir, maxBuffer: 16 * 1024 * 1024 });
       const selection = selectCodingFiles(listed.stdout.split("\0").filter(Boolean), contract);
@@ -249,6 +259,7 @@ export class CodingRunner implements MockRunner {
       }
       const files = readSelectedFiles(workspace.path, selection.paths);
       signal?.throwIfAborted();
+      report({ milestone: "agent_started" });
 
       const proposal = await this.proposer.proposePatch(
         ctx.orgId,
@@ -276,6 +287,7 @@ export class CodingRunner implements MockRunner {
         manager,
       });
       signal?.throwIfAborted();
+      report({ milestone: "patch_ready" });
 
       const patchLines = proposal.patch.split("\n").length;
       let counts = `${proposal.touchedPaths.length} file(s), ${patchLines} patch line(s)`;
@@ -286,7 +298,9 @@ export class CodingRunner implements MockRunner {
           testsRequiredButNotRun = true;
           counts += `; ${commands.length} test command(s) not run (no sandbox)`;
         } else {
+          report({ milestone: "tests_started" });
           const tests = await this.options.runTests({ runId, workspacePath: workspace.path, commands, signal });
+          report({ milestone: "tests_finished", exitCode: testExitCode(tests) });
           if (tests.status === "acl_failed") {
             throw new CodingRunFailure("tests_sandbox_acl_failed", describeAclFailure(tests, workspace.path));
           }
@@ -308,6 +322,7 @@ export class CodingRunner implements MockRunner {
           runId,
           summary: proposal.summary,
           signal,
+          onPushed: () => report({ milestone: "push_done" }),
         });
         return {
           status: "SUCCESS",
@@ -347,6 +362,24 @@ export class CodingRunner implements MockRunner {
     }
   }
 
+  /** Never throws, and stays silent once the run was told to stop. */
+  private milestoneReporter(runId: string, signal?: AbortSignal): (milestone: RunMilestonePayload) => void {
+    let send: ((milestone: RunMilestonePayload) => void) | undefined;
+    try {
+      send = this.options.milestones?.(runId, signal);
+    } catch {
+      return () => undefined;
+    }
+    return (milestone) => {
+      if (signal?.aborted) return;
+      try {
+        send?.(milestone);
+      } catch {
+        // Progress is informative only: it must not change the run.
+      }
+    };
+  }
+
   private repoCandidatePath(ctx: CodingRunContext): string {
     return resolveCodingRepoCandidatePath(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
   }
@@ -354,6 +387,13 @@ export class CodingRunner implements MockRunner {
   private resolveRepoPath(ctx: CodingRunContext): string {
     return resolveCodingRepoPath(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug);
   }
+}
+
+/** Exit code of the last test command that ran; null when it timed out, gave none, or gave one outside 0..255. */
+function testExitCode(tests: TestRunResult): number | null {
+  const last = tests.results.at(-1);
+  if (!last || last.timedOut || last.exitCode === null) return null;
+  return Number.isInteger(last.exitCode) && last.exitCode >= 0 && last.exitCode <= 255 ? last.exitCode : null;
 }
 
 /** Branch per run so a retry (a new run row) never collides with an earlier attempt: `ai/t<n>-<slug>-<last 12 hex of run id>`. */

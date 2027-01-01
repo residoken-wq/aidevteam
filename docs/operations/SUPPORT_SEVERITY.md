@@ -61,6 +61,19 @@ Thứ tự nghiêm trọng: `SEV1` (cao nhất) > `SEV2` > `SEV3` > `SEV4` (th�
 | `SEV3` | `240` phút | `1440` phút | Phản hồi trong 4 giờ; cập nhật mỗi 24 giờ |
 | `SEV4` | `1440` phút | `4320` phút | Phản hồi trong 24 giờ; cập nhật mỗi 72 giờ |
 
+### 3.1 Tính hạn SLA và đánh dấu quá hạn (`computeTicketSla`, TICKET-SLA-1)
+
+Hàm thuần `computeTicketSla({ severity, status, createdAt, closedAt, responses, now })` trong [`packages/contracts/src/support-ticket-sla.ts`](../../packages/contracts/src/support-ticket-sla.ts) tính trạng thái SLA chỉ để hiển thị nội bộ (không gửi thông báo, không tự đổi SEV/trạng thái, không tự mở hotfix; widget/người dùng cuối không thấy):
+
+- **Chưa chốt SEV (`severity === null`):** trả về `state: "no_severity"`, không có hạn (`first_response = null`, `next_update = null`). **Không** dùng mức SEV gợi ý thay cho quyết định SEV của con người.
+- **Giả định đồng hồ liên tục 24/7:** mọi hạn SLA được tính theo thời gian trôi liên tục 24/7 (chưa áp dụng lịch giờ làm việc hành chính hay ngày nghỉ).
+- **Nguồn "phản hồi":** chỉ tính các lần người vận hành duyệt và gửi phản hồi cho đúng ticket qua luồng publish `status-feedback` (ghi nhận tại `audit_events` với `action = 'support_ticket.status_published'`, `target_type = 'support_ticket'`, `target_id = ticket.id`, cùng `org_id` trong cùng transaction). Tin `support_messages.role = 'system'` do widget tự động trả lời **không** được tính là phản hồi SLA.
+- **Hạn phản hồi đầu tiên:** `createdAt + first_response_minutes`. Đã có phản hồi thì đánh dấu `met` nếu phản hồi đầu `<= hạn`, `breached` nếu quá hạn dù chỉ 1 ms. Đúng bằng hạn (`<=`) chưa bị coi là quá hạn.
+- **Hạn cập nhật định kỳ kế tiếp:** `lần phản hồi gần nhất + update_interval_minutes`; chỉ tính sau khi đã có phản hồi đầu và khi ticket chưa đóng.
+- **Khi ticket đóng (`status === "closed"`):** đồng hồ SLA dừng tại `closedAt` (`state: "stopped"`), không sinh hạn cập nhật kế tiếp. Nếu đóng khi chưa từng phản hồi: `met` nếu `closedAt <= hạn phản hồi đầu`, ngược lại `breached`. Khi mở lại (`closedAt = null`), đồng hồ SLA tính lại theo `now` từ máy chủ DB (`now()`).
+- **Ngưỡng sắp đến hạn (`due_soon`):** khi hạn đang chạy còn không quá `25%` khoảng thời gian mục tiêu (`remainingMs * 4 <= intervalMs`).
+- **Mốc `now` và múi giờ hiển thị:** API luôn lấy `now` từ giờ DB (`now()`), không lấy từ client; giao diện quản trị hiển thị nhãn tiếng Việt (không chỉ dựa vào màu) kèm giờ `Asia/Ho_Chi_Minh`.
+
 ---
 
 ## 4. Ghi nhận override của con người (`applyHumanSeverityOverride`)

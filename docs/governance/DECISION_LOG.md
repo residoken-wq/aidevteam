@@ -279,6 +279,7 @@
 | D-2026-12-31-10 | 31/12/2026 | **Xác nhận lỗi đã sửa sau deploy:** `org_admin` và `maintainer`. Chỉ báo "đã sửa" cho người dùng khi đã deploy và có xác nhận này | Owner (`residoken-wq`), trong phiên Claude 31/12 | Phiên chat 31/12/2026: "đồng ý cả 1-4 mục theo đề xuất" | OWNER DECIDED |
 | D-2026-12-31-11 | 31/12/2026 | **Không cho tự duyệt tài liệu:** người duyệt hoặc xuất bản không được là tác giả. Thay phần "không bắt buộc bốn mắt" của D-2026-12-29-09 và phần ngoại lệ tự duyệt (Q2) của D-2026-12-20-14; các phần khác của hai quyết định giữ nguyên | Owner (`residoken-wq`), trong phiên Claude 31/12 | Phiên chat 31/12/2026: "đồng ý cả 1-4 mục theo đề xuất" | OWNER DECIDED |
 | D-2026-12-31-12 | 31/12/2026 | **Phát hiện sửa đổi audit (P1-08, #509):** Q1 niêm phong theo lô; Q2 đối chứng ở báo cáo release và file hằng ngày; Q3 tách role DB (R-16) sau khi niêm phong chạy ổn; Q4 5 phút và hằng ngày; Q5 không xoá `audit_events`; **Q6 niêm phong thêm `release_approvals`, `release_manifests`, `hotfix_events`** (khác đề xuất); Q7 chỉ báo, không chặn deploy, xem lại sau 30 ngày không báo nhầm. Cờ tắt mặc định | Owner (`residoken-wq`), form trong phiên Claude 31/12 | Phiên chat 31/12/2026 | OWNER DECIDED |
+| D-2026-12-31-13 | 31/12/2026 | **Bản ghi deploy tự động (DEPLOY-REC-1):** script release tự ghi bản ghi deploy vào DB sau khi health check đạt. Xuất bản tài liệu dựa vào bản ghi này | Owner (`residoken-wq`), trong phiên Claude 31/12 | Phiên chat 31/12/2026 | OWNER DECIDED |
 
 ## C. Checkpoint go/no-go (CLAUDE.md §5.4)
 
