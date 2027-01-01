@@ -3,6 +3,8 @@ import type {
   SupportAdminTicketListResponse,
   SupportTicketDuplicateLinkResponse,
   SupportTicketDuplicateUnlinkResponse,
+  SupportTicketFixVerificationCreateResponse,
+  SupportTicketFixVerificationGetResponse,
   SupportTicketHotfixLinkResponse,
   SupportTicketHotfixUnlinkResponse,
   SupportTicketSeverityDecisionResponse,
@@ -294,6 +296,48 @@ export class SupportTicketsController {
       },
       productId,
       ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Get(":ticketId/fix-verification")
+  async getFixVerification(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketFixVerificationGetResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.getFixVerification(
+      org.orgId,
+      { userId: actor.userId, githubUserId: actor.githubUserId },
+      productId,
+      ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/fix-verification")
+  @HttpCode(201)
+  async recordFixVerification(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketFixVerificationCreateResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.recordFixVerification(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
     );
   }
 }

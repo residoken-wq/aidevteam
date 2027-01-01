@@ -102,3 +102,22 @@
 - **Quyền & cách ly:** Yêu cầu `support_ticket:read` + `task:write` (`org_admin`, `maintainer`), `org_id` lấy từ session (cross-org trả `404`).
 - **Kênh A (Widget):** Chèn một message vai trò `system` (text thuần, không HTML) vào `support_messages` gắn với `conversation_id` của ticket; người dùng cuối của đúng hội thoại đó xem qua `GET /support/embed/messages`.
 - **Audit:** Ghi sự kiện `support_ticket.status_published` với metadata chỉ gồm các ID, `messageKind`, `locale`, `draftSha256` (không chép nội dung tin nhắn).
+
+---
+
+## 6. Xác nhận lỗi đã sửa sau deploy (`TICKET-FIXED-1`, D-2026-12-31-10)
+
+- **Nguyên tắc:** Theo quyết định Owner D-2026-12-31-10, `org_admin` và `maintainer` xác nhận lỗi (`kind = "bug"`) đã được sửa sau deploy; chỉ khi **đã deploy** và **có xác nhận còn hiệu lực** thì `buildStatusFeedbackInputFromTicket` mới truyền `evidence.release` + `evidence.verification` vào `draftStatusFeedback` để mở khoá `messageKind = "fixed"`.
+- **Điều kiện release đủ điều kiện:** Bản ghi `support_product_releases` tự nó không đủ. Release chỉ hợp lệ khi thuộc đúng `org_id` + `product_id` + `product_env_id` của ticket, có `release_manifest_digest` khác `null`, và khớp một dòng `deployment_records` (`kind = 'deployed'`) cùng `org_id`, `project_id`, `release_manifest_digest` và `target_sha`. `deployed_at` luôn lấy từ `deployment_records.deployed_at`.
+- **Ràng buộc bảng & giữ lịch sử (`0069_support_ticket_fix_verifications`):**
+  - Append-only (`seq` identity, `UPDATE` bị chặn bởi trigger `forbid_mutation()`, xoá theo ticket qua `ON DELETE CASCADE` để job retention D-3 chạy bình thường).
+  - `outcome = 'fixed'` bắt buộc đủ `product_release_id`, `deployment_record_id`, `method` (`uat | smoke | user_confirmed`); `outcome = 'not_fixed'` để 3 cột này `null` và tuỳ chọn `reason` (đã redact, tối đa 500 ký tự). Thời điểm xác nhận do DB ghi (`now()`), không nhận từ client.
+- **Hết hiệu lực (fail-closed):** Xác nhận `fixed` mất hiệu lực ngay khi:
+  1. Có dòng `deployment_records` `kind = 'withdrawn'` của project với `seq` lớn hơn `deployment_record_id` gắn với xác nhận; hoặc
+  2. Có quyết định mới hơn là `not_fixed`; hoặc
+  3. Ticket được mở lại từ `closed` sang `open` (`changeTicketStatus` tự ghi thêm dòng `not_fixed` trong cùng transaction).
+  - Nếu có release mới hơn được deploy nhưng bản deploy gắn với xác nhận chưa bị `withdrawn`, xác nhận cũ vẫn còn hiệu lực.
+- **Endpoint & khoá giao dịch:**
+  - `GET /support/products/:id/tickets/:ticketId/fix-verification`: trả về quyết định mới nhất, trạng thái còn hiệu lực và danh sách release đủ điều kiện (tối đa 20, mới nhất trước).
+  - `POST /support/products/:id/tickets/:ticketId/fix-verification` (body `.strict()`, quyền `support_ticket:read` + `task:write`, kiểm tra CSRF Origin & project scope, khoá ticket `FOR UPDATE`): release không thuộc ticket → `404`; thiếu bản ghi deploy/digest → `422 release_not_deployed`; đã `withdrawn` → `409 deployment_withdrawn`; ticket không phải `bug` → `422 ticket_not_a_bug`. Audit `support_ticket.fix_verified` / `support_ticket.fix_rejected` cùng transaction (chỉ ghi ID, không chép nội dung).
+  - Cả `GET .../status-feedback` và `POST .../status-feedback/publish` đều đọc lại trạng thái ticket và bằng chứng trong transaction khoá `FOR UPDATE` trên ticket. Widget (`/support/embed/*`) không thấy dữ liệu xác nhận.

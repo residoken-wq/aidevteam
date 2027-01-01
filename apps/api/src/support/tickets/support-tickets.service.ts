@@ -10,6 +10,8 @@ import {
   resolveReleaseVersion,
   SUPPORT_DUPLICATE_BACKLINKS_MAX,
   SUPPORT_DUPLICATE_MAX_TICKETS,
+  SUPPORT_FIX_VERIFICATION_ELIGIBLE_RELEASES_LIMIT,
+  SUPPORT_FIX_VERIFICATION_REASON_MAX_CHARS,
   SUPPORT_TICKET_DESCRIPTION_MAX_CHARS,
   SUPPORT_TICKET_EVIDENCE_MAX_BYTES,
   SUPPORT_TICKET_STATUS_CHANGE_REASON_MAX_CHARS,
@@ -22,6 +24,10 @@ import {
   SupportTicketDuplicateLinkPutSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
+  SupportTicketFixVerificationCreateResponseSchema,
+  SupportTicketFixVerificationCreateSchema,
+  SupportTicketFixVerificationGetResponseSchema,
+  SupportTicketFixVerificationRecordSchema,
   SupportTicketHotfixLinkCreateSchema,
   SupportTicketHotfixLinkResponseSchema,
   SupportTicketHotfixUnlinkResponseSchema,
@@ -48,12 +54,21 @@ import {
   type SupportEmbedTicketListResponse,
   type SupportEnvironment,
   type SupportFeedbackLocale,
+  type SupportFeedbackReleaseEvidence,
+  type SupportFeedbackVerificationEvidence,
+  type SupportFeedbackVerificationMethod,
+  type SupportFixVerificationInvalidReason,
+  type SupportFixVerificationOutcome,
   type SupportSeverity,
   type SupportSuggestionBundleOutput,
   type SupportTaskBridgeRole,
   type SupportTicketDuplicateLinkResponse,
   type SupportTicketDuplicateSummary,
   type SupportTicketDuplicateUnlinkResponse,
+  type SupportTicketEligibleRelease,
+  type SupportTicketFixVerificationCreateResponse,
+  type SupportTicketFixVerificationGetResponse,
+  type SupportTicketFixVerificationRecord,
   type SupportTicketHotfixLinkResponse,
   type SupportTicketHotfixSeverity,
   type SupportTicketHotfixState,
@@ -120,6 +135,7 @@ const toSeverityDecisionDto = (r: SeverityDecisionRow): SupportTicketSeverityDec
 
 interface TicketRow {
   id: string;
+  project_id: string;
   product_id: string;
   product_env_id: string;
   environment: SupportEnvironment;
@@ -155,7 +171,7 @@ interface AdminTicketRow extends TicketRow {
  */
 const adminTicketSql = (pageSql: string): string => `
   WITH page AS MATERIALIZED (
-    SELECT t.id, t.org_id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+    SELECT t.id, t.org_id, t.project_id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
            t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
            t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
            t.status, t.created_at, t.closed_at
@@ -266,17 +282,37 @@ export interface StatusFeedbackTicketSource {
   release_version: string | null;
 }
 
+export interface StatusFeedbackVerifiedEvidence {
+  release: SupportFeedbackReleaseEvidence;
+  verification: SupportFeedbackVerificationEvidence;
+}
+
 /**
- * Builds the pure `draftStatusFeedback` input from a real `support_tickets` row (P8-10B).
- * Note: `release_version` on `support_tickets` is unverified metadata without a trusted
- * deployment + post-deploy verification record. Release/verification evidence is intentionally
- * omitted here so `draftStatusFeedback` can never emit `"fixed"` (at most `"fix_pending_release"`).
+ * Builds the pure `draftStatusFeedback` input from a real `support_tickets` row (P8-10B / TICKET-FIXED-1).
+ * `release_version` on `support_tickets` is unverified metadata and is ignored. Release/verification
+ * evidence is only attached when `verifiedEvidence` is supplied from an effective post-deploy verification
+ * bound to a non-withdrawn `deployment_records` row; otherwise evidence is omitted so `"fixed"` stays blocked.
  */
 export function buildStatusFeedbackInputFromTicket(
   ticket: StatusFeedbackTicketSource,
   locale: SupportFeedbackLocale,
+  verifiedEvidence?: StatusFeedbackVerifiedEvidence | null,
 ): DraftStatusFeedbackInput {
   void ticket.release_version;
+  if (verifiedEvidence) {
+    return {
+      ticket: {
+        id: ticket.id,
+        kind: ticket.kind,
+        status: ticket.status,
+        locale,
+      },
+      evidence: {
+        release: verifiedEvidence.release,
+        verification: verifiedEvidence.verification,
+      },
+    };
+  }
   return {
     ticket: {
       id: ticket.id,
@@ -435,7 +471,7 @@ export class SupportTicketsService {
            kind, title, description, evidence, evidence_consent, consent_at, status
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, CASE WHEN $14 THEN now() ELSE NULL END, 'open')
-         RETURNING id, product_id, product_env_id, $15::text AS environment, conversation_id,
+         RETURNING id, project_id, product_id, product_env_id, $15::text AS environment, conversation_id,
                    tenant_hash, end_user_ref, release_version, release_version_unverified,
                    kind, title, description, evidence, evidence_consent, consent_at, status, created_at`,
         [
@@ -526,7 +562,7 @@ export class SupportTicketsService {
     const q = parseOr422(SupportEmbedTicketListQuerySchema, rawQuery);
 
     const r = await this.pool.query<TicketRow>(
-      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+      `SELECT t.id, t.project_id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
               t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
               t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
               t.status, t.created_at
@@ -687,7 +723,7 @@ export class SupportTicketsService {
     forUpdate = false,
   ): Promise<TicketRow | undefined> {
     const r = await db.query<TicketRow>(
-      `SELECT t.id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
+      `SELECT t.id, t.project_id, t.product_id, t.product_env_id, e.environment, t.conversation_id,
               t.tenant_hash, t.end_user_ref, t.release_version, t.release_version_unverified,
               t.kind, t.title, t.description, t.evidence, t.evidence_consent, t.consent_at,
               t.status, t.created_at
@@ -836,10 +872,224 @@ export class SupportTicketsService {
   }
 
   /**
-   * Generates a read-only, human-reviewed status feedback draft for a ticket (P8-10B).
+   * Loads the latest fix verification for `ticket` inside an active transaction, validates that any
+   * `fixed` claim still has a matching non-withdrawn `deployment_records` row with `verified_at >= deployed_at`,
+   * and returns both the DTO state and trusted `StatusFeedbackVerifiedEvidence` (or `null` when invalid).
+   */
+  private async loadFixVerificationState(
+    db: Queryable,
+    orgId: string,
+    ticket: Pick<TicketRow, "id" | "project_id" | "product_id" | "product_env_id" | "kind">,
+  ): Promise<{
+    latest: SupportTicketFixVerificationRecord | null;
+    effective: boolean;
+    invalidReason: SupportFixVerificationInvalidReason | null;
+    verifiedEvidence: StatusFeedbackVerifiedEvidence | null;
+  }> {
+    const res = await db.query<{
+      id: string;
+      seq: string | number;
+      outcome: SupportFixVerificationOutcome;
+      product_release_id: string | null;
+      deployment_record_id: string | null;
+      release_version: string | null;
+      release_target_sha: string | null;
+      release_manifest_digest_row: string | null;
+      target_sha: string | null;
+      release_manifest_digest: string | null;
+      deployed_at: Date | null;
+      method: SupportFeedbackVerificationMethod | null;
+      reason: string | null;
+      verified_by_github_user_id: string | number;
+      created_at: Date;
+      deployment_withdrawn: boolean;
+    }>(
+      `SELECT v.id,
+              v.seq,
+              v.outcome,
+              v.product_release_id,
+              v.deployment_record_id,
+              r.release_version,
+              r.target_sha AS release_target_sha,
+              r.release_manifest_digest AS release_manifest_digest_row,
+              d.target_sha,
+              d.release_manifest_digest,
+              d.deployed_at,
+              v.method,
+              v.reason,
+              u.github_user_id AS verified_by_github_user_id,
+              v.created_at,
+              CASE
+                WHEN v.outcome = 'fixed' AND d.id IS NOT NULL AND EXISTS (
+                  SELECT 1
+                    FROM deployment_records w
+                   WHERE w.org_id = $1
+                     AND w.project_id = $3
+                     AND w.kind = 'withdrawn'
+                     AND w.seq > d.seq
+                ) THEN true
+                ELSE false
+              END AS deployment_withdrawn
+         FROM support_ticket_fix_verifications v
+         JOIN users u ON u.id = v.created_by_user_id
+         LEFT JOIN support_product_releases r
+           ON r.id = v.product_release_id
+          AND r.org_id = v.org_id
+          AND r.project_id = v.project_id
+          AND r.product_id = $4
+          AND r.product_env_id = $5
+         LEFT JOIN deployment_records d
+           ON d.id = v.deployment_record_id
+          AND d.org_id = v.org_id
+          AND d.project_id = v.project_id
+          AND d.kind = 'deployed'
+        WHERE v.org_id = $1
+          AND v.ticket_id = $2
+          AND v.project_id = $3
+        ORDER BY v.seq DESC
+        LIMIT 1`,
+      [orgId, ticket.id, ticket.project_id, ticket.product_id, ticket.product_env_id],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      return { latest: null, effective: false, invalidReason: null, verifiedEvidence: null };
+    }
+
+    const latest = SupportTicketFixVerificationRecordSchema.parse({
+      id: row.id,
+      seq: Number(row.seq),
+      outcome: row.outcome,
+      product_release_id: row.product_release_id,
+      deployment_record_id: row.deployment_record_id,
+      release_version: row.release_version,
+      target_sha: row.target_sha,
+      release_manifest_digest: row.release_manifest_digest,
+      deployed_at: row.deployed_at ? row.deployed_at.toISOString() : null,
+      method: row.method,
+      reason: row.reason,
+      verified_by_github_user_id: Number(row.verified_by_github_user_id),
+      verified_at: row.created_at.toISOString(),
+    });
+
+    if (row.outcome === "not_fixed") {
+      return { latest, effective: false, invalidReason: "not_fixed", verifiedEvidence: null };
+    }
+
+    if (row.deployment_withdrawn) {
+      return { latest, effective: false, invalidReason: "deployment_withdrawn", verifiedEvidence: null };
+    }
+
+    const matchesDeployment =
+      ticket.kind === "bug" &&
+      row.release_version !== null &&
+      row.release_manifest_digest_row !== null &&
+      row.release_manifest_digest !== null &&
+      row.target_sha !== null &&
+      row.deployed_at !== null &&
+      row.method !== null &&
+      row.release_manifest_digest_row === row.release_manifest_digest &&
+      row.release_target_sha === row.target_sha;
+
+    if (!matchesDeployment) {
+      return { latest, effective: false, invalidReason: "not_fixed", verifiedEvidence: null };
+    }
+
+    if (row.created_at.getTime() < row.deployed_at!.getTime()) {
+      return {
+        latest,
+        effective: false,
+        invalidReason: "verification_before_deploy",
+        verifiedEvidence: null,
+      };
+    }
+
+    return {
+      latest,
+      effective: true,
+      invalidReason: null,
+      verifiedEvidence: {
+        release: {
+          version: row.release_version!,
+          target_sha: row.target_sha!,
+          deployed_at: row.deployed_at!.toISOString(),
+        },
+        verification: {
+          verified_by_github_user_id: Number(row.verified_by_github_user_id),
+          verified_at: row.created_at.toISOString(),
+          method: row.method!,
+        },
+      },
+    };
+  }
+
+  private async loadEligibleReleasesForTicket(
+    db: Queryable,
+    orgId: string,
+    ticket: Pick<TicketRow, "project_id" | "product_id" | "product_env_id">,
+  ): Promise<SupportTicketEligibleRelease[]> {
+    const res = await db.query<{
+      product_release_id: string;
+      deployment_record_id: string;
+      release_version: string;
+      target_sha: string;
+      release_manifest_digest: string;
+      deployed_at: Date;
+    }>(
+      `SELECT r.id AS product_release_id,
+              d.id AS deployment_record_id,
+              r.release_version,
+              d.target_sha,
+              d.release_manifest_digest,
+              d.deployed_at
+         FROM support_product_releases r
+         JOIN LATERAL (
+           SELECT dr.id, dr.seq, dr.target_sha, dr.release_manifest_digest, dr.deployed_at
+             FROM deployment_records dr
+            WHERE dr.org_id = $1
+              AND dr.project_id = $2
+              AND dr.kind = 'deployed'
+              AND dr.release_manifest_digest = r.release_manifest_digest
+              AND dr.target_sha = r.target_sha
+            ORDER BY dr.seq DESC
+            LIMIT 1
+         ) d ON true
+        WHERE r.org_id = $1
+          AND r.project_id = $2
+          AND r.product_id = $3
+          AND r.product_env_id = $4
+          AND r.release_manifest_digest IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+              FROM deployment_records w
+             WHERE w.org_id = $1
+               AND w.project_id = $2
+               AND w.kind = 'withdrawn'
+               AND w.seq > d.seq
+          )
+        ORDER BY d.deployed_at DESC, d.seq DESC, r.id DESC
+        LIMIT $5`,
+      [
+        orgId,
+        ticket.project_id,
+        ticket.product_id,
+        ticket.product_env_id,
+        SUPPORT_FIX_VERIFICATION_ELIGIBLE_RELEASES_LIMIT,
+      ],
+    );
+    return res.rows.map((r) => ({
+      product_release_id: r.product_release_id,
+      deployment_record_id: r.deployment_record_id,
+      release_version: r.release_version,
+      target_sha: r.target_sha,
+      release_manifest_digest: r.release_manifest_digest,
+      deployed_at: r.deployed_at.toISOString(),
+    }));
+  }
+
+  /**
+   * Generates a read-only, human-reviewed status feedback draft for a ticket (P8-10B / TICKET-FIXED-1).
+   * Reads ticket + effective post-deploy verification inside a transaction locking the ticket row FOR UPDATE.
    * Does not write to the ticket, send notifications, call AI/network, or include user PII/content.
-   * Release and verification evidence are intentionally not passed (no trusted source yet), so
-   * the draft can never claim `"fixed"`.
    */
   async getTicketStatusFeedback(
     orgId: string,
@@ -853,40 +1103,65 @@ export class SupportTicketsService {
       throw new BadRequestException({ statusCode: 400, message: "invalid_locale" });
     }
 
-    const product = await this.requireProduct(orgId, productId);
-    if (!UuidSchema.safeParse(ticketId).success) {
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
       throw new NotFoundException();
     }
 
-    const row = await this.loadTicketRow(this.pool, orgId, product.id, ticketId);
-    if (!row) {
-      throw new NotFoundException();
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      const { verifiedEvidence } = await this.loadFixVerificationState(client, orgId, row);
+      const input = buildStatusFeedbackInputFromTicket(
+        row,
+        parsedQuery.data.locale,
+        verifiedEvidence,
+      );
+      const draft = draftStatusFeedback(input);
+
+      await writeAudit(client, {
+        action: "support_ticket.read",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          mode: "status_feedback",
+          productId: product.id,
+          ticketId: row.id,
+          locale: parsedQuery.data.locale,
+          messageKind: draft.messageKind,
+        },
+      });
+
+      await client.query("COMMIT");
+
+      return SupportTicketStatusFeedbackResponseSchema.parse({
+        ...draft,
+        draftSha256: canonicalStatusFeedbackDraftSha256(draft),
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
     }
-
-    const input = buildStatusFeedbackInputFromTicket(row, parsedQuery.data.locale);
-    const draft = draftStatusFeedback(input);
-
-    await writeAudit(this.pool, {
-      action: "support_ticket.read",
-      orgId,
-      actorUserId: actor.userId,
-      actorGithubUserId: actor.githubUserId,
-      targetType: "support_ticket",
-      targetId: row.id,
-      metadata: {
-        mode: "status_feedback",
-        productId: product.id,
-        ticketId: row.id,
-        locale: parsedQuery.data.locale,
-        messageKind: draft.messageKind,
-      },
-    });
-
-    return SupportTicketStatusFeedbackResponseSchema.parse({
-      ...draft,
-      draftSha256: canonicalStatusFeedbackDraftSha256(draft),
-      generatedAt: new Date().toISOString(),
-    });
   }
 
   /**
@@ -934,7 +1209,10 @@ export class SupportTicketsService {
         throw new NotFoundException();
       }
 
-      const draft = draftStatusFeedback(buildStatusFeedbackInputFromTicket(row, input.locale));
+      const { verifiedEvidence } = await this.loadFixVerificationState(client, orgId, row);
+      const draft = draftStatusFeedback(
+        buildStatusFeedbackInputFromTicket(row, input.locale, verifiedEvidence),
+      );
       const draftSha256 = canonicalStatusFeedbackDraftSha256(draft);
       if (draftSha256 !== input.expectedDraftSha256 || draft.messageKind !== input.messageKind) {
         throw new ConflictException({ statusCode: 409, message: "draft_changed" });
@@ -1236,6 +1514,40 @@ export class SupportTicketsService {
           reason: redactedReason,
         },
       });
+
+      // Reopening a closed ticket invalidates any active post-deploy 'fixed' verification in the same tx.
+      if (input.from === "closed" && input.to === "open") {
+        const latestVerRes = await client.query<{ outcome: SupportFixVerificationOutcome }>(
+          `SELECT outcome
+             FROM support_ticket_fix_verifications
+            WHERE org_id = $1 AND ticket_id = $2
+            ORDER BY seq DESC
+            LIMIT 1`,
+          [orgId, row.id],
+        );
+        if (latestVerRes.rows[0]?.outcome === "fixed") {
+          const revRes = await client.query<{ id: string }>(
+            `INSERT INTO support_ticket_fix_verifications
+               (org_id, ticket_id, project_id, outcome, reason, created_by_user_id)
+             VALUES ($1, $2, $3, 'not_fixed', $4, $5)
+             RETURNING id`,
+            [orgId, row.id, row.project_id, redactedReason, actor.userId],
+          );
+          await writeAudit(client, {
+            action: "support_ticket.fix_rejected",
+            orgId,
+            actorUserId: actor.userId,
+            actorGithubUserId: actor.githubUserId,
+            targetType: "support_ticket",
+            targetId: row.id,
+            metadata: {
+              productId: product.id,
+              ticketId: row.id,
+              verificationId: revRes.rows[0]!.id,
+            },
+          });
+        }
+      }
 
       await client.query("COMMIT");
 
@@ -1918,6 +2230,320 @@ export class SupportTicketsService {
         hotfix_id: removed.hotfix_id,
         incident_id: removed.incident_id,
         removed: true,
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Returns the latest fix verification decision, whether it is currently effective, and up to 20
+   * eligible deployed (non-withdrawn) releases for the ticket's environment (TICKET-FIXED-1).
+   */
+  async getFixVerification(
+    orgId: string,
+    actor: { userId: string; githubUserId: number },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportTicketFixVerificationGetResponse> {
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      const { latest, effective, invalidReason } = await this.loadFixVerificationState(client, orgId, row);
+      const eligibleReleases =
+        row.kind === "bug" ? await this.loadEligibleReleasesForTicket(client, orgId, row) : [];
+
+      await writeAudit(client, {
+        action: "support_ticket.read",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          mode: "fix_verification",
+          productId: product.id,
+          ticketId: row.id,
+        },
+      });
+
+      await client.query("COMMIT");
+
+      return SupportTicketFixVerificationGetResponseSchema.parse({
+        ticket_id: row.id,
+        latest,
+        effective,
+        invalid_reason: invalidReason,
+        eligible_releases: eligibleReleases,
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Records a human post-deploy fix verification decision (`fixed` or `not_fixed`) on a bug ticket
+   * (TICKET-FIXED-1). Locks the ticket FOR UPDATE, requires `support_ticket:read` + `task:write`,
+   * verifies `deployment_records` + non-withdrawn status, and audits IDs only in the same transaction.
+   */
+  async recordFixVerification(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      roles: readonly string[];
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketFixVerificationCreateResponse> {
+    const input = parseOr422(SupportTicketFixVerificationCreateSchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const row = await this.loadTicketRow(client, orgId, product.id, ticketId, true);
+      if (!row) {
+        throw new NotFoundException();
+      }
+
+      await verifyProjectScope({
+        pool: client,
+        orgId,
+        userId: actor.userId,
+        roles: actor.roles,
+        requiredAccess: "write",
+        projectId: row.project_id,
+      });
+
+      if (row.kind !== "bug") {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "ticket_not_a_bug",
+          issues: [{ path: "ticket", message: "ticket_not_a_bug" }],
+        });
+      }
+
+      if (input.outcome === "fixed") {
+        const relRes = await client.query<{
+          id: string;
+          release_version: string;
+          target_sha: string;
+          release_manifest_digest: string | null;
+        }>(
+          `SELECT id, release_version, target_sha, release_manifest_digest
+             FROM support_product_releases
+            WHERE id = $1
+              AND org_id = $2
+              AND project_id = $3
+              AND product_id = $4
+              AND product_env_id = $5`,
+          [input.product_release_id, orgId, row.project_id, row.product_id, row.product_env_id],
+        );
+        const release = relRes.rows[0];
+        if (!release) {
+          throw new NotFoundException();
+        }
+        if (release.release_manifest_digest === null) {
+          throw new UnprocessableEntityException({
+            statusCode: 422,
+            message: "release_not_deployed",
+            issues: [{ path: "product_release_id", message: "release_not_deployed" }],
+          });
+        }
+
+        const depRes = await client.query<{
+          id: string;
+          seq: string | number;
+          release_manifest_digest: string;
+          target_sha: string;
+          deployed_at: Date;
+        }>(
+          `SELECT id, seq, release_manifest_digest, target_sha, deployed_at
+             FROM deployment_records
+            WHERE org_id = $1
+              AND project_id = $2
+              AND kind = 'deployed'
+              AND release_manifest_digest = $3
+              AND target_sha = $4
+            ORDER BY seq DESC
+            LIMIT 1`,
+          [orgId, row.project_id, release.release_manifest_digest, release.target_sha],
+        );
+        const dep = depRes.rows[0];
+        if (!dep) {
+          throw new UnprocessableEntityException({
+            statusCode: 422,
+            message: "release_not_deployed",
+            issues: [{ path: "product_release_id", message: "release_not_deployed" }],
+          });
+        }
+
+        const withdrawnRes = await client.query(
+          `SELECT 1
+             FROM deployment_records
+            WHERE org_id = $1
+              AND project_id = $2
+              AND kind = 'withdrawn'
+              AND seq > $3
+            LIMIT 1`,
+          [orgId, row.project_id, dep.seq],
+        );
+        if ((withdrawnRes.rowCount ?? 0) > 0) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: "deployment_withdrawn",
+          });
+        }
+
+        const insRes = await client.query<{ id: string; seq: string | number; created_at: Date }>(
+          `INSERT INTO support_ticket_fix_verifications
+             (org_id, ticket_id, project_id, outcome, product_release_id, deployment_record_id, method, reason, created_by_user_id)
+           VALUES ($1, $2, $3, 'fixed', $4, $5, $6, NULL, $7)
+           RETURNING id, seq, created_at`,
+          [orgId, row.id, row.project_id, release.id, dep.id, input.method, actor.userId],
+        );
+        const inserted = insRes.rows[0]!;
+
+        await writeAudit(client, {
+          action: "support_ticket.fix_verified",
+          orgId,
+          actorUserId: actor.userId,
+          actorGithubUserId: actor.githubUserId,
+          targetType: "support_ticket",
+          targetId: row.id,
+          metadata: {
+            productId: product.id,
+            ticketId: row.id,
+            verificationId: inserted.id,
+            productReleaseId: release.id,
+            deploymentRecordId: dep.id,
+          },
+        });
+
+        await client.query("COMMIT");
+
+        const verification = SupportTicketFixVerificationRecordSchema.parse({
+          id: inserted.id,
+          seq: Number(inserted.seq),
+          outcome: "fixed",
+          product_release_id: release.id,
+          deployment_record_id: dep.id,
+          release_version: release.release_version,
+          target_sha: dep.target_sha,
+          release_manifest_digest: dep.release_manifest_digest,
+          deployed_at: dep.deployed_at.toISOString(),
+          method: input.method,
+          reason: null,
+          verified_by_github_user_id: actor.githubUserId,
+          verified_at: inserted.created_at.toISOString(),
+        });
+        const effective = inserted.created_at.getTime() >= dep.deployed_at.getTime();
+        return SupportTicketFixVerificationCreateResponseSchema.parse({
+          ticket_id: row.id,
+          verification,
+          effective,
+          invalid_reason: effective ? null : "verification_before_deploy",
+          requiresHuman: true,
+        });
+      }
+
+      const redactedReason =
+        input.reason !== undefined
+          ? String(redactDeep(input.reason))
+              .trim()
+              .slice(0, SUPPORT_FIX_VERIFICATION_REASON_MAX_CHARS) || null
+          : null;
+
+      const insRes = await client.query<{ id: string; seq: string | number; created_at: Date }>(
+        `INSERT INTO support_ticket_fix_verifications
+           (org_id, ticket_id, project_id, outcome, product_release_id, deployment_record_id, method, reason, created_by_user_id)
+         VALUES ($1, $2, $3, 'not_fixed', NULL, NULL, NULL, $4, $5)
+         RETURNING id, seq, created_at`,
+        [orgId, row.id, row.project_id, redactedReason, actor.userId],
+      );
+      const inserted = insRes.rows[0]!;
+
+      await writeAudit(client, {
+        action: "support_ticket.fix_rejected",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: row.id,
+        metadata: {
+          productId: product.id,
+          ticketId: row.id,
+          verificationId: inserted.id,
+        },
+      });
+
+      await client.query("COMMIT");
+
+      const verification = SupportTicketFixVerificationRecordSchema.parse({
+        id: inserted.id,
+        seq: Number(inserted.seq),
+        outcome: "not_fixed",
+        product_release_id: null,
+        deployment_record_id: null,
+        release_version: null,
+        target_sha: null,
+        release_manifest_digest: null,
+        deployed_at: null,
+        method: null,
+        reason: redactedReason,
+        verified_by_github_user_id: actor.githubUserId,
+        verified_at: inserted.created_at.toISOString(),
+      });
+      return SupportTicketFixVerificationCreateResponseSchema.parse({
+        ticket_id: row.id,
+        verification,
+        effective: false,
+        invalid_reason: "not_fixed",
         requiresHuman: true,
       });
     } catch (err) {

@@ -6,8 +6,8 @@ import { CliUsageError } from "./admin";
  *
  * Deletes, older than the cutoff (now - retentionDays):
  *  - CLOSED support_tickets whose closed_at is older than the cutoff (D-2026-12-12-11/12: open and
- *    triaged tickets are kept however old they are; the period counts from closing, migration 0045). Their severity decisions go with them
- *    (ON DELETE CASCADE, migration 0044); their ticket -> task links and ticket -> hotfix links are deleted first. Engineering
+ *    triaged tickets are kept however old they are; the period counts from closing, migration 0045). Their severity decisions and fix verifications go with them
+ *    (ON DELETE CASCADE, migrations 0044 & 0069); their ticket -> task links and ticket -> hotfix links are deleted first. Engineering
  *    tasks created from a ticket and hotfixes are NOT deleted.
  *  - support_messages by created_at.
  *  - support_conversations whose updated_at is older than the cutoff and that no message or ticket
@@ -38,6 +38,7 @@ export interface SupportRetentionCounts {
   ticketTaskLinks: number;
   ticketHotfixLinks: number;
   severityDecisions: number;
+  fixVerifications: number;
   messages: number;
   conversations: number;
 }
@@ -55,6 +56,7 @@ function emptyCounts(): SupportRetentionCounts {
     ticketTaskLinks: 0,
     ticketHotfixLinks: 0,
     severityDecisions: 0,
+    fixVerifications: 0,
     messages: 0,
     conversations: 0,
   };
@@ -128,6 +130,13 @@ async function countDryRun(
       WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
       GROUP BY d.org_id`,
     "severityDecisions",
+  );
+  await q(
+    `SELECT v.org_id::text, count(*)::text AS n FROM support_ticket_fix_verifications v
+       JOIN support_tickets t ON t.id = v.ticket_id AND t.org_id = v.org_id
+      WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY v.org_id`,
+    "fixVerifications",
   );
   await q(
     `SELECT org_id::text, count(*)::text AS n FROM support_messages
@@ -228,6 +237,12 @@ async function purge(
         [ids],
       );
       for (const r of decisions.rows) addTo(byOrg, r.org_id, "severityDecisions", Number(r.n));
+      const fixVerifications = await c.query<OrgCountRow>(
+        `SELECT org_id::text, count(*)::text AS n FROM support_ticket_fix_verifications
+          WHERE ticket_id = ANY($1::uuid[]) GROUP BY org_id`,
+        [ids],
+      );
+      for (const r of fixVerifications.rows) addTo(byOrg, r.org_id, "fixVerifications", Number(r.n));
       const del = await c.query<{ org_id: string }>(
         "DELETE FROM support_tickets WHERE id = ANY($1::uuid[]) RETURNING org_id::text",
         [ids],
