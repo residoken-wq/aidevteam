@@ -1,5 +1,6 @@
 # Phạm vi thay đổi sau Release 0.16.1 (`SCOPE_SINCE_0.16.1`)
 
+> **Hồ sơ chính thức của release này:** [0.17.0/RELEASE_MANIFEST.md](../0.17.0/RELEASE_MANIFEST.md). Khác nhau thì theo hồ sơ đó. File này soạn trước #541–#546; từ #542, release 3 bước mặc định chạy chế độ gate.
 > **Trạng thái:** `DRAFT — CHỜ OWNER CHỐT PHẠM VI` · Người soạn: AI Agent (không phải người duyệt).
 > **Phiên bản release kế tiếp:** `CHƯA CẤU HÌNH` (Owner chưa chốt số version, khung giờ, `target_sha`, digest).
 > **Mốc production hiện tại:** Release `0.16.1`, `target_sha` `2cbc5daaf5aed90440b522fadd153d759e8b4fd8` (migration tới `0064`).

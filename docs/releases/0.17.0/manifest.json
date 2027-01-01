@@ -1,0 +1,88 @@
+{
+  "manifest_version": 1,
+  "project_slug": "aidevteam",
+  "release_version": "0.17.0",
+  "kind": "release_train",
+  "target_sha": "1f740391ca47d952e762fc7acd609e82aa132fef",
+  "images": [
+    {
+      "name": "api",
+      "ref": "ghcr.io/residoken-wq/aidevteam-api@sha256:6b1868398b418c289677d382e0dec4d37092b746b1646202eae7fdfb7ef56efb"
+    },
+    {
+      "name": "web",
+      "ref": "ghcr.io/residoken-wq/aidevteam-web@sha256:503aeb2f9db1e1f7092a2d3fa36280536670de319f4a3c826f665791ded152e4"
+    }
+  ],
+  "pipeline_runs": [
+    {
+      "workflow": "ci",
+      "run_id": "53161641148"
+    },
+    {
+      "workflow": "build-image",
+      "run_id": "53161641177"
+    }
+  ],
+  "pull_requests": [
+    499,
+    500,
+    501,
+    502,
+    503,
+    504,
+    505,
+    506,
+    507,
+    508,
+    509,
+    510,
+    511,
+    512,
+    513,
+    514,
+    515,
+    516,
+    517,
+    518,
+    519,
+    520,
+    521,
+    522,
+    523,
+    524,
+    525,
+    526,
+    527,
+    528,
+    529,
+    530,
+    531,
+    532,
+    533,
+    534,
+    535,
+    536,
+    537,
+    538,
+    539,
+    540,
+    541,
+    542,
+    543,
+    544,
+    545,
+    546
+  ],
+  "migrations": [
+    "0065_audit_seals",
+    "0066_docs_publications",
+    "0067_deployment_records",
+    "0068_support_ticket_hotfix_links",
+    "0069_support_ticket_fix_verifications",
+    "0070_support_answer_usage_purpose",
+    "0071_agent_config_versions"
+  ],
+  "rollback_plan": "1. Backup DB trước khi migrate bằng /opt/aidevteam/backup.sh và ghi checksum.\n2. Nếu health check fail khi deploy, deploy.sh tự quay container về release.prev.env; DB vẫn ở migration mới, Owner quyết định tiếp theo mục 3.\n3. Rollback chủ động về 2cbc5daaf5aed90440b522fadd153d759e8b4fd8 (api: ghcr.io/residoken-wq/aidevteam-api@sha256:16ed4b9b1a64d45831843bcbda6dc5d7f90d891db37321b1bca17760215211d7; web: ghcr.io/residoken-wq/aidevteam-web@sha256:6d63d3dcb7c9c078aec7698fc5201358fa25063d510ecc5c352e17257eaedd42): theo docs/operations/ROLLBACK_WITH_DB_RESTORE.md (dừng ghi, khôi phục backup trước migrate vào DB rỗng, trỏ app sang DB đó, rồi chạy lại image cũ).\n4. Không chạy migrate down trên production; nếu lỗi dữ liệu, khôi phục backup bằng restore.sh vào DB rỗng.",
+  "policy_version": "1.0.4"
+}
