@@ -28,7 +28,7 @@ import {
   type DeploymentRecordArgs,
 } from "../../src/deployment-records";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/migrate";
-import { cleanupMigrationsDir, migrationsDirUpTo, resetSchema, tableNames, testPool } from "./helpers";
+import { resetSchema, tableNames, testPool } from "./helpers";
 
 /** DEPLOY-REC-1: migration, CLI and "newest record wins" rules. Fake data only. */
 const OWNER = 900000091;
@@ -337,7 +337,7 @@ describe("Deployment records (DEPLOY-REC-1)", { timeout: 120_000 }, () => {
     for (const sql of [
       "UPDATE deployment_records SET kind = 'withdrawn'",
       "DELETE FROM deployment_records",
-      "TRUNCATE deployment_records",
+      "TRUNCATE deployment_records CASCADE",
     ]) {
       await expect(pool.query(sql), sql).rejects.toThrow(/append-only/);
     }
@@ -373,24 +373,21 @@ describe("Deployment records (DEPLOY-REC-1)", { timeout: 120_000 }, () => {
 
   // Last: rebuilds the schema.
   it("applies up → down → up with existing approvals and leaves nothing behind", async () => {
-    const dir = migrationsDirUpTo(target.version);
+    // Later migrations are rolled back first, so this test does not depend on 0067 being the newest one.
+    const versions = loadMigrations().map((m) => m.version);
+    const fromTarget = versions.slice(versions.indexOf(target.version));
     const leftovers = async () =>
       (
         await pool.query(
           `SELECT 1 FROM pg_class WHERE relname IN ('audit_events_deploy_gate_idx', 'release_approvals_id_project_org_unique')`,
         )
       ).rowCount;
-    try {
-      const applied = await migrateDown(pool, 1, dir);
-      expect(applied).toEqual([target.version]);
-      expect(await tableNames(pool)).not.toContain("deployment_records");
-      expect(await leftovers()).toBe(0);
-      expect(await migrateUp(pool, dir)).toEqual([target.version]);
-      expect(await tableNames(pool)).toContain("deployment_records");
-      expect(await leftovers()).toBe(2);
-      expect((await deploy(v1)).status).toBe("recorded");
-    } finally {
-      cleanupMigrationsDir(dir);
-    }
+    expect(await migrateDown(pool, fromTarget.length)).toEqual([...fromTarget].reverse());
+    expect(await tableNames(pool)).not.toContain("deployment_records");
+    expect(await leftovers()).toBe(0);
+    expect(await migrateUp(pool)).toEqual(fromTarget);
+    expect(await tableNames(pool)).toContain("deployment_records");
+    expect(await leftovers()).toBe(2);
+    expect((await deploy(v1)).status).toBe("recorded");
   });
 });

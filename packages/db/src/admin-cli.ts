@@ -336,7 +336,7 @@ async function main(): Promise<number> {
       });
       const t = r.total;
       process.stdout.write(
-        `retention dry_run=${r.dryRun} cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} severity_decisions=${t.severityDecisions} messages=${t.messages} conversations=${t.conversations}\n`,
+        `retention dry_run=${r.dryRun} cutoff=${r.cutoff} orgs=${Object.keys(r.byOrg).length} tickets=${t.tickets} ticket_task_links=${t.ticketTaskLinks} ticket_hotfix_links=${t.ticketHotfixLinks} severity_decisions=${t.severityDecisions} messages=${t.messages} conversations=${t.conversations}\n`,
       );
       return 0;
     } finally {

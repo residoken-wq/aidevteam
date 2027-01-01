@@ -1196,6 +1196,21 @@ export const CROSS_ORG_CASES: Readonly<Record<string, CrossOrgCase>> = {
     resolvePath: (b) =>
       `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/duplicate-of`,
   },
+  "POST /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+    body: (b) => ({
+      incident_id: b.hotfixIncidentId,
+    }),
+  },
+  "DELETE /support/products/{id}/tickets/{ticketId}/hotfix": {
+    mode: "direct_param",
+    expectedStatus: 404,
+    resolvePath: (b) =>
+      `/support/products/${b.supportProductId}/tickets/00000000-0000-4000-8000-000000000001/hotfix`,
+  },
   "GET /support/products/{id}/environments/{envId}/connectors/sentry": {
     mode: "direct_param",
     expectedStatus: 404,

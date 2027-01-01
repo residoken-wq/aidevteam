@@ -64,6 +64,7 @@ const EXPECTED_TABLES = [
   "support_tenants",
   "support_ticket_duplicate_links",
   "support_ticket_evidence_links",
+  "support_ticket_hotfix_links",
   "support_ticket_severity_decisions",
   "support_ticket_task_links",
   "support_tickets",

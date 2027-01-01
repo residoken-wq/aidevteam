@@ -22,6 +22,7 @@ import { ExternalEvidenceSection } from "./external-evidence-section";
 import { ProposeKbEditForm } from "./propose-kb-edit-form";
 import { SeverityDecisionForm } from "./severity-decision-form";
 import { StatusFeedbackPanel } from "./status-feedback-panel";
+import { TicketHotfixActions } from "./ticket-hotfix-actions";
 import { TicketStatusActions } from "./ticket-status-actions";
 import { CreateTaskFromTicketForm } from "./ticket-task-actions";
 
@@ -43,6 +44,8 @@ export interface SupportTicketDetailViewProps {
   canChangeStatus?: boolean;
   /** Caller may record a human SEV decision (support_ticket:read + task:write, P8-09B). */
   canDecideSeverity?: boolean;
+  /** Caller may link/unlink an existing hotfix (support_ticket:read + task:write, TICKET-HOTFIX-1). */
+  canManageHotfix?: boolean;
   /** Caller may mark/unmark manual duplicate links (support_ticket:read + task:write, P8-07C). */
   canManageDuplicates?: boolean;
   /** Caller may propose KB edits from ticket (support_kb_proposal:create, P9-06B). */
@@ -291,6 +294,7 @@ export function SupportTicketsListView({
                   <th>Tiêu đề</th>
                   <th>Trạng thái</th>
                   <th>SLA</th>
+                  <th>Hotfix</th>
                   <th>Phiên bản phát hành</th>
                   <th className="col-secondary">Ngày tạo</th>
                 </tr>
@@ -314,6 +318,15 @@ export function SupportTicketsListView({
                     </td>
                     <td data-label="SLA">
                       <TicketSlaBadge sla={ticket.sla} testId={`ticket-sla-badge-${ticket.id}`} />
+                    </td>
+                    <td data-label="Hotfix">
+                      {ticket.hotfix ? (
+                        <span className="badge badge-info" data-testid={`ticket-hotfix-badge-${ticket.id}`}>
+                          {ticket.hotfix.incident_id}
+                        </span>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td data-label="Phiên bản phát hành">
                       {ticket.release_version ? <code>{ticket.release_version}</code> : "—"}{" "}
@@ -378,6 +391,7 @@ export function SupportTicketDetailView({
   statusFeedbackUnavailable = false,
   canChangeStatus = false,
   canDecideSeverity = false,
+  canManageHotfix = false,
   canManageDuplicates = false,
   canProposeKbEdit = false,
   kbDocuments = [],
@@ -524,6 +538,16 @@ export function SupportTicketDetailView({
             </p>
           </>
         ) : null}
+      </section>
+
+      <section className="section-block card stack-sm" data-testid="ticket-hotfix-section">
+        <h2>Hotfix</h2>
+        <TicketHotfixActions
+          productId={product.id}
+          ticketId={ticket.id}
+          hotfix={ticket.hotfix}
+          canManageHotfix={canManageHotfix}
+        />
       </section>
 
       <section className="section-block card stack-sm">

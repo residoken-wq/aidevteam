@@ -2064,6 +2064,37 @@ export const supportTicketTaskLinks = pgTable(
   ],
 );
 
+export const supportTicketHotfixLinks = pgTable(
+  "support_ticket_hotfix_links",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => orgs.id),
+    ticketId: uuid("ticket_id").notNull(),
+    hotfixId: uuid("hotfix_id").notNull(),
+    projectId: uuid("project_id").notNull(),
+    createdByUserId: uuid("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    unique("support_ticket_hotfix_links_org_ticket_unique").on(t.orgId, t.ticketId),
+    foreignKey({
+      name: "support_ticket_hotfix_links_ticket_same_org_fk",
+      columns: [t.ticketId, t.orgId],
+      foreignColumns: [supportTickets.id, supportTickets.orgId],
+    }),
+    foreignKey({
+      name: "support_ticket_hotfix_links_hotfix_same_project_org_fk",
+      columns: [t.hotfixId, t.projectId, t.orgId],
+      foreignColumns: [hotfixes.id, hotfixes.projectId, hotfixes.orgId],
+    }),
+    index("support_ticket_hotfix_links_org_hotfix_idx").on(t.orgId, t.hotfixId),
+  ],
+);
+
 export const supportTicketSeverityDecisions = pgTable(
   "support_ticket_severity_decisions",
   {
@@ -2362,6 +2393,7 @@ export const allTables = {
   support_tenants: supportTenants,
   support_ticket_duplicate_links: supportTicketDuplicateLinks,
   support_ticket_evidence_links: supportTicketEvidenceLinks,
+  support_ticket_hotfix_links: supportTicketHotfixLinks,
   support_ticket_task_links: supportTicketTaskLinks,
   support_ticket_severity_decisions: supportTicketSeverityDecisions,
   support_tickets: supportTickets,

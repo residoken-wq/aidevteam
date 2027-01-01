@@ -3,6 +3,8 @@ import type {
   SupportAdminTicketListResponse,
   SupportTicketDuplicateLinkResponse,
   SupportTicketDuplicateUnlinkResponse,
+  SupportTicketHotfixLinkResponse,
+  SupportTicketHotfixUnlinkResponse,
   SupportTicketSeverityDecisionResponse,
   SupportTicketStatusChangeResponse,
   SupportTicketStatusFeedbackPublishResponse,
@@ -238,6 +240,56 @@ export class SupportTicketsController {
       {
         userId: actor.userId,
         githubUserId: actor.githubUserId,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+    );
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Post(":ticketId/hotfix")
+  async linkHotfix(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ): Promise<SupportTicketHotfixLinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    const result = await this.ticketsService.linkTicketHotfix(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
+        permissions: org.permissions,
+      },
+      productId,
+      ticketId,
+      body,
+    );
+    res.status(result.created ? 201 : 200);
+    return result;
+  }
+
+  @RequirePermission("support_ticket:read")
+  @Delete(":ticketId/hotfix")
+  @HttpCode(200)
+  async unlinkHotfix(
+    @Req() req: Request,
+    @Param("id") productId: string,
+    @Param("ticketId") ticketId: string,
+  ): Promise<SupportTicketHotfixUnlinkResponse> {
+    const org = getOrg(req);
+    const actor = getAuth(req);
+    return this.ticketsService.unlinkTicketHotfix(
+      org.orgId,
+      {
+        userId: actor.userId,
+        githubUserId: actor.githubUserId,
+        roles: org.roles,
         permissions: org.permissions,
       },
       productId,

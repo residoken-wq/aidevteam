@@ -22,6 +22,9 @@ import {
   SupportTicketDuplicateLinkPutSchema,
   SupportTicketDuplicateLinkResponseSchema,
   SupportTicketDuplicateUnlinkResponseSchema,
+  SupportTicketHotfixLinkCreateSchema,
+  SupportTicketHotfixLinkResponseSchema,
+  SupportTicketHotfixUnlinkResponseSchema,
   SupportTicketSeverityDecisionCreateSchema,
   SupportTicketSeverityDecisionResponseSchema,
   SupportTicketSeverityDecisionSchema,
@@ -51,6 +54,10 @@ import {
   type SupportTicketDuplicateLinkResponse,
   type SupportTicketDuplicateSummary,
   type SupportTicketDuplicateUnlinkResponse,
+  type SupportTicketHotfixLinkResponse,
+  type SupportTicketHotfixSeverity,
+  type SupportTicketHotfixState,
+  type SupportTicketHotfixUnlinkResponse,
   type SupportTicketKind,
   type SupportTicketSeverityDecision,
   type SupportTicketSeverityDecisionResponse,
@@ -136,6 +143,9 @@ interface AdminTicketRow extends TicketRow {
   db_now: Date;
   decided_severity: SupportSeverity | null;
   response_timestamps: readonly string[];
+  hotfix_incident_id: string | null;
+  hotfix_severity: SupportTicketHotfixSeverity | null;
+  hotfix_state: SupportTicketHotfixState | null;
 }
 
 /**
@@ -164,7 +174,10 @@ const adminTicketSql = (pageSql: string): string => `
      GROUP BY ae.target_id
   )
   SELECT page.*, now() AS db_now, sev.selected_severity AS decided_severity,
-         COALESCE(resp.response_timestamps, '[]'::jsonb) AS response_timestamps
+         COALESCE(resp.response_timestamps, '[]'::jsonb) AS response_timestamps,
+         hf.incident_id AS hotfix_incident_id,
+         hf.severity AS hotfix_severity,
+         hf.state AS hotfix_state
     FROM page
     LEFT JOIN resp ON resp.target_id = page.id::text
     LEFT JOIN LATERAL (
@@ -174,6 +187,10 @@ const adminTicketSql = (pageSql: string): string => `
        ORDER BY d.created_at DESC, d.id DESC
        LIMIT 1
     ) sev ON true
+    LEFT JOIN support_ticket_hotfix_links l
+      ON l.org_id = $1 AND l.ticket_id = page.id
+    LEFT JOIN hotfixes hf
+      ON hf.id = l.hotfix_id AND hf.project_id = l.project_id AND hf.org_id = l.org_id
    ORDER BY page.created_at DESC, page.id DESC`;
 
 export type CreateEmbedTicketResult =
@@ -226,6 +243,14 @@ const toAdminTicketDto = (r: AdminTicketRow): SupportAdminTicket => ({
     responses: (r.response_timestamps ?? []).map((ts) => new Date(ts).toISOString()),
     now: r.db_now.toISOString(),
   }),
+  hotfix:
+    r.hotfix_incident_id !== null && r.hotfix_severity !== null && r.hotfix_state !== null
+      ? {
+          incident_id: r.hotfix_incident_id,
+          severity: r.hotfix_severity,
+          state: r.hotfix_state,
+        }
+      : null,
 });
 
 function resolveSupportTaskBridgeRole(roles: readonly string[]): SupportTaskBridgeRole {
@@ -1606,6 +1631,297 @@ export class SupportTicketsService {
       });
     } catch (err) {
       await client.query("ROLLBACK");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Links a human-confirmed SEV1/SEV2 support ticket to an already-opened hotfix in the same
+   * org and project (TICKET-HOTFIX-1). Never opens, transitions, or approves a hotfix.
+   */
+  async linkTicketHotfix(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      roles: readonly string[];
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+    rawBody: unknown,
+  ): Promise<SupportTicketHotfixLinkResponse> {
+    const input = parseOr422(SupportTicketHotfixLinkCreateSchema, rawBody);
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string; project_id: string | null }>(
+        "SELECT id, project_id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const ticketRes = await client.query<{
+        id: string;
+        project_id: string | null;
+        status: SupportTicketStatus;
+      }>(
+        `SELECT id, project_id, status
+           FROM support_tickets
+          WHERE org_id = $1 AND product_id = $2 AND id = $3
+          FOR UPDATE`,
+        [orgId, product.id, ticketId],
+      );
+      const ticket = ticketRes.rows[0];
+      if (!ticket) {
+        throw new NotFoundException();
+      }
+      if (!product.project_id || !ticket.project_id) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "ticket_has_no_project",
+          issues: [{ path: "ticket", message: "ticket_has_no_project" }],
+        });
+      }
+
+      await verifyProjectScope({
+        pool: client,
+        orgId,
+        userId: actor.userId,
+        roles: actor.roles,
+        requiredAccess: "write",
+        projectId: ticket.project_id,
+      });
+
+      const hotfixRes = await client.query<{
+        id: string;
+        incident_id: string;
+        severity: SupportTicketHotfixSeverity;
+        state: SupportTicketHotfixState;
+      }>(
+        `SELECT id, incident_id, severity, state
+           FROM hotfixes
+          WHERE org_id = $1 AND project_id = $2 AND incident_id = $3`,
+        [orgId, ticket.project_id, input.incident_id],
+      );
+      const hotfix = hotfixRes.rows[0];
+      if (!hotfix) {
+        throw new NotFoundException();
+      }
+
+      if (ticket.status === "closed") {
+        throw new ConflictException({ statusCode: 409, message: "ticket_closed" });
+      }
+
+      const sevRes = await client.query<{ selected_severity: SupportSeverity }>(
+        `SELECT selected_severity
+           FROM support_ticket_severity_decisions
+          WHERE org_id = $1 AND ticket_id = $2
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1`,
+        [orgId, ticket.id],
+      );
+      const decidedSeverity = sevRes.rows[0]?.selected_severity ?? null;
+      if (!decidedSeverity || !isHotfixEligibleSeverity(decidedSeverity)) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: "severity_not_hotfix_eligible",
+          issues: [{ path: "severity", message: "severity_not_hotfix_eligible" }],
+        });
+      }
+
+      if (hotfix.state === "CANCELLED") {
+        throw new ConflictException({ statusCode: 409, message: "hotfix_cancelled" });
+      }
+
+      const existingRes = await client.query<{
+        hotfix_id: string;
+        created_at: Date;
+        linked_by_github_user_id: string | number;
+      }>(
+        `SELECT l.hotfix_id, l.created_at, u.github_user_id AS linked_by_github_user_id
+           FROM support_ticket_hotfix_links l
+           JOIN users u ON u.id = l.created_by_user_id
+          WHERE l.org_id = $1 AND l.ticket_id = $2`,
+        [orgId, ticket.id],
+      );
+      const existing = existingRes.rows[0];
+      if (existing) {
+        if (existing.hotfix_id === hotfix.id) {
+          await client.query("COMMIT");
+          return SupportTicketHotfixLinkResponseSchema.parse({
+            ticket_id: ticket.id,
+            hotfix_id: hotfix.id,
+            hotfix: {
+              incident_id: hotfix.incident_id,
+              severity: hotfix.severity,
+              state: hotfix.state,
+            },
+            created: false,
+            linked_by_github_user_id: Number(existing.linked_by_github_user_id),
+            created_at: existing.created_at.toISOString(),
+            requiresHuman: true,
+          });
+        }
+        throw new ConflictException({ statusCode: 409, message: "ticket_hotfix_already_linked" });
+      }
+
+      const insRes = await client.query<{ created_at: Date }>(
+        `INSERT INTO support_ticket_hotfix_links
+           (org_id, ticket_id, hotfix_id, project_id, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING created_at`,
+        [orgId, ticket.id, hotfix.id, ticket.project_id, actor.userId],
+      );
+      const inserted = insRes.rows[0]!;
+
+      await writeAudit(client, {
+        action: "support_ticket.hotfix_linked",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: ticket.id,
+        metadata: {
+          productId: product.id,
+          ticketId: ticket.id,
+          hotfix_id: hotfix.id,
+          incident_id: hotfix.incident_id,
+        },
+      });
+
+      await client.query("COMMIT");
+      return SupportTicketHotfixLinkResponseSchema.parse({
+        ticket_id: ticket.id,
+        hotfix_id: hotfix.id,
+        hotfix: {
+          incident_id: hotfix.incident_id,
+          severity: hotfix.severity,
+          state: hotfix.state,
+        },
+        created: true,
+        linked_by_github_user_id: actor.githubUserId,
+        created_at: inserted.created_at.toISOString(),
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Removes the hotfix link on `ticketId` (TICKET-HOTFIX-1). Returns 404 if no link exists.
+   */
+  async unlinkTicketHotfix(
+    orgId: string,
+    actor: {
+      userId: string;
+      githubUserId: number;
+      roles: readonly string[];
+      permissions: ReadonlySet<Permission>;
+    },
+    productId: string,
+    ticketId: string,
+  ): Promise<SupportTicketHotfixUnlinkResponse> {
+    if (!actor.permissions.has("task:write")) {
+      throw new ForbiddenException();
+    }
+    if (!UuidSchema.safeParse(productId).success || !UuidSchema.safeParse(ticketId).success) {
+      throw new NotFoundException();
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const prodRes = await client.query<{ id: string }>(
+        "SELECT id FROM support_products WHERE org_id = $1 AND id = $2",
+        [orgId, productId],
+      );
+      const product = prodRes.rows[0];
+      if (!product) {
+        throw new NotFoundException();
+      }
+
+      const ticketRes = await client.query<{ id: string; project_id: string | null }>(
+        `SELECT id, project_id
+           FROM support_tickets
+          WHERE org_id = $1 AND product_id = $2 AND id = $3
+          FOR UPDATE`,
+        [orgId, product.id, ticketId],
+      );
+      const ticket = ticketRes.rows[0];
+      if (!ticket) {
+        throw new NotFoundException();
+      }
+      if (ticket.project_id) {
+        await verifyProjectScope({
+          pool: client,
+          orgId,
+          userId: actor.userId,
+          roles: actor.roles,
+          requiredAccess: "write",
+          projectId: ticket.project_id,
+        });
+      }
+
+      const delRes = await client.query<{ hotfix_id: string; incident_id: string }>(
+        `DELETE FROM support_ticket_hotfix_links l
+          USING hotfixes h
+          WHERE l.org_id = $1
+            AND l.ticket_id = $2
+            AND h.id = l.hotfix_id
+            AND h.project_id = l.project_id
+            AND h.org_id = l.org_id
+          RETURNING l.hotfix_id, h.incident_id`,
+        [orgId, ticket.id],
+      );
+      const removed = delRes.rows[0];
+      if (!removed) {
+        throw new NotFoundException();
+      }
+
+      await writeAudit(client, {
+        action: "support_ticket.hotfix_unlinked",
+        orgId,
+        actorUserId: actor.userId,
+        actorGithubUserId: actor.githubUserId,
+        targetType: "support_ticket",
+        targetId: ticket.id,
+        metadata: {
+          productId: product.id,
+          ticketId: ticket.id,
+          hotfix_id: removed.hotfix_id,
+          incident_id: removed.incident_id,
+        },
+      });
+
+      await client.query("COMMIT");
+      return SupportTicketHotfixUnlinkResponseSchema.parse({
+        ticket_id: ticket.id,
+        hotfix_id: removed.hotfix_id,
+        incident_id: removed.incident_id,
+        removed: true,
+        requiresHuman: true,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
       throw err;
     } finally {
       client.release();

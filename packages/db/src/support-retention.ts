@@ -7,8 +7,8 @@ import { CliUsageError } from "./admin";
  * Deletes, older than the cutoff (now - retentionDays):
  *  - CLOSED support_tickets whose closed_at is older than the cutoff (D-2026-12-12-11/12: open and
  *    triaged tickets are kept however old they are; the period counts from closing, migration 0045). Their severity decisions go with them
- *    (ON DELETE CASCADE, migration 0044); their ticket -> task links are deleted first. Engineering
- *    tasks created from a ticket are NOT deleted (their text was redacted when created).
+ *    (ON DELETE CASCADE, migration 0044); their ticket -> task links and ticket -> hotfix links are deleted first. Engineering
+ *    tasks created from a ticket and hotfixes are NOT deleted.
  *  - support_messages by created_at.
  *  - support_conversations whose updated_at is older than the cutoff and that no message or ticket
  *    references any more (a kept open ticket keeps its conversation).
@@ -36,6 +36,7 @@ export interface SupportRetentionOptions {
 export interface SupportRetentionCounts {
   tickets: number;
   ticketTaskLinks: number;
+  ticketHotfixLinks: number;
   severityDecisions: number;
   messages: number;
   conversations: number;
@@ -49,7 +50,14 @@ export interface SupportRetentionResult {
 }
 
 function emptyCounts(): SupportRetentionCounts {
-  return { tickets: 0, ticketTaskLinks: 0, severityDecisions: 0, messages: 0, conversations: 0 };
+  return {
+    tickets: 0,
+    ticketTaskLinks: 0,
+    ticketHotfixLinks: 0,
+    severityDecisions: 0,
+    messages: 0,
+    conversations: 0,
+  };
 }
 
 export function validateSupportRetentionDays(days: number): number {
@@ -106,6 +114,13 @@ async function countDryRun(
       WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
       GROUP BY l.org_id`,
     "ticketTaskLinks",
+  );
+  await q(
+    `SELECT l.org_id::text, count(*)::text AS n FROM support_ticket_hotfix_links l
+       JOIN support_tickets t ON t.id = l.ticket_id AND t.org_id = l.org_id
+      WHERE t.status = 'closed' AND t.closed_at < COALESCE($1::timestamptz, now() - make_interval(days => $2))
+      GROUP BY l.org_id`,
+    "ticketHotfixLinks",
   );
   await q(
     `SELECT d.org_id::text, count(*)::text AS n FROM support_ticket_severity_decisions d
@@ -202,6 +217,11 @@ async function purge(
         [ids],
       );
       for (const r of links.rows) addTo(byOrg, r.org_id, "ticketTaskLinks", 1);
+      const hotfixLinks = await c.query<{ org_id: string }>(
+        "DELETE FROM support_ticket_hotfix_links WHERE ticket_id = ANY($1::uuid[]) RETURNING org_id::text",
+        [ids],
+      );
+      for (const r of hotfixLinks.rows) addTo(byOrg, r.org_id, "ticketHotfixLinks", 1);
       const decisions = await c.query<OrgCountRow>(
         `SELECT org_id::text, count(*)::text AS n FROM support_ticket_severity_decisions
           WHERE ticket_id = ANY($1::uuid[]) GROUP BY org_id`,
