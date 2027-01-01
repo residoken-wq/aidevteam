@@ -2,8 +2,8 @@
 
 > **Lưu ý lịch sử:** Bản checklist cũ (sau 0.9.2, migration tới `0050`, 89 dòng) vẫn còn trong lịch sử git (`git log -p -- docs/releases/next/UAT_CHECKLIST.md`).
 > **Mốc hiện tại trên production:** `0.16.1` (`2cbc5daaf5aed90440b522fadd153d759e8b4fd8`, migration tới `0064`).
-> **Phiên bản release kế tiếp:** `CHƯA CẤU HÌNH` (khung giờ: `CHƯA CẤU HÌNH`, migration tới `0071`).
-> **`target_sha`:** `CHƯA CẤU HÌNH` · **`release_manifest_digest`:** `CHƯA CẤU HÌNH`.
+> **Phiên bản release kế tiếp:** `0.17.0` (khung `17:00` ngày 02/01/2027, migration tới `0071`).
+> **`target_sha`:** `1f740391ca47d952e762fc7acd609e82aa132fef` · **`release_manifest_digest`:** `sha256:c3f1e9b03ed72fc0c6011e1b32aa5712a4cdee10fff6efa8c71918e4c93b6f7e`.
 > **Người ký UAT:** `residoken-wq` (GitHub ID `228839459`) — ký bằng comment `/approve-uat <release_manifest_digest>` trên PR manifest. Agent chỉ soạn checklist, **không** thực hiện hay ký UAT.
 > **Dữ liệu thử:** Chỉ dùng dữ liệu giả (`Test User 01`, `@example.com`, GitHub ID `900000001`–`900000099`, ticket/task thử có tiền tố `UAT Test …`). **Không** dùng dữ liệu khách hàng thật, không dán secret thật vào màn hình nào.
 > **Cách ghi kết quả:** Ban đầu mọi ca để `UNVERIFIED`. Khi thực hiện UAT trên staging/production, thay bằng `PASS`, `FAIL` hoặc `N/A` kèm ghi chú (nếu có).
@@ -50,9 +50,9 @@
 
 | Trường | Giá trị |
 |---|---|
-| Phiên bản | `CHƯA CẤU HÌNH` |
-| `target_sha` đã UAT | `CHƯA CẤU HÌNH` |
-| `release_manifest_digest` | `CHƯA CẤU HÌNH` |
+| Phiên bản | `0.17.0` |
+| `target_sha` đã UAT | `1f740391ca47d952e762fc7acd609e82aa132fef` |
+| `release_manifest_digest` | `sha256:c3f1e9b03ed72fc0c6011e1b32aa5712a4cdee10fff6efa8c71918e4c93b6f7e` |
 | Digest `api` / `web` | `CHƯA CẤU HÌNH` |
 | Khung giờ UAT | `CHƯA CẤU HÌNH` |
 | Số ca đạt / không đạt / `N/A` / `UNVERIFIED` | |
