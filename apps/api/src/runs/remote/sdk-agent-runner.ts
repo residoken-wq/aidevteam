@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Logger } from "@nestjs/common";
 import {
   buildAgentPrompt,
   redact,
@@ -124,6 +125,8 @@ class SdkAgentRunFailure extends CodingRunFailure {
 }
 
 export class SdkAgentRunner implements MockRunner {
+  private readonly logger = new Logger("SdkAgentRunner");
+
   constructor(
     private readonly sdkQuery: SdkQueryFn,
     private readonly options: SdkAgentRunnerOptions,
@@ -152,8 +155,14 @@ export class SdkAgentRunner implements MockRunner {
     }
   }
 
+  /**
+   * RUN-CANCEL-2: like `CodingRunner`, `signal` is checked between stages and handed to the slow ones, so a run
+   * cancelled before the query never starts it.
+   */
   private async execute({ runId, signal }: MockRunnerInput): Promise<CodingRunOutput> {
+    signal?.throwIfAborted();
     const ctx = await this.options.loadContext(runId);
+    signal?.throwIfAborted();
     if (!ctx) throw new SdkAgentRunFailure("run_not_found");
     const contract = approvedContract(ctx);
     if (!ctx.runToken || ctx.runToken.trim() === "") {
@@ -168,7 +177,9 @@ export class SdkAgentRunner implements MockRunner {
         repoRoot: this.options.repoRoot,
         repoPath: resolveCodingRepoCandidatePath(this.options.repoRoot, ctx.orgSlug, ctx.projectSlug),
         runId,
+        signal,
       });
+      signal?.throwIfAborted();
       if (!BASE_REF_RE.test(synced.baseRef) || synced.baseRef.includes("..")) {
         throw new SdkAgentRunFailure("base_ref_not_found");
       }
@@ -220,6 +231,7 @@ export class SdkAgentRunner implements MockRunner {
         manager,
       });
       workspacePath = workspace.path;
+      signal?.throwIfAborted();
 
       if (this.options.sandbox.usernsUidBase !== undefined && this.options.sandbox.usernsUidBase !== null) {
         const acl = await prepareSdkAgentWorktreeAccess({
@@ -227,7 +239,9 @@ export class SdkAgentRunner implements MockRunner {
           workspacePath: workspace.path,
           exec: this.options.sandboxExec,
           env: this.options.hostEnv,
+          signal,
         });
+        signal?.throwIfAborted();
         if (!acl.ok) {
           throw new SdkAgentRunFailure("sdk_sandbox_acl_failed", acl.reason);
         }
@@ -243,6 +257,7 @@ export class SdkAgentRunner implements MockRunner {
           socketDir: relayCfg.socketDir,
           proxyBaseUrl: this.options.proxyBaseUrl,
         });
+        signal?.throwIfAborted();
       }
       const agentProxyUrl = relayCfg ? `http://127.0.0.1:${relayCfg.port}` : this.options.proxyBaseUrl;
 
@@ -386,6 +401,8 @@ export class SdkAgentRunner implements MockRunner {
         abortSignal: abortController.signal,
         spawnChild: this.options.spawnChild,
         exec: this.options.sandboxExec,
+        onCleanupFailure: (name, reason) =>
+          this.logger.warn(`sdk_agent container ${name} of run ${runId} was not removed: ${reason}`),
       });
       const queryOptions = buildQueryOptions({
         worktreePath: workspace.path,
