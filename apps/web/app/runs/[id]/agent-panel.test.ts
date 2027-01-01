@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { ToolApprovalInbox } from "../../tool-approvals/tool-approval-inbox";
+import { agentCounters } from "../../../lib/run-agent";
 import { AgentPanel } from "./agent-panel";
 import { AgentTimeline } from "./agent-timeline";
 import { ApprovalQueue } from "./approval-queue";
@@ -91,6 +92,55 @@ describe("AgentPanel (SDK-2a)", () => {
     expect(html).toContain("Đã dừng cập nhật");
     expect(html).toContain("Bắt đầu đọc repo");
     expect(html).not.toContain("Cho phép");
+  });
+});
+
+describe("AgentPanel for remote_coding (RUN-PROGRESS-1)", () => {
+  const at = "2026-12-24T03:00:00.000Z";
+  const milestones: RunEvent[] = [
+    { milestone: "repo_prepared" },
+    { milestone: "agent_started" },
+    { milestone: "patch_ready" },
+    { milestone: "tests_started" },
+    { milestone: "tests_finished", exitCode: 1 },
+    { milestone: "tests_finished", exitCode: null },
+    { milestone: "push_done" },
+  ].map((payload, i) => ({ seq: i + 1, kind: "turn", payload, truncated: false, createdAt: at }));
+  const render = (initialEvents: RunEvent[], live = false) =>
+    renderToStaticMarkup(
+      createElement(AgentPanel, { runId: RUN_ID, variant: "progress", initialEvents, initialApprovals: [], canDecide: true, live }),
+    );
+
+  it("shows the milestones in Vietnamese, without cost, turns or the approval queue", () => {
+    const html = render(milestones);
+    for (const text of [
+      "Tiến trình lượt chạy",
+      "Đã chuẩn bị repo",
+      "Agent bắt đầu viết patch",
+      "Patch đã sẵn sàng",
+      "Bắt đầu chạy test",
+      "Test đã chạy xong, mã thoát 1",
+      "Test dừng mà không có mã thoát",
+      "Đã push branch",
+      "Đã dừng cập nhật",
+    ]) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toContain("Lượt</");
+    expect(html).not.toContain("agent-cost");
+    expect(html).not.toContain("agent-turns");
+    expect(html).not.toContain("Chờ duyệt");
+    expect(html).not.toContain("milestone");
+  });
+
+  it("has its own empty state and live mode", () => {
+    const html = render([], true);
+    expect(html).toContain("Chưa có mốc nào.");
+    expect(html).toContain("Đang cập nhật trực tiếp");
+  });
+
+  it("milestones never change the turn counter", () => {
+    expect(agentCounters(milestones)).toEqual({ costUsdMicros: null, turn: null, maxTurns: null });
   });
 });
 
