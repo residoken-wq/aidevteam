@@ -113,6 +113,7 @@ const ORG_SCOPED_TABLES: ReadonlyArray<{ table: string; orgCol: string; hasUpdat
   { table: "provider_secrets", orgCol: "org_id", hasUpdatedAt: false },
   { table: "workers", orgCol: "org_id", hasUpdatedAt: true },
   { table: "agents", orgCol: "org_id", hasUpdatedAt: true },
+  { table: "agent_config_versions", orgCol: "org_id", hasUpdatedAt: false },
   { table: "milestones", orgCol: "org_id", hasUpdatedAt: true },
   { table: "epics", orgCol: "org_id", hasUpdatedAt: true },
   { table: "sprints", orgCol: "org_id", hasUpdatedAt: true },

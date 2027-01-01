@@ -40,6 +40,8 @@ import {
   WorkerUpdateSchema,
 } from "./worker";
 import {
+  AgentConfigVersionListQuerySchema,
+  AgentConfigVersionListResponseSchema,
   AgentCreateSchema,
   AgentListQuerySchema,
   AgentModelsResponseSchema,
@@ -1302,6 +1304,20 @@ export const API_OPERATIONS: OpenApiOperationDef[] = [
       200: AgentListResponseSchema,
       401: ErrorResponseSchema,
       403: ErrorResponseSchema,
+      422: ErrorResponseSchema,
+    },
+  },
+  {
+    method: "GET",
+    path: "/agents/{id}/versions",
+    summary: "List configuration versions of an agent (newest first)",
+    permission: "agent:read",
+    query: AgentConfigVersionListQuerySchema,
+    responses: {
+      200: AgentConfigVersionListResponseSchema,
+      401: ErrorResponseSchema,
+      403: ErrorResponseSchema,
+      404: ErrorResponseSchema,
       422: ErrorResponseSchema,
     },
   },

@@ -79,6 +79,14 @@ export const DispatchRunSchema = z
   .strict();
 export type DispatchRunInput = z.infer<typeof DispatchRunSchema>;
 
+export const RunAgentConfigVersionSchema = z
+  .object({
+    version: z.number().int().min(1),
+    model: z.string().nullable(),
+  })
+  .strict();
+export type RunAgentConfigVersion = z.infer<typeof RunAgentConfigVersionSchema>;
+
 /**
  * Run DTO returned by API.
  * Never includes org_id or unredacted raw logs (CLAUDE.md §9).
@@ -105,6 +113,7 @@ export const RunSchema = z
     deadLetteredAt: z.string().nullable(),
     deadLetterReason: z.enum(["max_retries", "circuit_open"]).nullable(),
     fixReviewId: z.string().uuid().nullable().optional(),
+    agentConfigVersion: RunAgentConfigVersionSchema.nullable().optional(),
   })
   .strict();
 export type Run = z.infer<typeof RunSchema>;

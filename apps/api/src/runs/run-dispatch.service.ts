@@ -46,6 +46,8 @@ export interface RunRow {
   dead_lettered_at: Date | null;
   dead_letter_reason: "max_retries" | "circuit_open" | null;
   fix_review_id: string | null;
+  agent_config_version: number | null;
+  agent_config_version_model: string | null;
 }
 
 export const SELECT_RUN = `SELECT r.id, p.slug AS project_slug, t.number AS task_number, w.slug AS worker_slug,
@@ -53,11 +55,14 @@ export const SELECT_RUN = `SELECT r.id, p.slug AS project_slug, t.number AS task
                            r.status, r.attempt, r.queued_at, r.started_at, r.finished_at,
                            r.output_summary, r.log, r.error_code,
                            r.retry_of, r.retry_count, r.dead_lettered_at, r.dead_letter_reason,
-                           r.fix_review_id
+                           r.fix_review_id,
+                           acv.version AS agent_config_version,
+                           acv.model AS agent_config_version_model
                       FROM agent_runs r
                       JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
                       JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id
-                      LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id`;
+                      LEFT JOIN workers w ON w.id = r.worker_id AND w.org_id = r.org_id
+                      LEFT JOIN agent_config_versions acv ON acv.id = r.agent_config_version_id AND acv.org_id = r.org_id`;
 
 export const toRunDto = (r: RunRow): Run => ({
   id: r.id,
@@ -80,6 +85,10 @@ export const toRunDto = (r: RunRow): Run => ({
   deadLetteredAt: r.dead_lettered_at ? r.dead_lettered_at.toISOString() : null,
   deadLetterReason: r.dead_letter_reason ?? null,
   fixReviewId: r.fix_review_id ?? null,
+  agentConfigVersion:
+    r.agent_config_version !== null && r.agent_config_version !== undefined
+      ? { version: r.agent_config_version, model: r.agent_config_version_model ?? null }
+      : null,
 });
 
 export interface DispatchRunParams {
@@ -420,9 +429,18 @@ export class RunDispatchService {
       const runId = insertRes.rows[0]!.id;
 
       await client.query(
-        `UPDATE agent_runs
-            SET status = 'RUNNING', started_at = now()
-          WHERE org_id = $1 AND id = $2 AND status = 'QUEUED'`,
+        `UPDATE agent_runs r
+            SET status = 'RUNNING',
+                started_at = now(),
+                agent_config_version_id = (
+                  SELECT v.id
+                    FROM tasks t
+                    JOIN agent_config_versions v ON v.org_id = t.org_id AND v.agent_id = t.agent_id
+                   WHERE t.id = r.task_id AND t.org_id = r.org_id
+                   ORDER BY v.version DESC
+                   LIMIT 1
+                )
+          WHERE r.org_id = $1 AND r.id = $2 AND r.status = 'QUEUED'`,
         [params.orgId, runId],
       );
 

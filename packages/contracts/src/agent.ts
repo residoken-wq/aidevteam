@@ -99,8 +99,42 @@ export const AgentModelsResponseSchema = z
   .strict();
 
 export const AgentListQuerySchema = ListQuerySchema;
+
+export const AgentConfigVersionSchema = z
+  .object({
+    id: z.string().uuid(),
+    version: z.number().int().min(1),
+    name: z.string(),
+    title: z.string().nullable(),
+    model: z.string().nullable(),
+    providerAccountSlug: z.string().nullable(),
+    description: z.string().nullable(),
+    capabilities: z.array(SlugSchema),
+    maxActiveTasks: z.number().int(),
+    createdAt: z.string(),
+  })
+  .strict();
+
+export const AgentConfigVersionListQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
+  })
+  .strict();
+
+export const AgentConfigVersionListResponseSchema = z
+  .object({
+    items: z.array(AgentConfigVersionSchema),
+    limit: z.number().int(),
+    offset: z.number().int(),
+  })
+  .strict();
+
 export type Agent = z.infer<typeof AgentSchema>;
 export type AgentCreate = z.infer<typeof AgentCreateSchema>;
 export type AgentUpdate = z.infer<typeof AgentUpdateSchema>;
 export type AgentModelsByProviderItem = z.infer<typeof AgentModelsByProviderItemSchema>;
 export type AgentModelsResponse = z.infer<typeof AgentModelsResponseSchema>;
+export type AgentConfigVersion = z.infer<typeof AgentConfigVersionSchema>;
+export type AgentConfigVersionListQuery = z.infer<typeof AgentConfigVersionListQuerySchema>;
+export type AgentConfigVersionListResponse = z.infer<typeof AgentConfigVersionListResponseSchema>;
